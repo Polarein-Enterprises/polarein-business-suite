@@ -1,7 +1,8 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { IconClose, IconQuestion } from "./icons";
 import { cx } from "./cx";
 
@@ -52,7 +53,7 @@ export function HowCalculated({
   method,
   asOf,
   footnote,
-  triggerLabel = "How is this calculated?",
+  triggerLabel,
 }: {
   title: ReactNode;
   formula?: ReactNode;
@@ -62,6 +63,7 @@ export function HowCalculated({
   footnote?: ReactNode;
   triggerLabel?: string;
 }) {
+  const t = useTranslations("common.popover");
   return (
     <Popover
       trigger={
@@ -70,7 +72,7 @@ export function HowCalculated({
         // scrollIntoView brings all of it into view.
         <button
           type="button"
-          aria-label={triggerLabel}
+          aria-label={triggerLabel ?? t("howCalculated")}
           className="no-tap-area relative inline-flex size-6 shrink-0 items-center justify-center rounded-full text-ink-3 hover:text-ink pointer-coarse:-m-2.5 pointer-coarse:size-11"
         >
           <IconQuestion size={15} />
@@ -80,7 +82,7 @@ export function HowCalculated({
       <div className="flex items-start justify-between gap-3">
         <p className="text-base font-medium">{title}</p>
         <RP.Close
-          aria-label="Close"
+          aria-label={t("close")}
           className="-mt-1 -mr-1 inline-flex size-7 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink"
         >
           <IconClose size={14} />
@@ -103,7 +105,7 @@ export function HowCalculated({
         <p className="mt-3 border-t border-line pt-2.5 text-xs text-ink-3">
           {method}
           {method && asOf ? ". " : null}
-          {asOf ? <>As of {asOf}</> : null}
+          {asOf ? t.rich("asOf", { asOf: (<Fragment key="asOf">{asOf}</Fragment>) as never }) : null}
         </p>
       ) : null}
       {footnote ? <p className="mt-2 text-xs text-ink-3">{footnote}</p> : null}

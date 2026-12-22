@@ -7,7 +7,11 @@
 import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
 import { createReactBlockSpec, createReactInlineContentSpec } from "@blocknote/react";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { browserToday } from "@/components/drive/app-text";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate, type UserLocale } from "@/lib/format";
 import { IconPicker } from "@/components/ui/IconPicker";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { isAllowedEmbedSrc, toEmbed, videoRef } from "@/lib/embeds";
@@ -40,21 +44,28 @@ export const DirectoryContext = createContext<EditorDirectory | null>(null);
 
 /* Callout ------------------------------------------------------------------------------------------- */
 
+function CalloutIcon({ emoji, url, onChange }: { emoji: string; url: string; onChange: (v: { emoji?: string | null; url?: string | null }) => void }) {
+  const t = useTranslations("editor.callout");
+  return (
+    <IconPicker
+      value={{ emoji: emoji || null, url: url || null }}
+      onChange={onChange}
+      trigger={
+        <button type="button" contentEditable={false} aria-label={t("changeIcon")} className="pbs-callout-icon">
+          <TeamspaceIcon emoji={emoji} url={url} size={18} fallback={<span className="pbs-callout-dot" />} />
+        </button>
+      }
+    />
+  );
+}
+
 export const calloutBlock = createReactBlockSpec(
   // Icon: an emoji, a monochrome "icon:<name>" glyph (the default) or an uploaded image, as for teamspaces.
   { type: "callout", propSchema: { icon: { default: "icon:bulb" }, iconUrl: { default: "" } }, content: "inline" },
   {
     render: ({ block, editor, contentRef }) => (
       <div className="pbs-callout">
-        <IconPicker
-          value={{ emoji: block.props.icon || null, url: block.props.iconUrl || null }}
-          onChange={(v) => editor.updateBlock(block, { props: { icon: v.emoji ?? "", iconUrl: v.url ?? "" } })}
-          trigger={
-            <button type="button" contentEditable={false} aria-label="Change callout icon" className="pbs-callout-icon">
-              <TeamspaceIcon emoji={block.props.icon} url={block.props.iconUrl} size={18} fallback={<span className="pbs-callout-dot" />} />
-            </button>
-          }
-        />
+        <CalloutIcon emoji={block.props.icon} url={block.props.iconUrl} onChange={(v) => editor.updateBlock(block, { props: { icon: v.emoji ?? "", iconUrl: v.url ?? "" } })} />
         <div ref={contentRef} className="pbs-callout-text" />
       </div>
     ),
@@ -74,6 +85,7 @@ export { columnBlock, columnListBlock } from "./columns";
 type Card = { title: string; description: string; icon: string };
 
 function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUrl: (url: string) => void; onCard: (c: Card) => void }) {
+  const t = useTranslations("editor.embed");
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const embed = url ? toEmbed(url) : null;
@@ -85,7 +97,7 @@ function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUr
     fetch(`/api/unfurl?url=${encodeURIComponent(url)}`)
       .then((r) => r.json())
       .then((d: Partial<Card> & { error?: string }) => (d.error ? setError(d.error) : onCard({ title: d.title || url, description: d.description ?? "", icon: d.icon ?? "" })))
-      .catch(() => setError("Couldn't load a preview."));
+      .catch(() => setError(t("previewFailed")));
   }, [url, embed, card.title, onCard]);
 
   if (!url)
@@ -96,12 +108,12 @@ function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUr
         onSubmit={(e) => {
           e.preventDefault();
           const v = draft.trim();
-          if (!/^https?:\/\//i.test(v)) return setError("Paste a link that starts with https://");
+          if (!/^https?:\/\//i.test(v)) return setError(t("needLink"));
           onUrl(v);
         }}
       >
-        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Paste a link: YouTube, Vimeo, Figma, Loom, Google Maps, CodePen, X, Spotify… or any page" aria-label="Link to embed" />
-        <button type="submit">Embed</button>
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("placeholder")} aria-label={t("field")} />
+        <button type="submit">{t("submit")}</button>
         {error ? <p role="alert">{error}</p> : null}
       </form>
     );
@@ -111,7 +123,7 @@ function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUr
       <div className="pbs-embed" contentEditable={false}>
         <iframe
           src={embed.src}
-          title={`${embed.provider} embed`}
+          title={t("frameTitle", { provider: embed.provider })}
           style={embed.height === "video" ? { aspectRatio: "16 / 9" } : { height: embed.height }}
           sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation allow-forms"
           allow="autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write"
@@ -120,7 +132,7 @@ function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUr
           loading="lazy"
         />
         <a href={url} target="_blank" rel="noopener noreferrer" className="pbs-embed-source">
-          {embed.provider} · Open original
+          {t("openOriginal", { provider: embed.provider })}
         </a>
       </div>
     );
@@ -131,7 +143,7 @@ function EmbedView({ url, card, onUrl, onCard }: { url: string; card: Card; onUr
   } catch {}
   return (
     <a className="pbs-bookmark" href={url} target="_blank" rel="noopener noreferrer" contentEditable={false}>
-      <span className="pbs-bookmark-title">{card.title || (error ? url : "Loading preview…")}</span>
+      <span className="pbs-bookmark-title">{card.title || (error ? url : t("loading"))}</span>
       {card.description ? <span className="pbs-bookmark-desc">{card.description}</span> : null}
       <span className="pbs-bookmark-url">
         {/^https:\/\//.test(card.icon) ? <img src={card.icon} alt="" width={14} height={14} referrerPolicy="no-referrer" /> : null}
@@ -167,16 +179,20 @@ export const todayISO = (offsetDays = 0) => {
   d.setDate(d.getDate() + offsetDays);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
-export function dateLabel(iso: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "Pick a date";
-  if (iso === todayISO()) return "Today";
-  if (iso === todayISO(1)) return "Tomorrow";
-  if (iso === todayISO(-1)) return "Yesterday";
+/** `t` is the "editor" area. Without `t` and `loc` it is English in the browser's locale: what copy and export write (the mention's toExternalHTML). */
+export function dateLabel(iso: string, t?: ReturnType<typeof useTranslations>, loc?: UserLocale) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return t ? t("mention.pickDate") : "Pick a date";
+  if (iso === todayISO()) return t ? t("mention.today") : "Today";
+  if (iso === todayISO(1)) return t ? t("mention.tomorrow") : "Tomorrow";
+  if (iso === todayISO(-1)) return t ? t("mention.yesterday") : "Yesterday";
   const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: y === new Date().getFullYear() ? undefined : "numeric" });
+  const shape = { month: "short", day: "numeric", year: y === new Date().getFullYear() ? undefined : "numeric" } as const;
+  return loc ? formatDate(iso, loc, browserToday(), shape) : new Date(y, m - 1, d).toLocaleDateString(undefined, shape);
 }
 
 function DateChip({ value, onChange }: { value: string; onChange: (iso: string) => void }) {
+  const t = useTranslations("editor");
+  const loc = useUserLocale();
   const input = useRef<HTMLInputElement>(null);
   const open = () => {
     try {
@@ -191,21 +207,22 @@ function DateChip({ value, onChange }: { value: string; onChange: (iso: string) 
   return (
     <span className="pbs-mention" data-kind="date" contentEditable={false}>
       <button type="button" onClick={open}>
-        @{dateLabel(value)}
+        @{dateLabel(value, t, loc)}
       </button>
-      <input ref={input} type="date" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} tabIndex={-1} aria-label="Date" className="pbs-mention-date" />
+      <input ref={input} type="date" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} tabIndex={-1} aria-label={t("mention.date")} className="pbs-mention-date" />
     </span>
   );
 }
 
 function PageChip({ id, label }: { id: string; label: string }) {
+  const t = useTranslations("editor.mention");
   const dir = useContext(DirectoryContext);
   const page = dir?.pages.find((p) => p.id === id);
   // 7.6 AC-14: a page a client can't open arrives with no id and no title ("Not shared with you"): a grey chip, nothing to open.
-  if (!id) return <span className="pbs-mention opacity-60" data-kind="page" contentEditable={false}>{label || "Not shared with you"}</span>;
+  if (!id) return <span className="pbs-mention opacity-60" data-kind="page" contentEditable={false}>{label || t("notShared")}</span>;
   return (
     <Link href={`/p/${id}`} className="pbs-mention" data-kind="page" contentEditable={false} draggable={false}>
-      {page?.iconEmoji ?? "📄"} {page ? page.title || "Untitled" : label || "Page you can't open"}
+      {page?.iconEmoji ?? "📄"} {page ? page.title || t("untitled") : label || t("cantOpen")}
     </Link>
   );
 }

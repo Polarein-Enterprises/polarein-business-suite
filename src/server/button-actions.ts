@@ -13,6 +13,7 @@ import { resolveToken } from "@/lib/components";
 import { cleanValue, type Prop, type Row } from "@/lib/db-props";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
+import { withoutOutsiders } from "./outsiders";
 import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { touch } from "./page-data";
 import { setRowLinks } from "./relations";
@@ -107,7 +108,7 @@ export async function runButtonActions(input: {
           }
           const resolved = resolveButtonValue(prop as Prop, raw, user.id, v.today);
           try {
-            const clean = cleanValue(prop as Prop, resolved);
+            const clean = await withoutOutsiders(user.workspaceId, prop.type, cleanValue(prop as Prop, resolved));
             if (clean !== null) cells[prop.id] = clean;
           } catch (e) {
             throw new AppError("VALIDATION", `${prop.name}: ${(e as Error).message}`);
@@ -180,7 +181,7 @@ export async function runButtonActions(input: {
             if (!prop || prop.type === "title" || prop.type === "relation") continue;
             const resolved = resolveButtonValue(prop as Prop, raw, user.id, v.today);
             try {
-              const clean = cleanValue(prop as Prop, resolved);
+              const clean = await withoutOutsiders(user.workspaceId, prop.type, cleanValue(prop as Prop, resolved));
               if (clean === null) delete nextProps[prop.id];
               else nextProps[prop.id] = clean;
             } catch (e) {

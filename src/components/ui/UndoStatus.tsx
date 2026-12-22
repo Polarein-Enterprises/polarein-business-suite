@@ -1,6 +1,7 @@
 "use client";
 
 /* A status line that offers Undo for about 5 s ("Removed Ann from Polyvion · Undo"). */
+import { useTranslations } from "next-intl";
 import { useEffect, useState, type CSSProperties } from "react";
 import { cx } from "./cx";
 
@@ -23,6 +24,7 @@ export function useUndo(ms = 5000) {
  * both fade out over 150 ms, so the last text is kept until the fade ends. A toast shows a time-left bar.
  */
 export function UndoStatus({ status, toast = false, className }: { status: Undoable; toast?: boolean; className?: string }) {
+  const t = useTranslations("common.undoStatus");
   const [shown, setShown] = useState(status);
   if (status && status !== shown) setShown(status);
   const open = !!status;
@@ -45,7 +47,7 @@ export function UndoStatus({ status, toast = false, className }: { status: Undoa
       {shown?.text}
       {shown?.undo ? (
         <button type="button" onClick={shown.undo} tabIndex={open ? undefined : -1} className={cx("font-semibold underline decoration-1 underline-offset-4", toast ? "text-tooltip-ink" : "text-ink")}>
-          Undo
+          {t("undo")}
         </button>
       ) : null}
       {toast && open && shown?.ms ? <span key={shown.at} aria-hidden className="toast-timer" style={{ "--toast-ms": `${shown.ms}ms` } as CSSProperties} /> : null}

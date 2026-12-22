@@ -1,17 +1,19 @@
 "use client";
 
 /* Which component draws each widget type, and its settings form (Home.tsx frames them). */
+import type { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import { Settings as ComponentSettings } from "@/components/editor/components/Settings";
-import { BUILTIN, type Widget } from "@/lib/home-layout";
+import type { Widget } from "@/lib/home-layout";
 import { parseConfig, stringifyConfig } from "@/lib/components";
 import { Activity, CountTeamspaceForm, Greeting, Meetings, MeetingsForm, QuickNote, Tasks, TasksForm, Visited } from "./hub";
 import { Component, Favorites, GreetingForm, Inbox, Members, MembersForm, MyPages, Recent, RecentForm, Shared, Teamspaces, TeamspacesForm, Templates, componentTitle, type HomeData } from "./widgets";
 
-export function widgetTitle(w: Widget) {
-  if (w.type === "component") return componentTitle(w);
-  if (w.type === "greeting") return w.settings.title || "Header";
-  return BUILTIN.find((b) => b.type === w.type)?.name ?? "Widget";
+/** `t` is useTranslations("workspace.home"), `tc` useTranslations("labels.component"). */
+export function widgetTitle(w: Widget, t: ReturnType<typeof useTranslations<"workspace.home">>, tc: ReturnType<typeof useTranslations>) {
+  if (w.type === "component") return componentTitle(w, tc, t("component"));
+  if (w.type === "greeting") return w.settings.title || t("header");
+  return t.has(`builtin.${w.type}.name`) ? t(`builtin.${w.type}.name`) : t("widget");
 }
 
 /** The widget's body. `toolbar` (Customize) goes in the header widget when it heads the page. */

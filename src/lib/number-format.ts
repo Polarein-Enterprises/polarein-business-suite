@@ -11,9 +11,9 @@ export const CURRENCIES = [
   "PKR", "BDT", "LKR", "NPR", "ILS", "EGP", "NGN", "KES", "TWD", "QAR", "KWD",
 ] as const;
 
-export const currencyName = (code: string) => {
+export const currencyName = (code: string, language = "en") => {
   try {
-    return new Intl.DisplayNames(["en"], { type: "currency" }).of(code) ?? code;
+    return new Intl.DisplayNames([language], { type: "currency" }).of(code) ?? code;
   } catch {
     return code;
   }

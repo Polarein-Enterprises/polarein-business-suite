@@ -100,11 +100,11 @@ export function parseRemind(text: string, now: Date): Date | null {
 }
 
 /** "Today 9:00 AM", "Tomorrow 5:30 PM", "Dec 20 9:00 AM" (or with the year when it isn't this year), in local time. */
-export function remindLabel(iso: string, now = new Date()) {
+export function remindLabel(iso: string, now = new Date(), t?: (key: "pickTime" | "today" | "tomorrow" | "yesterday") => string) {
   const d = new Date(iso);
-  if (!iso || Number.isNaN(d.getTime())) return "Pick a time";
+  if (!iso || Number.isNaN(d.getTime())) return t ? t("pickTime") : "Pick a time";
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(d) - day(now)) / 86400_000);
-  const date = diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : diff === -1 ? "Yesterday" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+  const date = diff === 0 ? (t ? t("today") : "Today") : diff === 1 ? (t ? t("tomorrow") : "Tomorrow") : diff === -1 ? (t ? t("yesterday") : "Yesterday") : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
   return `${date} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }

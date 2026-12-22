@@ -1,7 +1,9 @@
 /* Teamspace overview parts fed by Reckon (src/server/reckon.ts). Server components: no state, just the numbers. */
-import { RECKON_STATUS_LABEL, type ReckonStatus } from "@/lib/reckon-progress";
+import { getTranslations } from "next-intl/server";
+import { formatDate, formatRelative } from "@/lib/format";
+import { getUserLocale } from "@/i18n/request";
+import type { ReckonStatus } from "@/lib/reckon-progress";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { formatDay, timeAgo } from "@/lib/teamspace";
 import type { ReckonSync } from "@/server/reckon";
 
 export { ProgressBar };
@@ -9,50 +11,54 @@ export { ProgressBar };
 const ORDER: ReckonStatus[] = ["done", "in_review", "in_progress", "todo", "backlog", "cancelled"];
 
 /** Headline %, bar, counts by Reckon status, and the "Synced from Reckon" line. */
-export function ReckonSummary({ sync, statusLabel, showProgress = true }: { sync: ReckonSync; statusLabel: string; showProgress?: boolean }) {
+export async function ReckonSummary({ sync, statusLabel, showProgress = true }: { sync: ReckonSync; statusLabel: string; showProgress?: boolean }) {
+  const t = await getTranslations("workspace.teamspace.progress");
+  const loc = await getUserLocale();
   const link = (
     <a href={sync.url} target="_blank" rel="noreferrer" className="text-accent-text underline decoration-(--link-line) underline-offset-2 hover:decoration-current">
-      Open in Reckon
+      {t("openReckon")}
     </a>
   );
   if (!sync.ok) {
     return (
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-3 text-base">
-          <span className="text-ink-3">{sync.reason === "not_found" ? "Reckon project not found" : "Reckon unavailable"}</span>
+          <span className="text-ink-3">{sync.reason === "not_found" ? t("notFound") : t("unavailable")}</span>
           <span className="text-ink-2">{statusLabel}</span>
         </div>
-        {showProgress ? <ProgressBar percent={null} label="Work progress" /> : null}
-        <p className="text-sm text-ink-3">Progress comes from Reckon and will show when it can be read. {link}</p>
+        {showProgress ? <ProgressBar percent={null} label={t("work")} /> : null}
+        <p className="text-sm text-ink-3">{t("reckonLater")} {link}</p>
       </div>
     );
   }
   const p = sync.progress;
-  const counts = ORDER.filter((s) => p.byStatus[s] > 0 || s === "done").map((s) => `${p.byStatus[s]} ${RECKON_STATUS_LABEL[s].toLowerCase()}`);
+  const counts = ORDER.filter((s) => p.byStatus[s] > 0 || s === "done").map((s) => `${p.byStatus[s]} ${t(`reckonStatus.${s}`).toLowerCase()}`);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-3 text-base">
         <span className={p.percent === null ? "text-ink-3" : "num font-semibold text-ink"}>
-          {p.percent === null ? "No tasks in Reckon yet" : showProgress ? `${p.percent}% done` : `${p.done} of ${p.total} tasks done`}
-          {p.percent === null || !showProgress ? null : <span className="num font-normal text-ink-3"> · {p.done} of {p.total} tasks</span>}
+          {p.percent === null ? t("noTasks") : showProgress ? t("percent", { percent: p.percent }) : t("tasksDone", { done: p.done, total: p.total })}
+          {p.percent === null || !showProgress ? null : <span className="num font-normal text-ink-3">{t("ofTasks", { done: p.done, total: p.total })}</span>}
         </span>
         <span className="text-ink-2">{statusLabel}</span>
       </div>
-      {showProgress ? <ProgressBar percent={p.percent} label="Work progress" /> : null}
+      {showProgress ? <ProgressBar percent={p.percent} label={t("work")} /> : null}
       <p className="num text-sm text-ink-2">
         {counts.join(" · ")}
-        {p.byStatus.cancelled ? <span className="text-ink-3"> (cancelled not counted)</span> : null}
+        {p.byStatus.cancelled ? <span className="text-ink-3"> {t("cancelledNote")}</span> : null}
       </p>
       <p className="text-sm text-ink-3">
-        Synced from Reckon · updated {timeAgo(new Date(sync.fetchedAt)).toLowerCase()} · {link}
+        {t("synced", { when: formatRelative(sync.fetchedAt, loc, Date.now()).toLowerCase() })} {link}
       </p>
     </div>
   );
 }
 
 /** One hairline row per Reckon milestone: name, done/total, thin bar, %, due date. */
-export function ReckonModules({ milestones, showProgress = true }: { milestones: Extract<ReckonSync, { ok: true }>["progress"]["milestones"]; showProgress?: boolean }) {
-  if (!milestones.length) return <p className="text-base text-ink-3">No milestones in Reckon.</p>;
+export async function ReckonModules({ milestones, showProgress = true }: { milestones: Extract<ReckonSync, { ok: true }>["progress"]["milestones"]; showProgress?: boolean }) {
+  const t = await getTranslations("workspace.teamspace.progress");
+  const loc = await getUserLocale();
+  if (!milestones.length) return <p className="text-base text-ink-3">{t("noMilestones")}</p>;
   return (
     <ul className="flex flex-col">
       {milestones.map((m, i) => (
@@ -61,9 +67,9 @@ export function ReckonModules({ milestones, showProgress = true }: { milestones:
           <span className="num text-right text-sm text-ink-2">
             {m.done}/{m.total}
           </span>
-          <span className="col-span-2 min-[640px]:col-span-1">{showProgress ? <ProgressBar percent={m.percent} label={`${m.name} progress`} thin /> : null}</span>
+          <span className="col-span-2 min-[640px]:col-span-1">{showProgress ? <ProgressBar percent={m.percent} label={t("of", { name: m.name })} thin /> : null}</span>
           <span className="num hidden text-right text-sm text-ink-2 min-[640px]:block">{showProgress ? (m.percent === null ? "—" : `${m.percent}%`) : null}</span>
-          <span className="num hidden text-right text-sm text-ink-3 min-[640px]:block">{m.dueDate ? formatDay(m.dueDate) : "No due date"}</span>
+          <span className="num hidden text-right text-sm text-ink-3 min-[640px]:block">{m.dueDate ? formatDate(m.dueDate, loc, { locale: "en-IN", timeZone: "UTC" }) : t("noDue")}</span>
         </li>
       ))}
     </ul>

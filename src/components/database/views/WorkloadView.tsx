@@ -7,28 +7,34 @@
  * them with src/lib/views/workload.ts. A cell lists its rows; each opens in the row peek. The person column stays
  * frozen while the grid scrolls sideways (touch included).
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useMemo, useState } from "react";
 import { previewView } from "@/server/view-actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { addDays, ALL } from "@/lib/views/apply";
-import { formatShortDay, isWeekend, todayIn, weekStartDay } from "@/lib/views/calendar";
+import { isWeekend, todayIn, weekStartDay } from "@/lib/views/calendar";
 import { kindOf, MAX_CONDITIONS, type FilterGroup, type ViewSpec } from "@/lib/views/spec";
 import { bucketWorkload, capacityFor, DEFAULT_HOURS, DEFAULT_ITEMS, isEffortProp, resolveWorkload, UNASSIGNED, workloadColumns, type Cell, type Column, type Workload } from "@/lib/views/workload";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconChevronLeft, IconChevronRight, IconSliders } from "@/components/ui/icons";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatNumber, type UserLocale } from "@/lib/format";
 import type { ViewProps } from "../DatabaseView";
 import { checkClass, inputClass, popClass, selectClass } from "../toolbar/styles";
 import { RowLink, useRowOpen, ViewBar } from "./cards";
+import { dayText, monthName, type T } from "./labels";
 
 type WSpec = NonNullable<ViewSpec["workload"]>;
-const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const num = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 1 });
-const fmt = (w: Workload, n: number) => (w.effort ? `${num.format(n)} h` : `${n} ${n === 1 ? "item" : "items"}`);
+const hours = (loc: UserLocale, n: number) => formatNumber(n, loc, "en-IN", { maximumFractionDigits: 1 });
+const fmt = (t: T, loc: UserLocale, w: Workload, n: number) => (w.effort ? `${hours(loc, n)} h` : t("workload.items", { count: n }));
+/** "05 Sep 2026", as formatShortDay (src/lib/views/calendar.ts) writes it, in the language's month names. */
+const shortDay = (t: T, day: string) => dayText(t, day, day.slice(8, 10));
 
 export function WorkloadView(v: ViewProps) {
+  const t = useTranslations("databaseViews");
   const { databaseId, spec, setSpec, state, people, specReadOnly } = v;
   const w = useMemo(() => resolveWorkload(spec, state.props), [spec, state.props]);
   const stored: WSpec = spec.workload ?? { unit: "day", weeks: 2, capacity: {} };
@@ -64,27 +70,27 @@ export function WorkloadView(v: ViewProps) {
 
   const lanes = useMemo(() => {
     const names = new Map(people.map((p) => [p.id, p.name]));
-    const label = (k: string) => (k === UNASSIGNED ? "Unassigned" : (names.get(k) ?? "Former member"));
+    const label = (k: string) => (k === UNASSIGNED ? t("workload.unassigned") : (names.get(k) ?? t("workload.former")));
     return bucketWorkload(rows ?? [], w, cols)
       .map((l) => ({ ...l, label: label(l.key) }))
       .sort((a, b) => (a.key === UNASSIGNED ? 1 : b.key === UNASSIGNED ? -1 : a.label.localeCompare(b.label)));
-  }, [rows, w, cols, people]);
+  }, [rows, w, cols, people, t]);
 
   const { link, peek } = useRowOpen(v);
   const [openCell, setOpenCell] = useState<string | null>(null);
-  const heading = `${formatShortDay(cols[0]?.start ?? start)} – ${formatShortDay(end)}`;
+  const heading = `${shortDay(t, cols[0]?.start ?? start)} – ${shortDay(t, end)}`;
 
   return (
     <div className="flex flex-col">
       <ViewBar>
         <div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
           <h3 className="num mr-1 min-w-0 truncate text-lg font-semibold text-ink">{heading}</h3>
-          <IconButton label="Previous" icon={<IconChevronLeft size={15} />} size="sm" onClick={() => setPage(page - 1)} />
-          <IconButton label="Next" icon={<IconChevronRight size={15} />} size="sm" onClick={() => setPage(page + 1)} />
+          <IconButton label={t("previous")} icon={<IconChevronLeft size={15} />} size="sm" onClick={() => setPage(page - 1)} />
+          <IconButton label={t("next")} icon={<IconChevronRight size={15} />} size="sm" onClick={() => setPage(page + 1)} />
           <Button size="sm" onClick={() => setPage(0)} className="ml-1">
-            Today
+            {t("today")}
           </Button>
-          <div role="radiogroup" aria-label="Columns" className="ml-2 flex rounded-full bg-active p-0.5">
+          <div role="radiogroup" aria-label={t("workload.columns")} className="ml-2 flex rounded-full bg-active p-0.5">
             {(["day", "week"] as const).map((u) => (
               <button
                 key={u}
@@ -94,7 +100,7 @@ export function WorkloadView(v: ViewProps) {
                 onClick={() => (setPage(0), setW({ unit: u }))}
                 className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", w.unit === u ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
-                {u === "day" ? "Days" : "Weeks"}
+                {u === "day" ? t("workload.days") : t("workload.weeks")}
               </button>
             ))}
           </div>
@@ -103,7 +109,7 @@ export function WorkloadView(v: ViewProps) {
       </ViewBar>
 
       {!w.person || !w.date ? (
-        <p className="py-3 text-sm text-ink-3">Add a Person and a Date column to see workload.</p>
+        <p className="py-3 text-sm text-ink-3">{t("workload.needsColumns")}</p>
       ) : error ? (
         <p className="py-3 text-sm text-danger-ink">{error}</p>
       ) : (
@@ -118,11 +124,11 @@ export function WorkloadView(v: ViewProps) {
                   <th key={c.key} scope="col" className={cx("h-(--row-table) border-b border-line px-1 py-1 text-center text-xs font-medium", c.start === today || (c.start <= today && today <= c.end) ? "text-accent-text" : "text-ink-3", w.unit === "day" && isWeekend(c.start) && "bg-surface")}>
                     {w.unit === "day" ? (
                       <span className="num flex flex-col items-center gap-0.5 leading-tight">
-                        <span>{DOW[new Date(`${c.start}T00:00:00Z`).getUTCDay()]}</span>
+                        <span>{t(`weekday.${new Date(`${c.start}T00:00:00Z`).getUTCDay()}`)}</span>
                         <span className={cx("inline-grid h-5 min-w-5 place-items-center rounded-full px-1", c.start === today && "bg-accent font-semibold text-accent-ink")}>{Number(c.start.slice(8, 10))}</span>
                       </span>
                     ) : (
-                      <span className="num">{formatShortDay(c.start).slice(0, 6)}</span>
+                      <span className="num">{t("date.dayMonth", { day: c.start.slice(8, 10), month: monthName(t, Number(c.start.slice(5, 7))) })}</span>
                     )}
                   </th>
                 ))}
@@ -132,13 +138,13 @@ export function WorkloadView(v: ViewProps) {
               {rows === null ? (
                 <tr>
                   <td colSpan={cols.length + 1} className="h-(--row-table) px-2 text-ink-3">
-                    Loading…
+                    {t("workload.loading")}
                   </td>
                 </tr>
               ) : !lanes.length ? (
                 <tr>
                   <td colSpan={cols.length + 1} className="h-(--row-table) px-2 text-ink-3">
-                    No open work for anyone in these rows.
+                    {t("workload.empty")}
                   </td>
                 </tr>
               ) : (
@@ -194,10 +200,12 @@ function WorkCell({
   setOpen: (o: boolean) => void;
   link: ReturnType<typeof useRowOpen>["link"];
 }) {
+  const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   const base = "h-(--row-table) border-b border-(--row-line) p-0 text-center";
   if (!cell.rows.length) return <td className={base} />;
-  const tip = `${fmt(w, cell.load)} / ${fmt(w, cell.capacity)}`;
-  const when = w.unit === "day" ? formatShortDay(col.start) : `Week of ${formatShortDay(col.start)}`;
+  const tip = `${fmt(t, loc, w, cell.load)} / ${fmt(t, loc, w, cell.capacity)}`;
+  const when = w.unit === "day" ? shortDay(t, col.start) : t("date.weekOf", { day: shortDay(t, col.start) });
   return (
     <td className={base}>
       <RP.Root open={open} onOpenChange={setOpen}>
@@ -205,24 +213,23 @@ function WorkCell({
           <button
             type="button"
             title={tip}
-            aria-label={`${who}, ${when}: ${tip}${cell.over ? ", overloaded" : ""}`}
+            aria-label={t(cell.over ? "workload.cellOver" : "workload.cell", { who, when, load: tip })}
             className={cx(
               "num size-full touch-manipulation px-1 outline-none transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent-mark) aria-expanded:bg-active",
               cell.over ? "bg-danger-soft font-semibold text-danger-ink hover:bg-active" : "text-ink-2 hover:bg-hover hover:text-ink",
             )}
           >
-            {w.effort ? num.format(cell.load) : cell.load}
+            {w.effort ? hours(loc, cell.load) : cell.load}
           </button>
         </RP.Trigger>
         <RP.Portal>
-          <RP.Content align="center" sideOffset={4} collisionPadding={12} className={popClass} aria-label={`${who}, ${when}`}>
+          <RP.Content align="center" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("workload.when", { who, when })}>
             <div className="flex items-baseline justify-between gap-2">
               <span className="truncate text-sm font-medium text-ink">{who}</span>
               <span className="text-sm text-ink-3">{when}</span>
             </div>
             <p className={cx("num text-sm", cell.over ? "text-danger-ink" : "text-ink-3")}>
-              {tip}
-              {cell.over ? " (over capacity)" : ""}
+              {cell.over ? t("workload.overCapacity", { load: tip }) : tip}
             </p>
             <ul className="-mx-1 flex max-h-72 flex-col overflow-y-auto">
               {cell.rows.map((r) => (
@@ -255,59 +262,60 @@ function WorkloadSettings({
   lanes: { key: string; label: string }[];
   disabled: boolean;
 }) {
+  const t = useTranslations("databaseViews");
   const persons = props.filter((p) => p.type === "person" || p.type === "created_by" || p.type === "edited_by");
   const dates = props.filter((p) => kindOf(p) === "date");
   const efforts = props.filter(isEffortProp);
   const opens = props.filter((p) => p.type === "status" || p.type === "checkbox");
-  const unit = w.effort ? "h" : "items";
+  const unit = w.effort ? "h" : t("workload.itemsUnit");
   const opts = (list: Prop[]) => list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>);
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <IconButton label="Workload options" icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
+        <IconButton label={t("workload.options")} icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Workload options">
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("workload.options")}>
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
-            <label htmlFor="wl-person">People from</label>
+            <label htmlFor="wl-person">{t("workload.peopleFrom")}</label>
             <select id="wl-person" value={w.person?.id ?? ""} onChange={(e) => setW({ personPropId: e.target.value })} className={selectClass}>
               {opts(persons)}
             </select>
-            <label htmlFor="wl-date">Dates from</label>
+            <label htmlFor="wl-date">{t("workload.datesFrom")}</label>
             <select id="wl-date" value={w.date?.id ?? ""} onChange={(e) => setW({ datePropId: e.target.value })} className={selectClass}>
               {opts(dates)}
             </select>
-            <label htmlFor="wl-effort">Measure</label>
+            <label htmlFor="wl-effort">{t("workload.measure")}</label>
             <select id="wl-effort" value={w.effort?.id ?? ""} onChange={(e) => setW({ effortPropId: e.target.value || undefined })} className={selectClass}>
-              <option value="">Count of rows</option>
+              <option value="">{t("workload.countRows")}</option>
               {opts(efforts)}
             </select>
-            <label htmlFor="wl-open">Open means</label>
+            <label htmlFor="wl-open">{t("workload.openMeans")}</label>
             <select id="wl-open" value={w.open?.id ?? ""} onChange={(e) => setW({ openPropId: e.target.value || null })} className={selectClass}>
-              <option value="">Every row</option>
+              <option value="">{t("workload.everyRow")}</option>
               {opens.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.type === "status" ? `${p.name} not complete` : `${p.name} unchecked`}
+                  {t(p.type === "status" ? "workload.notComplete" : "workload.uncheckedName", { name: p.name })}
                 </option>
               ))}
             </select>
-            <label htmlFor="wl-weeks">Weeks shown</label>
+            <label htmlFor="wl-weeks">{t("workload.weeksShown")}</label>
             <input id="wl-weeks" type="number" min={1} max={12} defaultValue={w.weeks} onBlur={(e) => setW({ weeks: Math.min(12, Math.max(1, Math.round(Number(e.target.value)) || 2)) })} className={cx(inputClass, "w-20")} />
-            <label htmlFor="wl-weekends">Weekends</label>
+            <label htmlFor="wl-weekends">{t("workload.weekends")}</label>
             <input id="wl-weekends" type="checkbox" checked={w.weekends} onChange={(e) => setW({ weekends: e.target.checked })} className={checkClass} />
-            <label htmlFor="wl-open-in">Open rows in</label>
+            <label htmlFor="wl-open-in">{t("openRowsIn")}</label>
             <select id="wl-open-in" value={spec.openIn} onChange={(e) => setSpec({ openIn: e.target.value as ViewSpec["openIn"] })} className={selectClass}>
-              <option value="side">Side peek</option>
-              <option value="center">Centre peek</option>
-              <option value="full">Full page</option>
+              <option value="side">{t("openIn.side")}</option>
+              <option value="center">{t("openIn.center")}</option>
+              <option value="full">{t("openIn.full")}</option>
             </select>
           </div>
           {lanes.some((l) => l.key !== UNASSIGNED) ? (
             <div className="flex flex-col gap-2 border-t border-line pt-2">
               <span className="text-sm text-ink-3">
                 {w.unit === "week"
-                  ? `Capacity per week (${unit}; default 5 × the day's)`
-                  : `Capacity per day (${unit}; default ${w.effort ? DEFAULT_HOURS : DEFAULT_ITEMS})`}
+                  ? t("workload.capacityWeek", { unit })
+                  : t("workload.capacityDay", { unit, count: w.effort ? DEFAULT_HOURS : DEFAULT_ITEMS })}
               </span>
               <div className="grid max-h-56 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 overflow-y-auto text-sm text-ink-2">
                 {lanes

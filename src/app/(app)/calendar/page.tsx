@@ -1,9 +1,13 @@
+import { getTranslations } from "next-intl/server";
 import { CalendarPage } from "@/components/calendar/CalendarPage";
 import { calendarPageUser } from "@/server/calendar/page-gate";
 import { getCalendarSetup } from "@/server/calendar/range";
 import { loadMeetingFormContext } from "@/server/meetings/form-context";
 
-export const metadata = { title: "Calendar" };
+export async function generateMetadata() {
+  const t = await getTranslations("calendar.page");
+  return { title: t("calendar") };
+}
 
 /** 7.4 Calendar (PBS-7.4.1): the person's own events, meetings and table items in four views. Guests go back to Home. */
 export default async function Calendar() {

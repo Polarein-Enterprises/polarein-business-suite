@@ -6,12 +6,14 @@
  * organisation lets share with clients, and only when there is a guest account to pick; nothing is sent to them.
  */
 import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { getPickerData } from "@/server/meeting-actions";
 
 type Client = { id: string; name: string; email: string };
 
 export function ClientPicker({ value, onChange }: { value: string[]; onChange: (ids: string[]) => void }) {
+  const t = useTranslations("meetings.clientPicker");
   const [clients, setClients] = useState<Client[]>([]);
   useEffect(() => {
     let live = true;
@@ -22,7 +24,7 @@ export function ClientPicker({ value, onChange }: { value: string[]; onChange: (
   const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   return (
     <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1 inline-flex items-center gap-1 text-sm font-medium text-ink-2">Clients <InfoTip text="Clients see the summary, action items, agenda and join link. Change what they see in Share." /></legend>
+      <legend className="mb-1 inline-flex items-center gap-1 text-sm font-medium text-ink-2">{t("legend")} <InfoTip text={t("tip")} /></legend>
       <div className="flex flex-col">
         {clients.map((c) => (
           <label key={c.id} className="flex min-h-8 cursor-pointer items-center gap-2 text-base text-ink-2">

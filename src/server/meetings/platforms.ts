@@ -13,6 +13,8 @@ import { CONNECT_SCOPES, GMAIL_SEND_SCOPE, MEET_SPACE_SCOPE } from "../../lib/go
 import { markConnectionBroken } from "../google/connection";
 import { open, seal } from "../secret-box";
 import { buildInviteRaw, type Invite } from "./invite";
+import { translator } from "../../i18n/translator";
+import { workspaceLanguage } from "../recipient-words";
 
 type Fetch = typeof fetch;
 export type PlatformCtx = { workspaceId: string; userId: string; email: string };
@@ -170,7 +172,7 @@ async function sendMail(ctx: PlatformCtx, token: string, i: Omit<Invite, "from">
   if (!c?.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, message: RECONNECT_GOOGLE };
   if (!i.to.length) return { ok: true };
   try {
-    const r = await f("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ raw: buildInviteRaw({ ...i, from: c.accountEmail ?? ctx.email }) }), signal: AbortSignal.timeout(20_000) });
+    const r = await f("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ raw: buildInviteRaw({ ...i, from: c.accountEmail ?? ctx.email }, undefined, translator(await workspaceLanguage(db, ctx.workspaceId), "mail.invite")) }), signal: AbortSignal.timeout(20_000) });
     if (r.ok) return { ok: true };
     return { ok: false, message: r.status === 401 || r.status === 403 ? `${RECONNECT_GOOGLE} (Gmail refused to send; check the Gmail API is enabled for the OAuth client).` : "Gmail couldn't send the invitation. Use Send invitation in the meeting menu to try again." };
   } catch {

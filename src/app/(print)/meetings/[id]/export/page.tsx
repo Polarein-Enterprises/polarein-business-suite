@@ -3,6 +3,7 @@
  * the person's access allows are fetched (src/server/meetings/export.ts), so the file never holds more than the page.
  */
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { PrintButton } from "@/components/page-tools/PrintButton";
 import { MeetingError } from "@/server/meetings/core";
 import { meetingExport } from "@/server/meetings/export";
@@ -58,5 +59,6 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const doc = await meetingExport(await getCurrentUser(), id).catch(() => null);
-  return { title: doc ? doc.title : "Not found" };
+  const t = await getTranslations("meetings.page");
+  return { title: doc ? doc.title : t("notFound") };
 }

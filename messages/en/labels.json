@@ -1,0 +1,347 @@
+{
+  "objectKind": {
+    "page": "Pages",
+    "table": "Tables",
+    "row": "Rows",
+    "dashboard": "Dashboards",
+    "meeting": "Meetings",
+    "teamspace": "Teamspaces",
+    "person": "People"
+  },
+  "span": {
+    "m": "{m}m",
+    "h": "{h}h",
+    "hm": "{h}h {m}m",
+    "d": "{d}d",
+    "dh": "{d}d {h}h"
+  },
+  "reminder": {
+    "day0": "On day of event (9:00 AM)",
+    "day1440": "1 day before (9:00 AM)",
+    "day2880": "2 days before (9:00 AM)",
+    "day10080": "1 week before (9:00 AM)",
+    "at0": "At time of event",
+    "at5": "5 minutes before",
+    "at15": "15 minutes before",
+    "at60": "1 hour before",
+    "at1440": "1 day before",
+    "at2880": "2 days before"
+  },
+  "repeat": {
+    "none": "Does not repeat",
+    "day": "Every day",
+    "weekday": "Every weekday",
+    "week": "Every week on this day",
+    "month": "Every month on this date"
+  },
+  "drivePreview": {
+    "doc": "Doc",
+    "sheet": "Sheet",
+    "slides": "Slides",
+    "form": "Form",
+    "image": "Image",
+    "pdf": "PDF",
+    "video": "Video",
+    "audio": "Audio",
+    "office": "Office file",
+    "folder": "Folder",
+    "other": "File"
+  },
+  "subtable": {
+    "option": "{label} ({hint})",
+    "checklist": {
+      "label": "Checklist",
+      "hint": "Name and Done"
+    },
+    "tasks": {
+      "label": "Tasks",
+      "hint": "Name and Status"
+    },
+    "list": {
+      "label": "List",
+      "hint": "Name and Notes"
+    }
+  },
+  "component": {
+    "table": {
+      "name": "Linked table",
+      "description": "A filtered view of a table, rows editable in place"
+    },
+    "chart": {
+      "name": "Chart",
+      "description": "Bar, line, pie or donut from a table, counted or summed"
+    },
+    "kpi": {
+      "name": "Number",
+      "description": "One figure: a count, sum or average with a filter"
+    },
+    "progress": {
+      "name": "Progress",
+      "description": "A bar from a value, a table's done vs total, or Reckon"
+    },
+    "mytasks": {
+      "name": "My tasks",
+      "description": "Open rows assigned to you, across every table"
+    },
+    "agenda": {
+      "name": "Agenda",
+      "description": "A table's dates for the next days, grouped by day"
+    },
+    "people": {
+      "name": "Team",
+      "description": "The people in a teamspace, with their roles"
+    },
+    "children": {
+      "name": "Subpages",
+      "description": "This page's subpages as a list"
+    },
+    "toc": {
+      "name": "Table of contents",
+      "description": "This page's headings, linked"
+    },
+    "button": {
+      "name": "New-row button",
+      "description": "Adds a row to a table with preset values"
+    },
+    "form": {
+      "name": "Form",
+      "description": "Fields that add a row to a table, with a thank-you"
+    },
+    "drive": {
+      "name": "Drive folder",
+      "description": "A Drive folder listed live"
+    },
+    "gdoc": {
+      "name": "Google Doc preview",
+      "description": "A Doc, Sheet or Slides, live"
+    },
+    "gmail": {
+      "name": "Gmail thread",
+      "description": "An email thread linked to the page",
+      "needs": "Needs Google sign-in; Later in the PRD"
+    },
+    "meetings": {
+      "name": "Meeting notes",
+      "description": "Recent meetings with summaries",
+      "needs": "Needs Meetings (7.3)"
+    },
+    "approval": {
+      "name": "Approval",
+      "description": "Approve or send back, logged",
+      "needs": "Needs client actions (7.6)"
+    },
+    "timeline": {
+      "name": "Timeline",
+      "description": "Rows on a time axis",
+      "needs": "Needs timeline view (TB-16)"
+    },
+    "feed": {
+      "name": "Activity feed",
+      "description": "Alerts and changes as they happen",
+      "needs": "Needs alert rules (7.9)"
+    }
+  },
+  "componentCategory": {
+    "Data": "Data",
+    "Tasks": "Tasks",
+    "People": "People",
+    "Pages": "Pages",
+    "Actions": "Actions",
+    "Google": "Google",
+    "Coming": "Coming"
+  },
+  "graphOp": {
+    "none": "No operation",
+    "sum": "Sum",
+    "avg": "Average",
+    "min": "Min",
+    "max": "Max",
+    "count": "Count"
+  },
+  "cover": {
+    "mesh-dusk": "Dusk",
+    "mesh-sage": "Sage",
+    "mesh-clay": "Clay",
+    "mesh-ocean": "Ocean",
+    "mesh-plum": "Plum",
+    "mesh-sand": "Sand",
+    "mesh-graphite": "Graphite",
+    "mesh-ember": "Ember",
+    "abs-arcs": "Arcs",
+    "abs-forms": "Forms",
+    "abs-waves": "Waves",
+    "abs-contours": "Contours",
+    "abs-rings": "Rings",
+    "abs-bands": "Bands",
+    "abs-horizon": "Horizon",
+    "abs-dunes": "Dunes",
+    "mat-linen": "Linen",
+    "mat-kraft": "Kraft",
+    "mat-washi": "Washi",
+    "mat-concrete": "Concrete",
+    "mat-slate": "Slate",
+    "mat-terrazzo": "Terrazzo",
+    "mono-grid": "Hairline grid",
+    "mono-dots": "Dot field",
+    "mono-stripes": "Fine stripes",
+    "mono-iso": "Isometric",
+    "mono-blueprint": "Blueprint",
+    "mono-halftone": "Halftone",
+    "solid-ink": "Ink",
+    "solid-graphite": "Graphite",
+    "solid-navy": "Navy",
+    "solid-slate": "Slate",
+    "solid-moss": "Moss",
+    "solid-sage": "Sage",
+    "solid-mist": "Mist",
+    "solid-bone": "Bone",
+    "solid-sand": "Sand",
+    "solid-ochre": "Ochre",
+    "solid-clay": "Clay",
+    "solid-oxblood": "Oxblood",
+    "motif-jaali": "Jaali",
+    "motif-rangoli": "Rangoli",
+    "motif-paisley": "Paisley",
+    "motif-kolam": "Kolam",
+    "motif-block": "Block print",
+    "motif-ajrakh": "Ajrakh"
+  },
+  "pageTemplate": {
+    "meeting-notes": "Meeting notes",
+    "project-brief": "Project brief",
+    "weekly-update": "Weekly update",
+    "decision-record": "Decision record"
+  },
+  "tableTemplate": {
+    "blank": "Blank",
+    "tasks": "Tasks",
+    "projects": "Projects",
+    "bugs": "Bugs",
+    "roadmap": "Roadmap",
+    "sprint": "Sprint planning",
+    "okrs": "OKRs / Goals",
+    "features": "Feature requests",
+    "releases": "Release notes",
+    "decisions": "Decision log",
+    "risks": "Risk register",
+    "meetings": "Meeting notes",
+    "wiki": "Docs / Wiki",
+    "standup": "Standup log",
+    "retros": "Retrospectives",
+    "weekly": "Weekly agenda",
+    "hiring": "Hiring pipeline",
+    "employees": "Employee directory",
+    "leave": "Leave requests",
+    "kb": "Knowledge base",
+    "crm": "Clients / CRM",
+    "leads": "Leads pipeline",
+    "invoices": "Invoices & payments",
+    "feedback": "Customer feedback",
+    "content": "Content calendar",
+    "campaigns": "Campaigns",
+    "reading": "Reading list",
+    "habits": "Habit tracker",
+    "travel": "Travel / Events",
+    "expenses": "Expenses",
+    "assets": "Assets / Inventory",
+    "vendors": "Vendors",
+    "tickets": "Support tickets",
+    "salary": "Salary / Payroll"
+  },
+  "auditAction": {
+    "org_general": "Changed general settings",
+    "org_company": "Changed company details",
+    "org_billing": "Changed billing details",
+    "org_member": "Changed a member",
+    "org_invite": "Invited people",
+    "org_team_create": "Created a team",
+    "org_team_update": "Changed a team",
+    "org_team_delete": "Deleted a team",
+    "org_teamspace": "Changed a teamspace",
+    "org_teamspace_default": "Changed a default teamspace",
+    "org_security": "Changed security settings",
+    "role_created": "Created a role",
+    "role_updated": "Changed a role",
+    "role_deleted": "Deleted a role",
+    "role_assigned": "Gave someone a role",
+    "role_unassigned": "Took a role from someone",
+    "org_leave": "Left the organisation",
+    "org_transfer": "Transferred ownership",
+    "org_delete": "Scheduled the organisation for deletion",
+    "org_delete_cancel": "Cancelled the deletion",
+    "org_restore": "Restored the organisation",
+    "email_settings": "Changed email settings",
+    "workspace_settings": "Changed organisation defaults",
+    "workspace_domain_changed": "Changed the Google domain",
+    "workspace_trash_purged": "Emptied old pages from Trash",
+    "share_add": "Shared a page",
+    "share_change": "Changed someone's access",
+    "share_remove": "Removed someone's access",
+    "access_restrict": "Restricted a page",
+    "access_inherit": "Made a page inherit access",
+    "link_create": "Created a public link",
+    "link_change": "Changed a public link",
+    "link_revoke": "Turned off a public link",
+    "visitor_comment": "Visitor commented",
+    "form_create": "Created a form",
+    "form_update": "Changed a form",
+    "form_delete": "Deleted a form",
+    "form_submit": "Form response",
+    "account_profile": "Changed account details",
+    "account_photo": "Changed profile photo",
+    "account_session_revoke": "Logged out a session",
+    "table_export": "Exported a table",
+    "table_import": "Imported into a table",
+    "user_removed": "Removed a person",
+    "user_restored": "Restored a person",
+    "user_role_changed": "Changed a role",
+    "client_created": "Added a client",
+    "client_approved": "Client approved",
+    "client_previewed": "Viewed as a client",
+    "client_sent_back": "Client sent back",
+    "share_created": "Shared a page",
+    "share_updated": "Changed someone's access",
+    "thread_shown_to_client": "Showed a comment to a client",
+    "view_shared_with_client": "Shared a view with a client",
+    "link_created": "Created a public link",
+    "link_revoked": "Turned off a public link",
+    "links_all_revoked": "Turned off all public links",
+    "group_created": "Created a group",
+    "group_deleted": "Deleted a group",
+    "teamspace_visibility_changed": "Changed a teamspace's visibility",
+    "teamspace_admin_joined": "An admin joined a teamspace",
+    "teamspace_admin_override": "An admin overrode teamspace access",
+    "teamspace_access_changed": "Changed teamspace access",
+    "page_moved_teamspace": "Moved a page to another teamspace",
+    "form_public_enabled": "Turned on public forms",
+    "form_public_disabled": "Turned off public forms",
+    "meeting_taken_over": "Took over a meeting",
+    "google_connection_revoked": "Disconnected Google",
+    "settings_access_changed": "Changed access settings",
+    "log_exported": "Downloaded the admin log",
+    "field_visibility_changed": "Changed who can see a field",
+    "platform_updated": "Changed search, notification or API settings",
+    "search_rebuilt": "Rebuilt the search index",
+    "api_token_created": "Created an API token",
+    "api_token_updated": "Changed an API token",
+    "api_token_revoked": "Revoked an API token",
+    "api_token_reassigned": "Gave an API token to someone else",
+    "api_token_paused": "An API token was paused",
+    "mcp_grant_create": "Connected an app through the Claude connector",
+    "mcp_grant_revoke": "Disconnected an app from the Claude connector",
+    "workspace_export_requested": "Asked for a full export",
+    "workspace_export_downloaded": "Downloaded the full export",
+    "workspace_export_expired": "A full export expired",
+    "setup_claimed": "Claimed the server as its first owner",
+    "setup_completed": "Finished server setup",
+    "setup_token_reset": "Made a new setup token",
+    "auth_emergency_link": "Made an emergency sign-in link",
+    "invitation_created": "Invited someone",
+    "invitation_accepted": "Accepted an invitation",
+    "invitation_updated": "Changed an invitation",
+    "invitation_resent": "Sent an invitation again",
+    "invitation_link_copied": "Copied an invitation link",
+    "invitation_revoked": "Cancelled an invitation",
+    "invitation_expired": "An invitation expired"
+  }
+}

@@ -4,6 +4,8 @@
  */
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** 7.8 GP-12: the most an organisation may raise its own limit to (src/server/general/upload-limit.ts); the default is the 25 MB above. */
+export const MAX_UPLOAD_CEILING_MB = 100;
 
 /** Types the browser may show in the page. Everything else (SVG, HTML, XML, text...) downloads. */
 const INLINE_IMAGES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);

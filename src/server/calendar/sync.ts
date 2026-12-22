@@ -13,6 +13,8 @@ import { assertStrongSecret } from "../../lib/secret-check";
 import { db, schema } from "../db";
 import type { PlatformCtx } from "../meetings/platforms";
 import { BACKOFF_MS, calendarFetch, GoogleReconnect, GoogleUnavailable, MAX_TRIES, type CalendarFetchDeps } from "./google";
+import { translator } from "../../i18n/translator";
+import { localesFor } from "../recipient-words";
 
 const { googleCalendars: gc, calendarEvents: ce, userConnections: uc, users, calendarPushCalendars: pushCals, notifications, pages } = schema;
 const DAY = 86_400_000;
@@ -68,6 +70,8 @@ async function googleJson(ctx: PlatformCtx, path: string, deps: SyncDeps, init: 
 export async function alertReconnect(conn: Pick<ConnRow, "id" | "userId" | "workspaceId" | "connectedAt">): Promise<void> {
   const [page] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, conn.workspaceId), eq(pages.ownerId, conn.userId), isNull(pages.deletedAt))).limit(1);
   if (!page) return; // nothing of theirs to hang it on; the Reconnect banner on the Calendar page still shows
+  const locale = await localesFor(db, [conn.userId]);
+  const t = translator(locale(conn.userId).language, "server.google");
   await db
     .insert(notifications)
     .values({
@@ -77,7 +81,7 @@ export async function alertReconnect(conn: Pick<ConnRow, "id" | "userId" | "work
       pageId: page.id,
       kind: "reminder",
       sourceId: `calendar-reconnect:${conn.id}:${conn.connectedAt.getTime()}`,
-      detail: { subject: "Your Google connection needs to be renewed", message: "Reconnect it in Settings", label: "Google Calendar", href: "/settings/keys" } as never,
+      detail: { subject: t("renew"), message: t("reconnectInSettings"), label: "Google Calendar", href: "/settings/keys" } as never,
     })
     .onConflictDoNothing();
 }

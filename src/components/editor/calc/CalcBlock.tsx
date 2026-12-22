@@ -6,6 +6,7 @@
  * props, so it travels through Yjs like any block. The engine and the chain logic are in src/lib/calc.
  */
 import { createReactBlockSpec } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NumberFormatEditor } from "@/components/database/cell-registry";
@@ -61,6 +62,7 @@ export function Labeled({ label, children }: { label: string; children: (id: str
 
 /** A number the person types: kept as text while typing ("-", "1.") and only a finished number is sent on. */
 function NumField({ value, onValue, id, className, min, max, step }: { value: number; onValue: (n: number) => void; id?: string; className?: string; min?: number; max?: number; step?: number }) {
+  const t = useTranslations("editor.calc");
   const [text, setText] = useState(String(value));
   useEffect(() => setText((t) => (Number(t) === value ? t : String(value))), [value]);
   return (
@@ -72,7 +74,7 @@ function NumField({ value, onValue, id, className, min, max, step }: { value: nu
       min={min}
       max={max}
       step={step ?? "any"}
-      aria-label={id ? undefined : "Value"}
+      aria-label={id ? undefined : t("value")}
       onChange={(e) => {
         setText(e.target.value);
         const n = e.target.valueAsNumber;
@@ -85,6 +87,7 @@ function NumField({ value, onValue, id, className, min, max, step }: { value: nu
 
 /** A number field that also takes an expression: "12*4+3" turns the block into a formula, no input variables needed. */
 function ValueOrExpr({ value, onValue, onExpr, className }: { value: number; onValue: (n: number) => void; onExpr: (formula: string) => void; className?: string }) {
+  const tc = useTranslations("editor.calc");
   const [text, setText] = useState(String(value));
   useEffect(() => setText((t) => (Number(t) === value ? t : String(value))), [value]);
   const finish = () => {
@@ -96,7 +99,7 @@ function ValueOrExpr({ value, onValue, onExpr, className }: { value: number; onV
       type="text"
       inputMode="decimal"
       value={text}
-      aria-label="Value or expression"
+      aria-label={tc("valueOrExpr")}
       placeholder="12*4+3"
       onChange={(e) => {
         setText(e.target.value);
@@ -111,18 +114,19 @@ function ValueOrExpr({ value, onValue, onExpr, className }: { value: number; onV
 }
 
 function Settings({ cfg, save }: { cfg: CalcConfig; save: (p: Partial<CalcConfig>) => void }) {
+  const t = useTranslations("editor.calc");
   return (
     <div className="flex flex-col gap-3">
-      <Seg label="Kind" value={cfg.mode} onChange={(mode) => save({ mode })} options={[["input", "Input"], ["formula", "Formula"]]} />
+      <Seg label={t("kind")} value={cfg.mode} onChange={(mode) => save({ mode })} options={[["input", t("input")], ["formula", t("formula")]]} />
       {cfg.mode === "input" ? (
         <>
-          <Labeled label="Input">
+          <Labeled label={t("input")}>
             {(id) => (
               <select id={id} value={cfg.input} onChange={(e) => save({ input: e.target.value as InputKind, value: e.target.value === "toggle" ? false : e.target.value === "text" ? "" : typeof cfg.value === "number" ? cfg.value : 0 })} className={field}>
-                <option value="number">Number field</option>
-                <option value="slider">Slider</option>
-                <option value="toggle">Toggle (true / false)</option>
-                <option value="text">Text</option>
+                <option value="number">{t("numberField")}</option>
+                <option value="slider">{t("slider")}</option>
+                <option value="toggle">{t("toggleKind")}</option>
+                <option value="text">{t("textKind")}</option>
               </select>
             )}
           </Labeled>
@@ -130,7 +134,7 @@ function Settings({ cfg, save }: { cfg: CalcConfig; save: (p: Partial<CalcConfig
             <div className="grid grid-cols-3 gap-2">
               {(["min", "max", "step"] as const).map((k) => (
                 <label key={k} className="flex flex-col gap-1 text-sm text-ink-2">
-                  {k[0].toUpperCase() + k.slice(1)}
+                  {t(k)}
                   <NumField value={cfg[k]} onValue={(n) => save(k === "step" ? { step: n > 0 ? n : 1 } : { [k]: n })} />
                 </label>
               ))}
@@ -138,17 +142,18 @@ function Settings({ cfg, save }: { cfg: CalcConfig; save: (p: Partial<CalcConfig
           ) : null}
         </>
       ) : null}
-      <Labeled label="Label">{(id) => <input id={id} defaultValue={cfg.label} maxLength={120} placeholder="Shown above the block" onBlur={(e) => e.target.value !== cfg.label && save({ label: e.target.value })} className={field} />}</Labeled>
-      <Labeled label="Unit">{(id) => <input id={id} defaultValue={cfg.unit} maxLength={20} placeholder="kg, ₹, days…" onBlur={(e) => e.target.value !== cfg.unit && save({ unit: e.target.value })} className={field} />}</Labeled>
+      <Labeled label={t("label")}>{(id) => <input id={id} defaultValue={cfg.label} maxLength={120} placeholder={t("labelHint")} onBlur={(e) => e.target.value !== cfg.label && save({ label: e.target.value })} className={field} />}</Labeled>
+      <Labeled label={t("unit")}>{(id) => <input id={id} defaultValue={cfg.unit} maxLength={20} placeholder={t("unitHint")} onBlur={(e) => e.target.value !== cfg.unit && save({ unit: e.target.value })} className={field} />}</Labeled>
       <NumberFormatEditor value={cfg.format} onChange={(format) => save({ format })} />
       <p className="text-xs text-ink-3">
-        Other blocks read this as <code className="num">{cfg.name || "Name"}</code> or <code className="num">{`{${cfg.name || "Name"}}`}</code>.
+        {t.rich("readAs", { name: cfg.name || t("name"), ref: `{${cfg.name || t("name")}}`, code: (c) => <code className="num">{c}</code> })}
       </p>
     </div>
   );
 }
 
 function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) {
+  const tc = useTranslations("editor.calc");
   const cfg = parseCalc(raw);
   const snap = usePageCalc(editor);
   const res = snap.solved.get(id);
@@ -195,18 +200,18 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
     cfg.mode === "formula" ? (
       <div className="flex min-w-[180px] flex-1 items-center gap-2">
         <span aria-hidden className="text-ink-3">=</span>
-        <ExprInput className="flex-1" value={cfg.formula} names={names} label={`Formula for ${cfg.name || "this block"}`} placeholder="Price * Qty" error={res?.error} onCommit={(formula) => editable && save({ formula })} />
+        <ExprInput className="flex-1" value={cfg.formula} names={names} label={tc("formulaFor", { name: cfg.name || tc("thisBlock") })} placeholder="Price * Qty" error={res?.error} onCommit={(formula) => editable && save({ formula })} />
       </div>
     ) : cfg.input === "slider" ? (
       <div className="flex min-w-[180px] flex-1 items-center gap-3">
-        <input type="range" aria-label={`${cfg.name || "Value"} slider`} min={cfg.min} max={cfg.max} step={cfg.step} value={typeof shown.value === "number" ? shown.value : 0} onChange={(e) => setValue(e.target.valueAsNumber)} className="h-8 min-w-0 flex-1 accent-accent" />
+        <input type="range" aria-label={tc("sliderOf", { name: cfg.name || tc("value") })} min={cfg.min} max={cfg.max} step={cfg.step} value={typeof shown.value === "number" ? shown.value : 0} onChange={(e) => setValue(e.target.valueAsNumber)} className="h-8 min-w-0 flex-1 accent-accent" />
       </div>
     ) : cfg.input === "toggle" ? (
       <div className="flex-1">
-        <Switch on={shown.value === true} onChange={setValue} label={cfg.name || "Toggle"} />
+        <Switch on={shown.value === true} onChange={setValue} label={cfg.name || tc("toggle")} />
       </div>
     ) : cfg.input === "text" ? (
-      <input aria-label={`${cfg.name || "Value"} text`} value={String(shown.value)} onChange={(e) => setValue(e.target.value)} className={cx(field, "min-w-[160px] flex-1")} />
+      <input aria-label={tc("textOf", { name: cfg.name || tc("value") })} value={String(shown.value)} onChange={(e) => setValue(e.target.value)} className={cx(field, "min-w-[160px] flex-1")} />
     ) : (
       <div className="flex min-w-[140px] flex-1 items-center gap-2">
         <ValueOrExpr value={typeof shown.value === "number" ? shown.value : 0} onValue={setValue} onExpr={(formula) => editable && save({ mode: "formula", formula })} className="max-w-48 flex-1" />
@@ -222,8 +227,8 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
           value={nameDraft}
           readOnly={!editable}
           maxLength={60}
-          aria-label="Name"
-          placeholder="Name"
+          aria-label={tc("name")}
+          placeholder={tc("name")}
           aria-invalid={res?.error?.includes("already called") || undefined}
           onChange={(e) => setNameDraft(e.target.value)}
           onBlur={commitName}
@@ -237,7 +242,7 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
         {editable ? (
           <RP.Root>
             <RP.Trigger asChild>
-              <button type="button" aria-label="Calculation settings" className="inline-flex size-7 items-center justify-center rounded-sm text-ink-4 transition-colors hover:bg-hover hover:text-ink-2 aria-expanded:bg-hover">
+              <button type="button" aria-label={tc("settings")} className="inline-flex size-7 items-center justify-center rounded-sm text-ink-4 transition-colors hover:bg-hover hover:text-ink-2 aria-expanded:bg-hover">
                 <IconSliders size={14} />
               </button>
             </RP.Trigger>

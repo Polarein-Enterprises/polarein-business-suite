@@ -5,6 +5,7 @@
  * or from anywhere with openSend() (the block menu, a comment thread, the page ⋯ menu, a table row).
  * Server: src/server/send-actions.ts. Rules (recipients, access, links): src/lib/send.ts.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -12,8 +13,7 @@ import { Input, Textarea, fieldClass } from "@/components/ui/Input";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { Skeleton, SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
-import { LEVEL_LABEL } from "@/lib/access";
-import { accessNote, isEmail, MAX_RECIPIENTS, parseRecipients, SEND_ACCESS, SEND_ACCESS_LABEL, splitAddresses, type SendAccess } from "@/lib/send";
+import { isEmail, MAX_RECIPIENTS, parseRecipients, SEND_ACCESS, splitAddresses, type SendAccess } from "@/lib/send";
 import { getSendContext, sendItem, type SendContext } from "@/server/send-actions";
 
 export const SEND_EVENT = "pbs:send";
@@ -40,9 +40,9 @@ export function SendHost({ pageId, notify }: { pageId: string; notify?: Notify }
   );
 }
 
-const KIND_LABEL: Record<SendContext["kind"], string> = { page: "page", table: "table", row: "row", block: "block", comment: "comment" };
-
 function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: string }; onClose: () => void; notify: Notify }) {
+  const t = useTranslations("share.send");
+  const ts = useTranslations("share");
   const [ctx, setCtx] = useState<SendContext | null>(null);
   const [error, setError] = useState("");
   const [tokens, setTokens] = useState<string[]>([]);
@@ -102,16 +102,16 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
       const logged = d.emails.filter((e) => e.status === "logged").length;
       const sent = d.emails.filter((e) => e.status === "sent").length;
       const parts = [
-        `Sent to ${n} ${n === 1 ? "person" : "people"}`,
-        sent ? `${sent} email${sent === 1 ? "" : "s"} sent` : "",
-        logged ? `${logged} email${logged === 1 ? "" : "s"} logged` : "",
-        failed.length ? `${failed.length} email${failed.length === 1 ? "" : "s"} failed: ${failed[0].error}` : "",
+        t("sentTo", { count: n }),
+        sent ? t("emailsSent", { count: sent }) : "",
+        logged ? t("emailsLogged", { count: logged }) : "",
+        failed.length ? t("emailsFailed", { count: failed.length, error: String(failed[0].error) }) : "",
       ];
       notify(parts.filter(Boolean).join(" · "));
       onClose();
     });
 
-  const title = `Send this ${ctx ? KIND_LABEL[ctx.kind] : "page"}`;
+  const title = t("title", { kind: ctx ? ctx.kind : "page" });
   const description = ctx ? `‘${ctx.title}’` : undefined;
 
   if (compose)
@@ -119,25 +119,25 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
       <Dialog
         open
         onOpenChange={(o) => !o && onClose()}
-        title="Open in your mail app"
-        description="Access is ready. Your own mail app sends it, so PBS keeps no copy."
+        title={t("mailTitle")}
+        description={t("mailDescription")}
         footer={
           <Button variant="primary" onClick={onClose}>
-            Done
+            {t("done")}
           </Button>
         }
       >
         <div className="flex flex-col gap-2">
           <Button asChild variant="primary" className="w-fit">
-            <a href={compose.mailto}>Open in my mail app</a>
+            <a href={compose.mailto}>{t("openMyMail")}</a>
           </Button>
           <Button asChild variant="secondary" className="w-fit">
             <a href={compose.gmail} target="_blank" rel="noopener noreferrer">
-              Compose in Gmail
+              {t("gmail")}
             </a>
           </Button>
-          <p className="text-sm text-ink-3">Both open a new email with the same recipients, subject, message and this link:</p>
-          <input readOnly aria-label="Link" value={compose.url} onFocus={(e) => e.target.select()} className={cx(fieldClass, "border-line-input h-8 px-2 text-sm text-ink-2")} />
+          <p className="text-sm text-ink-3">{t("both")}</p>
+          <input readOnly aria-label={t("link")} value={compose.url} onFocus={(e) => e.target.select()} className={cx(fieldClass, "border-line-input h-8 px-2 text-sm text-ink-2")} />
         </div>
       </Dialog>
     );
@@ -157,18 +157,18 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
                 {error}
               </p>
             ) : null}
-            <Button variant="secondary" className="mr-auto" disabled={pending || !recipients.length || invalid.length > 0} onClick={() => submit("mail")} title="Grant access, then write the email in your own mail app or Gmail">
-              Open in my mail app
+            <Button variant="secondary" className="mr-auto" disabled={pending || !recipients.length || invalid.length > 0} onClick={() => submit("mail")} title={t("mailHint")}>
+              {t("openMyMail")}
             </Button>
             <Button variant="ghost" onClick={onClose}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button
               variant="primary"
               disabled={pending || !recipients.length || invalid.length > 0 || recipients.length > MAX_RECIPIENTS || (outsiders.length > 0 && !ctx.email.ready)}
               onClick={() => submit("app")}
             >
-              {pending ? "Sending…" : "Send"}
+              {pending ? t("sending") : t("send")}
             </Button>
           </>
         ) : null
@@ -195,17 +195,17 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
           {/* To */}
           <div className="flex flex-col gap-1.5">
             <label htmlFor="send-to" className="text-sm font-medium text-ink">
-              To
+              {t("to")}
             </label>
             <div className={cx(fieldClass, "border-line-input flex min-h-8 flex-wrap items-center gap-1 px-1.5 py-1")} onClick={() => input.current?.focus()}>
-              {tokens.map((t) => {
-                const p = t.startsWith("user:") ? people.find((x) => `user:${x.id}` === t) : people.find((x) => x.email.toLowerCase() === t.toLowerCase());
-                const bad = invalid.includes(t);
+              {tokens.map((tok) => {
+                const p = tok.startsWith("user:") ? people.find((x) => `user:${x.id}` === tok) : people.find((x) => x.email.toLowerCase() === tok.toLowerCase());
+                const bad = invalid.includes(tok);
                 return (
-                  <span key={t} className={cx("flex h-5 items-center gap-1 rounded-xs px-1.5 text-sm font-medium", bad ? "bg-danger-soft text-danger-ink" : "bg-active text-ink")}>
-                    {p ? p.name : t}
-                    {!p && !bad ? <span className="text-xs font-normal text-ink-3">outside</span> : null}
-                    <button type="button" aria-label={`Remove ${p ? p.name : t}`} className="rounded-xs text-ink-3 hover:text-ink" onClick={() => setTokens(tokens.filter((x) => x !== t))}>
+                  <span key={tok} className={cx("flex h-5 items-center gap-1 rounded-xs px-1.5 text-sm font-medium", bad ? "bg-danger-soft text-danger-ink" : "bg-active text-ink")}>
+                    {p ? p.name : tok}
+                    {!p && !bad ? <span className="text-xs font-normal text-ink-3">{t("outside")}</span> : null}
+                    <button type="button" aria-label={t("remove", { name: p ? p.name : tok })} className="rounded-xs text-ink-3 hover:text-ink" onClick={() => setTokens(tokens.filter((x) => x !== tok))}>
                       ×
                     </button>
                   </span>
@@ -242,12 +242,12 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
                     else commitTyped();
                   } else if (e.key === "Backspace" && !q && tokens.length) setTokens(tokens.slice(0, -1));
                 }}
-                placeholder={tokens.length ? "" : "Names or email addresses"}
+                placeholder={tokens.length ? "" : t("placeholder")}
                 className="w-24 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-ink-3"
               />
             </div>
             {options.length ? (
-              <ul id="send-to-options" role="listbox" aria-label="People" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-line p-1">
+              <ul id="send-to-options" role="listbox" aria-label={t("people")} className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-line p-1">
                 {options.map((o, i) => (
                   <li key={o.id} role="option" aria-selected={i === active}>
                     <button
@@ -264,62 +264,58 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
               </ul>
             ) : null}
             {invalid.length ? (
-              <p className="text-sm text-danger-ink">Not an email address or a person here: {invalid.join(", ")}</p>
+              <p className="text-sm text-danger-ink">{t("invalid", { list: invalid.join(", ") })}</p>
             ) : recipients.length > MAX_RECIPIENTS ? (
-              <p className="text-sm text-danger-ink">Send to {MAX_RECIPIENTS} people or fewer at a time.</p>
+              <p className="text-sm text-danger-ink">{t("tooMany", { max: MAX_RECIPIENTS })}</p>
             ) : null}
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="send-subject" className="text-sm font-medium text-ink">
-              Subject
+              {t("subject")}
             </label>
             <Input id="send-subject" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="send-message" className="text-sm font-medium text-ink">
-              Message
+              {t("message")}
             </label>
-            <Textarea id="send-message" value={message} maxLength={5000} rows={3} onChange={(e) => setMessage(e.target.value)} placeholder="Add a note (optional)" />
+            <Textarea id="send-message" value={message} maxLength={5000} rows={3} onChange={(e) => setMessage(e.target.value)} placeholder={t("notePlaceholder")} />
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="send-access" className="text-sm font-medium text-ink">
-              What they can do
+              {t("what")}
             </label>
             <select id="send-access" value={access} onChange={(e) => setAccess(e.target.value as SendAccess)} className={cx(fieldClass, "border-line-input h-8 w-fit px-2 text-base")}>
               {SEND_ACCESS.map((a) => (
                 <option key={a} value={a} disabled={a !== "link" && !ctx.canGrant}>
-                  {SEND_ACCESS_LABEL[a]}
+                  {t(`access.${a}`)}
                 </option>
               ))}
             </select>
             <p className="text-sm text-ink-3">
               {ctx.canGrant
-                ? accessNote(access, { members: members.length > 0, outsiders: outsiders.length > 0 })
-                : `You have ${LEVEL_LABEL[ctx.myLevel].toLowerCase()}, so you can send a link but not give access. Only people with Full access can share.`}
-              {outsiders.length && access === "link" && ctx.publicLink ? ` This page has a public link (${ctx.publicLink === "comment" ? "can comment" : "can view"}); outside people get that.` : ""}
+                ? t(`note.${access === "link" && outsiders.length > 0 ? "linkOutsiders" : access}`) // src/lib/send.ts accessNote, in the person's words
+                : t("cannotGrant", { level: ts(`level.${ctx.myLevel}`).toLowerCase() })}
+              {outsiders.length && access === "link" && ctx.publicLink ? ` ${t("publicLink", { level: ctx.publicLink === "comment" ? t("canComment") : t("canView") })}` : ""}
             </p>
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label className="flex items-center gap-2 text-sm font-medium text-ink">
               <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} className="size-4 accent-accent" />
-              Include a link and a snapshot of the {KIND_LABEL[ctx.kind]}
+              {t("include", { kind: ctx.kind })}
             </label>
-            {include ? <SnapshotPreview snapshot={ctx.snapshot} /> : <p className="text-sm text-ink-3">The email still carries the link.</p>}
+            {include ? <SnapshotPreview snapshot={ctx.snapshot} /> : <p className="text-sm text-ink-3">{t("stillLink")}</p>}
           </div>
 
           <p className="border-t border-line pt-3 text-sm text-ink-3">
             {[
-                  members.length || !outsiders.length ? `Members get it in their Inbox${ctx.email.ready ? ", and by email unless they turned that off" : ""}.` : "",
-                  outsiders.length
-                    ? ctx.email.ready
-                      ? `Outside addresses get an email${ctx.email.mode === "log" ? " (Log only: written to Settings ▸ Sent mail, not sent)" : ""}.`
-                      : "Email isn't set up, so outside addresses need “Open in my mail app”."
-                    : "",
-                  ctx.email.ready ? `${ctx.email.left} of 30 emails left this hour.` : "",
+                  members.length || !outsiders.length ? t("members", { email: ctx.email.ready ? "yes" : "no" }) : "",
+                  outsiders.length ? (ctx.email.ready ? t("outsiders", { log: ctx.email.mode === "log" ? "yes" : "no" }) : t("noEmail")) : "",
+                  ctx.email.ready ? t("left", { count: ctx.email.left }) : "",
             ]
               .filter(Boolean)
               .join(" ")}
@@ -331,7 +327,8 @@ function SendDialog({ req, onClose, notify }: { req: SendRequest & { pageId: str
 }
 
 function SnapshotPreview({ snapshot }: { snapshot: SendContext["snapshot"] }) {
-  if (!snapshot || (snapshot.kind === "lines" ? !snapshot.lines.length : !snapshot.rows.length)) return <p className="text-sm text-ink-3">Nothing to show yet; the email carries the link.</p>;
+  const t = useTranslations("share.send");
+  if (!snapshot || (snapshot.kind === "lines" ? !snapshot.lines.length : !snapshot.rows.length)) return <p className="text-sm text-ink-3">{t("nothing")}</p>;
   return (
     <div className="max-h-36 overflow-y-auto rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink-2">
       {snapshot.kind === "lines" ? (

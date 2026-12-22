@@ -4,6 +4,7 @@
  * People ▸ ⋯ ▸ Make owner with `initialTargetId`. Only active members and admins can be picked (pass everyone; guests,
  * owners and deactivated people are left out here). "Keep me as an owner" is off by default: then I become an admin.
  */
+import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 import { transferOwnership } from "@/server/org-lifecycle-actions";
 import { Button } from "@/components/ui/Button";
@@ -24,6 +25,7 @@ export function TransferOwnershipDialog({
   people: TransferPerson[];
   initialTargetId?: string;
 }) {
+  const t = useTranslations("settings.org_transfer");
   const choices = people.filter((p) => (p.role === "member" || p.role === "admin") && p.active !== false);
   const first = () => (choices.some((p) => p.id === initialTargetId) ? initialTargetId! : (choices[0]?.id ?? ""));
   const [target, setTarget] = useState(first);
@@ -37,7 +39,7 @@ export function TransferOwnershipDialog({
     if (open) (setTarget(first()), setKeep(false), setError(null));
   }
 
-  const name = choices.find((p) => p.id === target)?.name ?? "They";
+  const name = choices.find((p) => p.id === target)?.name ?? t("they");
   const submit = () =>
     start(async () => {
       const r = await transferOwnership(target, keep);
@@ -49,13 +51,13 @@ export function TransferOwnershipDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={keep ? "Make owner" : "Transfer ownership"}
-      description="Owners can manage everything, including Security, other owners and deleting the organisation."
+      title={keep ? t("makeOwner") : t("transferOwnership")}
+      description={t("ownersCanManageEverything")}
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
           <Button variant="primary" disabled={!target || pending} onClick={submit}>
-            {pending ? "Saving…" : keep ? "Make owner" : "Transfer"}
+            {pending ? t("saving") : keep ? t("makeOwner") : t("transfer")}
           </Button>
         </>
       }
@@ -68,7 +70,7 @@ export function TransferOwnershipDialog({
             if (target && !pending) submit();
           }}
         >
-          <Field label="New owner">
+          <Field label={t("newOwner")}>
             {(p) => (
               <select {...p} value={target} onChange={(e) => setTarget(e.target.value)} className={cx(fieldClass, "h-11 border-line-input px-2 text-base min-[768px]:h-8")}>
                 {choices.map((c) => (
@@ -81,9 +83,9 @@ export function TransferOwnershipDialog({
           </Field>
           <label className="flex cursor-pointer items-center gap-2.5 text-sm text-ink">
             <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} className="size-4 shrink-0 accent-(--accent)" />
-            Keep me as an owner
+            {t("keepMeAsAn")}
           </label>
-          <p className="text-sm text-ink-2">{keep ? `${name} becomes an owner. You stay an owner too.` : `${name} becomes an owner. You become an admin.`}</p>
+          <p className="text-sm text-ink-2">{keep ? t("staysOwner", { name }) : t("becomesAdmin", { name })}</p>
           {error ? (
             <p role="alert" className="text-sm text-danger-ink">
               {error}
@@ -91,7 +93,7 @@ export function TransferOwnershipDialog({
           ) : null}
         </form>
       ) : (
-        <p className="text-sm text-ink-2">There's no active member or admin to hand ownership to. Invite someone, or make a guest a member first.</p>
+        <p className="text-sm text-ink-2">{t("theresNoActiveMember")}</p>
       )}
     </Dialog>
   );

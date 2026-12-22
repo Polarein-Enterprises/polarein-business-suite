@@ -4,6 +4,7 @@
  * The gear on a page component: its settings, written straight into the block's config prop (so they sync
  * through Yjs as they change). Offers only tables and teamspaces the person can open.
  */
+import { useTranslations } from "next-intl";
 import { useState, type ReactNode } from "react";
 import { listComponentSources } from "@/server/component-actions";
 import { IconButton } from "@/components/ui/Button";
@@ -11,7 +12,7 @@ import { Popover } from "@/components/ui/Popover";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconGear, IconPlus } from "@/components/ui/icons";
-import { hasOptions, OP_LABEL, opsFor, type Filter, type Prop } from "@/lib/db-props";
+import { hasOptions, opsFor, type Filter, type Prop } from "@/lib/db-props";
 import { isMeasurable, ME, TODAY, type Config, type Kind } from "@/lib/components";
 import type { Person } from "@/components/database/cells";
 import { fetchTable, useLoad, type TableData } from "./data";
@@ -60,19 +61,20 @@ export function Segmented<T extends string>({ value, onChange, options, label }:
  * People and dates offer "me" and "today", filled in for whoever views or clicks.
  */
 function ValueInput({ prop, value, onChange, people, mode }: { prop: Prop; value: unknown; onChange: (v: unknown) => void; people: Person[]; mode: "filter" | "preset" }) {
-  const label = `Value for ${prop.name}`;
+  const t = useTranslations("editor.componentSettings");
+  const label = t("valueFor", { name: prop.name });
   if (hasOptions(prop.type)) {
     const cur = Array.isArray(value) ? String(value[0] ?? "") : String(value ?? "");
-    return <Select label={label} value={cur} onChange={(v) => onChange(v ? (mode === "preset" && prop.type === "multi_select" ? [v] : v) : "")} options={[["", "Choose…"], ...prop.options.map((o): [string, string] => [o.id, o.name])]} />;
+    return <Select label={label} value={cur} onChange={(v) => onChange(v ? (mode === "preset" && prop.type === "multi_select" ? [v] : v) : "")} options={[["", t("choose")], ...prop.options.map((o): [string, string] => [o.id, o.name])]} />;
   }
   if (prop.type === "person") {
     const cur = value === ME ? ME : Array.isArray(value) ? String(value[0] ?? "") : String(value ?? "");
-    return <Select label={label} value={cur} onChange={(v) => onChange(v === ME || mode === "filter" ? v : v ? [v] : "")} options={[["", "Choose…"], [ME, mode === "filter" ? "Me (whoever views)" : "Me (whoever adds it)"], ...people.map((p): [string, string] => [p.id, p.name])]} />;
+    return <Select label={label} value={cur} onChange={(v) => onChange(v === ME || mode === "filter" ? v : v ? [v] : "")} options={[["", t("choose")], [ME, mode === "filter" ? t("meViews") : t("meAdds")], ...people.map((p): [string, string] => [p.id, p.name])]} />;
   }
   if (prop.type === "date")
     return (
       <span className="flex gap-2">
-        <Select label={`${label}: today or a date`} value={value === TODAY ? TODAY : "date"} onChange={(v) => onChange(v === TODAY ? TODAY : "")} options={[[TODAY, "Today"], ["date", "A date…"]]} />
+        <Select label={t("todayOrDate", { label })} value={value === TODAY ? TODAY : "date"} onChange={(v) => onChange(v === TODAY ? TODAY : "")} options={[[TODAY, t("today")], ["date", t("aDate")]]} />
         {value !== TODAY ? <input type="date" aria-label={label} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} className={control} /> : null}
       </span>
     );
@@ -84,19 +86,21 @@ function ValueInput({ prop, value, onChange, people, mode }: { prop: Prop; value
 
 /** Also the row filter of a button's "Edit rows" step (src/components/database/ButtonConfig.tsx). */
 export function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f: Filter[]) => void; d: Pick<TableData, "props" | "people"> }) {
+  const t = useTranslations("editor.componentSettings");
+  const tOp = useTranslations("databaseViews.op");
   const first = d.props[0];
   return (
     <div className="flex flex-col gap-2">
-      <span className={small}>Filters (rows must match all)</span>
+      <span className={small}>{t("filters")}</span>
       {value.map((f, i) => {
         const prop = d.props.find((p) => p.id === f.propId);
         const set = (patch: Partial<Filter>) => onChange(value.map((x, j) => (j === i ? { ...x, ...patch } : x)));
         return (
           <div key={i} className="flex flex-col gap-1.5 border-l-2 border-line pl-2">
             <div className="flex gap-2">
-              <Select label="Column" value={f.propId} onChange={(propId) => set({ propId, op: opsFor(d.props.find((p) => p.id === propId)?.type ?? "text")[0], value: "" })} options={d.props.map((p): [string, string] => [p.id, p.name])} />
-              {prop ? <Select label="Condition" value={f.op} onChange={(op) => set({ op: op as Filter["op"] })} options={opsFor(prop.type).map((o): [string, string] => [o, OP_LABEL[o]])} /> : null}
-              <IconButton size="sm" label="Remove filter" icon={<IconClose size={14} />} onClick={() => onChange(value.filter((_, j) => j !== i))} />
+              <Select label={t("column")} value={f.propId} onChange={(propId) => set({ propId, op: opsFor(d.props.find((p) => p.id === propId)?.type ?? "text")[0], value: "" })} options={d.props.map((p): [string, string] => [p.id, p.name])} />
+              {prop ? <Select label={t("condition")} value={f.op} onChange={(op) => set({ op: op as Filter["op"] })} options={opsFor(prop.type).map((o): [string, string] => [o, tOp(o === "equals" ? "is" : o)])} /> : null}
+              <IconButton size="sm" label={t("removeFilter")} icon={<IconClose size={14} />} onClick={() => onChange(value.filter((_, j) => j !== i))} />
             </div>
             {prop && (f.op === "equals" || f.op === "contains") ? <ValueInput prop={prop} value={f.value} onChange={(v) => set({ value: String(v ?? "") })} people={d.people} mode="filter" /> : null}
           </div>
@@ -104,7 +108,7 @@ export function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f:
       })}
       {first ? (
         <button type="button" className={linkBtn} onClick={() => onChange([...value, { propId: first.id, op: opsFor(first.type)[0], value: "" }])}>
-          <IconPlus size={14} /> Add filter
+          <IconPlus size={14} /> {t("addFilter")}
         </button>
       ) : null}
     </div>
@@ -113,6 +117,7 @@ export function Filters({ value, onChange, d }: { value: Filter[]; onChange: (f:
 
 /** Preset cell values for a new row (button and form). "title" is the row's name. */
 function Presets({ value, onChange, d, hint }: { value: Record<string, unknown>; onChange: (v: Record<string, unknown>) => void; d: TableData; hint: string }) {
+  const t = useTranslations("editor.componentSettings");
   const free = d.props.filter((p) => !(p.type === "title" ? "title" in value : p.id in value));
   const keyOf = (p: Prop) => (p.type === "title" ? "title" : p.id);
   return (
@@ -127,18 +132,19 @@ function Presets({ value, onChange, d, hint }: { value: Record<string, unknown>;
             <span className="min-w-0 flex-1">
               <ValueInput prop={prop} value={v} onChange={(nv) => onChange({ ...value, [k]: nv })} people={d.people} mode="preset" />
             </span>
-            <IconButton size="sm" label={`Remove ${prop.name}`} icon={<IconClose size={14} />} onClick={() => onChange(Object.fromEntries(Object.entries(value).filter(([x]) => x !== k)))} />
+            <IconButton size="sm" label={t("remove", { name: prop.name })} icon={<IconClose size={14} />} onClick={() => onChange(Object.fromEntries(Object.entries(value).filter(([x]) => x !== k)))} />
           </div>
         );
       })}
       {free.length ? (
-        <Select label="Add a value" value="" onChange={(id) => id && onChange({ ...value, [id]: id === "title" ? "" : d.props.find((p) => p.id === id)?.type === "checkbox" ? true : "" })} options={[["", "+ Set a value…"], ...free.map((p): [string, string] => [keyOf(p), p.name])]} />
+        <Select label={t("addValue")} value="" onChange={(id) => id && onChange({ ...value, [id]: id === "title" ? "" : d.props.find((p) => p.id === id)?.type === "checkbox" ? true : "" })} options={[["", t("setValue")], ...free.map((p): [string, string] => [keyOf(p), p.name])]} />
       ) : null}
     </div>
   );
 }
 
 function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Partial<Config>) => void }) {
+  const t = useTranslations("editor.componentSettings");
   const sources = useLoad("sources", listComponentSources);
   const usesTable = TABLE_KINDS.includes(kind) || (kind === "progress" && c.source === "table");
   const table = useLoad(usesTable ? c.tableId : null, () => fetchTable(c.tableId!));
@@ -149,20 +155,20 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
 
   return (
     <div className="flex max-h-[min(560px,70dvh)] flex-col gap-3 overflow-y-auto pr-1">
-      <Row label="Heading">
-        <input value={c.title} onChange={(e) => set({ title: e.target.value })} maxLength={200} placeholder="Shown above the component" className={control} />
+      <Row label={t("heading")}>
+        <input value={c.title} onChange={(e) => set({ title: e.target.value })} maxLength={200} placeholder={t("headingHint")} className={control} />
       </Row>
 
       {kind === "progress" ? (
-        <Segmented label="Progress from" value={c.source} onChange={(source) => set({ source })} options={[["manual", "A value"], ["table", "A table"], ["reckon", "Reckon"]]} />
+        <Segmented label={t("progressFrom")} value={c.source} onChange={(source) => set({ source })} options={[["manual", t("aValue")], ["table", t("aTable")], ["reckon", "Reckon"]]} />
       ) : null}
 
       {usesTable ? (
-        <Row label="Table">
+        <Row label={t("table")}>
           <Select
             value={c.tableId ?? ""}
             onChange={(id) => set({ tableId: id || null, filters: [], sort: null, fields: [], groupBy: null, valueProp: null, statusProp: null, dateProp: null, values: {}, required: [] })}
-            options={[["", sources.data ? (sources.data.tables.length ? "Choose a table…" : "No tables you can open") : "Loading…"], ...(sources.data?.tables ?? []).map((t): [string, string] => [t.id, `${t.iconEmoji ? `${t.iconEmoji} ` : ""}${t.title}`])]}
+            options={[["", sources.data ? (sources.data.tables.length ? t("chooseTable") : t("noTables")) : t("loading")], ...(sources.data?.tables ?? []).map((x): [string, string] => [x.id, `${x.iconEmoji ? `${x.iconEmoji} ` : ""}${x.title}`])]}
           />
         </Row>
       ) : null}
@@ -171,7 +177,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
       {kind === "table" && d ? (
         <>
           <div className="flex flex-col gap-1">
-            <span className={small}>Columns</span>
+            <span className={small}>{t("columns")}</span>
             {props
               .filter((p) => p.type !== "title")
               .map((p) => {
@@ -186,12 +192,12 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
               })}
           </div>
           <div className="flex gap-2">
-            <Row label="Sort by">
-              <Select value={c.sort?.propId ?? ""} onChange={(propId) => set({ sort: propId ? { propId, dir: c.sort?.dir ?? "asc" } : null })} options={opts(props, "Table order")} />
+            <Row label={t("sortBy")}>
+              <Select value={c.sort?.propId ?? ""} onChange={(propId) => set({ sort: propId ? { propId, dir: c.sort?.dir ?? "asc" } : null })} options={opts(props, t("tableOrder"))} />
             </Row>
             {c.sort ? (
-              <Row label="Direction">
-                <Select value={c.sort.dir} onChange={(dir) => set({ sort: { ...c.sort!, dir: dir as "asc" | "desc" } })} options={[["asc", "Ascending"], ["desc", "Descending"]]} />
+              <Row label={t("direction")}>
+                <Select value={c.sort.dir} onChange={(dir) => set({ sort: { ...c.sort!, dir: dir as "asc" | "desc" } })} options={[["asc", t("ascending")], ["desc", t("descending")]]} />
               </Row>
             ) : null}
           </div>
@@ -200,21 +206,21 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
 
       {kind === "chart" && d ? (
         <>
-          <Segmented label="Chart type" value={c.chart} onChange={(chart) => set({ chart })} options={[["bar", "Bar"], ["line", "Line"], ["pie", "Pie"], ["donut", "Donut"]]} />
-          <Row label="Group by">
-            <Select value={c.groupBy ?? ""} onChange={(v) => set({ groupBy: v || null })} options={opts(props, "Choose a column…")} />
+          <Segmented label={t("chartType")} value={c.chart} onChange={(chart) => set({ chart })} options={[["bar", t("bar")], ["line", t("line")], ["pie", t("pie")], ["donut", t("donut")]]} />
+          <Row label={t("groupBy")}>
+            <Select value={c.groupBy ?? ""} onChange={(v) => set({ groupBy: v || null })} options={opts(props, t("chooseColumn"))} />
           </Row>
         </>
       ) : null}
 
       {(kind === "chart" || kind === "kpi") && d ? (
         <div className="flex gap-2">
-          <Row label="Measure">
-            <Select value={c.measure} onChange={(m) => set({ measure: m as Config["measure"] })} options={[["count", "Count rows"], ["sum", "Sum"], ["avg", "Average"], ...(kind === "kpi" ? ([["min", "Min"], ["max", "Max"]] as [string, string][]) : [])]} />
+          <Row label={t("measure")}>
+            <Select value={c.measure} onChange={(m) => set({ measure: m as Config["measure"] })} options={[["count", t("countRows")], ["sum", t("sum")], ["avg", t("average")], ...(kind === "kpi" ? ([["min", t("min")], ["max", t("max")]] as [string, string][]) : [])]} />
           </Row>
           {c.measure !== "count" ? (
-            <Row label="Of">
-              <Select value={c.valueProp ?? ""} onChange={(v) => set({ valueProp: v || null })} options={opts(numbers, numbers.length ? "Choose a number column…" : "No number columns")} />
+            <Row label={t("of")}>
+              <Select value={c.valueProp ?? ""} onChange={(v) => set({ valueProp: v || null })} options={opts(numbers, numbers.length ? t("chooseNumber") : t("noNumbers"))} />
             </Row>
           ) : null}
         </div>
@@ -222,58 +228,58 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
 
       {kind === "agenda" && d ? (
         <div className="flex gap-2">
-          <Row label="Date column">
-            <Select value={c.dateProp ?? ""} onChange={(v) => set({ dateProp: v || null })} options={opts(props.filter((p) => p.type === "date"), "First date column")} />
+          <Row label={t("dateColumn")}>
+            <Select value={c.dateProp ?? ""} onChange={(v) => set({ dateProp: v || null })} options={opts(props.filter((p) => p.type === "date"), t("firstDate"))} />
           </Row>
-          <Row label="Days ahead">
+          <Row label={t("daysAhead")}>
             <input type="number" min={1} max={365} value={c.days} onChange={(e) => set({ days: Number(e.target.value) || 1 })} className={control} />
           </Row>
         </div>
       ) : null}
 
       {kind === "progress" && c.source === "manual" ? (
-        <Row label={`Value: ${c.value}%`}>
+        <Row label={t("percent", { value: String(c.value) })}>
           <input type="range" min={0} max={100} value={c.value} onChange={(e) => set({ value: Number(e.target.value) })} className="accent-(--color-accent)" />
         </Row>
       ) : null}
       {kind === "progress" && c.source === "table" && d ? (
-        <Row label="Done when">
-          <Select value={c.statusProp ?? ""} onChange={(v) => set({ statusProp: v || null })} options={opts(props.filter((p) => hasOptions(p.type) || p.type === "checkbox"), "First status column is Done")} />
+        <Row label={t("doneWhen")}>
+          <Select value={c.statusProp ?? ""} onChange={(v) => set({ statusProp: v || null })} options={opts(props.filter((p) => hasOptions(p.type) || p.type === "checkbox"), t("firstStatus"))} />
         </Row>
       ) : null}
       {kind === "progress" && c.source === "reckon" ? (
         <>
-          <Row label="Teamspace">
-            <Select value={c.teamspaceId ?? ""} onChange={(v) => set({ teamspaceId: v || null })} options={[["", "None: use a project link"], ...(sources.data?.teamspaces ?? []).map((t): [string, string] => [t.id, `${t.name}${t.reckon ? " (Reckon)" : ""}`])]} />
+          <Row label={t("teamspace")}>
+            <Select value={c.teamspaceId ?? ""} onChange={(v) => set({ teamspaceId: v || null })} options={[["", t("noTeamspace")], ...(sources.data?.teamspaces ?? []).map((x): [string, string] => [x.id, `${x.name}${x.reckon ? " (Reckon)" : ""}`])]} />
           </Row>
           {!c.teamspaceId ? (
-            <Row label="Reckon project link">
-              <input value={c.reckonProject} onChange={(e) => set({ reckonProject: e.target.value })} placeholder="Paste a Reckon project link" className={control} />
+            <Row label={t("reckonLink")}>
+              <input value={c.reckonProject} onChange={(e) => set({ reckonProject: e.target.value })} placeholder={t("pasteReckon")} className={control} />
             </Row>
           ) : null}
         </>
       ) : null}
       {kind === "progress" || kind === "kpi" || kind === "button" || kind === "form" ? (
-        <Row label={kind === "form" ? "Submit button label" : kind === "button" ? "Button label" : "Label"}>
-          <input value={c.label} onChange={(e) => set({ label: e.target.value })} maxLength={80} placeholder={kind === "form" ? "Submit" : kind === "button" ? "New row" : "Shown under the figure"} className={control} />
+        <Row label={kind === "form" ? t("submitLabel") : kind === "button" ? t("buttonLabel") : t("label")}>
+          <input value={c.label} onChange={(e) => set({ label: e.target.value })} maxLength={80} placeholder={kind === "form" ? t("submit") : kind === "button" ? t("newRow") : t("underFigure")} className={control} />
         </Row>
       ) : null}
 
       {kind === "people" ? (
-        <Row label="People from">
-          <Select value={c.teamspaceId ?? ""} onChange={(v) => set({ teamspaceId: v || null })} options={[["", "Everyone in the workspace"], ...(sources.data?.teamspaces ?? []).map((t): [string, string] => [t.id, t.name])]} />
+        <Row label={t("peopleFrom")}>
+          <Select value={c.teamspaceId ?? ""} onChange={(v) => set({ teamspaceId: v || null })} options={[["", t("everyone")], ...(sources.data?.teamspaces ?? []).map((x): [string, string] => [x.id, x.name])]} />
         </Row>
       ) : null}
 
       {kind === "table" || kind === "mytasks" ? (
-        <Row label="Show at most">
+        <Row label={t("showAtMost")}>
           <input type="number" min={1} max={200} value={c.limit} onChange={(e) => set({ limit: Number(e.target.value) || 1 })} className={control} />
         </Row>
       ) : null}
 
       {kind === "form" && d ? (
         <div className="flex flex-col gap-1">
-          <span className={small}>Fields to ask</span>
+          <span className={small}>{t("fields")}</span>
           {props.map((p) => {
             const asked = c.fields.length ? p.type === "title" || c.fields.includes(p.id) : true;
             const all = props.filter((x) => x.type !== "title").map((x) => x.id);
@@ -297,7 +303,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
                 {asked ? (
                   <label className="flex items-center gap-1.5 text-sm text-ink-3">
                     <input type="checkbox" checked={req} onChange={() => set({ required: req ? c.required.filter((x) => x !== p.id) : [...c.required, p.id] })} className="size-3.5 accent-(--color-accent)" />
-                    Required
+                    {t("required")}
                   </label>
                 ) : null}
               </div>
@@ -307,16 +313,16 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
       ) : null}
 
       {(kind === "button" || kind === "form") && d ? (
-        <Presets value={c.values} onChange={(values) => set({ values })} d={d} hint={kind === "form" ? "Hidden, pre-filled values" : "Values the new row starts with"} />
+        <Presets value={c.values} onChange={(values) => set({ values })} d={d} hint={kind === "form" ? t("hidden") : t("startsWith")} />
       ) : null}
       {kind === "button" ? (
         <label className="flex items-center gap-2 text-base text-ink-2">
           <input type="checkbox" checked={c.open} onChange={(e) => set({ open: e.target.checked })} className="size-4 accent-(--color-accent)" />
-          Open the new row after adding it
+          {t("openAfter")}
         </label>
       ) : null}
       {kind === "form" ? (
-        <Row label="Thank-you message">
+        <Row label={t("thankYou")}>
           <input value={c.thanks} onChange={(e) => set({ thanks: e.target.value })} maxLength={300} className={control} />
         </Row>
       ) : null}
@@ -327,6 +333,7 @@ function SettingsForm({ kind, c, set }: { kind: Kind; c: Config; set: (patch: Pa
 }
 
 export function Settings({ kind, config, onChange }: { kind: Kind; config: Config; onChange: (c: Config) => void }) {
+  const t = useTranslations("editor.componentSettings");
   const [open, setOpen] = useState(false);
   return (
     <Popover
@@ -334,7 +341,7 @@ export function Settings({ kind, config, onChange }: { kind: Kind; config: Confi
       onOpenChange={setOpen}
       align="end"
       className="max-h-(--radix-popover-content-available-height) w-96 overflow-y-auto overscroll-contain p-3"
-      trigger={<IconButton size="sm" noTooltip label="Component settings" icon={<IconGear size={16} />} className={cx("text-ink-3", !open && "opacity-60 group-hover/component:opacity-100")} />}
+      trigger={<IconButton size="sm" noTooltip label={t("settings")} icon={<IconGear size={16} />} className={cx("text-ink-3", !open && "opacity-60 group-hover/component:opacity-100")} />}
     >
       <SettingsForm kind={kind} c={config} set={(patch) => onChange({ ...config, ...patch })} />
     </Popover>

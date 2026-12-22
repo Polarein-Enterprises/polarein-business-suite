@@ -5,7 +5,7 @@
  * Each change returns null when done, or the refusal (checked before anything is written).
  */
 import { and, asc, eq, getTableColumns, isNull, or, sql } from "drizzle-orm";
-import { leaveError, transferError } from "@/lib/org-lifecycle";
+import { DELETE_GRACE_DAYS, leaveError, transferError } from "@/lib/org-lifecycle";
 import type { OrgRole } from "@/lib/org";
 import { db, schema } from "./db";
 
@@ -63,9 +63,13 @@ export async function transferOwnership(me: Me, targetId: string, keepMe: boolea
   return null;
 }
 
-/** Delete organisation (deleted_at = now) or cancel it (null). Nothing is ever hard-deleted here. */
+/**
+ * Delete organisation (deleted_at = now) or cancel it (null). Nothing is ever hard-deleted here. 7.8 GP-4: a new delete also sets
+ * purge_after (the end of the grace period), which only the opt-in purge reads; cancel clears it. Deleted before 7.8: stays null.
+ */
 export async function setOrgDeleted(me: Me, deleted: boolean, q: Q): Promise<void> {
-  await q.update(workspaces).set({ deletedAt: deleted ? sql`coalesce(${workspaces.deletedAt}, now())` : null }).where(eq(workspaces.id, me.workspaceId));
+  const purgeAfter = sql`case when ${workspaces.deletedAt} is null then now() + make_interval(days => ${DELETE_GRACE_DAYS}) else ${workspaces.purgeAfter} end`;
+  await q.update(workspaces).set({ deletedAt: deleted ? sql`coalesce(${workspaces.deletedAt}, now())` : null, purgeAfter: deleted ? purgeAfter : null }).where(eq(workspaces.id, me.workspaceId));
   await q.insert(auditLog).values({ workspaceId: me.workspaceId, actorId: me.id, action: deleted ? "org.delete" : "org.restore", detail: {} });
 }
 

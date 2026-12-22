@@ -7,6 +7,7 @@
  * first in onKeyDown, spread at.aria on the field, render at.menu, and after saving call
  * notifyTextMentions with at.taken(savedText). Parsing lives in src/lib/at-mention.ts.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { applyMention, atQuery, matchPeople, mentionParts } from "@/lib/at-mention";
@@ -50,6 +51,7 @@ export function useAtMention(a: { ref: RefObject<Field | null>; set: (text: stri
   const picked = useRef(new Map<string, string>());
   const dir = useDirectory(Boolean(open));
   const id = useId();
+  const t = useTranslations("common.atMention");
   const items = open && dir ? matchPeople(dir.people, open.query) : [];
   const anchor = { current: { getBoundingClientRect: () => (a.ref.current && open ? caretRect(a.ref.current, open.start) : new DOMRect()) } };
 
@@ -98,7 +100,7 @@ export function useAtMention(a: { ref: RefObject<Field | null>; set: (text: stri
         <RP.Anchor virtualRef={anchor as unknown as RefObject<HTMLElement>} />
         <RP.Portal>
           <RP.Content align="start" sideOffset={4} collisionPadding={12} onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()} onEscapeKeyDown={(e) => e.preventDefault() /* key() closes it; the field keeps its text and focus */} className="pop-in z-50 flex w-64 flex-col rounded-md bg-overlay p-1">
-            <div id={id} role="listbox" aria-label="People" className="flex flex-col">
+            <div id={id} role="listbox" aria-label={t("people")} className="flex flex-col">
               {items.map((p, i) => (
                 <button
                   key={p.id}
@@ -112,7 +114,7 @@ export function useAtMention(a: { ref: RefObject<Field | null>; set: (text: stri
                   className={cx("flex min-h-8 min-w-0 items-baseline gap-2 rounded-sm px-2 py-1 text-left text-base text-ink", i === at && "bg-hover")}
                 >
                   <span className="shrink-0">{p.name}</span>
-                  <span className="ml-auto min-w-0 truncate text-sm text-ink-3">{p.id === dir?.me.id ? "You" : p.email}</span>
+                  <span className="ml-auto min-w-0 truncate text-sm text-ink-3">{p.id === dir?.me.id ? t("you") : p.email}</span>
                 </button>
               ))}
             </div>

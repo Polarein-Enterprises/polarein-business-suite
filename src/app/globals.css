@@ -418,8 +418,8 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
 
   --font-*: initial;
   /* The system stack (San Francisco on Apple devices); Settings ▸ Appearance can swap the family (--font-global). */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
   /*
@@ -2244,7 +2244,7 @@ html {
  * @theme scale is a multiple of it, so a region's text follows its own Settings size. Outside a region
  * --fs-r is unset and the scale falls back to --fs-global.
  */
-aside[aria-label="Primary"] {
+aside[data-sidebar] {
   --fs-r: var(--fs-sidebar, var(--fs-global, 14px));
   font-family: var(--font-sidebar, var(--font-global));
 }
@@ -2256,11 +2256,11 @@ main table {
   --fs-r: var(--fs-ui, var(--fs-global, 14px));
   font-family: var(--font-ui, var(--font-global));
 }
-:where(aside[aria-label="Primary"], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) {
+:where(aside[data-sidebar], main table, [role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]) {
   font-size: calc(var(--fs-r) * var(--ts-base) / 14);
 }
 /* Headings outside the editor: page titles follow the headings family and size. */
-main :is(h1.text-title, textarea[aria-label="Page title"], input[aria-label="Table title"]) {
+main :is(h1.text-title, textarea[aria-label="Page title"], input[data-table-title]) {
   font-family: var(--font-headings, var(--font-global));
 }
 /* ================================================================== */
@@ -2695,7 +2695,7 @@ html:is([data-density="compact"], [data-density="comfortable"]) {
   & main table tbody :is(.h-9, tr.h-9 > td) {
     height: calc(var(--row-table) - var(--hairline));
   }
-  & aside[aria-label="Primary"] .h-7 {
+  & aside[data-sidebar] .h-7 {
     height: var(--row-sidebar);
   }
   & :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]).h-8 {

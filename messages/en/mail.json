@@ -1,0 +1,90 @@
+{
+  "alert": {
+    "subject": "{count, plural, one {1 thing needs your attention} other {{count} things need your attention}}",
+    "more": "and {count} more",
+    "openInbox": "Open inbox",
+    "text": "{lines}\n\nOpen inbox: {url}"
+  },
+  "digest": {
+    "subject": "{count, plural, one {Your PBS digest: {count} update} other {Your PBS digest: {count} updates}}",
+    "more": "and {count} more",
+    "open": "Open PBS",
+    "openAt": "Open PBS: {url}",
+    "unsubscribe": "Unsubscribe from the digest",
+    "unsubscribeAt": "Unsubscribe from the digest: {url}",
+    "editedBy": "edited by {name}",
+    "editedByTwo": "edited by {first} and {second}",
+    "editedByMany": "{count, plural, one {edited by {name} and {count} other} other {edited by {name} and {count} others}}",
+    "rows": "{count, plural, one {{count} row updated} other {{count} rows updated}}",
+    "comments": "{count, plural, one {{count} new comment} other {{count} new comments}}",
+    "line": "{title}: {parts}",
+    "untitled": "Untitled",
+    "other": "Other",
+    "private": "Private"
+  },
+  "reminder": {
+    "subject": "Reminder: {title}",
+    "heading": "{word} on {title}",
+    "word": "Reminder",
+    "open": "Open in PBS",
+    "untitled": "Untitled",
+    "text": "{message}Open in PBS: {url}"
+  },
+  "send": {
+    "open": "Open in PBS",
+    "sentYou": "{sender} sent you {item}.",
+    "footer": "Sent from PBS (Polarein Business Suite) by {sender}. Reply to this email to answer them.",
+    "item": "‘{title}’",
+    "youAreA": "{level, select, view {You are a viewer.} comment {You are a commenter.} edit {You are a editor.} other {You are a full access.}}",
+    "access": "{level, select, edit {You can edit it.} comment {You can view and comment on it.} view {You can view it.} other {Open it if you already have access.}}",
+    "text": "{sender} sent you {item}.\n\n{message}{snapshot}Open in PBS: {url}\n{access}\n\n-- \nSent from PBS by {sender}. Reply to this email to answer them.\n"
+  },
+  "signIn": {
+    "subject": "Your PBS sign-in link",
+    "lead": "Sign in to PBS:",
+    "button": "Sign in",
+    "once": "The link works once, for {minutes} minutes. If you didn't ask for it, ignore this email.",
+    "text": "Sign in to PBS: {url}\n\nThe link works once, for {minutes} minutes. If you didn't ask for it, ignore this email."
+  },
+  "invitation": {
+    "subject": "{name} invited you to {organisation}",
+    "lead": "{name} invited you to {organisation} on PBS.",
+    "openAt": "Open your invitation: {url}",
+    "open": "Open your invitation",
+    "signIn": "Sign in with this email address. If you weren't expecting this, ignore this email."
+  },
+  "test": {
+    "subject": "PBS test email",
+    "body": "This is a test email from PBS."
+  },
+  "meeting": {
+    "untitled": "Meeting",
+    "inviteSubject": "Invitation: {title}",
+    "invitedYou": "{name} invited you to {title}.",
+    "when": "When: {when}",
+    "joinAt": "Join: {url}",
+    "join": "Join the call",
+    "open": "Open the meeting in PBS",
+    "sharedText": "{kind, select, link {{name} shared the join link for \"{title}\".} other {{name} shared  \"{title}\".}}\n{join}Meeting page: {url}\n",
+    "shared": "{name} shared {title}.",
+    "sharedLink": "{name} shared the join link for {title}.",
+    "linkSubject": "{title}: join link",
+    "inviteText": "{name} invited you to \"{title}\".\nWhen: {when}\n{join}Meeting page: {url}\n"
+  },
+  "invite": {
+    "invitedText": "You are invited to a meeting.",
+    "canceledText": "This meeting was canceled.",
+    "invited": "You are invited to a meeting",
+    "canceled": "This meeting was canceled",
+    "meet": "Google Meet",
+    "page": "Meeting page",
+    "agenda": "Agenda",
+    "organiserLine": "Organiser: {from}",
+    "guestsLine": "Guests: {guests}",
+    "when": "When",
+    "organiser": "Organiser",
+    "guests": "Guests",
+    "meetLine": "Google Meet: {url}",
+    "agendaText": "Agenda\n{agenda}"
+  }
+}

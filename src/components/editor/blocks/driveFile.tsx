@@ -6,6 +6,7 @@
  * the server (DriveCardView). Open in Google and Copy link are on the card; Change file is here.
  */
 import { createReactBlockSpec } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { useContext, useState } from "react";
 import { DriveAddPicker, DriveCardView, DriveImage, DrivePreviewView, useDriveCard } from "@/components/drive/DriveCards";
 import { CopyToAppButton } from "@/components/drive/FileMoveMenu";
@@ -28,6 +29,7 @@ function Shown({ linkId, pageId, editable, display, height, onHeight }: Pick<Pro
 }
 
 function DriveFileView({ linkId, editable, display, height, onCopied, onLink, onDisplay, onHeight }: Props) {
+  const t = useTranslations("editor.driveFile");
   const pageId = useContext(HostPageContext);
   const { card } = useDriveCard(linkId, pageId);
   const isImage = card?.open?.previewKind === "image";
@@ -44,22 +46,22 @@ function DriveFileView({ linkId, editable, display, height, onCopied, onLink, on
           <Shown linkId={linkId} pageId={pageId} editable={editable} display={display} height={height} onHeight={onHeight} />
           {editable && canShow ? (
             <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => onDisplay(display === "card" ? (isImage ? "inline" : "preview") : "card")}>
-              {display === "card" ? (isImage ? "Show image" : "Show preview") : "Card"}
+              {display === "card" ? (isImage ? t("showImage") : t("showPreview")) : t("card")}
             </Button>
           ) : null}
           {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} exportKind={exportKind} className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onDone={(v) => onCopied(v.fileId, card?.name ?? "", !!exportKind)} /> : null}
           {picker ? (
             <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => setPicking(true)}>
-              Change file
+              {t("change")}
             </Button>
           ) : null}
         </div>
       ) : picker ? (
         <Button variant="secondary" className="max-[767px]:h-11" onClick={() => setPicking(true)}>
-          <ServiceLogo id="google_drive" size={16} decorative /> Add a file from Drive
+          <ServiceLogo id="google_drive" size={16} decorative /> {t("add")}
         </Button>
       ) : (
-        <span className="text-sm text-ink-3">No Drive file</span>
+        <span className="text-sm text-ink-3">{t("none")}</span>
       )}
       {picker}
     </div>

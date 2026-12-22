@@ -3,12 +3,16 @@
 /* The drawing of a Graph block, done entirely by Recharts (MIT): axes, grid, legend, tooltip and the zoom brush. Loaded on demand. */
 import { Area, AreaChart, Bar, BarChart, Brush, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
 import type { GraphConfig, GraphData } from "@/lib/calc/graph";
+import { browserToday } from "@/components/drive/app-text";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatNumber } from "@/lib/format";
 
 export const SERIES_COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)", "var(--tag-purple)", "var(--tag-orange)", "var(--tag-red)", "var(--tag-amber)"];
 const tick = (v: unknown) => (typeof v === "number" ? String(Number(v.toPrecision(4))) : String(v));
 const axisText = { fill: "var(--ink-3)", fontSize: 12 };
 
 export default function GraphChart({ data, cfg, height = 300 }: { data: GraphData; cfg: GraphConfig; height?: number }) {
+  const loc = useUserLocale();
   const live = data.series.filter((s) => !s.error);
   const numeric = data.xKind === "number";
   const margin = { top: 8, right: 16, bottom: cfg.xLabel ? 16 : 4, left: cfg.yLabel ? 8 : 0 };
@@ -42,7 +46,7 @@ export default function GraphChart({ data, cfg, height = 300 }: { data: GraphDat
       {xAxis}
       {yAxis}
       <Tooltip
-        formatter={(v) => (typeof v === "number" ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 }).format(v) : String(v))}
+        formatter={(v) => (typeof v === "number" ? formatNumber(v, loc, browserToday().locale, { maximumFractionDigits: 6 }) : String(v))}
         labelFormatter={(l) => `${cfg.xLabel || "x"}: ${tick(l)}`}
         contentStyle={{ background: "var(--overlay)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 13, boxShadow: "var(--shadow-md)" }}
         itemStyle={{ color: "var(--ink)" }}

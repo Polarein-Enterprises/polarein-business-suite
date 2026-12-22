@@ -4,6 +4,7 @@ import { ContextMenu as CM, DropdownMenu as DM } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type CSSProperties, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { useDndMonitor, useDraggable, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
@@ -179,6 +180,7 @@ const samePlace = (a: Placement, b: Placement) => a.parentId === b.parentId && a
 function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansion) {
   const { move } = useTree();
   const { announce } = useDnd();
+  const t = useTranslations("shell.tree");
   const st = useRef<TreeDrag | null>(null);
   const latest = useRef(expansion);
   useLayoutEffect(() => {
@@ -253,8 +255,9 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
   const say = (d: TreeDrag) => {
     const a = d.anchor;
     if (!a) return;
-    if ("home" in a) return announce("At the top of an empty section.");
-    announce(`${a.where === "before" ? "Before" : "After"} ${rowEl(d, a.id)?.dataset.title || "Untitled"}.`);
+    if ("home" in a) return announce(t("atTop"));
+    const title = rowEl(d, a.id)?.dataset.title || t("untitled");
+    announce(a.where === "before" ? t("before", { title }) : t("after", { title }));
   };
 
   function start(e: DragStartEvent) {
@@ -324,7 +327,7 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
     if (el.dataset.treeItem === "header") {
       clearHold(d);
       setNest(d, null);
-      if (d.header !== el) announce(`Into ${el.dataset.title}, at the top level.`);
+      if (d.header !== el) announce(t("into", { title: el.dataset.title ?? "" }));
       return setHeader(d, el);
     }
     setHeader(d, null);
@@ -338,7 +341,7 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
         if (st.current !== d) return;
         d.hold = null;
         setNest(d, id);
-        announce(`Inside ${el.dataset.title || "Untitled"}.`);
+        announce(t("inside", { title: el.dataset.title || t("untitled") }));
         // Spring-loaded: a collapsed page opens while you hold it.
         if (el.dataset.kids !== undefined && !latest.current.expanded.has(id)) latest.current.toggle(id, true);
       }, NEST_HOLD_MS),
@@ -397,6 +400,7 @@ function RenameInput({ value, label, onSave, onCancel }: { value: string; label:
   const ref = useRef<HTMLInputElement>(null);
   const ready = useRef(false);
   const done = useRef(false);
+  const t = useTranslations("shell.tree");
   // A menu that just closed may still hold focus for a moment: keep asking until the field has it (blur saves only after that).
   useEffect(() => {
     let tries = 0;
@@ -427,7 +431,7 @@ function RenameInput({ value, label, onSave, onCancel }: { value: string; label:
       maxLength={500}
       autoComplete="off"
       spellCheck={false}
-      placeholder="Untitled"
+      placeholder={t("untitled")}
       {...stop}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
@@ -532,6 +536,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
 
   // Menus (⋯ and right-click), inline rename and icon change: for the teamspaces I'm in (My pages has none).
   const router = useRouter();
+  const t = useTranslations("shell.tree");
   const { teamspaces: tsMap, meId, isAdmin } = useTree();
   const info = teamspaceId ? tsMap.get(teamspaceId) : undefined;
   const [renaming, setRenaming] = useState(false);
@@ -565,7 +570,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
         onRename={() => (handoff(), setRenaming(true))}
         onIcon={() => (handoff(), setIconOpen(true))}
         onLeave={() => {
-          if (!confirm(`Leave ${name}? You'll lose access to its pages unless someone adds you back.`)) return;
+          if (!confirm(t("confirmLeave", { name }))) return;
           startT(async () => {
             const r = await removeTeamspaceMember(info.id, meId);
             if (!r.ok) return alert(r.error);
@@ -573,7 +578,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           });
         }}
         onArchive={() => {
-          if (!confirm(`Archive ${name}? It leaves everyone's sidebar; an admin can restore it in Settings.`)) return;
+          if (!confirm(t("confirmArchive", { name }))) return;
           startT(async () => {
             const r = await updateOrgTeamspace(info.id, { archived: true });
             if (!r.ok) return alert(r.error);
@@ -606,7 +611,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
           {teamspaceId ? <span className="sb-ico">{icon}</span> : null}
           {/* Notion: clicking a section's name opens or closes it; the overview is the ↗ action. */}
           {renaming && info ? (
-            <RenameInput value={name} label={`Rename ${name}`} onSave={saveName} onCancel={() => setRenaming(false)} />
+            <RenameInput value={name} label={t("rename", { name })} onSave={saveName} onCancel={() => setRenaming(false)} />
           ) : (
           <button
             type="button"
@@ -614,7 +619,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
             title={name}
             aria-expanded={open}
             onClick={() => toggle(closedKey)}
-            {...(drag ? { "aria-roledescription": "draggable teamspace", "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
+            {...(drag ? { "aria-roledescription": t("draggableTeamspace"), "aria-describedby": s.attributes["aria-describedby"], ...h.keys } : {})}
             onKeyDown={(e) => {
               if (e.key === "F2" && info?.canManageSettings) (e.preventDefault(), setRenaming(true));
               else if (teamspaceId && !s.isDragging && ((e.key === "ArrowRight" && !open) || (e.key === "ArrowLeft" && open))) (e.preventDefault(), toggle(closedKey));
@@ -644,7 +649,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
             {info ? (
               <DM.Root>
                 <DM.Trigger asChild>
-                  <IconButton label={`More actions for ${name}`} noTooltip icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
+                  <IconButton label={t("moreActions", { name })} noTooltip icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
                 </DM.Trigger>
                 <DM.Portal>
                   <DM.Content align="start" sideOffset={4} onCloseAutoFocus={onCloseAutoFocus} className={menuClass}>
@@ -654,11 +659,11 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
               </DM.Root>
             ) : null}
             {href && !teamspaceId ? (
-              <Link href={href} aria-label={`Open ${label}`} title={`Open ${label}`} aria-current={active ? "page" : undefined} className={cx(ACTION_BTN, "grid size-6 place-items-center rounded-xs")}>
+              <Link href={href} aria-label={t("open", { name: label })} title={t("open", { name: label })} aria-current={active ? "page" : undefined} className={cx(ACTION_BTN, "grid size-6 place-items-center rounded-xs")}>
                 <IconArrowUpRight size={14} />
               </Link>
             ) : null}
-            <Link href={teamspaceId ? `/new?teamspace=${teamspaceId}` : "/new"} aria-label={`Add to ${label}`} className={cx(ACTION_BTN, "grid place-items-center")}>
+            <Link href={teamspaceId ? `/new?teamspace=${teamspaceId}` : "/new"} aria-label={t("addTo", { name: label })} className={cx(ACTION_BTN, "grid place-items-center")}>
               <IconPlus size={14} />
             </Link>
           </span>
@@ -685,7 +690,7 @@ export function HomeSection({ label, icon, href, teamspaceId, roots, sortable = 
       ) : (
         <p data-tree-item="empty" data-home={teamspaceId ?? ""} style={{ "--sb-depth": baseOf(teamspaceId) } as CSSProperties} className="sb-row text-sm text-ink-3!">
           <span className="sb-ico" />
-          <span className="sb-label">No pages</span>
+          <span className="sb-label">{t("noPages")}</span>
         </p>
       )}
     </div>
@@ -770,6 +775,7 @@ function Kids({ children }: { children: ReactNode }) {
 
 function Row({ node, depth }: { node: TreeNode; depth: number }) {
   const router = useRouter();
+  const t = useTranslations("shell.tree");
   const pathname = usePathname();
   const { expanded, toggle, scope } = useExpansion();
   const { favIds, teamspaces: tsMap, move } = useTree();
@@ -784,15 +790,15 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
   const [shown, setShown] = useState<{ title?: string; icon?: string | null } | null>(null);
   const { handoff, onCloseAutoFocus } = useHandoff();
   const editableTs = useMemo(() => new Set([...tsMap.values()].filter((t) => t.canEdit).map((t) => t.id)), [tsMap]);
-  const title = (shown?.title ?? node.title) || "Untitled";
+  const title = (shown?.title ?? node.title) || t("untitled");
   const saveTitle = (v: string) => {
     setRenaming(false);
-    const t = v.trim();
-    if (t === node.title) return;
-    setShown((x) => ({ ...x, title: t }));
-    shareTitle(node.id, t); // the open page's header and breadcrumb follow at once
+    const next = v.trim();
+    if (next === node.title) return;
+    setShown((x) => ({ ...x, title: next }));
+    shareTitle(node.id, next); // the open page's header and breadcrumb follow at once
     start(async () => {
-      const r = await updatePageMeta(node.id, { title: t });
+      const r = await updatePageMeta(node.id, { title: next });
       if (!r.ok) {
         alert(r.error);
         shareTitle(node.id, node.title);
@@ -848,7 +854,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         {active ? <ActiveFill /> : null}
         <button
           type="button"
-          aria-label={open ? "Collapse" : "Expand"}
+          aria-label={open ? t("collapse") : t("expand")}
           aria-expanded={node.children.length ? open : undefined}
           onClick={() => toggle(node.id)}
           className={cx("sb-chev", !node.children.length && "invisible")}
@@ -858,7 +864,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         {renaming ? (
           <div className="sb-link">
             <PageGlyph node={glyphNode} />
-            <RenameInput value={shown?.title ?? node.title} label={`Rename ${title}`} onSave={saveTitle} onCancel={() => setRenaming(false)} />
+            <RenameInput value={shown?.title ?? node.title} label={t("rename", { name: title })} onSave={saveTitle} onCancel={() => setRenaming(false)} />
           </div>
         ) : (
           <Link
@@ -867,7 +873,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
             title={title}
             className="sb-link"
             aria-current={active ? "page" : undefined}
-            aria-roledescription="draggable page"
+            aria-roledescription={t("draggablePage")}
             aria-describedby={attributes["aria-describedby"]}
             {...h.keys}
             onKeyDown={(e) => {
@@ -897,7 +903,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         <span {...stop} data-row-actions className={ACTIONS}>
           <DM.Root>
             <DM.Trigger asChild>
-              <IconButton label={`More actions for ${title}`} icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
+              <IconButton label={t("moreActions", { name: title })} icon={<IconMore size={14} />} size="sm" className={ACTION_BTN} />
             </DM.Trigger>
             <DM.Portal>
               <DM.Content align="start" sideOffset={4} onCloseAutoFocus={onCloseAutoFocus} className={menuClass}>
@@ -907,12 +913,12 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
           </DM.Root>
           {/* A dashboard shows widgets, not subpages, so it gets no "+". */}
           {node.kind === "dashboard" ? null : node.kind !== "database" ? (
-            <Link href={`/new?parent=${node.id}`} aria-label="Add inside" onClick={() => toggle(node.id, true)} className={cx(ACTION_BTN, "grid place-items-center")}>
+            <Link href={`/new?parent=${node.id}`} aria-label={t("addInside")} onClick={() => toggle(node.id, true)} className={cx(ACTION_BTN, "grid place-items-center")}>
               <IconPlus size={14} />
             </Link>
           ) : (
           <IconButton
-            label="Add a row"
+            label={t("addRow")}
             icon={<IconPlus size={14} />}
             size="sm"
             className={ACTION_BTN}
@@ -941,7 +947,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         </CM.Portal>
       </CM.Root>
       {moving ? (
-        <Dialog open onOpenChange={(o) => !o && setMoving(false)} title="Move to" description={`Move “${title}” and its subpages.`}>
+        <Dialog open onOpenChange={(o) => !o && setMoving(false)} title={t("moveTo")} description={t("moveDescription", { title })}>
           <Destinations
             exclude={node.id}
             editable={editableTs}

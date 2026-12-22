@@ -1,4 +1,7 @@
 "use client";
+import { useTranslations } from "next-intl";
+import { formatDateTime, type UserLocale } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import { useCallback } from "react";
 import { useUndo } from "@/components/ui/UndoStatus";
 import { moveRowDate } from "@/server/calendar-row-actions";
@@ -6,8 +9,8 @@ import type { CalendarItemData } from "./CalendarItem";
 import type { MovedItem } from "./CalendarGrid";
 
 const UNDO_MS = 8000;
-const label = (iso: string, allDay: boolean, timeZone: string) =>
-  new Intl.DateTimeFormat("en-GB", allDay ? { day: "numeric", month: "short", timeZone: "UTC" } : { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone }).format(new Date(allDay ? `${iso.slice(0, 10)}T00:00:00Z` : iso));
+const label = (iso: string, allDay: boolean, loc: UserLocale, timeZone: string) =>
+  formatDateTime(new Date(allDay ? `${iso.slice(0, 10)}T00:00:00Z` : iso), loc, gb(allDay ? "UTC" : timeZone), allDay ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 /**
  * Drag and resize of table items (PBS-7.4.3). `drag(m)` goes to CalendarGrid's onItemMove and onItemResize: the grid has already drawn the
@@ -18,6 +21,8 @@ export function useRowDrag({ items, timeZone, onChanged, say, onUndatedChanged }
   // A page that also drags events passes its own `say`, so rows and events share one toast.
   const own = useUndo(UNDO_MS);
   const { status } = own;
+  const t = useTranslations("calendar.drag");
+  const loc = useCalendarLocale();
   const show = say ?? own.show;
   const drag = useCallback(
     async (m: MovedItem) => {
@@ -34,13 +39,13 @@ export function useRowDrag({ items, timeZone, onChanged, say, onUndatedChanged }
       }
       onChanged();
       const saved = { start: r.data.start, end: r.data.end ?? null, allDay: r.data.allDay };
-      show(`Moved to ${label(saved.start, saved.allDay, timeZone)}`, async () => {
+      show(t("movedTo", { date: label(saved.start, saved.allDay, loc, timeZone) }), async () => {
         const back = await moveRowDate(ref, { ...previous, previous: saved });
-        show(back.ok ? "Moved back" : back.error);
+        show(back.ok ? t("movedBack") : back.error);
         onChanged();
       });
     },
-    [items, timeZone, onChanged, show],
+    [items, timeZone, onChanged, show, t, loc],
   );
   /** CA-12: a row from the Undated panel dropped on the grid. `previous` is empty; Undo clears the date again. */
   const dropUndated = useCallback(
@@ -54,14 +59,14 @@ export function useRowDrag({ items, timeZone, onChanged, say, onUndatedChanged }
       }
       onChanged();
       const saved = { start: r.data.start, end: r.data.end ?? null, allDay: r.data.allDay };
-      show(`Dated ${label(saved.start, saved.allDay, timeZone)}`, async () => {
+      show(t("dated", { date: label(saved.start, saved.allDay, loc, timeZone) }), async () => {
         const back = await moveRowDate(ref, { start: "", end: null, allDay: true, previous: saved });
-        show(back.ok ? "Date removed" : back.error);
+        show(back.ok ? t("dateRemoved") : back.error);
         onChanged();
         onUndatedChanged?.();
       });
     },
-    [timeZone, onChanged, onUndatedChanged, show],
+    [timeZone, onChanged, onUndatedChanged, show, t, loc],
   );
   return { drag, dropUndated, status };
 }

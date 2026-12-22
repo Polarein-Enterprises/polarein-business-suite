@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Prop } from "@/lib/props/types";
 import {
+  BusyError,
+  byteBudget,
+  formUploadLimit,
   buildFormRowPayload,
   capStream,
   checkFormRateLimit,
@@ -214,4 +217,30 @@ test("nextOpening: same India wall time on the next day, week or month; none wit
   assert.equal(nextOpening(at, "weekly", after)?.toISOString(), new Date("2026-02-07T10:00:00+05:30").toISOString());
   assert.equal(nextOpening(at, "monthly", after)?.toISOString(), new Date("2026-02-28T10:00:00+05:30").toISOString());
   assert.equal(nextOpening(at, "daily", new Date("2026-02-10T00:00:00+05:30"))?.toISOString(), new Date("2026-02-10T10:00:00+05:30").toISOString(), "skips past times after downtime");
+});
+
+test("public forms take at most the default upload limit; members keep the organisation's", () => {
+  const org = { mb: 100, bytes: 100 * 1024 * 1024 };
+  assert.deepEqual(formUploadLimit("public", org), { mb: 25, bytes: 25 * 1024 * 1024 });
+  assert.deepEqual(formUploadLimit("members", org), org);
+  assert.deepEqual(formUploadLimit("chosen", org), org);
+  const small = { mb: 1, bytes: 1024 * 1024 };
+  assert.deepEqual(formUploadLimit("public", small), small);
+});
+
+test("the byte budget counts what arrives, across readers, until each is released", async () => {
+  const budget = byteBudget(10);
+  const [a, b, idle] = [budget(), budget(), budget()];
+  assert.equal(a.take(6), true);
+  assert.equal(b.take(5), false, "past the budget");
+  assert.equal(b.take(4), true);
+  idle.release(); // took nothing, frees nothing
+  assert.equal(budget().take(1), false);
+  a.release();
+  a.release(); // twice is once
+  assert.equal(a.take(1), false, "nothing is counted after release");
+  assert.equal(budget().take(6), true);
+
+  const body = new Response(new Uint8Array(20)).body!;
+  await assert.rejects(new Response(capStream(body, 100, byteBudget(10)().take)).arrayBuffer(), (e: unknown) => e instanceof BusyError || (e as { cause?: unknown }).cause instanceof BusyError);
 });

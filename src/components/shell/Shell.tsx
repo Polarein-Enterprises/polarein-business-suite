@@ -9,6 +9,7 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { springs } from "@/lib/motion";
 import { usePathname, useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { Fragment, useEffect, useMemo, useOptimistic, useState, useTransition, type ReactNode } from "react";
 import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -16,7 +17,7 @@ import { createTeamspace, moveTeamspace } from "@/server/actions";
 import { DndProvider, DragCard, type DragData } from "@/components/dnd/DndProvider";
 import { openedPage, saveSidebarSections } from "@/server/sidebar-actions";
 import type { RecentItem } from "@/server/workspace";
-import { CUSTOMIZE_SIDEBAR_EVENT, openedId, RECENT_SHOWN, SECTIONS, type SectionId, type SectionPrefs } from "@/lib/sidebar-prefs";
+import { CUSTOMIZE_SIDEBAR_EVENT, openedId, RECENT_SHOWN, type SectionId, type SectionPrefs } from "@/lib/sidebar-prefs";
 import { Switch } from "@/components/ui/Switch";
 import { sortDrop } from "@/lib/dnd";
 import type { Sidebar as MemberSidebar } from "@/server/pages";
@@ -75,22 +76,23 @@ const CommandPalette = dynamic(() => import("./CommandPalette").then((m) => m.Co
 
 type NavItem = {
   href: string;
-  label: string;
+  /** A key of shell.nav. */
+  label: "workspace" | "meetings" | "calendar" | "inbox" | "myDay" | "templates" | "trash" | "settings" | "capture";
   icon: (p: { size?: number; className?: string }) => ReactNode;
 };
 
 /** The apps, shown side by side at the top of the sidebar (Notion-style switcher). */
 const APPS: NavItem[] = [
-  { href: "/", label: "Workspace", icon: IconHome },
-  { href: "/meetings", label: "Meetings", icon: IconMeetings },
-  { href: "/calendar", label: "Calendar", icon: IconCalendar },
+  { href: "/", label: "workspace", icon: IconHome },
+  { href: "/meetings", label: "meetings", icon: IconMeetings },
+  { href: "/calendar", label: "calendar", icon: IconCalendar },
 ];
-const INBOX: NavItem = { href: "/inbox", label: "Inbox", icon: IconInbox }; /* Phone "More" menu; elsewhere the Inbox is the bell beside the sidebar button. */
-const MY_DAY: NavItem = { href: "/my-day", label: "My day", icon: IconMyDay };
-const TEMPLATES: NavItem = { href: "/templates", label: "Templates", icon: IconTemplate };
-const TRASH: NavItem = { href: "/trash", label: "Trash", icon: IconTrash };
-const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: IconGear };
-const CAPTURE: NavItem = { href: "/capture", label: "Quick capture", icon: IconPlus };
+const INBOX: NavItem = { href: "/inbox", label: "inbox", icon: IconInbox }; /* Phone "More" menu; elsewhere the Inbox is the bell beside the sidebar button. */
+const MY_DAY: NavItem = { href: "/my-day", label: "myDay", icon: IconMyDay };
+const TEMPLATES: NavItem = { href: "/templates", label: "templates", icon: IconTemplate };
+const TRASH: NavItem = { href: "/trash", label: "trash", icon: IconTrash };
+const SETTINGS: NavItem = { href: "/settings", label: "settings", icon: IconGear };
+const CAPTURE: NavItem = { href: "/capture", label: "capture", icon: IconPlus };
 
 const isActive = (pathname: string, href: string) =>
   href === "/"
@@ -99,17 +101,18 @@ const isActive = (pathname: string, href: string) =>
 
 /** A sidebar row: icon box, label, the gliding current-page fill. `pill={false}` for rows that would duplicate it. */
 function SidebarLink({ item, pill = true, trailing }: { item: NavItem; pill?: boolean; trailing?: ReactNode }) {
+  const t = useTranslations("shell.nav");
   const active = isActive(usePathname(), item.href);
   const Icon = item.icon;
   return (
-    <Tooltip content={item.label} side="right">
+    <Tooltip content={t(item.label)} side="right">
       <Link href={item.href} aria-current={active ? "page" : undefined} className="sb-row">
         {active && pill ? <SidebarPill /> : null}
         {active && !pill ? <span aria-hidden className="sb-pill" /> : null}
         <span className="sb-ico">
           <Icon size={18} />
         </span>
-        <span className="sb-label">{item.label}</span>
+        <span className="sb-label">{t(item.label)}</span>
         {trailing}
       </Link>
     </Tooltip>
@@ -118,12 +121,13 @@ function SidebarLink({ item, pill = true, trailing }: { item: NavItem; pill?: bo
 
 /** ⌘K as a sidebar row (Notion's "Search"): opens the command palette. */
 function SearchRow() {
+  const t = useTranslations("shell.nav");
   return (
-    <button type="button" onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="sb-row w-full text-left hover:bg-hover hover:text-ink">
+    <button type="button" data-tour="search" onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="sb-row w-full text-left hover:bg-hover hover:text-ink">
       <span className="sb-ico">
         <IconSearch size={18} />
       </span>
-      <span className="sb-label">Search</span>
+      <span className="sb-label">{t("search")}</span>
       <Kbd className="hidden sb-full:inline-flex max-[767px]:hidden!">⌘K</Kbd>
     </button>
   );
@@ -142,6 +146,7 @@ const MotionLink = motion.create(Link);
  * goes to its start page.
  */
 function AppTabs({ guest }: { guest: boolean }) {
+  const t = useTranslations("shell.nav");
   const pathname = usePathname();
   const router = useRouter();
   const current = appOf(pathname);
@@ -166,7 +171,7 @@ function AppTabs({ guest }: { guest: boolean }) {
     router.push(target);
   };
   return (
-    <nav aria-label="Apps" className="hidden gap-0.5 rounded-full bg-active p-0.5 sb-full:flex">
+    <nav aria-label={t("apps")} className="hidden gap-0.5 rounded-full bg-active p-0.5 sb-full:flex">
       {appsFor(guest).map((item) => {
         const active = shown === item.href;
         const Icon = item.icon;
@@ -177,7 +182,7 @@ function AppTabs({ guest }: { guest: boolean }) {
             layout
             transition={springs.layout}
             aria-current={active ? "page" : undefined}
-            title={active ? undefined : item.label}
+            title={active ? undefined : t(item.label)}
             onClick={(e: React.MouseEvent) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();
@@ -209,10 +214,10 @@ function AppTabs({ guest }: { guest: boolean }) {
                 transition={{ duration: 0.18, delay: 0.06 }}
                 className="relative truncate"
               >
-                {item.label}
+                {t(item.label)}
               </motion.span>
             ) : (
-              <span className="sr-only">{item.label}</span>
+              <span className="sr-only">{t(item.label)}</span>
             )}
           </MotionLink>
         );
@@ -223,12 +228,14 @@ function AppTabs({ guest }: { guest: boolean }) {
 
 /** `cant`: why this person can't create teamspaces (Security ▸ Who can create teamspaces); shows the trigger disabled with it. */
 export function NewTeamspace({ trigger, cant }: { trigger?: ReactNode; cant?: string | null }) {
-  if (cant) return <DisabledReason reason={cant}>{trigger ?? <IconButton label="New teamspace" noTooltip icon={<IconPlus size={14} />} size="sm" disabled className="size-6 rounded-xs text-ink-3" />}</DisabledReason>;
+  const t = useTranslations("shell.teamspaceDialog");
+  if (cant) return <DisabledReason reason={cant}>{trigger ?? <IconButton label={t("title")} noTooltip icon={<IconPlus size={14} />} size="sm" disabled className="size-6 rounded-xs text-ink-3" />}</DisabledReason>;
   return <NewTeamspaceDialog trigger={trigger} />;
 }
 
 function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
   const router = useRouter();
+  const t = useTranslations("shell.teamspaceDialog");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<IconValue>({ emoji: null, url: null });
@@ -261,21 +268,21 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
       trigger={
         trigger ?? (
           <IconButton
-            label="New teamspace"
+            label={t("title")}
             icon={<IconPlus size={14} />}
             size="sm"
             className="size-6 rounded-xs text-ink-3 hover:text-ink"
           />
         )
       }
-      title="New teamspace"
+      title={t("title")}
       footer={
         <>
           <Button variant="ghost" onClick={() => setOpen(false)}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button variant="primary" onClick={submit} disabled={pending}>
-            Create
+            {t("create")}
           </Button>
         </>
       }
@@ -287,7 +294,7 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
           submit();
         }}
       >
-        <Field label="Name" error={error}>
+        <Field label={t("name")} error={error}>
           {(p) => (
             <Input
               {...p}
@@ -301,8 +308,8 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
         <Field
           label={
             <>
-              Icon{" "}
-              <span className="text-xs font-normal text-ink-3">Optional</span>
+              {t("icon")}{" "}
+              <span className="text-xs font-normal text-ink-3">{t("optional")}</span>
             </>
           }
         >
@@ -311,7 +318,7 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
               value={icon}
               onChange={setIcon}
               trigger={
-                <button {...p} type="button" aria-label="Choose icon" className="grid size-10 place-items-center rounded-sm border border-line-input bg-field text-ink-3 transition-colors hover:border-line-strong hover:bg-hover">
+                <button {...p} type="button" aria-label={t("chooseIcon")} className="grid size-10 place-items-center rounded-sm border border-line-input bg-field text-ink-3 transition-colors hover:border-line-strong hover:bg-hover">
                   <TeamspaceIcon emoji={icon.emoji} url={icon.url} size={24} fallback={<IconPlus size={16} />} />
                 </button>
               }
@@ -320,7 +327,7 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
         </Field>
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 text-sm font-medium text-ink-2">
-            Access
+            {t("access")}
           </legend>
           {(["open", "closed", "private"] as const).map((v) => (
             <label
@@ -333,7 +340,7 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
                 checked={visibility === v}
                 onChange={() => setVisibility(v)}
               />
-              {v === "open" ? "Open" : v === "closed" ? "Closed" : "Private"}
+              {t(`visibility.${v}`)}
             </label>
           ))}
         </fieldset>
@@ -347,7 +354,8 @@ function NewTeamspaceDialog({ trigger }: { trigger?: ReactNode }) {
 function PageLinkRow({ page }: { page: { id: string; title: string; iconEmoji?: string | null; kind?: string } }) {
   const href = page.kind === "meeting" ? `/meetings/${page.id}` : `/p/${page.id}`;
   const active = usePathname() === href;
-  const title = page.title || "Untitled";
+  const t = useTranslations("shell.sidebar");
+  const title = page.title || t("untitled");
   const { favIds } = useTree();
   const row = (
     <Link href={href} title={title} aria-current={active ? "page" : undefined} className="sb-row">
@@ -394,10 +402,11 @@ function useRecent(initial: RecentItem[]) {
 }
 
 function RecentSection({ items }: { items: RecentItem[] }) {
+  const t = useTranslations("shell.sidebar");
   const [more, setMore] = useState(false);
   if (!items.length) return null;
   return (
-    <SectionLabel id="recent" label="Recent">
+    <SectionLabel id="recent" label={t("sections.recent")}>
       {(more ? items : items.slice(0, RECENT_SHOWN)).map((p) => (
         <PageLinkRow key={p.id} page={p} />
       ))}
@@ -406,7 +415,7 @@ function RecentSection({ items }: { items: RecentItem[] }) {
           <span className="sb-ico">
             <IconMore size={16} />
           </span>
-          <span className="sb-label">{more ? "Less" : "More"}</span>
+          <span className="sb-label">{more ? t("less") : t("more")}</span>
         </button>
       ) : null}
     </SectionLabel>
@@ -418,29 +427,30 @@ export function WorkspaceTree({ sidebar, workspaceId, recent, sections }: { side
   // Per organisation: open rows and closed sections are remembered for each workspace on its own.
   const storageKey = `pbs.sidebar.expanded:${workspaceId}`;
   const recentItems = useRecent(recent);
+  const t = useTranslations("shell.sidebar");
   const blocks: Record<SectionId, ReactNode> = {
     recent: <RecentSection items={recentItems} />,
     favorites: sidebar.favorites.length ? (
-      <SectionLabel id="favorites" label="Favorites">
+      <SectionLabel id="favorites" label={t("sections.favorites")}>
         {[...sidebar.favorites].sort(byPosition).map((f) => (
           <PageLinkRow key={f.id} page={f} />
         ))}
       </SectionLabel>
     ) : null,
     teamspaces: (
-      <SectionLabel id="teamspaces" label="Teamspaces" actions={sidebar.guest ? null : <><Tooltip content="Browse teamspaces"><Link href="/teamspaces" aria-label="Browse teamspaces" className="inline-grid size-6 place-items-center rounded-xs text-ink-3 hover:text-ink"><IconSearch size={14} /></Link></Tooltip><NewTeamspace cant={sidebar.cantCreateTeamspace} /></>}>
+      <SectionLabel id="teamspaces" label={t("sections.teamspaces")} actions={sidebar.guest ? null : <><Tooltip content={t("browseTeamspaces")}><Link href="/teamspaces" aria-label={t("browseTeamspaces")} className="inline-grid size-6 place-items-center rounded-xs text-ink-3 hover:text-ink"><IconSearch size={14} /></Link></Tooltip><NewTeamspace cant={sidebar.cantCreateTeamspace} /></>}>
         <TeamspaceSections teamspaces={sidebar.teamspaces} scope={storageKey} sortable />
       </SectionLabel>
     ),
     /* 7.6: pages shared with me from teamspaces I'm not in, or from someone's My pages. */
     shared: sidebar.shared.length ? (
-      <SectionLabel id="shared" label="Shared with me">
+      <SectionLabel id="shared" label={t("sections.shared")}>
         {[...sidebar.shared].sort((a, b) => a.title.localeCompare(b.title)).map((p) => (
           <PageLinkRow key={p.id} page={p} />
         ))}
       </SectionLabel>
     ) : null,
-    private: <HomeSection label="My pages" teamspaceId={null} />,
+    private: <HomeSection label={t("sections.private")} teamspaceId={null} />,
   };
   return (
     <ExpansionProvider storageKey={storageKey} followActive>
@@ -457,6 +467,7 @@ const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" }; /* as 
 
 /** One section in Customize sidebar: drag by the grip to reorder, the switch shows or hides it. */
 function SectionRow({ id, label, shown, onToggle }: { id: SectionId; label: string; shown: boolean; onToggle: (shown: boolean) => void }) {
+  const t = useTranslations("shell.sidebar");
   const s = useSortable({
     id: `sidebar-section:${id}`,
     transition: LIST_SPRING,
@@ -464,7 +475,7 @@ function SectionRow({ id, label, shown, onToggle }: { id: SectionId; label: stri
   });
   return (
     <li ref={s.setNodeRef} style={{ transform: s.transform ? `translate3d(0, ${s.transform.y}px, 0)` : undefined, transition: s.transition }} className={cx("flex h-11 items-center gap-2 rounded-sm", s.isDragging && "opacity-0")}>
-      <button type="button" ref={s.setActivatorNodeRef} {...s.attributes} {...s.listeners} aria-label={`Move ${label}`} className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink active:cursor-grabbing">
+      <button type="button" ref={s.setActivatorNodeRef} {...s.attributes} {...s.listeners} aria-label={t("move", { name: label })} className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink active:cursor-grabbing">
         <IconGrip size={14} />
       </button>
       <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-base text-ink">
@@ -483,7 +494,7 @@ function CustomizeSidebar({ sections, onChange }: { sections: SectionPrefs; onCh
     window.addEventListener(CUSTOMIZE_SIDEBAR_EVENT, show);
     return () => window.removeEventListener(CUSTOMIZE_SIDEBAR_EVENT, show);
   }, []);
-  const label = Object.fromEntries(SECTIONS) as Record<SectionId, string>;
+  const t = useTranslations("shell.sidebar");
   useDndMonitor({
     onDragEnd: ({ active, over }) => {
       const a = active.data.current as DragData | undefined;
@@ -494,11 +505,11 @@ function CustomizeSidebar({ sections, onChange }: { sections: SectionPrefs; onCh
     },
   });
   return (
-    <Dialog open={open} onOpenChange={setOpen} title="Customize sidebar">
+    <Dialog open={open} onOpenChange={setOpen} title={t("customize")}>
       <SortableContext items={sections.order.map((id) => `sidebar-section:${id}`)} strategy={verticalListSortingStrategy}>
         <ul className="-mx-1 flex flex-col">
           {sections.order.map((id) => (
-            <SectionRow key={id} id={id} label={label[id]} shown={!sections.hidden.includes(id)} onToggle={(shown) => onChange({ ...sections, hidden: shown ? sections.hidden.filter((h) => h !== id) : [...sections.hidden, id] })} />
+            <SectionRow key={id} id={id} label={t(`sections.${id}`)} shown={!sections.hidden.includes(id)} onToggle={(shown) => onChange({ ...sections, hidden: shown ? sections.hidden.filter((h) => h !== id) : [...sections.hidden, id] })} />
           ))}
         </ul>
       </SortableContext>
@@ -552,7 +563,8 @@ function TeamspaceSections({ teamspaces, scope, sortable }: { teamspaces: Sideba
 
 /** Connect Google (7.5, Aman 22 Dec): one click, one Google screen for Meet, Calendar, Gmail and Drive. Shown only while there is no working connection. */
 function ConnectGoogle({ mode }: { mode: "connect" | "reconnect" }) {
-  const label = mode === "reconnect" ? "Reconnect Google" : "Connect Google";
+  const t = useTranslations("shell.sidebar");
+  const label = mode === "reconnect" ? t("reconnectGoogle") : t("connectGoogle");
   return (
     <Tooltip content={label} side="right">
       <a href="/api/connections/google" onClick={(e) => { e.preventDefault(); window.location.href = googleConnectUrl({ returnTo: window.location.pathname + window.location.search }); }} className="sb-row max-[767px]:min-h-11">
@@ -580,10 +592,13 @@ function SidebarPanel({
   userName: string;
   account: Account;
 }) {
+  const t = useTranslations("shell.sidebar");
   return (
     <aside
       id={SIDEBAR_ID}
-      aria-label="Primary"
+      data-tour="sidebar"
+      data-sidebar
+      aria-label={t("primary")}
       className="sticky top-0 flex h-dvh flex-col gap-3 border-r border-line py-2.5"
     >
       <SidebarResizer />
@@ -595,11 +610,11 @@ function SidebarPanel({
           <SidebarToggle />
         </span>
         {/* Phones: the drawer's own close button (the collapse toggle is a desktop control). */}
-        <IconButton id={`${SIDEBAR_ID}-close`} label="Close menu" noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden max-[767px]:size-11" />
+        <IconButton id={`${SIDEBAR_ID}-close`} label={t("closeMenu")} noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden max-[767px]:size-11" />
       </div>
       {sidebar.client ? <ClientNavList nav={sidebar.client} /> : null}
       {sidebar.client ? null : <AppTabs guest={sidebar.guest} />}
-      {sidebar.client ? null : <nav aria-label="Main" className="flex flex-col gap-px">
+      {sidebar.client ? null : <nav aria-label={t("main")} className="flex flex-col gap-px">
         {/* Rail (768–1179): no room for a row, so the apps stack as icons. */}
         {appsFor(sidebar.guest).map((item) => (
           <span key={item.href} className="sb-full:hidden">
@@ -656,19 +671,20 @@ export const PAGE_BAR_ID = "pbs-page-bar";
 
 /** Phones (< 768 px): menu (the sidebar as a drawer), the view's name (always on a page), search (the command palette), then the page's own buttons. */
 function TopBar() {
+  const t = useTranslations("shell.topBar");
   const title = useViewTitle(usePathname().startsWith("/p/"));
   const { drawer } = useSidebarState();
   return (
     <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1 border-b border-line-faint bg-canvas pt-[env(safe-area-inset-top)] pr-[max(8px,env(safe-area-inset-right))] pl-[max(8px,env(safe-area-inset-left))] box-content min-[768px]:hidden">
-      <IconButton id={MENU_ID} label="Open menu" noTooltip icon={<IconMenu size={20} />} aria-expanded={drawer} aria-controls={SIDEBAR_ID} onClick={() => setDrawer(true)} className="size-11" />
+      <IconButton id={MENU_ID} data-tour="sidebar" label={t("openMenu")} noTooltip icon={<IconMenu size={20} />} aria-expanded={drawer} aria-controls={SIDEBAR_ID} onClick={() => setDrawer(true)} className="size-11" />
       <p className="min-w-0 flex-1 truncate px-1 text-md font-semibold text-ink">
         {title || (
-          <Link href="/" aria-label="PBS, workspace" className="inline-flex">
+          <Link href="/" aria-label={t("home")} className="inline-flex">
             <Logo />
           </Link>
         )}
       </p>
-      <IconButton label="Search" noTooltip icon={<IconSearch size={20} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="size-11" />
+      <IconButton data-tour="search" label={t("search")} noTooltip icon={<IconSearch size={20} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="size-11" />
       {/* The ••• trigger belongs to PageMenu; the slot sizes it to the bar's 44px. */}
       <div id={PAGE_BAR_ID} className="flex shrink-0 items-center empty:hidden [&>button]:size-11" />
     </header>
@@ -676,12 +692,13 @@ function TopBar() {
 }
 
 function BottomBar({ guest }: { guest: boolean }) {
+  const t = useTranslations("shell.nav");
   const pathname = usePathname();
   const [more, setMore] = useState(false);
   const items = guest ? [APPS[0], APPS[1]] : [MY_DAY, APPS[0], APPS[1]];
   return (
     <nav
-      aria-label="Main"
+      aria-label={t("main")}
       data-bottom-bar
       className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-[color-mix(in_oklch,var(--sb-bg)_82%,transparent)] px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150 min-[768px]:hidden"
     >
@@ -701,7 +718,7 @@ function BottomBar({ guest }: { guest: boolean }) {
               <Icon size={19} className="relative" />
             </span>
             <span className={active ? "text-ink" : "text-ink-3"}>
-              {item.label}
+              {t(item.label)}
             </span>
           </Link>
         );
@@ -709,26 +726,28 @@ function BottomBar({ guest }: { guest: boolean }) {
       <button
         type="button"
         onClick={() => setMore(true)}
+        data-tour="settings"
         className="press flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-ink-3 [--press-scale:0.94]"
       >
         <span className="flex h-7 w-12 items-center justify-center rounded-full">
           <IconMore size={19} />
         </span>
-        More
+        {t("more")}
       </button>
-      <Sheet open={more} onOpenChange={setMore} title="More">
-        <nav aria-label="More" className="flex flex-col gap-1">
+      <Sheet open={more} onOpenChange={setMore} title={t("more")}>
+        <nav aria-label={t("more")} className="flex flex-col gap-1">
           {[CAPTURE, ...(guest ? [] : [APPS[2]]), INBOX, TEMPLATES, TRASH, SETTINGS].map((item) => {
             const Icon = item.icon;
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                data-tour={item === INBOX ? "inbox" : undefined}
                 onClick={() => setMore(false)}
                 className="press flex h-12 items-center gap-3 rounded-sm px-3 text-base text-ink [--press-scale:0.98] active:bg-active"
               >
                 <Icon size={19} className="text-ink-3" />
-                {item.label}
+                {t(item.label)}
               </Link>
             );
           })}
@@ -757,12 +776,13 @@ export function Shell({
   account: Account;
   children: ReactNode;
 }) {
+  const t = useTranslations("shell.sidebar");
   useEffect(startScrollFadeFallback, []);
   const { drawer } = useSidebarState();
   const [sections, setSections] = useState(savedSections);
   const changeSections = (next: SectionPrefs) => {
     setSections(next);
-    void saveSidebarSections(next).catch(() => alert("Your sidebar couldn't be saved. Try again."));
+    void saveSidebarSections(next).catch(() => alert(t("saveFailed")));
   };
   return (
     <ClientShellContext.Provider value={Boolean(sidebar.client)}>
@@ -772,7 +792,7 @@ export function Shell({
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-canvas focus:px-3 focus:py-2 focus:text-base"
       >
-        Skip to content
+        {t("skip")}
       </a>
       <div className="app-frame min-h-dvh min-[768px]:grid min-[768px]:grid-cols-[64px_minmax(0,1fr)] min-[1180px]:grid-cols-[240px_minmax(0,1fr)]">
         <SidebarPanel

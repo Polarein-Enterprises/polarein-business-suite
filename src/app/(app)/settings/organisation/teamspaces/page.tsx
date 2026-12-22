@@ -1,11 +1,25 @@
+import { getTranslations } from "next-intl/server";
 import { OrgTeamspaces } from "@/components/settings/org/OrgTeamspaces";
-import { getOrgTeamspaces } from "@/server/org";
+import { TeamspaceAdmin } from "@/components/settings/org/TeamspaceAdmin";
+import { listAllTeamspaces } from "@/server/general/teamspace-admin-actions";
+import { getOrgPeople, getOrgTeamspaces } from "@/server/org";
 import { orgPageUser } from "@/server/org-gate";
 
-export const metadata = { title: "Teamspaces" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("teamspaces") };
+}
 
 export default async function OrgTeamspacesPage() {
   const user = await orgPageUser("teamspaces");
   const data = await getOrgTeamspaces(user);
-  return <OrgTeamspaces key={user.workspaceId} teamspaces={data.teamspaces} canManage={data.canManage} canCreate={data.canCreate} memberCount={data.memberCount} />;
+  const screen = { teamspaces: data.teamspaces, canManage: data.canManage, canCreate: data.canCreate, memberCount: data.memberCount };
+  // Members see this screen as before; the 7.8 additions are for owners and admins (the actions refuse everyone else).
+  if (!data.canManage) return <OrgTeamspaces key={user.workspaceId} {...screen} />;
+  const [active, archived, org] = await Promise.all([listAllTeamspaces(), listAllTeamspaces({ state: "archived" }), getOrgPeople(user)]);
+  if (!active.ok || !archived.ok) throw new Error(!active.ok ? active.error : "Teamspaces didn't load.");
+  const rows = [...active.data.teamspaces, ...archived.data.teamspaces].map((t) => ({ id: t.id, pages: t.pages, noOwner: t.noOwner, isMember: t.isMember }));
+  const people = org.people.filter((p) => p.active && p.role !== "guest").map((p) => ({ id: p.id, name: p.name, email: p.email }));
+  return (
+    <TeamspaceAdmin key={user.workspaceId} {...screen} rows={rows} people={people} meId={user.id} />
+  );
 }

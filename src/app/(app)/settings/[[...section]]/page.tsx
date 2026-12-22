@@ -1,15 +1,17 @@
+import { getTranslations } from "next-intl/server";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { SessionsList } from "@/components/settings/SessionsList";
 import { listSessions } from "@/server/session-actions";
 import { headers } from "next/headers";
+import { RegionSettings } from "@/components/settings/RegionSettings";
+import { listLanguages } from "@/i18n/translator";
+import { getMyGeneralSettings } from "@/server/general/general-settings-actions";
 import { devAutologin } from "@/server/session";
 import { parseUserAgent } from "@/lib/user-agent";
 import { ProfileSettings } from "@/components/settings/ProfileSettings";
 import { SettingsEditor } from "@/components/settings/SettingsEditor";
 import { ViewAsPicker } from "@/components/settings/ViewAs";
-import { fieldClass } from "@/components/ui/Input";
-import { cx } from "@/components/ui/cx";
 import { DEFAULTS, readSettings, resolveSettings } from "@/lib/appearance";
 import { avatarOf } from "@/lib/avatar";
 import { db, schema } from "@/server/db";
@@ -24,10 +26,13 @@ import { NotificationSettings } from "@/components/settings/NotificationSettings
 import { getMyGoogleStatus } from "@/server/google/connection";
 import { getCredential } from "@/server/integrations";
 
-export const metadata = { title: "Settings" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("settings") };
+}
 
 /** Settings ▸ Account pages (and Developer ▸ View as). /settings itself is My account; on phones it shows the nav. */
 export default async function AccountSettingsPage({ params, searchParams }: { params: Promise<{ section?: string[] }>; searchParams: Promise<{ connect?: string }> }) {
+  const t = await getTranslations("settings.account");
   const { section = [] } = await params;
   if (section.length > 1) notFound();
   const page = section[0] ?? "account";
@@ -45,7 +50,7 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
       <div className="flex flex-col gap-10">
         {profile}
         <OrgDangerZone
-          orgName={ws?.name ?? "this organisation"}
+          orgName={ws?.name ?? t("thisOrganisation")}
           isOwner={false}
           lastOwner={false}
           people={[]}
@@ -58,36 +63,34 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
   }
   if (page === "preferences" || page === "notifications") {
     const ws = await getWorkspaceDefaults();
+    const g = await getMyGeneralSettings();
+    // 7.8: under "View as" the editor saves to the viewed person, the 7.8 actions to the signed-in one, so it gets no `stored`.
     const editor = (
-      <SettingsEditor key={user.id} scope="me" only={page} initial={readSettings(user.settings, resolveSettings(DEFAULTS, ws, null))} workspace={ws} />
+      <SettingsEditor key={user.id} scope="me" only={page} initial={readSettings(user.settings, resolveSettings(DEFAULTS, ws, null))} workspace={ws} stored={user.id === me.id ? g.mine : undefined} firm={g.firm} />
     );
-    if (page === "notifications")
-      return (
+    const off = (g.firm["workspace.languagesOff"] ?? []) as string[];
+    const tips = me.role !== "guest";
+    return (
+      page === "notifications" ? (
         <>
           {editor}
           <NotificationSettings />
         </>
-      );
-    return (
-      <>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="settings-language" className="text-sm font-medium text-ink-2">
-            Language
-          </label>
-          <select
-            id="settings-language"
-            disabled
-            aria-describedby="settings-language-hint"
-            className={cx(fieldClass, "h-8 w-56 border-line-input px-2 text-base")}
-          >
-            <option>English (India)</option>
-          </select>
-          <p id="settings-language-hint" className="text-sm text-ink-3">
-            More languages later. The week start is under Tables &amp; formats.
-          </p>
-        </div>
-        {editor}
-      </>
+      ) : (
+        <>
+          <RegionSettings
+            key={`region-${me.id}`}
+            language={String(g.mine["general.language"] ?? "")}
+            firmLanguage={String(g.firm["workspace.language"] || "en")}
+            languages={listLanguages().filter((l) => !off.includes(l.code))}
+            hideTips={g.mine["general.hideTips"] === true}
+            tips={tips}
+            replay={tips && g.firm["welcome.enabled"] !== false}
+            hint={<>{t("moreLanguages")}</>}
+          />
+          {editor}
+        </>
+      )
     );
   }
   if (page === "sessions") {
@@ -102,13 +105,13 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
   }
   if (page === "login-methods") {
     return (
-      <section aria-label="Password and login methods" className="flex flex-col gap-3">
-        <p className="text-sm text-ink-2">How you sign in to PBS. More ways to sign in are coming later; nothing to set up yet.</p>
+      <section aria-label={t("loginMethods")} className="flex flex-col gap-3">
+        <p className="text-sm text-ink-2">{t("howYouSignIn")}</p>
         <dl className="divide-y divide-line border-y border-line text-sm">
-          {["Password", "Google", "Passkeys"].map((m) => (
+          {[t("password"), "Google", t("passkeys")].map((m) => (
             <div key={m} className="flex items-center justify-between gap-4 py-3">
               <dt className="font-medium text-ink">{m}</dt>
-              <dd className="text-ink-3">Coming later</dd>
+              <dd className="text-ink-3">{t("comingLater")}</dd>
             </div>
           ))}
         </dl>

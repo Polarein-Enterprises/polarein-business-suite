@@ -7,6 +7,7 @@
  * so a component shows each viewer only what they can open.
  */
 import { createReactBlockSpec } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
@@ -18,7 +19,10 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Skeleton, SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
 import { cx } from "@/components/ui/cx";
 import { IconArrowUpRight, IconPage, IconTable } from "@/components/ui/icons";
+import { browserToday } from "@/components/drive/app-text";
+import { useUserLocale } from "@/i18n/user-locale";
 import { textOf } from "@/lib/db-props";
+import { formatDate, type UserLocale } from "@/lib/format";
 import type { Prop, PropOption, Row } from "@/lib/props/types";
 import { Bars } from "@/components/charts/Bars";
 import { Donut } from "@/components/charts/Donut";
@@ -103,26 +107,26 @@ function Loading() {
   };
   return <SkeletonGroup>{(kind && shape[kind]) ?? <SkeletonText lines={2} className="py-2 text-sm" />}</SkeletonGroup>;
 }
-const MEASURE_LABEL = { count: "Count", sum: "Sum", avg: "Average", min: "Min", max: "Max" } as const;
-
-function dayLabel(iso: string, today: string) {
+/** `t` is "editor.component". */
+function dayLabel(iso: string, today: string, t: ReturnType<typeof useTranslations>, loc: UserLocale) {
   const d = new Date(`${iso}T00:00:00`);
-  const t = new Date(`${today}T00:00:00`);
-  const diff = Math.round((d.getTime() - t.getTime()) / 86_400_000);
-  if (diff === 0) return "Today";
-  if (diff === 1) return "Tomorrow";
-  if (diff === -1) return "Yesterday";
-  return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === t.getFullYear() ? undefined : "numeric" });
+  const now = new Date(`${today}T00:00:00`);
+  const diff = Math.round((d.getTime() - now.getTime()) / 86_400_000);
+  if (diff === 0) return t("today");
+  if (diff === 1) return t("tomorrow");
+  if (diff === -1) return t("yesterday");
+  return formatDate(iso, loc, browserToday(), { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
 }
 
 /** A cell as read-only text, for people who can't edit the table. */
 function CellText({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
+  const t = useTranslations("editor.component");
   if (value === null || value === undefined) return null;
   if (prop.type === "select" || prop.type === "status" || prop.type === "multi_select") {
     const list = (Array.isArray(value) ? value : [value]).map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o));
     return <span className="flex gap-1 overflow-hidden">{list.map((o) => <OptionChip key={o.id} option={o} />)}</span>;
   }
-  if (prop.type === "person") return <span className="truncate">{(value as string[]).map((id) => people.find((p) => p.id === id)?.name ?? "Former member").join(", ")}</span>;
+  if (prop.type === "person") return <span className="truncate">{(value as string[]).map((id) => people.find((p) => p.id === id)?.name ?? t("formerMember")).join(", ")}</span>;
   if (prop.type === "checkbox") return <span>{value === true ? "✓" : ""}</span>;
   return <span className={cx("truncate", prop.type === "number" && "num")}>{textOf(prop, value)}</span>;
 }
@@ -133,7 +137,8 @@ function useTableFor(c: Config) {
   return useLoad(c.tableId, () => fetchTable(c.tableId!));
 }
 function TableGate({ c, state, children }: { c: Config; state: ReturnType<typeof useTableFor>; children: (d: TableData) => ReactNode }) {
-  if (!c.tableId) return <Muted>Choose a table in settings (the gear).</Muted>;
+  const t = useTranslations("editor.component");
+  if (!c.tableId) return <Muted>{t("chooseTable")}</Muted>;
   if (state.error) return <Muted>{state.error}</Muted>;
   if (!state.data) return <Loading />;
   return <>{children(state.data)}</>;
@@ -151,6 +156,7 @@ function TableView({ c }: { c: Config }) {
 }
 
 function LegacyTableView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
   const state = useTableFor(c);
   // Edits show at once; the next load (which carries them) clears the overlay.
   const [local, setLocal] = useState<Record<string, Record<string, unknown>>>({});
@@ -177,7 +183,7 @@ function LegacyTableView({ c }: { c: Config }) {
               <table className="w-full border-collapse text-left text-base">
                 <thead>
                   <tr className="border-b border-line text-sm text-ink-3">
-                    <th className="h-8 px-2 font-normal">{d.props.find((p) => p.type === "title")?.name ?? "Name"}</th>
+                    <th className="h-8 px-2 font-normal">{d.props.find((p) => p.type === "title")?.name ?? t("name")}</th>
                     {cols.map((p) => (
                       <th key={p.id} className={cx("h-8 px-2 font-normal whitespace-nowrap", p.type === "number" && "text-right")}>
                         {p.name}
@@ -190,13 +196,13 @@ function LegacyTableView({ c }: { c: Config }) {
                     <tr key={r.id} className="border-b border-line">
                       <td className="h-9 max-w-64 px-2">
                         <Link href={`/p/${r.id}`} className="block truncate text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
-                          {r.title || "Untitled"}
+                          {r.title || t("untitled")}
                         </Link>
                       </td>
                       {cols.map((p) => (
                         <td key={p.id} className={cx("h-9 max-w-56 text-ink-2", !d.canEdit && "px-2")}>
                           {d.canEdit ? (
-                            <Cell prop={p} value={r.props[p.id] ?? null} people={d.people} label={`${p.name} of ${r.title || "Untitled"}`} onChange={(v) => change(r, p, v)} onOptions={async (options) => (await updateProp(p.id, { options }), tableChanged(d.table.id))} />
+                            <Cell prop={p} value={r.props[p.id] ?? null} people={d.people} label={t("cellOf", { column: p.name, row: r.title || t("untitled") })} onChange={(v) => change(r, p, v)} onOptions={async (options) => (await updateProp(p.id, { options }), tableChanged(d.table.id))} />
                           ) : (
                             <CellText prop={p} value={r.props[p.id]} people={d.people} />
                           )}
@@ -207,11 +213,11 @@ function LegacyTableView({ c }: { c: Config }) {
                 </tbody>
               </table>
             </div>
-            {!shown.length ? <Muted>{d.rows.length ? "No rows match the filters." : "This table has no rows yet."}</Muted> : null}
+            {!shown.length ? <Muted>{d.rows.length ? t("noMatch") : t("noRows")}</Muted> : null}
             <p className="flex items-center gap-3 pt-1.5 text-sm text-ink-3">
-              <span className="num">{rows.length > shown.length ? `${shown.length} of ${rows.length} rows` : `${rows.length} row${rows.length === 1 ? "" : "s"}`}</span>
+              <span className="num">{rows.length > shown.length ? t("shownOf", { shown: String(shown.length), total: String(rows.length) }) : t("rowCount", { count: rows.length })}</span>
               <Link href={`/p/${d.table.id}`} className="inline-flex items-center gap-1 hover:text-ink">
-                Open {d.table.title} <IconArrowUpRight size={13} />
+                {t("openTable", { title: d.table.title })} <IconArrowUpRight size={13} />
               </Link>
             </p>
           </div>
@@ -222,21 +228,26 @@ function LegacyTableView({ c }: { c: Config }) {
 }
 
 function ChartView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
+  const loc = useUserLocale();
+  const format = (n: number | null) => fmt(n, loc);
   const state = useTableFor(c);
   return (
     <TableGate c={c} state={state}>
       {(d) => {
-        if (!c.groupBy) return <Muted>Choose a field to group by in settings.</Muted>;
+        if (!c.groupBy) return <Muted>{t("chooseGroup")}</Muted>;
         const rows = filterRows(d.rows, d.props, c, d.me, localToday());
         const groups = groupRows(rows, d.props, c.groupBy, c.measure, c.valueProp, d.people);
         const total = groups.reduce((a, g) => a + g.value, 0);
         const vp = d.props.find((p) => p.id === c.valueProp);
-        if (!groups.length) return <Muted>{d.rows.length ? "No rows match the filters." : "This table has no rows yet."}</Muted>;
+        if (!groups.length) return <Muted>{d.rows.length ? t("noMatch") : t("noRows")}</Muted>;
         return (
           <div className="flex flex-col gap-2">
-            {c.chart === "line" ? <Line groups={groups} /> : c.chart === "donut" || c.chart === "pie" ? <Donut groups={groups} total={total} pie={c.chart === "pie"} /> : <Bars groups={groups} total={total} />}
+            {c.chart === "line" ? <Line groups={groups} format={format} /> : c.chart === "donut" || c.chart === "pie" ? <Donut groups={groups} total={total} format={format} pie={c.chart === "pie"} /> : <Bars groups={groups} total={total} format={format} />}
             <p className="text-xs text-ink-3">
-              {c.measure === "count" ? "Rows" : `${MEASURE_LABEL[c.measure]} of ${vp?.name ?? "a removed column"}`} by {d.props.find((p) => p.id === c.groupBy)?.name ?? "a removed column"} · {rows.length} rows from{" "}
+              {c.measure === "count"
+                ? t("chartCount", { group: d.props.find((p) => p.id === c.groupBy)?.name ?? t("removedColumn"), count: String(rows.length) })
+                : t("chartMeasure", { measure: t(`measure.${c.measure}`), value: vp?.name ?? t("removedColumn"), group: d.props.find((p) => p.id === c.groupBy)?.name ?? t("removedColumn"), count: String(rows.length) })}{" "}
               <Link href={`/p/${d.table.id}`} className="hover:text-ink">
                 {d.table.title}
               </Link>
@@ -249,6 +260,8 @@ function ChartView({ c }: { c: Config }) {
 }
 
 function KpiView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
+  const loc = useUserLocale();
   const state = useTableFor(c);
   return (
     <TableGate c={c} state={state}>
@@ -257,8 +270,8 @@ function KpiView({ c }: { c: Config }) {
         const vp = d.props.find((p) => p.id === c.valueProp);
         const value = measure(rows, c.measure, vp);
         return (
-          <BigNumber key={`${c.measure}:${c.valueProp ?? ""}`} value={c.measure !== "count" && !vp ? "–" : (value ?? "–")} format={(n) => formatMeasure(n, vp, fmt)}>
-            {c.label || (c.measure === "count" ? `Rows${c.filters.length ? " matching" : ""}` : `${MEASURE_LABEL[c.measure]} of ${vp?.name ?? "… (choose a number column)"}`)} ·{" "}
+          <BigNumber key={`${c.measure}:${c.valueProp ?? ""}`} value={c.measure !== "count" && !vp ? "–" : (value ?? "–")} format={(n) => formatMeasure(n, vp, (x) => fmt(x, loc))}>
+            {c.label || (c.measure === "count" ? (c.filters.length ? t("rowsMatching") : t("rows")) : t("measureOf", { measure: t(`measure.${c.measure}`), value: vp?.name ?? t("chooseNumber") }))} ·{" "}
             <Link href={`/p/${d.table.id}`} className="hover:text-ink">
               {d.table.title}
             </Link>
@@ -283,21 +296,22 @@ function ProgressLine({ percent, label, sub }: { percent: number | null; label: 
 }
 
 function ProgressView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
   useTableStream(c.source === "table" ? c.tableId : null);
   const table = useLoad(c.source === "table" ? c.tableId : null, () => fetchTable(c.tableId!));
   const reckonKey = c.source === "reckon" && (c.teamspaceId || c.reckonProject) ? `${c.teamspaceId}|${c.reckonProject}` : null;
   const reckon = useLoad(reckonKey, () => loadReckon({ teamspaceId: c.teamspaceId, project: c.reckonProject }));
-  if (c.source === "manual") return <ProgressLine percent={c.value} label={c.label || "Progress"} sub="Set by hand in settings" />;
+  if (c.source === "manual") return <ProgressLine percent={c.value} label={c.label || t("progress")} sub={t("byHand")} />;
   if (c.source === "table")
     return (
       <TableGate c={c} state={table}>
         {(d) => {
           const p = doneProgress(filterRows(d.rows, d.props, c, d.me, localToday()), d.props, c.statusProp);
-          return <ProgressLine percent={p.percent} label={c.label || d.table.title} sub={p.percent === null && p.total ? "This table has no status or checkbox column to count." : `${p.done} of ${p.total} done`} />;
+          return <ProgressLine percent={p.percent} label={c.label || d.table.title} sub={p.percent === null && p.total ? t("noStatus") : t("doneOf", { done: String(p.done), total: String(p.total) })} />;
         }}
       </TableGate>
     );
-  if (!reckonKey) return <Muted>Pick a teamspace linked to Reckon, or paste a Reckon project link, in settings.</Muted>;
+  if (!reckonKey) return <Muted>{t("pickReckon")}</Muted>;
   if (reckon.error) return <Muted>{reckon.error}</Muted>;
   if (!reckon.data) return <Loading />;
   const r = reckon.data;
@@ -308,13 +322,13 @@ function ProgressView({ c }: { c: Config }) {
       sub={
         r.from === "reckon" ? (
           <>
-            {r.done} of {r.total} tasks done in Reckon ·{" "}
+            {t("reckonDone", { done: String(r.done), total: String(r.total) })}{" "}
             <a href={r.url!} target="_blank" rel="noreferrer" className="hover:text-ink">
-              Open in Reckon
+              {t("openReckon")}
             </a>
           </>
         ) : (
-          "Set on the teamspace"
+          t("setOnTeamspace")
         )
       }
     />
@@ -322,49 +336,53 @@ function ProgressView({ c }: { c: Config }) {
 }
 
 function MyTasksView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
+  const loc = useUserLocale();
   const today = localToday();
   const state = useLoad(`mytasks:${today}`, () => loadMyTasks(today));
   if (state.error) return <Muted>{state.error}</Muted>;
   if (!state.data) return <Loading />;
   const list = state.data.slice(0, c.limit);
-  if (!list.length) return <Muted>Nothing open is assigned to you.</Muted>;
+  if (!list.length) return <Muted>{t("noTasks")}</Muted>;
   return (
     <ul className="flex flex-col">
-      {list.map((t) => (
-        <li key={t.id} className="flex items-center gap-3 border-b border-line py-2 text-base">
-          <Link href={`/p/${t.id}`} className="min-w-0 flex-1 truncate text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
-            {t.title || "Untitled"}
+      {list.map((task) => (
+        <li key={task.id} className="flex items-center gap-3 border-b border-line py-2 text-base">
+          <Link href={`/p/${task.id}`} className="min-w-0 flex-1 truncate text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
+            {task.title || t("untitled")}
           </Link>
-          {t.status ? <span className="shrink-0 text-sm text-ink-3">{t.status}</span> : null}
-          <span className="hidden shrink-0 text-sm text-ink-3 min-[640px]:inline">{t.tableTitle}</span>
-          <span className={cx("num w-24 shrink-0 text-right text-sm", t.overdue ? "text-danger-ink" : "text-ink-2")}>{t.due ? dayLabel(t.due, today) : ""}</span>
+          {task.status ? <span className="shrink-0 text-sm text-ink-3">{task.status}</span> : null}
+          <span className="hidden shrink-0 text-sm text-ink-3 min-[640px]:inline">{task.tableTitle}</span>
+          <span className={cx("num w-24 shrink-0 text-right text-sm", task.overdue ? "text-danger-ink" : "text-ink-2")}>{task.due ? dayLabel(task.due, today, t, loc) : ""}</span>
         </li>
       ))}
-      {state.data.length > list.length ? <Muted>{`${state.data.length - list.length} more`}</Muted> : null}
+      {state.data.length > list.length ? <Muted>{t("more", { count: String(state.data.length - list.length) })}</Muted> : null}
     </ul>
   );
 }
 
 function AgendaView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
+  const loc = useUserLocale();
   const state = useTableFor(c);
   const today = localToday();
   return (
     <TableGate c={c} state={state}>
       {(d) => {
         const dp = d.props.find((p) => p.id === c.dateProp && p.type === "date") ?? d.props.find((p) => p.type === "date");
-        if (!dp) return <Muted>This table has no date column.</Muted>;
+        if (!dp) return <Muted>{t("noDate")}</Muted>;
         const days = agenda(filterRows(d.rows, d.props, c, d.me, today), dp.id, c.days, today);
-        if (!days.length) return <Muted>{`Nothing in ${dp.name} for the next ${c.days} days.`}</Muted>;
+        if (!days.length) return <Muted>{t("nothingAhead", { column: dp.name, days: String(c.days) })}</Muted>;
         return (
           <div className="flex flex-col gap-3">
             {days.map((day) => (
               <section key={day.day} className="flex flex-col">
-                <h4 className="text-sm font-semibold text-ink-2">{dayLabel(day.day, today)}</h4>
+                <h4 className="text-sm font-semibold text-ink-2">{dayLabel(day.day, today, t, loc)}</h4>
                 <ul className="flex flex-col">
                   {day.rows.map((r) => (
                     <li key={r.id} className="border-b border-line py-1.5">
                       <Link href={`/p/${r.id}`} className="text-base text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
-                        {r.title || "Untitled"}
+                        {r.title || t("untitled")}
                       </Link>
                     </li>
                   ))}
@@ -378,13 +396,14 @@ function AgendaView({ c }: { c: Config }) {
   );
 }
 
-const ROLE: Record<string, string> = { owner: "Owner", member: "Member", viewer: "Viewer", guest: "Guest" };
+const ROLES = ["owner", "member", "viewer", "guest"];
 
 function PeopleView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
   const state = useLoad(`people:${c.teamspaceId ?? ""}`, () => loadPeople(c.teamspaceId));
   if (state.error) return <Muted>{state.error}</Muted>;
   if (!state.data) return <Loading />;
-  if (!state.data.people.length) return <Muted>No one here yet.</Muted>;
+  if (!state.data.people.length) return <Muted>{t("noPeople")}</Muted>;
   return (
     <ul className="grid grid-cols-1 gap-x-6 min-[640px]:grid-cols-2">
       {state.data.people.map((p) => (
@@ -396,7 +415,7 @@ function PeopleView({ c }: { c: Config }) {
             <Link href={`/people/${p.id}`} className="truncate text-base text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
               {p.name}
             </Link>
-            <span className="truncate text-sm text-ink-3">{[p.title || p.jobTitle, p.role ? ROLE[p.role] : null].filter(Boolean).join(" · ") || p.email}</span>
+            <span className="truncate text-sm text-ink-3">{[p.title || p.jobTitle, p.role && ROLES.includes(p.role) ? t(`role.${p.role}`) : null].filter(Boolean).join(" · ") || p.email}</span>
           </span>
         </li>
       ))}
@@ -405,12 +424,13 @@ function PeopleView({ c }: { c: Config }) {
 }
 
 function ChildrenView() {
+  const t = useTranslations("editor.component");
   const pageId = useContext(HostPageContext);
   const state = useLoad(pageId ? `children:${pageId}` : null, () => loadChildPages(pageId!));
-  if (!pageId) return <Muted>Subpages show on the page itself.</Muted>;
+  if (!pageId) return <Muted>{t("subpagesOnPage")}</Muted>;
   if (state.error) return <Muted>{state.error}</Muted>;
   if (!state.data) return <Loading />;
-  if (!state.data.length) return <Muted>No subpages yet. Add one from the + next to this page in the sidebar.</Muted>;
+  if (!state.data.length) return <Muted>{t("noSubpages")}</Muted>;
   return (
     <ul className="flex flex-col">
       {state.data.map((p) => (
@@ -428,15 +448,16 @@ function ChildrenView() {
 type DocEditor = { document: Parameters<typeof tocOf>[0]; onChange: (cb: () => void) => (() => void) | void };
 
 function TocView({ editor }: { editor: DocEditor }) {
+  const t = useTranslations("editor.component");
   const [items, setItems] = useState(() => tocOf(editor.document));
   useEffect(() => {
     const off = editor.onChange(() => setItems(tocOf(editor.document)));
     return () => void (typeof off === "function" && off());
   }, [editor]);
-  if (!items.length) return <Muted>Add headings to this page and they show here.</Muted>;
+  if (!items.length) return <Muted>{t("addHeadings")}</Muted>;
   const top = Math.min(...items.map((i) => i.level));
   return (
-    <nav aria-label="Table of contents">
+    <nav aria-label={t("toc")}>
       <ul className="flex flex-col">
         {items.map((h) => (
           <li key={h.id} style={{ paddingLeft: (h.level - top) * 16 }}>
@@ -445,7 +466,7 @@ function TocView({ editor }: { editor: DocEditor }) {
               className="-mx-1.5 h-7 max-w-full truncate rounded-sm px-1.5 text-left text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink"
               onClick={() => document.querySelector(`.bn-block-outer[data-id="${h.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
             >
-              {h.text || "Untitled heading"}
+              {h.text || t("untitledHeading")}
             </button>
           </li>
         ))}
@@ -461,6 +482,7 @@ const presets = (c: Config) => {
 };
 
 function ButtonView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
   const router = useRouter();
   const state = useTableFor(c);
   const [pending, start] = useTransition();
@@ -473,7 +495,7 @@ function ButtonView({ c }: { c: Config }) {
           <Button
             variant="primary"
             disabled={pending || !d.canEdit}
-            title={d.canEdit ? undefined : "You can't add rows to this table."}
+            title={d.canEdit ? undefined : t("cantAdd")}
             onClick={() =>
               start(async () => {
                 setError(null);
@@ -485,13 +507,13 @@ function ButtonView({ c }: { c: Config }) {
               })
             }
           >
-            {c.label || `New ${d.table.title}`}
+            {c.label || t("newRow", { title: d.table.title })}
           </Button>
           {made ? (
             <span className="text-sm text-ink-3">
-              Added to {d.table.title} ·{" "}
+              {t("addedTo", { title: d.table.title })}{" "}
               <Link href={`/p/${made}`} className="hover:text-ink">
-                Open it
+                {t("openIt")}
               </Link>
             </span>
           ) : null}
@@ -503,6 +525,7 @@ function ButtonView({ c }: { c: Config }) {
 }
 
 function FormView({ c }: { c: Config }) {
+  const t = useTranslations("editor.component");
   const state = useTableFor(c);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [missing, setMissing] = useState<string[]>([]);
@@ -515,9 +538,9 @@ function FormView({ c }: { c: Config }) {
         if (done)
           return (
             <div className="flex flex-col items-start gap-2">
-              <p className="text-base text-ink">{c.thanks || "Thanks, it's in."}</p>
+              <p className="text-base text-ink">{c.thanks || t("thanks")}</p>
               <Button size="sm" onClick={() => (setDone(false), setDraft({}))}>
-                Add another
+                {t("addAnother")}
               </Button>
             </div>
           );
@@ -540,7 +563,7 @@ function FormView({ c }: { c: Config }) {
             setDone(true);
           });
         };
-        if (!d.canEdit) return <Muted>{`You can't add rows to ${d.table.title}, so this form is closed to you.`}</Muted>;
+        if (!d.canEdit) return <Muted>{t("formClosed", { title: d.table.title })}</Muted>;
         return (
           <form className="flex flex-col gap-3" onSubmit={(e) => (e.preventDefault(), submit())}>
             {fields.map((p) => {
@@ -549,7 +572,7 @@ function FormView({ c }: { c: Config }) {
                 <label key={p.id} className="flex flex-col gap-1">
                   <span className="text-sm font-medium text-ink-2">
                     {p.name}
-                    {req ? <span className="font-normal text-ink-3"> (required)</span> : null}
+                    {req ? <span className="font-normal text-ink-3"> {t("required")}</span> : null}
                   </span>
                   <span className={cx("rounded-sm border bg-field shadow-xs transition-[border-color,box-shadow] focus-within:border-accent focus-within:outline-3 focus-within:outline-offset-0 focus-within:outline-(--accent-ring)", missing.includes(p.id) ? "border-danger" : "border-line-input")}>
                     {p.type === "title" ? (
@@ -558,14 +581,14 @@ function FormView({ c }: { c: Config }) {
                       <Cell prop={p} value={draft[p.id] ?? null} people={d.people} label={p.name} onChange={(v) => setDraft((x) => ({ ...x, [p.id]: v }))} onOptions={async (options) => (await updateProp(p.id, { options }), tableChanged(d.table.id))} />
                     )}
                   </span>
-                  {missing.includes(p.id) ? <span className="text-sm text-danger-ink">Fill this in.</span> : null}
+                  {missing.includes(p.id) ? <span className="text-sm text-danger-ink">{t("fillIn")}</span> : null}
                 </label>
               );
             })}
             {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
             <div>
               <Button type="submit" variant="primary" disabled={pending}>
-                {c.label || "Submit"}
+                {c.label || t("submit")}
               </Button>
             </div>
           </form>
@@ -580,9 +603,11 @@ function FormView({ c }: { c: Config }) {
 type BlockEditor = DocEditor & { isEditable: boolean; updateBlock: (id: string, update: { props: { config?: string; kind?: string } }) => unknown };
 
 function ComponentView({ block, editor }: { block: { id: string; props: { kind: string; config: string } }; editor: BlockEditor }) {
+  const t = useTranslations("editor.component");
   const kind = (KINDS as readonly string[]).includes(block.props.kind) ? (block.props.kind as Kind) : null;
   const c = useMemo(() => parseConfig(block.props.config), [block.props.config]);
   const item = CATALOGUE.find((i) => i.kind === kind);
+  const tc = useTranslations("labels.component");
   // A different table means a different view: the old viewId is dropped and a new one is made below.
   const save = (next: Config) => editor.updateBlock(block.id, { props: { config: stringifyConfig(next.tableId !== c.tableId ? { ...next, viewId: null } : next) } });
   const hostPageId = useContext(HostPageContext);
@@ -608,16 +633,17 @@ function ComponentView({ block, editor }: { block: { id: string; props: { kind: 
   return (
     <div className="group/component my-1 flex w-full flex-col gap-2 rounded-md border border-line px-4 py-3" contentEditable={false} data-component={kind ?? "unknown"}>
       <div className="flex min-h-7 items-center justify-between gap-3">
-        <span className="truncate text-sm font-semibold text-ink-2">{c.title || item?.name || "Component"}</span>
+        <span className="truncate text-sm font-semibold text-ink-2">{c.title || (item ? tc(`${item.key}.name`) : t("component"))}</span>
         {editor.isEditable && kind ? <Settings kind={kind} config={c} onChange={save} /> : null}
       </div>
-      <OwnViewContext.Provider value={own}>{kind ? <ComponentBody kind={kind} c={c} editor={editor} /> : <Muted>This component isn't available in this version of PBS.</Muted>}</OwnViewContext.Provider>
+      <OwnViewContext.Provider value={own}>{kind ? <ComponentBody kind={kind} c={c} editor={editor} /> : <Muted>{t("unavailable")}</Muted>}</OwnViewContext.Provider>
     </div>
   );
 }
 
 /** What a component shows, without its frame: the page block above and the Workspace home's widgets (no editor there). */
 export function ComponentBody({ kind, c, editor }: { kind: Kind; c: Config; editor?: DocEditor }) {
+  const t = useTranslations("editor.component");
   const body: Record<Kind, ReactNode> = {
     table: <TableView c={c} />,
     chart: <ChartView c={c} />,
@@ -627,7 +653,7 @@ export function ComponentBody({ kind, c, editor }: { kind: Kind; c: Config; edit
     agenda: <AgendaView c={c} />,
     people: <PeopleView c={c} />,
     children: <ChildrenView />,
-    toc: editor ? <TocView editor={editor} /> : <Muted>The table of contents shows on the page itself.</Muted>,
+    toc: editor ? <TocView editor={editor} /> : <Muted>{t("tocOnPage")}</Muted>,
     button: <ButtonView c={c} />,
     form: <FormView c={c} />,
   };

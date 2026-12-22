@@ -6,8 +6,11 @@
  * into any popover; `DateField` is a trigger plus popover around it. Values use the date-cell format
  * (src/lib/props/registry.ts): "YYYY-MM-DD", "YYYY-MM-DDTHH:mm", or a range "start/end". Wall-clock, no zones.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 import { parseDateText } from "@/lib/grid-clipboard";
 import { joinDate, parseDate } from "@/lib/props/registry";
 import { cx } from "./cx";
@@ -35,8 +38,7 @@ const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
-const MONTH = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
-const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const DOW = ["su", "mo", "tu", "we", "th", "fr", "sa"] as const;
 
 /** "9:30", "09:30", "930", "9.30 pm" → "HH:mm", or null. */
 export function parseTime(s: string): string | null {
@@ -59,6 +61,8 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
   // Range picking: the first click sets the start, the second the end.
   const [picking, setPicking] = useState<"start" | "end">("start");
   const grid = useRef<HTMLDivElement>(null);
+  const t = useTranslations("common.datePicker");
+  const loc = useUserLocale();
 
   const emit = (s: string | null, e: string | null, st = startTime, et = endTime) => {
     if (!s) return onChange(null);
@@ -93,33 +97,35 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
     if (next.slice(0, 7) !== month) setMonth(next.slice(0, 7));
     requestAnimationFrame(() => grid.current?.querySelector<HTMLButtonElement>(`[data-day="${next}"]`)?.focus());
   };
-  const t = today();
+  const now = today();
+  // A wall-clock day, so the person's time zone never moves it into the month before.
+  const monthName = formatDate(first, loc, { locale: "en-IN", timeZone: "UTC" }, { month: "long", year: "numeric" });
   const inRange = (day: string) => Boolean(start && end && day > start && day < end);
 
   return (
     <div className="flex w-full min-w-56 flex-col gap-2">
       <div className={cx("grid gap-1", range && "grid-cols-2")}>
-        <TypedDate label={range ? "Start date" : "Date"} value={start} onCommit={(s) => (s && setMonth(s.slice(0, 7)), emit(s, s ? end : null))} />
-        {range ? <TypedDate label="End date" value={end} onCommit={(e) => emit(start, e)} /> : null}
-        {time ? <TypedTime label={range ? "Start time" : "Time"} value={startTime} onCommit={(st) => start && emit(start, end, st, range ? endTime : st)} /> : null}
-        {time && range ? <TypedTime label="End time" value={endTime} onCommit={(et) => start && emit(start, end, startTime, et)} /> : null}
+        <TypedDate label={range ? t("startDate") : t("date")} value={start} onCommit={(s) => (s && setMonth(s.slice(0, 7)), emit(s, s ? end : null))} />
+        {range ? <TypedDate label={t("endDate")} value={end} onCommit={(e) => emit(start, e)} /> : null}
+        {time ? <TypedTime label={range ? t("startTime") : t("time")} value={startTime} onCommit={(st) => start && emit(start, end, st, range ? endTime : st)} /> : null}
+        {time && range ? <TypedTime label={t("endTime")} value={endTime} onCommit={(et) => start && emit(start, end, startTime, et)} /> : null}
       </div>
       <div className="flex items-center gap-1">
-        <span className="flex-1 px-1 text-sm font-medium text-ink">{MONTH.format(utc(first))}</span>
-        <button type="button" onClick={() => (setMonth(t.slice(0, 7)), setFocus(t))} className="h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-          Today
+        <span className="flex-1 px-1 text-sm font-medium text-ink">{monthName}</span>
+        <button type="button" onClick={() => (setMonth(now.slice(0, 7)), setFocus(now))} className="h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+          {t("today")}
         </button>
-        <button type="button" aria-label="Previous month" onClick={() => shift(-1)} className="grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+        <button type="button" aria-label={t("previousMonth")} onClick={() => shift(-1)} className="grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <IconChevronLeft size={14} />
         </button>
-        <button type="button" aria-label="Next month" onClick={() => shift(1)} className="grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+        <button type="button" aria-label={t("nextMonth")} onClick={() => shift(1)} className="grid size-7 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
           <IconChevronRight size={14} />
         </button>
       </div>
-      <div role="grid" aria-label={MONTH.format(utc(first))} ref={grid} className="grid grid-cols-7 text-center">
+      <div role="grid" aria-label={monthName} ref={grid} className="grid grid-cols-7 text-center">
         {dow.map((x) => (
           <span key={x} role="columnheader" className="pb-1 text-xs font-medium text-ink-3">
-            {x}
+            {t(`weekday.${x}`)}
           </span>
         ))}
         {days.map((day) => {
@@ -132,7 +138,7 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
               data-day={day}
               tabIndex={day === focus ? 0 : -1}
               aria-selected={on}
-              aria-current={day === t ? "date" : undefined}
+              aria-current={day === now ? "date" : undefined}
               onClick={() => pick(day)}
               onKeyDown={(e) => {
                 const n = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
@@ -146,7 +152,7 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
                 "num grid h-8 place-items-center rounded-sm text-sm outline-none transition-colors focus-visible:outline-2 focus-visible:outline-(--accent-mark)",
                 on
                   ? "bg-accent font-semibold text-accent-ink hover:bg-accent-hover"
-                  : cx("hover:bg-hover hover:text-ink", day === t ? "font-semibold text-accent-text ring-1 ring-inset ring-(--accent-mark)" : day.slice(0, 7) === month ? "text-ink-2" : "text-ink-4"),
+                  : cx("hover:bg-hover hover:text-ink", day === now ? "font-semibold text-accent-text ring-1 ring-inset ring-(--accent-mark)" : day.slice(0, 7) === month ? "text-ink-2" : "text-ink-4"),
               )}
             >
               {Number(day.slice(8))}
@@ -156,7 +162,7 @@ export function DatePicker({ value, onChange, time = false, range = false, weekS
       </div>
       {value ? (
         <button type="button" onClick={() => (onChange(null), setPicking("start"), onDone?.())} className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink">
-          <IconClose size={14} /> Clear
+          <IconClose size={14} /> {t("clear")}
         </button>
       ) : null}
     </div>
@@ -170,6 +176,7 @@ function TypedDate({ label, value, onCommit }: { label: string; value: string | 
   const show = (v: string | null) => (v ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : "");
   const [draft, setDraft] = useState(show(value));
   useEffect(() => setDraft(show(value)), [value]);
+  const t = useTranslations("common.datePicker");
   const commit = () => {
     if (!draft.trim()) return value && onCommit(null);
     const v = parseDateText(draft);
@@ -179,7 +186,7 @@ function TypedDate({ label, value, onCommit }: { label: string; value: string | 
   return (
     <input
       aria-label={label}
-      placeholder="DD/MM/YYYY"
+      placeholder={t("datePlaceholder")}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
@@ -192,6 +199,7 @@ function TypedDate({ label, value, onCommit }: { label: string; value: string | 
 function TypedTime({ label, value, onCommit }: { label: string; value: string; onCommit: (v: string) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
+  const t = useTranslations("common.datePicker");
   const commit = () => {
     const v = parseTime(draft);
     if (v && v !== value) onCommit(v);
@@ -200,7 +208,7 @@ function TypedTime({ label, value, onCommit }: { label: string; value: string; o
   return (
     <input
       aria-label={label}
-      placeholder="HH:mm"
+      placeholder={t("timePlaceholder")}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}

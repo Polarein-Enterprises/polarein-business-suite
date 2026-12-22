@@ -15,12 +15,15 @@ import type { PinnedDeps } from "../src/server/net/pinned-request";
 import { sendWebPush, vapidFromEnv, type Vapid } from "../src/server/push/webpush";
 import { open } from "../src/server/secret-box";
 import { accessNow } from "../src/server/access-sql";
+import { resolveUserLocale } from "../src/lib/format";
+import { translator } from "../src/i18n/translator";
+import { perLanguage } from "../src/server/recipient-words";
 
 type Sql = ReturnType<typeof postgres>;
 type Row = {
   id: string; user_id: string; kind: string; category: NotifyCategory | null; params: Record<string, unknown>; group_count: number;
   read_at: Date | null; archived_at: Date | null; push_after: Date | null; page_id: string | null; actor_label: string | null;
-  actor_name: string | null; page_title: string | null; page_deleted_at: Date | null;
+  actor_name: string | null; page_title: string | null; page_deleted_at: Date | null; user_settings: unknown; ws_settings: unknown;
 };
 
 const KIND_EVENT: Record<string, NotifyEvent> = {
@@ -29,11 +32,11 @@ const KIND_EVENT: Record<string, NotifyEvent> = {
 };
 const EVENTS = new Set<string>(["mention.created", "comment.created", "comment.resolved", "comment.reopened", "row.person_added", "review.requested", "review.completed", "form.submitted", "teamspace.member_added", "meeting.added", "meeting.started", "summary.ready", "summary.failed", "notes.enhanced", "table.recompute_failed", "user.removed"]);
 
-function payloadFor(r: Row, hideTitles: boolean): PushPayload {
+function payloadFor(r: Row, hideTitles: boolean, t: ReturnType<typeof translator>): PushPayload {
   const ev = typeof r.params?.event === "string" && EVENTS.has(r.params.event) ? (r.params.event as NotifyEvent) : KIND_EVENT[r.kind];
-  if (!ev) return { n: r.id, url: `/inbox?n=${r.id}`, title: "Polarein", body: "You have a new notification" }; // kinds with no fixed sentence: nothing of their content
+  if (!ev) return { n: r.id, url: `/inbox?n=${r.id}`, title: "Polarein", body: t("generic") }; // kinds with no fixed sentence: nothing of their content
   const outcome = r.params?.outcome === "approved" || r.params?.outcome === "changes_requested" ? r.params.outcome : undefined;
-  return buildPushPayload({ id: r.id, event: ev, actor: r.actor_label ?? r.actor_name, title: r.page_title, count: r.group_count, outcome }, { hideTitles });
+  return buildPushPayload({ id: r.id, event: ev, actor: r.actor_label ?? r.actor_name, title: r.page_title, count: r.group_count, outcome }, { hideTitles }, t);
 }
 
 export type SendDeps = { vapid?: Vapid | null; pinned?: PinnedDeps; now?: () => Date; batch?: number };
@@ -44,11 +47,14 @@ export async function sendDuePush(sql: Sql, deps: SendDeps = {}) {
   const out = { sent: 0, skipped: 0, retried: 0, failed: 0 };
   if (!vapid) return out; // push is off on this server: items stay pending
   const now = deps.now?.() ?? new Date();
+  const words = perLanguage((language) => translator(language, "events"));
   await sql.begin(async (tx) => {
     const rows = await tx<Row[]>`
       select n.id, n.user_id, n.kind, n.category, n.params, n.group_count, n.read_at, n.archived_at, n.push_after, n.page_id, n.actor_label,
-             a.name as actor_name, p.title as page_title, p.deleted_at as page_deleted_at
+             a.name as actor_name, p.title as page_title, p.deleted_at as page_deleted_at, u.settings as user_settings, w.settings as ws_settings
       from notifications n
+      join users u on u.id = n.user_id
+      join workspaces w on w.id = u.workspace_id
       left join users a on a.id = n.actor_id
       left join pages p on p.id = n.page_id
       where n.push_state = 'pending' and n.push_after <= ${now}
@@ -70,7 +76,7 @@ export async function sendDuePush(sql: Sql, deps: SendDeps = {}) {
       const devices = await tx<{ id: string; endpoint: string; p256dh: string; auth_sealed: string }[]>`
         select id, endpoint, p256dh, auth_sealed from push_subscriptions where user_id = ${r.user_id} and revoked_at is null`;
       if (!devices.length) { await set("skipped"); out.skipped++; continue; }
-      const payload = payloadFor(r, prefs?.push_hide_titles ?? false);
+      const payload = payloadFor(r, prefs?.push_hide_titles ?? false, words(resolveUserLocale(r.user_settings, r.ws_settings).language));
       const attempt = Number(r.params?.pushAttempt ?? 0);
       let sent = false;
       let retryAt: Date | null = null;

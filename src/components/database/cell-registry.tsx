@@ -4,13 +4,14 @@
  * Cell UI registry (workspace-plan §3.2): per type, how a value shows, how it's edited, and the type's options in
  * the property editor. A new type is one entry here and one in src/lib/props/registry.ts.
  */
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CalcFn, NumberFormat, Prop, PropConfig, PropType } from "@/lib/props/types";
 import { ALL_TYPES, DATE_DEFAULT, OPTION_COLORS, rollupFn, rollupFnsFor, type AnyProp } from "@/lib/props/registry";
-import { CALC_LABEL, type FilterGroup } from "@/lib/views/spec";
+import type { FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
-import { KIND_LABEL, OBJECT_KINDS } from "@/lib/object-links";
+import { OBJECT_KINDS } from "@/lib/object-links";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { useRouter } from "next/navigation";
@@ -60,83 +61,89 @@ export function Check({ label, checked, onChange }: { label: string; checked: bo
   );
 }
 
-const COLOR_LABEL = Object.fromEntries(OPTION_COLORS.map((c) => [c, c[0].toUpperCase() + c.slice(1)])) as Record<(typeof OPTION_COLORS)[number], string>;
-export const colorOptions = OPTION_COLORS.map((c): [typeof c, string] => [c, COLOR_LABEL[c]]);
+export function useColorOptions() {
+  const t = useTranslations("database.color");
+  return OPTION_COLORS.map((c): [typeof c, string] => [c, t(c)]);
+}
 
 /** Number format: kind, currency, grouping, decimals, and bar/ring display. Shared by number, formula and rollup. */
 export function NumberFormatEditor({ value, onChange }: { value: NumberFormat | undefined; onChange: (f: NumberFormat) => void }) {
   const f: NumberFormat = value ?? { kind: "number" };
   const set = (patch: Partial<NumberFormat>) => onChange({ ...f, ...patch });
+  const t = useTranslations("database.registry");
+  const language = useLocale();
+  const tf = useTranslations("database.format");
+  const colorOptions = useColorOptions();
   return (
     <>
-      <Row label="Number format">
+      <Row label={t("numberFormat")}>
         {(id) => (
           <Select
             id={id}
             value={f.kind}
             onChange={(kind) => set({ kind, grouping: f.grouping ?? "indian", ...(kind === "currency" && !f.currency ? { currency: "INR" } : {}) })}
             options={[
-              ["number", "Number"],
-              ["commas", "Number with commas"],
-              ["percent", "Percent"],
-              ["currency", "Currency"],
+              ["number", tf("number")],
+              ["commas", t("commas")],
+              ["percent", t("percent")],
+              ["currency", t("currencyKind")],
             ]}
           />
         )}
       </Row>
       {f.kind === "currency" ? (
-        <Row label="Currency">{(id) => <Select id={id} value={f.currency ?? "INR"} onChange={(currency) => set({ currency })} options={CURRENCIES.map((c): [string, string] => [c, `${c} · ${currencyName(c)}`])} />}</Row>
+        <Row label={t("currency")}>{(id) => <Select id={id} value={f.currency ?? "INR"} onChange={(currency) => set({ currency })} options={CURRENCIES.map((c): [string, string] => [c, `${c} · ${currencyName(c, language)}`])} />}</Row>
       ) : null}
       {f.kind !== "number" ? (
-        <Row label="Grouping">
+        <Row label={t("grouping")}>
           {(id) => (
             <Select
               id={id}
               value={f.grouping ?? "indian"}
               onChange={(grouping) => set({ grouping })}
               options={[
-                ["indian", "Indian (12,34,567)"],
-                ["international", "International (1,234,567)"],
-                ["none", "None (1234567)"],
+                ["indian", tf("indian")],
+                ["international", tf("international")],
+                ["none", tf("noneExample")],
               ]}
             />
           )}
         </Row>
       ) : null}
-      <Row label="Decimals">
+      <Row label={t("decimals")}>
         {(id) => (
           <Select
             id={id}
             value={f.decimals === null || f.decimals === undefined ? "auto" : String(f.decimals)}
             onChange={(d) => set({ decimals: d === "auto" ? null : Number(d) })}
-            options={[["auto", "Auto"], ...[0, 1, 2, 3, 4, 5, 6].map((n): [string, string] => [String(n), String(n)])]}
+            options={[["auto", tf("auto")], ...[0, 1, 2, 3, 4, 5, 6].map((n): [string, string] => [String(n), String(n)])]}
           />
         )}
       </Row>
-      <Row label="Show as">
+      <Row label={t("showAs")}>
         {(id) => (
           <Select
             id={id}
             value={f.display ?? "number"}
             onChange={(display) => set({ display })}
             options={[
-              ["number", "Number"],
-              ["bar", "Bar"],
-              ["ring", "Ring"],
+              ["number", tf("number")],
+              ["bar", tf("bar")],
+              ["ring", tf("ring")],
             ]}
           />
         )}
       </Row>
       {f.display === "bar" || f.display === "ring" ? (
         <>
-          <Row label="Colour">{(id) => <Select id={id} value={f.color ?? "blue"} onChange={(color) => set({ color })} options={colorOptions} />}</Row>
-          <Row label="Divide by">
+          <Row label={t("colour")}>{(id) => <Select id={id} value={f.color ?? "blue"} onChange={(color) => set({ color })} options={colorOptions} />}</Row>
+          <Row label={t("divideBy")}>
             {(id) => <input id={id} type="number" min={1} value={f.divideBy ?? 100} onChange={(e) => set({ divideBy: Math.max(1, Number(e.target.value) || 100) })} className={cx(control, "num")} />}
           </Row>
         </>
       ) : null}
       <p className="text-sm text-ink-3">
-        Example: <span className="num text-ink-2">{formatNumber(f.kind === "percent" ? 0.1234 : 1234567.5, f)}</span>
+        {t.rich("example", { value: formatNumber(f.kind === "percent" ? 0.1234 : 1234567.5, f), b: (c) => <span className="num text-ink-2">{c}</span> })}
       </p>
     </>
   );
@@ -145,43 +152,45 @@ export function NumberFormatEditor({ value, onChange }: { value: NumberFormat | 
 function DateEditor({ config, set, range = true }: ConfigEditorProps & { range?: boolean }) {
   const d = { ...DATE_DEFAULT, ...config.date };
   const put = (patch: Partial<typeof d>) => set({ ...config, date: { ...d, ...patch } });
+  const t = useTranslations("database.registry");
+  const tf = useTranslations("database.format");
   return (
     <>
-      <Row label="Date format">
+      <Row label={t("dateFormat")}>
         {(id) => (
           <Select
             id={id}
             value={d.format}
             onChange={(format) => put({ format })}
             options={[
-              ["full", "Full date (14 Dec 2026)"],
-              ["dmy", "Day/Month/Year"],
-              ["mdy", "Month/Day/Year"],
-              ["ymd", "Year/Month/Day"],
-              ["relative", "Relative (Tomorrow)"],
-              ["month", "Month (Dec 2026)"],
+              ["full", t("dateFull")],
+              ["dmy", t("dmy")],
+              ["mdy", t("mdy")],
+              ["ymd", t("ymd")],
+              ["relative", t("relative")],
+              ["month", t("month")],
             ]}
           />
         )}
       </Row>
-      <Row label="Time format">
+      <Row label={t("timeFormat")}>
         {(id) => (
           <Select
             id={id}
             value={d.time}
             onChange={(time) => put({ time })}
             options={[
-              ["none", range ? "No time" : "Hidden"],
-              ["12h", "12 hour (9:30 PM)"],
-              ["24h", "24 hour (21:30)"],
+              ["none", range ? t("noTime") : t("hidden")],
+              ["12h", tf("time12")],
+              ["24h", tf("time24")],
             ]}
           />
         )}
       </Row>
       {range ? (
         <div className="flex flex-col gap-2 pl-[132px]">
-          <Check label="End date" checked={d.range} onChange={(r) => put({ range: r })} />
-          <Check label="Include time" checked={d.time !== "none"} onChange={(on) => put({ time: on ? "12h" : "none" })} />
+          <Check label={t("endDate")} checked={d.range} onChange={(r) => put({ range: r })} />
+          <Check label={t("includeTime")} checked={d.time !== "none"} onChange={(on) => put({ time: on ? "12h" : "none" })} />
         </div>
       ) : null}
     </>
@@ -213,6 +222,8 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
   const router = useRouter();
   const [delErr, setDelErr] = useState<string | null>(null);
   const [delSure, setDelSure] = useState(false);
+  const t = useTranslations("database.registry");
+    const tKind = useTranslations("labels.objectKind");
   const removeBoth = async (confirmed: boolean) => {
     const r = await deleteProp(prop.id, confirmed);
     if (r.ok) return router.refresh();
@@ -229,10 +240,10 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
   const otherSeveral = (rel?.pairedLimit !== undefined ? rel.pairedLimit : (partner?.config?.relation?.limit ?? null)) !== 1;
   return (
     <>
-      <Row label="Link to">
+      <Row label={t("linkTo")}>
         {() => (
-          <div role="group" aria-label="Link to" className="flex gap-1">
-            {([["Table rows", false], ["Anything", true]] as const).map(([label, any]) => (
+          <div role="group" aria-label={t("linkTo")} className="flex gap-1">
+            {([[t("tableRows"), false], [t("anything"), true]] as const).map(([label, any]) => (
               <button
                 key={label}
                 type="button"
@@ -254,7 +265,7 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
             return (
               <Check
                 key={k}
-                label={KIND_LABEL[k]}
+                label={tKind(k)}
                 checked={on}
                 onChange={(want) => {
                   const kinds = want ? OBJECT_KINDS.filter((x) => x === k || config.links!.kinds.includes(x)) : config.links!.kinds.filter((x) => x !== k);
@@ -265,10 +276,10 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
           })}
         </div>
       ) : null}
-      {anyMode ? null : <Row label="Related to">
+      {anyMode ? null : <Row label={t("relatedTo")}>
         {(id) => (
-          <div className="flex flex-col gap-1.5" title={exists ? "The related table can't change. Delete this relation and make a new one." : undefined}>
-          {!exists ? <input aria-label="Search tables" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search tables…" className={control} /> : null}
+          <div className="flex flex-col gap-1.5" title={exists ? t("fixed") : undefined}>
+          {!exists ? <input aria-label={t("searchTables")} value={find} onChange={(e) => setFind(e.target.value)} placeholder={t("searchTablesMore")} className={control} /> : null}
           <select
             id={id}
             value={rel?.databaseId ?? ""}
@@ -279,11 +290,11 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
             }}
             className={control}
           >
-            <option value="">Choose a table…</option>
+            <option value="">{t("chooseTable")}</option>
             {shown.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.iconEmoji ? `${d.iconEmoji} ` : ""}
-                {d.title || "Untitled"}
+                {d.title || t("untitled")}
                 {d.teamspace ? ` · ${d.teamspace}` : ""}
               </option>
             ))}
@@ -293,23 +304,23 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
       </Row>}
       {!anyMode && rel?.databaseId ? (
         <div className="flex flex-col gap-2 pl-[132px]">
-          <Check label="Allow several rows" checked={rel.limit !== 1} onChange={(on) => set({ ...config, relation: { ...rel, limit: on ? null : 1 } })} />
+          <Check label={t("several")} checked={rel.limit !== 1} onChange={(on) => set({ ...config, relation: { ...rel, limit: on ? null : 1 } })} />
           <Check
-            label="Show on target table (two-way)"
+            label={t("twoWay")}
             checked={twoWay}
             onChange={(on) => set({ ...config, relation: { ...rel, pairedPropId: on ? (savedPair || "auto") : null } })}
           />
-          {twoWay ? <Check label="Allow several rows on the target table" checked={otherSeveral} onChange={(on) => set({ ...config, relation: { ...rel, pairedLimit: on ? null : 1 } })} /> : null}
+          {twoWay ? <Check label={t("severalTarget")} checked={otherSeveral} onChange={(on) => set({ ...config, relation: { ...rel, pairedLimit: on ? null : 1 } })} /> : null}
         </div>
       ) : null}
       {!anyMode && twoWay && (rel?.pairedPropId === "auto" || partner) ? (
-        <Row label="Name on target">
+        <Row label={t("nameOnTarget")}>
           {(id) => (
             <input
               id={id}
               value={rel?.pairedName ?? partner?.name ?? ""}
               maxLength={60}
-              placeholder="This table's name"
+              placeholder={t("thisTableName")}
               onChange={(e) => set({ ...config, relation: { ...rel!, pairedName: e.target.value } })}
               className={control}
             />
@@ -318,14 +329,14 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
       ) : null}
       {exists || prop.config?.links ? (
         <div className="flex flex-col items-start gap-1 pl-[132px]">
-          <button type="button" onClick={() => void removeBoth(delSure)} title="Deletes this field and the one on the other table, with their links" className="h-8 rounded-sm px-2 text-sm text-danger-ink outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark)">
-            {delSure ? "Delete anyway" : "Delete relation"}
+          <button type="button" onClick={() => void removeBoth(delSure)} title={t("deleteHint")} className="h-8 rounded-sm px-2 text-sm text-danger-ink outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark)">
+            {delSure ? t("deleteAnyway") : t("deleteRelation")}
           </button>
           {delErr ? <span role="alert" className="text-sm text-danger-ink">{delErr}</span> : null}
         </div>
       ) : null}
       {!exists && target?.privateTeamspace ? (
-        <p role="note" className="pl-[132px] text-sm text-ink-3">Everyone who can open this table sees how many rows are linked, and rollups will show totals from it</p>
+        <p role="note" className="pl-[132px] text-sm text-ink-3">{t("exposed")}</p>
       ) : null}
     </>
   );
@@ -335,6 +346,8 @@ const NUMERIC_CALC = new Set<CalcFn>(["count_all", "count_values", "count_unique
 
 function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEditorProps) {
   const relProps = props.filter((p) => p.type === "relation" && p.config?.relation?.databaseId);
+  const t = useTranslations("database.registry");
+  const tc = useTranslations("database.calc");
   const r = config.rollup;
   const selectedRel = relProps.find((p) => p.id === r?.relationPropId) ?? relProps[0];
   const targetDbId = selectedRel?.config?.relation?.databaseId;
@@ -370,34 +383,34 @@ function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEdit
     if (validTarget && targetType && r?.targetType !== targetType) put({ targetType });
   }, [validTarget, targetType]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!relProps.length) return <p className="text-sm text-ink-3">Add a Relation column to this table first.</p>;
+  if (!relProps.length) return <p className="text-sm text-ink-3">{t("addRelation")}</p>;
 
   return (
     <>
-      <Row label="Relation">
+      <Row label={t("relation")}>
         {(id) => (
           <Select id={id} value={curRelId} onChange={(relationPropId) => put({ relationPropId, targetPropId: "", filter: undefined })} options={relProps.map((p): [string, string] => [p.id, p.name])} />
         )}
       </Row>
-      <Row label="Property">
+      <Row label={t("property")}>
         {(id) => (
           <Select
             id={id}
             value={curTargetId}
             onChange={(targetPropId) => put({ targetPropId, fn: rollupFnsFor(targetProps.find((x) => x.id === targetPropId)!).includes(curFn) ? curFn : "count_all" })}
-            options={targetProps.length ? targetProps.map((p): [string, string] => [p.id, p.name]) : [["", "Loading…"]]}
+            options={targetProps.length ? targetProps.map((p): [string, string] => [p.id, p.name]) : [["", t("loading")]]}
           />
         )}
       </Row>
-      <Row label="Calculate">
+      <Row label={t("calculate")}>
         {(id) => (
-          <Select id={id} value={curFn} onChange={(fn) => put({ fn: fn as CalcFn })} options={fns.map((fn): [CalcFn, string] => [fn, CALC_LABEL[fn]])} />
+          <Select id={id} value={curFn} onChange={(fn) => put({ fn: fn as CalcFn })} options={fns.map((fn): [CalcFn, string] => [fn, tc(fn)])} />
         )}
       </Row>
       {targetProps.length ? (
         // Which related rows count: the view filter builder over the related table's columns (evaluated by compileFilter).
         <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
-          <span className="text-sm text-ink-3">Filter</span>
+          <span className="text-sm text-ink-3">{t("filter")}</span>
           <span>
             <FilterEditor
               props={targetProps as Prop[]}
@@ -418,23 +431,30 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
   date: (p) => <DateEditor {...p} />,
   created_time: (p) => <DateEditor {...p} range={false} />,
   edited_time: (p) => <DateEditor {...p} range={false} />,
-  person: ({ config, set }) => <Check label="Limit to one person" checked={config.person?.limit === 1} onChange={(on) => set({ ...config, person: { limit: on ? 1 : null } })} />,
-  files: ({ config, set }) => <Check label="Limit to one file" checked={config.files?.max === 1} onChange={(on) => set({ ...config, files: { max: on ? 1 : 100 } })} />,
+  person: function PersonConfig({ config, set }) {
+    const t = useTranslations("database.registry");
+    return <Check label={t("onePerson")} checked={config.person?.limit === 1} onChange={(on) => set({ ...config, person: { limit: on ? 1 : null } })} />;
+  },
+  files: function FilesConfig({ config, set }) {
+    const t = useTranslations("database.registry");
+    return <Check label={t("oneFile")} checked={config.files?.max === 1} onChange={(on) => set({ ...config, files: { max: on ? 1 : 100 } })} />;
+  },
   relation: (p) => <RelationEditor {...p} />,
   rollup: (p) => <RollupEditor {...p} />,
-  button: ({ config, set }) => {
+  button: function ButtonPropConfig({ config, set }) {
+    const t = useTranslations("database.registry");
     const b = config.button ?? { label: "Run", actions: [] };
     // H4: edit the stored steps as they are (a bad one shows its error), never a parsed-or-empty copy.
     const actions = (Array.isArray(b.actions) ? b.actions : []) as ButtonAction[];
     return (
       <>
-        <Row label="Label">
+        <Row label={t("label")}>
           {(id) => (
             <input
               id={id}
               value={b.label}
               maxLength={100}
-              placeholder="Run"
+              placeholder={t("run")}
               onChange={(e) => set({ ...config, button: { ...b, label: e.target.value } })}
               className={control}
             />
@@ -451,16 +471,22 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
       </>
     );
   },
-  subtable: ({ config, set }) => (
+  subtable: function SubtableConfig({ config, set }) {
+    const t = useTranslations("database.registry");
+    const tl = useTranslations("labels.subtable");
+    return (
     <>
-      <Row label="Each row's table">
-        {(id) => <Select id={id} value={templateOf({ config })} onChange={(template) => set({ ...config, subtable: { template } })} options={(Object.keys(SUBTABLE_TEMPLATES) as SubtableTemplate[]).map((k): [SubtableTemplate, string] => [k, `${SUBTABLE_TEMPLATES[k].label} (${SUBTABLE_TEMPLATES[k].hint})`])} />}
+      <Row label={t("rowTable")}>
+        {(id) => <Select id={id} value={templateOf({ config })} onChange={(template) => set({ ...config, subtable: { template } })} options={(Object.keys(SUBTABLE_TEMPLATES) as SubtableTemplate[]).map((k): [SubtableTemplate, string] => [k, tl("option", { label: tl(`${k}.label`), hint: tl(`${k}.hint`) })])} />}
       </Row>
-      <p className="text-sm text-ink-3">Every row gets its own table in its page, made from this template the first time it is opened. Tables that already exist keep their columns.</p>
+      <p className="text-sm text-ink-3">{t("rowTableHelp")}</p>
     </>
-  ),
-  unique_id: ({ config, set }) => (
-    <Row label="Prefix">
+    );
+  },
+  unique_id: function UniqueIdConfig({ config, set }) {
+    const t = useTranslations("database.registry");
+    return (
+    <Row label={t("prefix")}>
       {(id) => (
         <span className="flex items-center gap-3">
           <input
@@ -475,7 +501,8 @@ const CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => ReactNode>> = {
         </span>
       )}
     </Row>
-  ),
+    );
+  },
   ...MORE_CONFIG,
   // formula: PropEditor renders 1B's FormulaEditor itself (it imports NumberFormatEditor from here, so no cycle).
 };

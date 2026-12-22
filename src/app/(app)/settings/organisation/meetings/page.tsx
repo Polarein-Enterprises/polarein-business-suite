@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import { MeetingSettingsPage } from "@/components/settings/meetings/MeetingSettings";
 import { canManageOrg } from "@/lib/org";
 import { aiConfigured } from "@/server/meetings/ai";
@@ -9,7 +10,9 @@ import { getOrgPeople } from "@/server/org";
 import { orgPageUser } from "@/server/org-gate";
 import { speechHealth } from "../../../../../../server/stt/health";
 
-export const metadata = { title: "Meetings" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("meetings") };
+}
 
 /** Settings ▸ Organisation ▸ Meetings (spec 7.3: MT-5, MT-11, MT-14). Members see the rules read-only but shape templates and destinations. */
 export default async function OrgMeetingsPage() {

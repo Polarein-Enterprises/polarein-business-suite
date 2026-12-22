@@ -4,6 +4,7 @@
  * Present mode: one section at a time, split at the page's top-level headings (the highest heading level used).
  * → ↓ Space PageDown: next · ← ↑ PageUp: back · Home/End · F: full screen · Esc: back to the page.
  */
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -34,6 +35,7 @@ const CSS = `
 const headingLevel = (b: Block) => (b.type === "heading" ? Number(b.html.match(/<h([1-6])/)?.[1] ?? 0) : 0);
 
 export function Present({ page, blocks }: { page: { id: string; title: string; iconEmoji: string | null }; blocks: Block[] }) {
+  const t = useTranslations("page.present");
   const router = useRouter();
   const sections = useMemo(() => {
     const levels = blocks.map(headingLevel).filter(Boolean);
@@ -74,10 +76,10 @@ export function Present({ page, blocks }: { page: { id: string; title: string; i
 
   const section = sections[i] ?? [];
   return (
-    <main className="pbs-present" aria-roledescription="presentation">
+    <main className="pbs-present" aria-roledescription={t("role")}>
       <style>{CSS}</style>
       <div className="pbs-present-stage">
-        <article key={i} className="pbs-present-body enter" aria-label={`Section ${i + 1} of ${sections.length}`}>
+        <article key={i} className="pbs-present-body enter" aria-label={t("section", { number: String(i + 1), total: String(sections.length) })}>
           {i === 0 ? (
             <h1 className="pbs-present-title">
               {page.iconEmoji ? `${page.iconEmoji} ` : ""}
@@ -87,26 +89,26 @@ export function Present({ page, blocks }: { page: { id: string; title: string; i
           {section.map((b) => (
             <div key={b.id} dangerouslySetInnerHTML={{ __html: b.html }} />
           ))}
-          {!blocks.length ? <p className="text-ink-3">This page is empty.</p> : null}
+          {!blocks.length ? <p className="text-ink-3">{t("empty")}</p> : null}
         </article>
       </div>
       <div className="pbs-present-bar">
         <Link href={`/p/${page.id}`} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink">
-          Exit
+          {t("exit")}
         </Link>
-        <span className="max-[640px]:hidden">← → move between sections · F full screen · Esc exit</span>
+        <span className="max-[640px]:hidden">{t("keys")}</span>
         <span className="ml-auto flex items-center gap-1">
-          <button type="button" aria-label="Previous section" disabled={i === 0} onClick={() => setI(i - 1)} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent">
+          <button type="button" aria-label={t("previous")} disabled={i === 0} onClick={() => setI(i - 1)} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent">
             ←
           </button>
           <span className="num px-1" aria-live="polite">
             {i + 1} / {sections.length}
           </span>
-          <button type="button" aria-label="Next section" disabled={i === last} onClick={() => setI(i + 1)} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent">
+          <button type="button" aria-label={t("next")} disabled={i === last} onClick={() => setI(i + 1)} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent">
             →
           </button>
           <button type="button" onClick={() => void document.documentElement.requestFullscreen().catch(() => {})} className="rounded-sm px-2 py-1 transition-colors hover:bg-hover hover:text-ink">
-            Full screen
+            {t("fullScreen")}
           </button>
         </span>
       </div>

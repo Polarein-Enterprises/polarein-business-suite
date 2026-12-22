@@ -10,10 +10,11 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
-import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type FormAccess, type FormFieldConfig } from "@/lib/forms";
+import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type FormAccess, type FormFieldConfig, formUploadLimit } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps, getVisibleProps } from "./databases";
+import { uploadLimit } from "./general/upload-limit";
 import { findForm, FORMS_OFF, orgSecurity } from "./org-security";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, getSignedInUser, type CurrentUser } from "./session";
@@ -159,6 +160,9 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
     }
     if (parsed.opensAt && parsed.opensAt !== form.opensAt?.toISOString() && new Date(parsed.opensAt) <= new Date()) throw new AppError("VALIDATION", "Pick an opening time in the future.");
     if (parsed.opensRepeat && !(parsed.opensAt ?? form.opensAt)) throw new AppError("VALIDATION", "Set an opening time to repeat.");
+    // A new field must be a column of this table. One already on the form (its column since deleted, say) is kept as before.
+    const known = new Set([...((form.fields as unknown as FormFieldConfig[]) ?? []).map((f) => f.propId), ...(await getProps(form.databasePageId)).map((p) => p.id)]);
+    const fields = parsed.fields.filter((f) => known.has(f.propId));
     await db
       .update(databaseForms)
       .set({
@@ -166,7 +170,7 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
         title: parsed.title,
         description: parsed.description ?? null,
         thankYou: parsed.thankYou,
-        fields: parsed.fields,
+        fields,
         status,
         enabled: status === "open",
         access,
@@ -186,7 +190,7 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
     await audit(user, form.databasePageId, "form.update", {
       formId: form.id,
       title: parsed.title,
-      fields: parsed.fields.length,
+      fields: fields.length,
       ...(status !== form.status ? { status } : {}),
       ...(parsed.notifyOwners !== undefined && parsed.notifyOwners !== form.notifyOwners ? { notifyOwners: parsed.notifyOwners } : {}),
     });
@@ -232,6 +236,8 @@ export type PublicFormResult =
   | { state: "signin" }
   | {
       state: "open";
+      /** The most one answer may upload (7.8 GP-12). */
+      maxUploadMb: number;
       token: string;
       title: string;
       description: string | null;
@@ -279,6 +285,7 @@ export async function loadPublicForm(token: string): Promise<PublicFormResult> {
 
   return {
     state: "open",
+    maxUploadMb: formUploadLimit(row.form.access, await uploadLimit(row.table.workspaceId)).mb,
     token: row.form.token,
     title: row.form.title,
     description: row.form.description,

@@ -4,6 +4,7 @@
  * After a bare link is pasted (WS-14): a small menu under the block offering an embed for supported
  * sites, a bookmark card for the rest, or keeping the plain link. Esc or typing dismisses it.
  */
+import { useTranslations } from "next-intl";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { parseGoogleUrl } from "@/lib/drive";
 import { linkDriveFile } from "@/server/drive-actions";
@@ -16,6 +17,7 @@ import { mentionLink } from "./blocks/linkMention"; // 4C
 export type Pasted = { url: string; blockId: string };
 
 export function PastePrompt({ editor, pasted, onDone }: { editor: PageEditor; pasted: Pasted; onDone: () => void }) {
+  const t = useTranslations("editor.paste");
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const embed = toEmbed(pasted.url);
   const pageId = useContext(HostPageContext);
@@ -64,30 +66,30 @@ export function PastePrompt({ editor, pasted, onDone }: { editor: PageEditor; pa
 
   if (!pos) return null;
   return (
-    <div role="menu" aria-label="Pasted link" className="pbs-paste-menu" style={{ top: pos.top, left: pos.left }}>
+    <div role="menu" aria-label={t("label")} className="pbs-paste-menu" style={{ top: pos.top, left: pos.left }}>
       {video ? (
         <button type="button" role="menuitem" onClick={convert} className="pbs-paste-video">
           <span className="pbs-paste-thumb">{thumbSrc(meta.thumb) ? <img src={thumbSrc(meta.thumb)} alt="" /> : null}</span>
           <span className="flex min-w-0 flex-col">
-            <span>Embed video</span>
+            <span>{t("embedVideo")}</span>
             <span className="truncate text-xs text-ink-3">{meta.title || video.provider}</span>
           </span>
         </button>
       ) : (
         <button type="button" role="menuitem" onClick={convert}>
-          {embed ? `Embed ${embed.provider}` : "Create bookmark"}
+          {embed ? t("embed", { provider: embed.provider }) : t("bookmark")}
         </button>
       )}
       {google && pageId ? (
         <button type="button" role="menuitem" onClick={() => void linkDrive()}>
-          {driveError ?? (google.kind === "folder" ? "Link Drive folder" : "Link Drive file")}
+          {driveError ?? (google.kind === "folder" ? t("linkFolder") : t("linkFile"))}
         </button>
       ) : null}
       <button type="button" role="menuitem" onClick={() => (mentionLink(editor, pasted), onDone())}>
-        Mention
+        {t("mention")}
       </button>
       <button type="button" role="menuitem" onClick={onDone}>
-        Keep as link
+        {t("keep")}
       </button>
     </div>
   );

@@ -9,6 +9,7 @@ import { createExtension } from "@blocknote/core";
 import { SuggestionMenu } from "@blocknote/core/extensions";
 import { createReactBlockSpec } from "@blocknote/react";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useContext, useState } from "react";
 import { DirectoryContext } from "../blocks";
 
@@ -27,29 +28,31 @@ const linkShortcut = createExtension({
 });
 
 function PagePicker({ onPick, disabled }: { onPick: (id: string, title: string) => void; disabled: boolean }) {
+  const t = useTranslations("editor.linkToPage");
   const dir = useContext(DirectoryContext);
   const [q, setQ] = useState("");
   const query = q.trim().toLowerCase();
   const hits = (dir?.pages ?? []).filter((p) => !query || (p.title || "Untitled").toLowerCase().includes(query)).slice(0, 8);
-  if (disabled) return <span className="pbs-link-to-page text-ink-3">Link to a page</span>;
+  if (disabled) return <span className="pbs-link-to-page text-ink-3">{t("label")}</span>;
   return (
     <div className="pbs-page-picker" contentEditable={false}>
-      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search for a page to link" aria-label="Page to link" />
-      <ul role="listbox" aria-label="Pages">
+      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("search")} aria-label={t("field")} />
+      <ul role="listbox" aria-label={t("pages")}>
         {hits.map((p) => (
           <li key={p.id}>
             <button type="button" role="option" aria-selected={false} onClick={() => onPick(p.id, p.title)}>
-              {p.iconEmoji ?? "📄"} {p.title || "Untitled"}
+              {p.iconEmoji ?? "📄"} {p.title || t("untitled")}
             </button>
           </li>
         ))}
-        {hits.length === 0 ? <li className="text-ink-3">No pages match</li> : null}
+        {hits.length === 0 ? <li className="text-ink-3">{t("noMatch")}</li> : null}
       </ul>
     </div>
   );
 }
 
 function LinkToPageView({ pageId, title, editable, onPick }: { pageId: string; title: string; editable: boolean; onPick: (id: string, title: string) => void }) {
+  const t = useTranslations("editor.linkToPage");
   const dir = useContext(DirectoryContext);
   if (!pageId && title) return <span className="pbs-link-to-page text-ink-3" contentEditable={false}>{title}</span>; // 7.6 AC-14: "Not shared with you" for a client
   if (!pageId) return <PagePicker onPick={onPick} disabled={!editable} />;
@@ -57,7 +60,7 @@ function LinkToPageView({ pageId, title, editable, onPick }: { pageId: string; t
   return (
     <Link href={`/p/${pageId}`} className="pbs-link-to-page" contentEditable={false} draggable={false}>
       <span aria-hidden>{page?.iconEmoji ?? "📄"}</span>
-      <span>{page ? page.title || "Untitled" : title || "Page you can't open"}</span>
+      <span>{page ? page.title || t("untitled") : title || t("cantOpen")}</span>
     </Link>
   );
 }

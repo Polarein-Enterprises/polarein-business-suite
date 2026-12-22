@@ -8,12 +8,12 @@
  */
 import { z } from "zod";
 import { cappedForm, isTooLarge } from "@/lib/capped-body";
-import { MAX_UPLOAD_BYTES } from "@/lib/files";
 import { filesToTree } from "@/lib/md-tree";
 import { instantiatePages } from "@/lib/page-templates";
 import { readZip } from "@/lib/zip";
 import { markdownToState } from "@/server/blocknote";
 import { db } from "@/server/db";
+import { uploadLimit } from "@/server/general/upload-limit";
 import { importIntoNewTables, previewSheets } from "@/server/import-actions";
 import { insertPages, resolveHome, type NewPage } from "@/server/page-data";
 import { AppError } from "@/server/pages";
@@ -24,8 +24,6 @@ import { MAX_IMPORT_SHEETS } from "@/lib/import-types";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const MAX_PAGES = 500;
-const MAX_BODY = MAX_UPLOAD_BYTES + 64 * 1024; // the file plus the form fields
-const TOO_BIG = `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`;
 const MAX_ZIP_RATIO = 100; // unpacked size over zip size: text compresses well, a zip bomb far more
 const text = (d: Uint8Array) => new TextDecoder().decode(d);
 
@@ -33,6 +31,9 @@ export async function POST(request: Request) {
   const crossSite = assertSameOrigin(request);
   if (crossSite) return crossSite;
   const user = await getCurrentUser(); // signed in before any body is read
+  const limit = await uploadLimit(user.workspaceId);
+  const TOO_BIG = `Files can be up to ${limit.mb} MB.`;
+  const MAX_BODY = limit.bytes + 64 * 1024; // the file plus the form fields
   if (Number(request.headers.get("content-length")) > MAX_BODY) return fail(413, TOO_BIG);
   let form: FormData | null = null;
   try {
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
   }
   const file = form?.get("file");
   if (!(file instanceof File) || !file.size) return fail(400, "Choose a .md or .zip file to import.");
-  if (file.size > MAX_UPLOAD_BYTES) return fail(413, TOO_BIG);
+  if (file.size > limit.bytes) return fail(413, TOO_BIG);
   const target = z.object({ parentId: z.uuid().nullable(), teamspaceId: z.uuid().nullable() }).safeParse({ parentId: form!.get("parentId") || null, teamspaceId: form!.get("teamspaceId") || null });
   if (!target.success) return fail(400, "That destination isn't valid.");
   try {

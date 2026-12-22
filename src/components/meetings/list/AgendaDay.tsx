@@ -1,4 +1,6 @@
 import { cx } from "@/components/ui/cx";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 import { dayKey } from "./group";
 
 /*
@@ -7,7 +9,8 @@ import { dayKey } from "./group";
  * accessible date; both drawn dates are decoration for it.
  */
 export function AgendaDay({ label, at, timeZone, now, children }: { label: string; at: Date; timeZone: string; now: Date; children: React.ReactNode }) {
-  const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone }).format(at);
+  const loc = useUserLocale();
+  const f = (o: Intl.DateTimeFormatOptions) => formatDate(at, loc, { locale: "en-GB", timeZone }, o);
   const today = dayKey(at, timeZone) === dayKey(now, timeZone);
   const weekday = f({ weekday: "short" });
   const full = `${weekday} ${f({ day: "numeric", month: "short" })}`;
@@ -16,7 +19,7 @@ export function AgendaDay({ label, at, timeZone, now, children }: { label: strin
       <h2 className="sr-only">{label}</h2>
       <div aria-hidden className="hidden w-14 shrink-0 flex-col items-center gap-0.5 pt-2 sm:flex">
         <span className={cx("text-xs font-medium uppercase", today ? "text-accent-text" : "text-ink-3")}>{weekday}</span>
-        <span className={cx("num grid size-10 place-items-center rounded-full text-xl font-medium", today ? "bg-accent text-accent-ink" : "text-ink")}>{f({ day: "numeric" })}</span>
+        <span className={cx("num grid size-10 place-items-center rounded-full text-xl font-medium", today ? "bg-accent text-accent-ink" : "text-ink")}>{formatDate(at, { ...loc, dateFormat: undefined }, { locale: "en-GB", timeZone }, { day: "numeric" })}</span>
       </div>
       <p aria-hidden className="px-1 text-sm font-medium text-ink sm:hidden">
         {label === full ? full : `${label} · ${full}`}

@@ -7,14 +7,17 @@
  * Per-person view options kept in the browser (MT-2, MT-17): text size, auto-scroll, timestamps, show edits.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
 import { assignSpeaker, assignSpeakerByName, editSegment, revertSegment } from "@/server/meeting-actions";
 import { clock } from "@/lib/meetings/transcript";
 import { Button } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
 import { IconChevronDown, IconChevronUp, IconPlus, IconSearch } from "@/components/ui/icons";
-import { act, fmtTime, GAP_REASON, type Gap, type Pause, type Segment } from "./shared";
+import { useUserLocale } from "@/i18n/user-locale";
+import { act, fmtTime, type Gap, type Pause, type Segment } from "./shared";
 
+const GAP_REASONS = ["network", "mic_lost", "tab_ended", "browser_closed", "server_restart", "unknown"];
 const PREFS_KEY = "pbs.transcript.prefs";
 type Prefs = { large: boolean; autoScroll: boolean; times: boolean; edits: boolean };
 const DEFAULT_PREFS: Prefs = { large: false, autoScroll: true, times: true, edits: true };
@@ -58,6 +61,8 @@ function highlight(text: string, q: string): ReactNode {
 }
 
 export function Transcript(p: Props) {
+  const t = useTranslations("meetings.transcript");
+  const loc = useUserLocale();
   const box = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
@@ -146,14 +151,14 @@ export function Transcript(p: Props) {
   return (
     <div className={cx("relative flex min-h-0 flex-col", p.className)}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 text-sm text-ink-3">
-        <span role="group" aria-label="Text size" className="flex rounded-sm border border-line p-px">
+        <span role="group" aria-label={t("textSize")} className="flex rounded-sm border border-line p-px">
           {(["Normal", "Large"] as const).map((l) => (
             <button key={l} type="button" aria-pressed={prefs.large === (l === "Large")} onClick={() => setPref("large", l === "Large")} className={cx("h-6 rounded-xs px-2 text-xs", prefs.large === (l === "Large") ? "bg-hover font-medium text-ink" : "hover:text-ink")}>
-              {l}
+              {l === "Large" ? t("large") : t("normal")}
             </button>
           ))}
         </span>
-        {([["autoScroll", "Auto-scroll"], ["times", "Show timestamps"], ...(p.live ? [] : [["edits", "Show edits"]])] as [keyof Prefs, string][]).map(([k, l]) => (
+        {([["autoScroll", t("autoScroll")], ["times", t("times")], ...(p.live ? [] : [["edits", t("edits")]])] as [keyof Prefs, string][]).map(([k, l]) => (
           <label key={k} className="flex items-center gap-1.5">
             <input type="checkbox" checked={prefs[k]} onChange={(e) => setPref(k, e.target.checked)} className="accent-(--color-accent)" />
             {l}
@@ -171,22 +176,22 @@ export function Transcript(p: Props) {
                 if (e.key === "Enter" && matches.length) setHit((h) => (e.shiftKey ? (h - 1 + matches.length) % matches.length : (h + 1) % matches.length));
                 if (e.key === "Escape") setQ("");
               }}
-              placeholder="Search the transcript"
-              aria-label="Search the transcript"
+              placeholder={t("search")}
+              aria-label={t("search")}
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-4"
             />
-            {q.trim() ? <span className="shrink-0 text-xs text-ink-3 num">{matches.length ? `${Math.min(hit, matches.length - 1) + 1} of ${matches.length}` : "No matches"}</span> : null}
+            {q.trim() ? <span className="shrink-0 text-xs text-ink-3 num">{matches.length ? t("matchOf", { index: Math.min(hit, matches.length - 1) + 1, total: matches.length }) : t("noMatches")}</span> : null}
           </label>
           {matches.length > 1 ? (
             <span className="flex">
-              <Button variant="ghost" size="sm" aria-label="Previous match" onClick={() => setHit((h) => (h - 1 + matches.length) % matches.length)}><IconChevronUp size={14} /></Button>
-              <Button variant="ghost" size="sm" aria-label="Next match" onClick={() => setHit((h) => (h + 1) % matches.length)}><IconChevronDown size={14} /></Button>
+              <Button variant="ghost" size="sm" aria-label={t("previous")} onClick={() => setHit((h) => (h - 1 + matches.length) % matches.length)}><IconChevronUp size={14} /></Button>
+              <Button variant="ghost" size="sm" aria-label={t("next")} onClick={() => setHit((h) => (h + 1) % matches.length)}><IconChevronDown size={14} /></Button>
             </span>
           ) : null}
           {p.onShowHidden ? (
             <label className="flex items-center gap-1.5 text-sm text-ink-3">
               <input type="checkbox" checked={Boolean(p.showHidden)} onChange={(e) => p.onShowHidden!(e.target.checked)} className="accent-(--color-accent)" />
-              Show hidden lines
+              {t("hidden")}
             </label>
           ) : null}
         </div>
@@ -200,27 +205,27 @@ export function Transcript(p: Props) {
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         role="log"
         aria-live={p.live ? "polite" : undefined}
-        aria-label="Transcript"
+        aria-label={t("label")}
       >
         {!items.length && !p.partials?.some((x) => x.text) ? (
-          <p className="py-10 text-center text-sm text-ink-3">{p.live ? "Lines appear here a moment after people speak." : "No transcript lines."}</p>
+          <p className="py-10 text-center text-sm text-ink-3">{p.live ? t("liveEmpty") : t("empty")}</p>
         ) : null}
         <ol className="flex flex-col">
           {items.map((it) => {
             if (it.kind === "gap")
               return (
                 <li key={`g${it.g.id}`} className="my-2 rounded-sm bg-surface-sunken px-3 py-1.5 text-xs text-ink-3 num">
-                  Not recorded {clock(it.g.startMs)} to {clock(it.g.endMs)}
-                  {it.g.channel === "tab" ? ", Them" : it.g.channel === "mic" && p.segments.some((s) => s.speakerLabel === "them") ? ", Us" : ""} ({GAP_REASON[it.g.reason] ?? it.g.reason})
-                  {it.g.status === "repairing" ? " · filling in from the safety copy…" : ""}
+                  {t("notRecorded", { from: clock(it.g.startMs), to: clock(it.g.endMs) })}
+                  {it.g.channel === "tab" ? t("them") : it.g.channel === "mic" && p.segments.some((s) => s.speakerLabel === "them") ? t("us") : ""} ({GAP_REASONS.includes(it.g.reason) ? t(`gapReason.${it.g.reason}`) : it.g.reason})
+                  {it.g.status === "repairing" ? t("filling") : ""}
                 </li>
               );
             if (it.kind === "pause")
               return (
                 <li key={`p${it.p.wall_start}`} className="my-2 flex items-center gap-3 text-xs text-ink-3 num">
                   <span className="h-px flex-1 bg-line" />
-                  Paused {fmtTime(it.p.wall_start, p.timeZone)}
-                  {it.p.wall_end ? ` to ${fmtTime(it.p.wall_end, p.timeZone)}` : ""}
+                  {t("paused", { time: fmtTime(it.p.wall_start, p.timeZone, loc) })}
+                  {it.p.wall_end ? t("until", { time: fmtTime(it.p.wall_end, p.timeZone, loc) }) : ""}
                   <span className="h-px flex-1 bg-line" />
                 </li>
               );
@@ -245,7 +250,7 @@ export function Transcript(p: Props) {
                   disabled={!p.onSeek}
                   onClick={() => p.onSeek?.(s.startMs)}
                   className="w-12 shrink-0 pt-0.5 text-left text-xs text-ink-3 num enabled:hover:text-accent-text disabled:cursor-default"
-                  aria-label={p.onSeek ? `Play from ${clock(s.startMs)}` : undefined}
+                  aria-label={p.onSeek ? t("playFrom", { time: clock(s.startMs) }) : undefined}
                 >
                   {clock(s.startMs)}
                 </button> : null}
@@ -262,16 +267,16 @@ export function Transcript(p: Props) {
                           if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), void save(s));
                           if (e.key === "Escape") setEditing(null);
                         }}
-                        aria-label="Line text"
+                        aria-label={t("lineText")}
                         className={cx("w-full resize-none rounded-sm border border-accent bg-field px-2 py-1 text-ink outline-none", text)}
                       />
                       <span className="flex gap-1.5">
-                        <Button size="sm" variant="primary" onClick={() => void save(s)}>Save</Button>
-                        <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                        <Button size="sm" variant="primary" onClick={() => void save(s)}>{t("save")}</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>{t("cancel")}</Button>
                       </span>
                     </div>
                   ) : p.canEdit && !s.isSuppressed ? (
-                    <button type="button" onClick={() => (setEditing(s.id), setDraft(s.text))} className={cx("w-full cursor-text rounded-xs text-left text-ink hover:bg-hover/60", text)} title="Click to fix this line">
+                    <button type="button" onClick={() => (setEditing(s.id), setDraft(s.text))} className={cx("w-full cursor-text rounded-xs text-left text-ink hover:bg-hover/60", text)} title={t("clickToFix")}>
                       {highlight(s.text, q)}
                     </button>
                   ) : (
@@ -279,8 +284,8 @@ export function Transcript(p: Props) {
                   )}
                   {s.edited && !isEditing && prefs.edits ? (
                     <span className="mt-0.5 flex items-center gap-2 text-xs text-ink-3">
-                      edited
-                      {p.canEdit ? <button type="button" onClick={() => void undo(s)} className="rounded-xs hover:text-ink hover:underline">Undo edit</button> : null}
+                      {t("edited")}
+                      {p.canEdit ? <button type="button" onClick={() => void undo(s)} className="rounded-xs hover:text-ink hover:underline">{t("undo")}</button> : null}
                     </span>
                   ) : null}
                 </div>
@@ -288,8 +293,8 @@ export function Transcript(p: Props) {
                   <button
                     type="button"
                     onClick={() => p.onAddToNotes!(s)}
-                    aria-label="Add to notes"
-                    title="Add to notes"
+                    aria-label={t("addToNotes")}
+                    title={t("addToNotes")}
                     className="absolute top-1 right-1 grid size-6 place-items-center rounded-xs bg-surface-raised text-ink-3 opacity-0 shadow-sm transition-opacity group-hover/line:opacity-100 hover:text-ink focus-visible:opacity-100 pointer-coarse:opacity-60"
                   >
                     <IconPlus size={14} />
@@ -318,7 +323,7 @@ export function Transcript(p: Props) {
           }}
           className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-accent px-3 py-1 text-sm font-medium text-accent-ink shadow-md pop-in"
         >
-          Jump to latest
+          {t("latest")}
         </button>
       ) : null}
     </div>
@@ -326,6 +331,7 @@ export function Transcript(p: Props) {
 }
 
 function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }: Props & { label: string; name: string }) {
+  const t = useTranslations("meetings.transcript");
   const [open, setOpen] = useState(false);
   const [other, setOther] = useState("");
   if (!canName) return <p className="text-sm font-medium text-ink-2">{name}</p>;
@@ -344,12 +350,12 @@ function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }
       onOpenChange={setOpen}
       className="w-60 p-1"
       trigger={
-        <button type="button" className="-ml-1 rounded-xs px-1 text-sm font-medium text-ink-2 hover:bg-hover hover:text-ink" title="Who is this?">
+        <button type="button" className="-ml-1 rounded-xs px-1 text-sm font-medium text-ink-2 hover:bg-hover hover:text-ink" title={t("whoIsThis")}>
           {name}
         </button>
       }
     >
-      <p className="px-2 py-1.5 text-xs text-ink-3">Who is this?</p>
+      <p className="px-2 py-1.5 text-xs text-ink-3">{t("whoIsThis")}</p>
       {attendees.map((a) => (
         <button key={a.id} type="button" onClick={() => void pick(a.id)} className={cx("flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11", a.speakerLabel === label && "font-medium text-accent-text")}>
           {a.name}
@@ -357,11 +363,11 @@ function Speaker({ label, name, meetingId, attendees, canName, fail, onChanged }
       ))}
       {attendees.some((a) => a.speakerLabel === label) ? (
         <button type="button" onClick={() => void pick(null)} className="flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm text-ink-3 hover:bg-hover">
-          Clear the name
+          {t("clearName")}
         </button>
       ) : null}
       <form onSubmit={(e) => (e.preventDefault(), e.stopPropagation())} className="mt-1 border-t border-line p-1.5">
-        <input value={other} onChange={(e) => setOther(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), e.stopPropagation(), void byName())} maxLength={80} placeholder="Someone else: type a name" aria-label="Name" className="h-8 w-full rounded-sm border border-line bg-field px-2 text-sm text-ink outline-none focus:border-accent" />
+        <input value={other} onChange={(e) => setOther(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), e.stopPropagation(), void byName())} maxLength={80} placeholder={t("someoneElse")} aria-label={t("name")} className="h-8 w-full rounded-sm border border-line bg-field px-2 text-sm text-ink outline-none focus:border-accent" />
       </form>
     </Popover>
   );

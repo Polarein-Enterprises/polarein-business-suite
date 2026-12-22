@@ -6,24 +6,26 @@
  */
 import { createReactBlockSpec } from "@blocknote/react";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useContext } from "react";
 import { MeetingList } from "@/components/meetings/list/MeetingList";
 import { listPageMeetings } from "@/server/meeting-actions";
 import { HostPageContext } from "../components/ComponentBlock";
 
 function MeetingListView() {
+  const t = useTranslations("editor.meetingList");
   const pageId = useContext(HostPageContext);
   return (
-    <section aria-label="Meetings" className="flex w-full flex-col gap-1 rounded-md border border-line px-2 py-2" contentEditable={false}>
+    <section aria-label={t("title")} className="flex w-full flex-col gap-1 rounded-md border border-line px-2 py-2" contentEditable={false}>
       <div className="flex items-center gap-2 px-2">
-        <h3 className="mr-auto text-sm font-semibold text-ink">Meetings</h3>
+        <h3 className="mr-auto text-sm font-semibold text-ink">{t("title")}</h3>
         {pageId ? (
           <Link href={`/meetings?new=1&ctx=page:${pageId}`} className="text-sm font-medium text-ink-2 hover:text-ink">
-            New meeting
+            {t("new")}
           </Link>
         ) : null}
       </div>
-      {pageId ? <MeetingList timeZone="UTC" load={(c) => listPageMeetings(pageId, c)} empty={<span className="px-2 text-sm">No meetings linked to this page yet.</span>} /> : null}
+      {pageId ? <MeetingList timeZone="UTC" load={(c) => listPageMeetings(pageId, c)} empty={<span className="px-2 text-sm">{t("empty")}</span>} /> : null}
     </section>
   );
 }

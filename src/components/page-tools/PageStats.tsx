@@ -5,10 +5,14 @@
  * Hover shows who edited last and when; click opens the analytics panel, which this mounts for pages that have no
  * page menu of their own (databases, dashboards). Server: getPageStats (src/server/page-tools.ts).
  */
+import { useTranslations } from "next-intl";
+import { browserToday } from "@/components/drive/app-text";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import { useEffect, useState } from "react";
 import type { PageStats as Stats } from "@/server/analytics";
 import { getPageStats } from "@/server/page-tools";
-import { PageAnalytics, openPageAnalytics, relative } from "./Analytics";
+import { PageAnalytics, openPageAnalytics, useRelative } from "./Analytics";
 import { Tooltip } from "@/components/ui/Tooltip";
 
 /**
@@ -30,6 +34,9 @@ export const crumbMeta =
   "num mr-1 w-fit shrink-0 rounded-sm px-1 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink max-sm:absolute max-sm:top-full max-sm:right-0 max-sm:z-10 max-sm:mt-1 max-sm:mr-0 max-sm:pointer-coarse:mt-3";
 
 export function PageStats({ pageId, mountPanel = false, className }: { pageId: string; mountPanel?: boolean; className?: string }) {
+  const t = useTranslations("page.stats");
+  const loc = useUserLocale();
+  const relative = useRelative();
   const [stats, setStats] = useState<Stats | null>(null);
   useEffect(() => {
     let live = true;
@@ -39,12 +46,12 @@ export function PageStats({ pageId, mountPanel = false, className }: { pageId: s
     };
   }, [pageId]);
   if (!stats) return null;
-  const last = stats.lastEdit ? `Last edited by ${stats.lastEdit.name ?? "someone"}, ${relative(stats.lastEdit.at)} (${new Date(stats.lastEdit.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })})` : "No edits yet";
+  const last = stats.lastEdit ? t("lastEdited", { name: stats.lastEdit.name ?? t("someone"), ago: relative(stats.lastEdit.at), at: formatDateTime(stats.lastEdit.at, loc, browserToday()) }) : t("noEdits");
   return (
     <>
       <Tooltip content={last} side="bottom" align="end">
         <button type="button" onClick={openPageAnalytics} className={className ?? "num mr-1 w-fit shrink-0 rounded-sm px-1 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink"}>
-          {stats.views.toLocaleString()} {stats.views === 1 ? "view" : "views"}
+          {t("views", { count: stats.views, number: formatNumber(stats.views, loc, browserToday().locale) })}
         </button>
       </Tooltip>
       {mountPanel ? <PageAnalytics pageId={pageId} /> : null}

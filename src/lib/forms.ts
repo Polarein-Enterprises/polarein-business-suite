@@ -2,6 +2,7 @@
  * 7.2.11 Forms (TB-11): pure validation, rate-limit, honeypot and payload cleaning for public & internal forms.
  */
 import { z } from "zod";
+import { MAX_UPLOAD_BYTES } from "./files";
 import { cleanValue } from "./db-props";
 import { nextOccurrence } from "./recurrence";
 import { dateIn } from "./views/apply";
@@ -130,13 +131,45 @@ export async function checkFormDaily(
 
 /** The body, erroring with TooLargeError once more than `max` bytes have streamed (Content-Length isn't trusted). */
 export class TooLargeError extends Error {}
-export function capStream(body: ReadableStream<Uint8Array>, max: number): ReadableStream<Uint8Array> {
+export class BusyError extends Error {}
+
+/**
+ * A shared allowance of bytes held at once. Each reader takes what it has received and releases it all when done.
+ * ponytail: per process. One web server today; with several, each has its own allowance.
+ */
+export function byteBudget(max: number) {
+  let used = 0;
+  return () => {
+    let mine = 0;
+    let done = false;
+    return {
+      take(n: number): boolean {
+        if (done || used + n > max) return false;
+        used += n;
+        mine += n;
+        return true;
+      },
+      release(): void {
+        used -= mine;
+        mine = 0;
+        done = true;
+      },
+    };
+  };
+}
+
+/** A public form's upload limit is never above the default, whatever the organisation allows its own people. */
+export function formUploadLimit(access: string, org: { mb: number; bytes: number }): { mb: number; bytes: number } {
+  return access === "public" && org.bytes > MAX_UPLOAD_BYTES ? { mb: MAX_UPLOAD_BYTES / 1024 / 1024, bytes: MAX_UPLOAD_BYTES } : org;
+}
+export function capStream(body: ReadableStream<Uint8Array>, max: number, take?: (bytes: number) => boolean): ReadableStream<Uint8Array> {
   let seen = 0;
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, ctl) {
         seen += chunk.byteLength;
         if (seen > max) ctl.error(new TooLargeError(`Submission exceeds ${Math.round(max / 1024 / 1024)} MB.`));
+        else if (take && !take(chunk.byteLength)) ctl.error(new BusyError("Too many uploads at once."));
         else ctl.enqueue(chunk);
       },
     }),

@@ -6,6 +6,7 @@
  * the page was edited by hand). Chips are the clock buttons the action items use to open the transcript.
  */
 import dynamic from "next/dynamic";
+import { useTranslations } from "next-intl";
 import { useState, type ComponentType } from "react";
 import { requestSummary } from "@/server/meeting-actions";
 import { clock } from "@/lib/meetings/transcript";
@@ -18,11 +19,12 @@ import { act, type View } from "./shared";
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level }>;
 
 export function Chips({ ids, startOf, onJump }: { ids: string[]; startOf: (id: string) => number | undefined; onJump: (id: string) => void }) {
+  const t = useTranslations("meetings.summary");
   const known = ids.filter((id) => startOf(id) !== undefined).slice(0, 3);
   return (
     <>
       {known.map((id) => (
-        <button key={id} type="button" onClick={() => onJump(id)} className="ml-1.5 inline-flex h-5 items-center rounded-full bg-surface-sunken px-1.5 align-[1px] text-xs text-ink-3 num transition-colors hover:bg-accent-soft hover:text-accent-text" aria-label={`Open the transcript at ${clock(startOf(id)!)}`}>
+        <button key={id} type="button" onClick={() => onJump(id)} className="ml-1.5 inline-flex h-5 items-center rounded-full bg-surface-sunken px-1.5 align-[1px] text-xs text-ink-3 num transition-colors hover:bg-accent-soft hover:text-accent-text" aria-label={t("openAt", { time: clock(startOf(id)!) })}>
           {clock(startOf(id)!)}
         </button>
       ))}
@@ -31,6 +33,7 @@ export function Chips({ ids, startOf, onJump }: { ids: string[]; startOf: (id: s
 }
 
 export function Summary({ view, userName, onChanged, fail }: { view: View; userName: string; onChanged: () => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.summary");
   const s = view.summary;
   const canEdit = view.level === "edit" || view.level === "full";
   const [confirmRegen, setConfirmRegen] = useState(false);
@@ -38,7 +41,6 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
   const [needKey, setNeedKey] = useState(false);
   const status = view.meeting.summaryStatus;
   const latest = view.latestSummary;
-  const keyLink = <a href="/settings/organisation/keys" className="font-medium text-accent-text underline-offset-4 hover:underline">Settings ▸ Keys &amp; connections</a>;
 
   const regenerate = async (trigger: "regenerate" | "retry") => {
     setConfirmRegen(false);
@@ -58,25 +60,25 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
   const level: Level = view.level === "full" ? "full" : view.level === "edit" ? "edit" : "view";
 
   return (
-    <section className="flex flex-col gap-4" aria-label="Meeting notes">
-      {changed ? <p role="status" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">Transcript changed since the notes were written.</p> : null}
-      {pending ? <p className="flex items-center gap-2 text-sm text-ink-3"><span className="size-2 animate-pulse rounded-full bg-accent" />Writing the notes…</p> : null}
-      {tooShort ? <p className="text-sm text-ink-3">Too short to summarise.</p> : null}
+    <section className="flex flex-col gap-4" aria-label={t("section")}>
+      {changed ? <p role="status" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{t("changed")}</p> : null}
+      {pending ? <p className="flex items-center gap-2 text-sm text-ink-3"><span className="size-2 animate-pulse rounded-full bg-accent" />{t("writing")}</p> : null}
+      {tooShort ? <p className="text-sm text-ink-3">{t("tooShort")}</p> : null}
       {failed && !pending ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-sm bg-danger-soft px-3 py-2 text-sm text-danger-ink">
-          <span className="min-w-0 flex-1">{latest?.error ?? "The notes couldn't be written."}</span>
-          {canWrite ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void regenerate("retry")}>Try again</Button> : null}
+          <span className="min-w-0 flex-1">{latest?.error ?? t("couldNotWrite")}</span>
+          {canWrite ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void regenerate("retry")}>{t("tryAgain")}</Button> : null}
         </div>
       ) : null}
       {needKey || (!view.aiConfigured && !s && !pending) ? (
         <p role={needKey ? "status" : undefined} className="rounded-sm bg-surface-sunken px-3 py-2 text-sm text-ink-2">
-          AI notes need an Anthropic key — add it in {keyLink} (an admin can). Your own notes and action items work without it.
+          {t.rich("needKey", { link: (c) => <a href="/settings/organisation/keys" className="font-medium text-accent-text underline-offset-4 hover:underline">{c}</a> })}
         </p>
       ) : null}
       {s && canWrite && !pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
-            Regenerate notes
+            {t("regenerate")}
           </Button>
         </div>
       ) : null}
@@ -84,11 +86,11 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
       <Dialog
         open={confirmRegen}
         onOpenChange={setConfirmRegen}
-        title="Replace the notes you edited?"
+        title={t("replaceTitle")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmRegen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => void regenerate("regenerate")}>Regenerate</Button>
+            <Button variant="ghost" onClick={() => setConfirmRegen(false)}>{t("cancel")}</Button>
+            <Button variant="primary" onClick={() => void regenerate("regenerate")}>{t("confirmRegenerate")}</Button>
           </>
         }
       />

@@ -7,7 +7,7 @@ import "server-only";
  * - log: nothing leaves the server; each email is only written to the outbox (development).
  * Every email, whatever the mode, gets an outbox row (Settings ▸ Sent mail) with its status.
  */
-import { and, asc, count, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { platformEmailConfig } from "@/lib/platform-mail";
 import { db, schema } from "./db";
@@ -53,10 +53,10 @@ export async function signInMailConfig(): Promise<EmailConfig> {
 /** Whether PBS can send email at all right now. */
 export const emailReady = (c: EmailConfig) => c.mode === "log" || (c.mode === "smtp" && Boolean(c.smtp?.host && c.smtp.fromAddress));
 
-/** Emails this person sent in the last hour (every status counts, so failures can't be retried without limit). */
+/** Emails this person sent in the last hour (every status counts, so failures can't be retried without limit). Invitations have their own limit. */
 export async function sentLastHour(senderId: string) {
   const o = schema.outbox;
-  const [r] = await db.select({ n: count() }).from(o).where(and(eq(o.senderId, senderId), gt(o.createdAt, new Date(Date.now() - 3600_000))));
+  const [r] = await db.select({ n: count() }).from(o).where(and(eq(o.senderId, senderId), gt(o.createdAt, new Date(Date.now() - 3600_000)), or(isNull(o.itemRef), ne(o.itemRef, "invitation"))));
   return r?.n ?? 0;
 }
 

@@ -19,6 +19,8 @@ import { db, schema } from "../db";
 import { workspaceMeta } from "../meetings/core";
 import type { PlatformCtx } from "../meetings/platforms";
 import { calendarFetch, GoogleReconnect, GoogleUnavailable, type CalendarFetchDeps } from "./google";
+import { translator } from "../../i18n/translator";
+import { localesFor, perLanguage } from "../recipient-words";
 
 const { calendarSources, calendarPushItems, calendarPushCalendars, pages, databaseProps, databaseViews, userConnections, users, notifications } = schema;
 
@@ -128,13 +130,25 @@ export async function payloadFor(s: PushSource, cal: Pick<PushCalendar, "timeZon
 export const adminIdsOf = async (workspaceId: string) => (await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, workspaceId), eq(users.active, true), inArray(users.role, ["owner", "admin"])))).map((r) => r.id);
 
 /** Inbox alert (kind sent_to_you, on the table page). The key plus the date is the primary key, so each person gets it once per day. */
-export async function alertOnce(opts: { workspaceId: string; pageId: string; userIds: string[]; key: string; subject: string; message: string }, d?: PushDeps) {
+/** A sentence in the receiver's words (the "server.calendar" messages). */
+type Say = (t: (key: string, values?: Record<string, string>) => string) => string;
+
+export async function alertOnce(opts: { workspaceId: string; pageId: string; userIds: string[]; key: string; subject: Say; message: Say | string }, d?: PushDeps) {
   const ids = [...new Set(opts.userIds)];
   if (!ids.length) return;
-  await db.insert(notifications).values(ids.map((userId) => ({ workspaceId: opts.workspaceId, userId, actorId: null, pageId: opts.pageId, kind: "sent_to_you" as const, sourceId: `calendar-push:${opts.key}:${day(nowOf(d))}`, detail: { subject: opts.subject, message: opts.message } }))).onConflictDoNothing();
+  const locale = await localesFor(db, ids);
+  const words = perLanguage((language) => {
+    const t = translator(language, "server.calendar");
+    return t;
+  });
+  const detail = (userId: string) => {
+    const t = words(locale(userId).language);
+    return { subject: opts.subject(t), message: typeof opts.message === "function" ? opts.message(t) : opts.message };
+  };
+  await db.insert(notifications).values(ids.map((userId) => ({ workspaceId: opts.workspaceId, userId, actorId: null, pageId: opts.pageId, kind: "sent_to_you" as const, sourceId: `calendar-push:${opts.key}:${day(nowOf(d))}`, detail: detail(userId) }))).onConflictDoNothing();
 }
 
-async function alertSource(s: PushSource, subject: string, message: string, key: string, d?: PushDeps) {
+async function alertSource(s: PushSource, subject: Say, message: Say | string, key: string, d?: PushDeps) {
   await alertOnce({ workspaceId: s.workspaceId, pageId: s.tableId, userIds: [s.createdBy, ...(await adminIdsOf(s.workspaceId))], key: `${key}:${s.id}`, subject, message }, d);
 }
 
@@ -142,7 +156,7 @@ async function alertSource(s: PushSource, subject: string, message: string, key:
 export async function setCalendarTrouble(cal: PushCalendar, status: "owner_lost" | "missing_in_google" | "error", reason: string, d?: PushDeps) {
   await db.update(calendarPushCalendars).set({ status, statusReason: reason, updatedAt: nowOf(d) }).where(eq(calendarPushCalendars.id, cal.id));
   const sources = await db.update(calendarSources).set({ pushStatus: status === "error" ? "error" : "paused", pushStatusReason: reason, updatedAt: nowOf(d) }).where(and(eq(calendarSources.pushCalendarId, cal.id), eq(calendarSources.pushEnabled, true), isNull(calendarSources.deletedAt))).returning();
-  for (const s of sources) await alertSource(s, `Pushing to "${cal.name}" stopped`, reason, "cal", d);
+  for (const s of sources) await alertSource(s, (t) => t("stopped", { calendar: cal.name }), reason, "cal", d);
 }
 
 /* ---------- one row ---------- */
@@ -156,7 +170,7 @@ async function recordFailure(item: PushItem, s: PushSource, message: string, tra
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(calendarPushItems).where(and(eq(calendarPushItems.sourceId, s.id), eq(calendarPushItems.status, "error")));
   if (n > ERRORS_BEFORE_SOURCE_ERROR && s.pushStatus !== "error") {
     await db.update(calendarSources).set({ pushStatus: "error", pushStatusReason: "More than 20 rows could not be pushed.", updatedAt: nowOf(d) }).where(eq(calendarSources.id, s.id));
-    await alertSource(s, `Pushing "${s.name}" has errors`, "More than 20 rows could not be pushed. Open Push status to see why.", "errors", d);
+    await alertSource(s, (t) => t("errors", { source: s.name }), (t) => t("errorsHint"), "errors", d);
   }
   return giveUp ? "error" : "retry";
 }

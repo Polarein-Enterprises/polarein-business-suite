@@ -1,6 +1,7 @@
 "use client";
 
 /* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -59,7 +60,7 @@ import { MORE_ICON } from "./more/icons";
 import { Avatar } from "@/components/ui/Avatar";
 import type { LibraryOption } from "@/server/workspace-options";
 import { safeHref } from "@/lib/safe-url";
-import { createdText, useLibrary } from "./option-library";
+import { useCreatedText, useLibrary } from "./option-library";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -173,17 +174,19 @@ function DraftInput({
 }
 
 export function TitleInput({ value, onCommit, mentionRow, ...rest }: { value: string; onCommit: (v: string) => void; slashRow?: string; slashProp?: string; /** The row, where there is no "/" menu (the row peek): who to tell about an "@". */ mentionRow?: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
-  return <DraftInput value={value} onCommit={onCommit} placeholder="Untitled" maxLength={500} mention={{ pageId: rest.slashRow ?? mentionRow, field: "title" }} {...rest} />;
+  const t = useTranslations("database.cells");
+  return <DraftInput value={value} onCommit={onCommit} placeholder={t("untitled")} maxLength={500} mention={{ pageId: rest.slashRow ?? mentionRow, field: "title" }} {...rest} />;
 }
 
 /** A link-like text cell (URL, email, phone): the input, plus a button that opens the link. */
-function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unknown; href: (v: string) => string | undefined; label: string; onChange: (v: unknown) => void; open: string } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+function LinkCell({ value, href, label, onChange, open, ...rest }: { value: unknown; href: (v: string) => string | undefined; label: string; onChange: (v: unknown) => void; open: "open" | "email" | "call" } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const v = typeof value === "string" ? value : "";
+  const t = useTranslations("database.cells");
   return (
     <span className="flex items-center">
       <DraftInput aria-label={label} value={v} onCommit={(x) => onChange(x.trim() || null)} className={cx(inputClass, "text-ink underline-offset-2 hover:underline focus:no-underline")} {...rest} />
       {v && href(v) ? (
-        <a href={href(v)} target="_blank" rel="noreferrer" aria-label={`${open} ${v}`} className="mr-1 grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+        <a href={href(v)} target="_blank" rel="noreferrer" aria-label={t(open, { value: v })} className="mr-1 grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
           <IconLink size={14} />
         </a>
       ) : null}
@@ -273,11 +276,11 @@ export const Cell = memo(function Cell({
     case "text":
       return <DraftInput aria-label={label} value={(value as string) ?? ""} onCommit={(v) => onChange(v || null)} slashRow={row?.id} slashProp={prop.id} mention={{ pageId: row?.id, field: prop.id }} />;
     case "url":
-      return <LinkCell value={value} label={label} onChange={onChange} open="Open" href={(v) => safeHref(/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
+      return <LinkCell value={value} label={label} onChange={onChange} open="open" href={(v) => safeHref(/^[a-z]+:/i.test(v) ? v : v.includes("@") ? `mailto:${v}` : `https://${v}`)} />;
     case "email":
-      return <LinkCell value={value} label={label} onChange={onChange} open="Email" type="email" href={(v) => `mailto:${v}`} />;
+      return <LinkCell value={value} label={label} onChange={onChange} open="email" type="email" href={(v) => `mailto:${v}`} />;
     case "phone":
-      return <LinkCell value={value} label={label} onChange={onChange} open="Call" type="tel" href={(v) => `tel:${v.replace(/[^\d+]/g, "")}`} />;
+      return <LinkCell value={value} label={label} onChange={onChange} open="call" type="tel" href={(v) => `tel:${v.replace(/[^\d+]/g, "")}`} />;
     case "number":
     case "duration":
       return <NumberCell prop={prop} value={value} label={label} onChange={onChange} />;
@@ -308,7 +311,7 @@ export const Cell = memo(function Cell({
       const parsed = buttonActionsListSchema.safeParse(cfg?.actions ?? []);
       return (
         <span className="flex h-9 items-center px-2">
-          <RunActionButton label={cfg?.label || prop.name || "Run"} actions={parsed.success ? parsed.data : []} rowId={row?.id} />
+          <RunActionButton label={cfg?.label || prop.name} actions={parsed.success ? parsed.data : []} rowId={row?.id} />
         </span>
       );
     }
@@ -323,10 +326,11 @@ type Counted = { items: { id: string; title: string; value: string; error: boole
 function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: unknown; row?: AnyRow; people: Person[]; label: string }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Counted | null>(null);
+  const t = useTranslations("database.cells");
   const v = row ? valueOf(row, prop) : value;
   const paused = Boolean(prop.config?.rollup?.paused);
   const skipped = Number(row?.computed?.[`${prop.id}:skipped`] ?? 0);
-  const tip = [paused ? "Source table is in Trash" : "", skipped ? `${skipped} error${skipped === 1 ? "" : "s"} skipped` : ""].filter(Boolean).join(" · ");
+  const tip = [paused ? t("sourceTrashed") : "", skipped ? t("errorsSkipped", { count: skipped }) : ""].filter(Boolean).join(" · ");
   useEffect(() => {
     if (!open || !row) return;
     let live = true;
@@ -341,24 +345,24 @@ function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: un
       <span className="min-w-0 flex-1">
         <CellDisplay prop={prop} value={v} people={people} />
       </span>
-      {paused ? <span className="truncate pr-2 text-xs text-ink-3">Source table is in Trash</span> : null}
+      {paused ? <span className="truncate pr-2 text-xs text-ink-3">{t("sourceTrashed")}</span> : null}
     </span>
   );
   if (!row) return shown;
   return (
     <Picker label={label} display={shown} open={open} setOpen={setOpen}>
       <div className="flex max-h-72 flex-col overflow-y-auto">
-        {list === null ? <span className="px-2 py-1.5 text-sm text-ink-3">Loading…</span> : null}
+        {list === null ? <span className="px-2 py-1.5 text-sm text-ink-3">{t("loading")}</span> : null}
         {list?.items.map((i) => (
           <Link key={i.id} href={`/p/${i.id}`} className="flex items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-sm hover:bg-hover">
-            <span className="truncate">{i.title || "Untitled"}</span>
+            <span className="truncate">{i.title || t("untitled")}</span>
             <span className={cx("num shrink-0", i.error ? "text-danger-ink" : "text-ink-3")}>{i.value}</span>
           </Link>
         ))}
-        {list && !list.items.length && !list.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">No rows counted</span> : null}
-        {list?.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">{list.hidden} restricted row{list.hidden === 1 ? "" : "s"}</span> : null}
-        {list?.skipped ? <span className="px-2 py-1.5 text-xs text-ink-3">{list.skipped} error{list.skipped === 1 ? "" : "s"} skipped</span> : null}
-        {list?.total && list.total > list.items.length ? <span className="px-2 py-1.5 text-xs text-ink-3">Showing {list.items.length} of {list.total}</span> : null}
+        {list && !list.items.length && !list.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">{t("noRows")}</span> : null}
+        {list?.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">{t("restrictedRows", { count: list.hidden })}</span> : null}
+        {list?.skipped ? <span className="px-2 py-1.5 text-xs text-ink-3">{t("errorsSkipped", { count: list.skipped })}</span> : null}
+        {list?.total && list.total > list.items.length ? <span className="px-2 py-1.5 text-xs text-ink-3">{t("showing", { shown: list.items.length, total: list.total })}</span> : null}
       </div>
     </Picker>
   );
@@ -383,15 +387,16 @@ function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
 
 /** TB-7 (10): a formula cell showing "Error"; a click says why and links to the formula editor. */
 function FormulaErrorCell({ propId, message }: { propId: string; message: string }) {
+  const t = useTranslations("database.cells");
   return (
     <RP.Root>
-      <RP.Trigger className="flex h-9 w-full items-center px-2 text-left text-sm text-danger-ink outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">Error</RP.Trigger>
+      <RP.Trigger className="flex h-9 w-full items-center px-2 text-left text-sm text-danger-ink outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">{t("error")}</RP.Trigger>
       <RP.Portal>
         <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col gap-2 rounded-md bg-overlay p-3 text-sm text-ink">
           <span>{message}</span>
           <RP.Close asChild>
             <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action: "edit" } }))} className="self-start text-accent hover:underline">
-              Edit formula
+              {t("editFormula")}
             </button>
           </RP.Close>
         </RP.Content>
@@ -400,11 +405,17 @@ function FormulaErrorCell({ propId, message }: { propId: string; message: string
   );
 }
 
+/** Its own component so only a cell in error reads the language files. */
+function ErrorText({ title }: { title: string }) {
+  const t = useTranslations("database.cells");
+  return <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={title}>{t("error")}</span>;
+}
+
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
-  if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <span className="flex h-9 items-center px-2 text-sm text-danger-ink" title={err}>Error</span>;
+  if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <ErrorText title={err} />;
   if (prop.type === "formula" && Array.isArray(value) && value.length)
     return ( // TB-7 (12): a list result shows as chips
       <span className="flex h-9 min-w-0 items-center gap-1 overflow-hidden px-2">
@@ -483,10 +494,11 @@ function PickSearch({ q, setQ, chips, onEnter, onRemoveLast, close, label, place
 
 /** A picked value inside PickSearch, with its remove button. */
 function PickChip({ name, onRemove, children }: { name: string; onRemove: () => void; children: ReactNode }) {
+  const t = useTranslations("database.cells");
   return (
     <span className="inline-flex max-w-full min-w-0 items-center gap-0.5">
       {children}
-      <button type="button" aria-label={`Remove ${name}`} onClick={onRemove} className="grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+      <button type="button" aria-label={t("remove", { name })} onClick={onRemove} className="grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
         <IconClose size={11} />
       </button>
     </span>
@@ -530,6 +542,7 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
   const [drive, setDrive] = useState(false);
   const [making, setMaking] = useState(false);
   const googleOn = useGoogleConnected();
+  const t = useTranslations("database.cells");
   const [canSave, setCanSave] = useState(true); // "Allow saving to Drive" off: New Google file is greyed
   useEffect(() => {
     if (!open || !rowId || !googleOn) return;
@@ -567,7 +580,7 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
                 {f.name}
               </a>
             )}
-            <button type="button" aria-label={`Remove ${f.name}`} onClick={() => onChange(files.filter((_, j) => j !== i))} className="grid size-6 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+            <button type="button" aria-label={t("remove", { name: f.name })} onClick={() => onChange(files.filter((_, j) => j !== i))} className="grid size-6 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
               <IconClose size={14} />
             </button>
           </span>
@@ -575,16 +588,16 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
       </div>
       <input ref={input} type="file" multiple={max > 1} hidden onChange={(e) => void add(e.target.files)} />
       <button type="button" className={pickItem} disabled={busy || (max > 1 && files.length >= max)} onClick={() => input.current?.click()}>
-        <IconUpload size={14} /> {busy ? "Uploading…" : files.length && max === 1 ? "Replace file" : "Upload a file"}
+        <IconUpload size={14} /> {busy ? t("uploading") : files.length && max === 1 ? t("replaceFile") : t("uploadFile")}
       </button>
       {rowId && googleOn ? (
         <button type="button" className={pickItem} disabled={max > 1 && files.length >= max} onClick={() => setDrive(true)}>
-          <ServiceLogo id="google_drive" size={16} decorative /> Add from Drive
+          <ServiceLogo id="google_drive" size={16} decorative /> {t("addFromDrive")}
         </button>
       ) : null}
       {rowId && googleOn ? (
-        <button type="button" className={pickItem} disabled={!canSave || (max > 1 && files.length >= max)} title={canSave ? undefined : "Allow saving to Drive"} onClick={() => setMaking(true)}>
-          <ServiceLogo id="google_drive" size={16} decorative /> New Google file
+        <button type="button" className={pickItem} disabled={!canSave || (max > 1 && files.length >= max)} title={canSave ? undefined : t("allowDrive")} onClick={() => setMaking(true)}>
+          <ServiceLogo id="google_drive" size={16} decorative /> {t("newGoogleFile")}
         </button>
       ) : null}
       {drive && rowId ? (
@@ -618,6 +631,8 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
     setQ("");
   };
   const lib = useLibrary(open);
+  const createdText = useCreatedText();
+  const t = useTranslations("database.cells");
   const kind = prop.type === "status" ? "status" : "select";
   const query = q.trim().toLowerCase();
   const inColumn = new Set(prop.options.map((o) => o.name.toLowerCase()));
@@ -666,8 +681,8 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
               ))
             : undefined
         }
-        placeholder={prop.options.length || offered.length ? "Search or create an option" : "Type to create an option"}
-        label="Search or create an option"
+        placeholder={prop.options.length || offered.length ? t("searchOrCreate") : t("typeToCreate")}
+        label={t("searchOrCreate")}
       />
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {shown.map((o) => (
@@ -680,7 +695,7 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
             {selected.includes(o.id) ? <IconCheck size={14} className="text-accent-text" /> : null}
           </button>
         ))}
-        {offered.length ? <p className="px-2 pt-2 pb-1 text-xs font-medium text-ink-3">Workspace</p> : null}
+        {offered.length ? <p className="px-2 pt-2 pb-1 text-xs font-medium text-ink-3">{t("workspace")}</p> : null}
         {offered.map((l) => (
           <button key={l.id} type="button" className={pickItem} title={createdText(l, lib.names)} onClick={() => void fromLibrary(l)}>
             <span className="flex min-w-0 flex-1">
@@ -690,10 +705,10 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
         ))}
         {q.trim() && !exact && !known ? (
           <button type="button" className={pickItem} onClick={() => void create()}>
-            Create <OptionChip option={{ id: "new", name: q.trim(), color: nextColor(prop.options) }} />
+            {t("create")} <OptionChip option={{ id: "new", name: q.trim(), color: nextColor(prop.options) }} />
           </button>
         ) : null}
-        {!shown.length && !offered.length && !q.trim() ? <p className="px-2 py-1.5 text-sm text-ink-3">No options yet.</p> : null}
+        {!shown.length && !offered.length && !q.trim() ? <p className="px-2 py-1.5 text-sm text-ink-3">{t("noOptions")}</p> : null}
       </div>
     </Picker>
   );
@@ -703,7 +718,8 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const router = useRouter();
-  const names = value.map((id) => people.find((p) => p.id === id)?.name ?? "Former member");
+  const t = useTranslations("database.cells");
+  const names = value.map((id) => people.find((p) => p.id === id)?.name ?? t("formerMember"));
   const shown = people.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()));
   // Limit to one: a pick sets it and closes. Otherwise a pick adds a chip and the picker stays open for more.
   const pick = (id: string) => {
@@ -725,7 +741,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
             <span
               key={id}
               role="link"
-              title={`Open ${names[i]}'s profile`}
+              title={t("profile", { name: names[i] })}
               onClick={(e) => (e.stopPropagation(), router.push(`/people/${id}`))}
               className="flex min-w-0 items-center gap-1.5 underline-offset-2 hover:text-ink hover:underline"
             >
@@ -754,8 +770,8 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
               ))
             : undefined
         }
-        placeholder="Search people"
-        label="Search people"
+        placeholder={t("searchPeople")}
+        label={t("searchPeople")}
       />
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {shown.map((p) => {
@@ -768,7 +784,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
             </button>
           );
         })}
-        {!shown.length ? <p className="px-2 py-1.5 text-sm text-ink-3">No one matches.</p> : null}
+        {!shown.length ? <p className="px-2 py-1.5 text-sm text-ink-3">{t("noOne")}</p> : null}
       </div>
     </Picker>
   );

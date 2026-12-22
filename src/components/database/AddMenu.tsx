@@ -5,6 +5,7 @@
  * with the built-in templates and the workspace's saved ones. Opens on hover (150 ms intent), click, tap,
  * or Enter/Space/Arrow down on the focused trigger; stays open while the pointer is over it.
  */
+import { useTranslations } from "next-intl";
 import { DropdownMenu as DM } from "radix-ui";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -54,6 +55,7 @@ export function AddMenu({
   const [renaming, setRenaming] = useState<AnySaved | null>(null);
   const [deleting, setDeleting] = useState<AnySaved | null>(null);
   const [importing, setImporting] = useState(false);
+  const tr = useTranslations("database.addMenu");
   const [pending, start] = useTransition();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -105,15 +107,15 @@ export function AddMenu({
           <DM.Content align="start" sideOffset={4} className={menuClass} {...hover}>
             <DM.Sub>
               <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
-                <IconPage size={15} /> <span className="flex-1">Page</span> <IconChevronRight size={14} className="text-ink-4" />
+                <IconPage size={15} /> <span className="flex-1">{tr("page")}</span> <IconChevronRight size={14} className="text-ink-4" />
               </DM.SubTrigger>
               <DM.Portal>
                 <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} max-h-[min(560px,80dvh)] w-80 overflow-y-auto`} {...hover}>
-                  <DM.Item className={`${itemClass} items-start py-1.5`} textValue="Blank" onSelect={() => make()}>
+                  <DM.Item className={`${itemClass} items-start py-1.5`} textValue={tr("blank")} onSelect={() => make()}>
                     <IconPage size={15} className="mt-0.5 shrink-0" />
                     <span className="flex min-w-0 flex-col">
-                      <span>Blank</span>
-                      <span className="truncate text-sm text-ink-3">An empty page</span>
+                      <span>{tr("blank")}</span>
+                      <span className="truncate text-sm text-ink-3">{tr("emptyPage")}</span>
                     </span>
                   </DM.Item>
                   {BUILTIN_PAGE_TEMPLATES.map((t) => (
@@ -128,18 +130,18 @@ export function AddMenu({
                   {savedPages?.length ? (
                     <>
                       <DM.Separator className="my-1 h-px bg-line" />
-                      <DM.Label className="px-2.5 py-1 text-xs font-medium text-ink-3">Saved templates</DM.Label>
+                      <DM.Label className="px-2.5 py-1 text-xs font-medium text-ink-3">{tr("savedTemplates")}</DM.Label>
                       {savedPages.map((t) => (
                         <div key={t.id} className="group flex items-start">
                           <DM.Item className={`${itemClass} min-w-0 flex-1 items-start py-1.5`} textValue={t.name} onSelect={() => make(undefined, t.id)}>
                             <span className="w-4 shrink-0 pt-px text-center text-sm">{t.icon ?? <IconPage size={15} className="inline" />}</span>
                             <span className="flex min-w-0 flex-col">
                               <span className="truncate">{t.name}</span>
-                              {t.subpages ? <span className="truncate text-sm text-ink-3">With {t.subpages} subpage{t.subpages === 1 ? "" : "s"}</span> : null}
+                              {t.subpages ? <span className="truncate text-sm text-ink-3">{tr("withSubpages", { count: t.subpages })}</span> : null}
                             </span>
                           </DM.Item>
                           <DM.Item
-                            aria-label={`Rename ${t.name}`}
+                            aria-label={tr("rename", { name: t.name })}
                             className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
                             onSelect={() => setRenaming({ kind: "page", id: t.id, name: t.name })}
                           >
@@ -147,7 +149,7 @@ export function AddMenu({
                           </DM.Item>
                           {t.mine ? (
                             <DM.Item
-                              aria-label={`Delete ${t.name}`}
+                              aria-label={tr("delete", { name: t.name })}
                               className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
                               onSelect={() => setDeleting({ kind: "page", id: t.id, name: t.name })}
                             >
@@ -173,14 +175,14 @@ export function AddMenu({
                 })
               }
             >
-              <IconDashboard size={15} /> Dashboard
+              <IconDashboard size={15} /> {tr("dashboard")}
             </DM.Item>
             <DM.Item className={itemClass} onSelect={() => setImporting(true)}>
-              <IconTable size={15} /> Import CSV / Excel…
+              <IconTable size={15} /> {tr("import")}
             </DM.Item>
             <DM.Sub>
               <DM.SubTrigger className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
-                <IconTable size={15} /> <span className="flex-1">Table</span> <IconChevronRight size={14} className="text-ink-4" />
+                <IconTable size={15} /> <span className="flex-1">{tr("table")}</span> <IconChevronRight size={14} className="text-ink-4" />
               </DM.SubTrigger>
               <DM.Portal>
                 <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} max-h-[min(560px,80dvh)] w-80 overflow-y-auto`} {...hover}>
@@ -196,7 +198,7 @@ export function AddMenu({
                   {saved?.length ? (
                     <>
                       <DM.Separator className="my-1 h-px bg-line" />
-                      <DM.Label className="px-2.5 py-1 text-xs font-medium text-ink-3">Saved templates</DM.Label>
+                      <DM.Label className="px-2.5 py-1 text-xs font-medium text-ink-3">{tr("savedTemplates")}</DM.Label>
                       {saved.map((t) => (
                         <div key={t.id} className="group flex items-start">
                           <DM.Item className={`${itemClass} min-w-0 flex-1 items-start py-1.5`} textValue={t.name} onSelect={() => make(t.id)}>
@@ -207,7 +209,7 @@ export function AddMenu({
                             </span>
                           </DM.Item>
                           <DM.Item
-                            aria-label={`Rename ${t.name}`}
+                            aria-label={tr("rename", { name: t.name })}
                             className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
                             onSelect={() => setRenaming({ kind: "table", id: t.id, name: t.name })}
                           >
@@ -215,7 +217,7 @@ export function AddMenu({
                           </DM.Item>
                           {t.mine ? (
                             <DM.Item
-                              aria-label={`Delete ${t.name}`}
+                              aria-label={tr("delete", { name: t.name })}
                               className={`${itemClass} size-8 justify-center px-0 opacity-0 group-hover:opacity-100 data-[highlighted]:opacity-100`}
                               onSelect={() => setDeleting({ kind: "table", id: t.id, name: t.name })}
                             >
@@ -242,7 +244,7 @@ export function AddMenu({
                       <IconCheck size={14} />
                     </DM.ItemIndicator>
                   </span>
-                  Progress bar
+                  {tr("progressBar")}
                 </DM.CheckboxItem>
               </>
             ) : null}
@@ -254,12 +256,12 @@ export function AddMenu({
       <Dialog
         open={Boolean(deleting)}
         onOpenChange={(o) => !o && setDeleting(null)}
-        title="Delete template?"
-        description={`“${deleting?.name}” will be removed for everyone in the workspace. ${deleting?.kind === "page" ? "Pages" : "Tables"} made from it stay as they are.`}
+        title={tr("deleteTitle")}
+        description={tr("deleteDescription", { name: deleting?.name ?? "", things: deleting?.kind === "page" ? tr("pages") : tr("tables") })}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleting(null)}>
-              Cancel
+              {tr("cancel")}
             </Button>
             <Button
               variant="danger"
@@ -272,7 +274,7 @@ export function AddMenu({
                 })
               }
             >
-              Delete
+              {tr("deleteButton")}
             </Button>
           </>
         }
@@ -284,6 +286,7 @@ export function AddMenu({
 function RenameTemplate({ template, onDone }: { template: AnySaved; onDone: () => void }) {
   const [name, setName] = useState(template.name);
   const [error, setError] = useState<string>();
+  const t = useTranslations("database.addMenu");
   const [pending, start] = useTransition();
   const save = () =>
     start(async () => {
@@ -295,20 +298,20 @@ function RenameTemplate({ template, onDone }: { template: AnySaved; onDone: () =
     <Dialog
       open
       onOpenChange={(o) => !o && onDone()}
-      title="Rename template"
+      title={t("renameTitle")}
       footer={
         <>
           <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
+            <Button variant="ghost">{t("cancel")}</Button>
           </DialogClose>
           <Button variant="primary" onClick={save} disabled={pending}>
-            Save
+            {t("save")}
           </Button>
         </>
       }
     >
       <form onSubmit={(e) => (e.preventDefault(), save())}>
-        <Field label="Name" error={error}>
+        <Field label={t("name")} error={error}>
           {(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus />}
         </Field>
       </form>

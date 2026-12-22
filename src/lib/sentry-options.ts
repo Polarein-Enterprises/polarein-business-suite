@@ -11,8 +11,25 @@ type TransactionEvent = Parameters<NonNullable<NonNullable<Parameters<typeof ini
 
 export type Service = "web" | "collab" | "realtime" | "worker";
 
-const stripQuery = (u: unknown) => (typeof u === "string" ? u.split("?")[0].split("#")[0] : u);
+/** Addresses whose path is itself a secret: public pages and forms, invitations, unsubscribe links. */
+const LINK_TOKEN = /\/(s|f|forms|invite|unsubscribe)\/[\w.~%-]{16,}/g;
+/** The same secrets carried in a query (sign-in links, the live-audio socket), for free text where queries are kept. */
+const QUERY_TOKEN = /([?&](?:t|token)=)[\w.~%-]{16,}/g;
+const maskLinks = (s: string) => s.replace(LINK_TOKEN, "/$1/[token]").replace(QUERY_TOKEN, "$1[token]");
+/** For text that may hold an address among other words (span names and data). */
+const maskText = (s: string) => maskLinks(s.replace(/((?:https?:\/\/|(?<=^|\s)\/)[^\s?#"]*)[?#][^\s"]*/g, "$1"));
+const stripQuery = (u: unknown) => (typeof u === "string" ? maskLinks(u.split("?")[0].split("#")[0]) : u);
+
+function scrubData(data: Record<string, unknown> | undefined) {
+  for (const [k, v] of Object.entries(data ?? {})) {
+    if (/(^|[._])query$/.test(k) && !k.startsWith("db")) delete data![k];
+    else if (typeof v === "string") data![k] = maskText(v);
+  }
+}
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+/** For any free text: no addresses, no secret links. */
+const redact = (s: string) => maskLinks(s.replace(EMAIL, "[email]"));
+const redactValue = (v: unknown) => (typeof v === "string" ? redact(v) : v);
 
 /** Removes request data and user identity from an event; used for errors and transactions. */
 export function scrubEvent<T extends ErrorEvent | TransactionEvent>(event: T): T {
@@ -23,6 +40,12 @@ export function scrubEvent<T extends ErrorEvent | TransactionEvent>(event: T): T
     delete event.request.query_string;
     if (event.request.url) event.request.url = stripQuery(event.request.url) as string;
   }
+  if (event.transaction) event.transaction = maskText(event.transaction);
+  scrubData(event.contexts?.trace?.data);
+  for (const s of ("spans" in event ? event.spans : undefined) ?? []) {
+    if (s.description) s.description = maskText(s.description);
+    scrubData(s.data);
+  }
   if (event.user) event.user = event.user.id ? { id: String(event.user.id) } : undefined;
   for (const b of event.breadcrumbs ?? []) {
     if (b.data) {
@@ -30,24 +53,26 @@ export function scrubEvent<T extends ErrorEvent | TransactionEvent>(event: T): T
       if ("to" in b.data) b.data.to = stripQuery(b.data.to);
       if ("from" in b.data) b.data.from = stripQuery(b.data.from);
       delete b.data.query;
+      // Console breadcrumbs keep what was logged in data.arguments.
+      for (const [k, v] of Object.entries(b.data)) b.data[k] = Array.isArray(v) ? v.map(redactValue) : redactValue(v);
     }
-    if (typeof b.message === "string") b.message = b.message.replace(EMAIL, "[email]");
+    if (typeof b.message === "string") b.message = redact(b.message);
   }
-  if (typeof event.message === "string") event.message = event.message.replace(EMAIL, "[email]");
-  if ("logentry" in event && event.logentry?.message) event.logentry.message = event.logentry.message.replace(EMAIL, "[email]");
-  for (const ex of "exception" in event ? event.exception?.values ?? [] : []) if (ex.value) ex.value = ex.value.replace(EMAIL, "[email]");
+  if (typeof event.message === "string") event.message = redact(event.message);
+  if ("logentry" in event && event.logentry?.message) event.logentry.message = redact(event.logentry.message);
+  for (const ex of "exception" in event ? event.exception?.values ?? [] : []) if (ex.value) ex.value = redact(ex.value);
   return event;
 }
 
 const SENSITIVE_KEY = /password|token|secret|cookie|authorization|salary|ctc|aadhaar|bank|account|ifsc|(^|[^a-z])pan([^a-z]|$)/i;
 
-/** Masks emails in the message and string attributes; drops attributes whose key looks sensitive. */
+/** Masks emails and secret links in the message and string attributes; drops attributes whose key looks sensitive. */
 export function scrubLog(log: Log): Log {
-  log.message = String(log.message).replace(EMAIL, "[email]");
+  log.message = redact(String(log.message));
   if (log.attributes) {
     for (const [k, v] of Object.entries(log.attributes)) {
       if (SENSITIVE_KEY.test(k)) delete log.attributes[k];
-      else if (typeof v === "string") log.attributes[k] = v.replace(EMAIL, "[email]");
+      else if (typeof v === "string") log.attributes[k] = redact(v);
     }
   }
   return log;

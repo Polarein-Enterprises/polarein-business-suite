@@ -5,6 +5,7 @@
  * camera button → take photo → saved; voice button → speak → tap again → saved; or type and Save.
  */
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { capture } from "@/server/capture-actions";
 import { uploadFile } from "@/lib/upload-client";
@@ -38,6 +39,7 @@ const IconStop = svg(<rect x="5.5" y="5.5" width="9" height="9" rx="1" />);
 const stamp = () => new Date().toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export function CaptureForm({ groups }: { groups: Group[] }) {
+  const t = useTranslations("workspace.capture");
   const [dest, setDest] = useState("");
   const [text, setText] = useState("");
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -55,8 +57,8 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
   useEffect(() => {
     if (!recorder) return;
     setSeconds(0);
-    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => clearInterval(t);
+    const tick = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(tick);
   }, [recorder]);
 
   function choose(id: string) {
@@ -65,38 +67,38 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
   }
 
   async function save(file?: File, kind?: "image" | "audio") {
-    if (!dest) return setStatus({ kind: "error", msg: "Choose where to save it first." });
-    setStatus({ kind: "busy", msg: file ? "Uploading…" : "Saving…" });
+    if (!dest) return setStatus({ kind: "error", msg: t("chooseFirst") });
+    setStatus({ kind: "busy", msg: file ? t("uploading") : t("saving") });
     try {
       const fileUrl = file ? await uploadFile(file, dest) : undefined;
-      setStatus({ kind: "busy", msg: "Saving…" });
+      setStatus({ kind: "busy", msg: t("saving") });
       const label = `${kind === "image" ? "Photo" : kind === "audio" ? "Voice note" : "Note"} ${stamp()}`;
       const res = await capture({ destId: dest, text, fileUrl, kind, label });
       if (!res.ok) return setStatus({ kind: "error", msg: res.error });
       setText("");
       setStatus({ kind: "done", ...res.data });
     } catch (e) {
-      setStatus({ kind: "error", msg: e instanceof Error ? e.message : "Couldn't save. Try again." });
+      setStatus({ kind: "error", msg: e instanceof Error ? e.message : t("failed") });
     }
   }
 
   async function toggleVoice() {
     if (recorder) return recorder.stop();
-    if (!dest) return setStatus({ kind: "error", msg: "Choose where to save it first." });
+    if (!dest) return setStatus({ kind: "error", msg: t("chooseFirst") });
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined")
-      return setStatus({ kind: "error", msg: "This browser can't record here. Voice notes need HTTPS." });
+      return setStatus({ kind: "error", msg: t("noRecord") });
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      return setStatus({ kind: "error", msg: "Allow the microphone to record a voice note." });
+      return setStatus({ kind: "error", msg: t("allowMic") });
     }
-    const type = ["audio/webm", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+    const type = ["audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
     const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
     const chunks: Blob[] = [];
     rec.ondataavailable = (e) => chunks.push(e.data);
     rec.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
+      stream.getTracks().forEach((track) => track.stop());
       setRecorder(null);
       const mime = rec.mimeType || type || "audio/webm";
       void save(new File(chunks, `Voice note ${stamp()}.${mime.includes("mp4") ? "m4a" : "webm"}`, { type: mime }), "audio");
@@ -109,20 +111,19 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
   const bigButton = "h-16 flex-1 flex-col gap-1 rounded-md text-sm";
   return (
     <div className="flex w-full max-w-xl flex-col gap-4">
-      <h1 className="text-title font-semibold">Quick capture</h1>
+      <h1 className="text-title font-semibold">{t("title")}</h1>
 
       <label className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium text-ink">Save to</span>
+        <span className="text-sm font-medium text-ink">{t("saveTo")}</span>
         <select value={dest} onChange={(e) => choose(e.target.value)} className={cx(fieldClass, "border-line-input h-11 px-2.5 text-base")}>
           <option value="" disabled>
-            Choose a page or table
+            {t("choose")}
           </option>
           {groups.map((g) => (
             <optgroup key={g.label} label={g.label}>
               {g.items.map((i) => (
                 <option key={i.id} value={i.id}>
-                  {i.title}
-                  {i.table ? " (table, adds a row)" : ""}
+                  {i.table ? t("tableOption", { title: i.title }) : i.title}
                 </option>
               ))}
             </optgroup>
@@ -131,8 +132,8 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
       </label>
 
       <textarea
-        aria-label="Note"
-        placeholder="Type a note…"
+        aria-label={t("note")}
+        placeholder={t("placeholder")}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -145,11 +146,11 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
       <div className="flex gap-3">
         <Button size="lg" className={bigButton} disabled={busy || Boolean(recorder)} onClick={() => photo.current?.click()}>
           {IconCamera}
-          Photo
+          {t("photo")}
         </Button>
         <Button size="lg" variant={recorder ? "danger" : "secondary"} className={bigButton} disabled={busy} onClick={() => void toggleVoice()} aria-pressed={Boolean(recorder)}>
           {recorder ? IconStop : IconMic}
-          {recorder ? `Stop and save · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "Voice note"}
+          {recorder ? t("stop", { minutes: Math.floor(seconds / 60), seconds: String(seconds % 60).padStart(2, "0") }) : t("voice")}
         </Button>
       </div>
       <input
@@ -166,7 +167,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
       />
 
       <Button variant="primary" size="lg" disabled={busy || Boolean(recorder) || !text.trim()} onClick={() => void save()}>
-        Save note
+        {t("saveNote")}
       </Button>
 
       <p role="status" aria-live="polite" className={cx("min-h-5 text-sm", status.kind === "error" ? "text-danger-ink" : status.kind === "done" ? "text-success-ink" : "text-ink-3")}>
@@ -174,7 +175,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
         {status.kind === "error" && status.msg}
         {status.kind === "done" && (
           <>
-            Saved to{" "}
+            {t("savedTo")}{" "}
             <Link href={`/p/${status.pageId}`} className="font-medium text-accent-text underline-offset-4 hover:underline">
               {status.title}
             </Link>

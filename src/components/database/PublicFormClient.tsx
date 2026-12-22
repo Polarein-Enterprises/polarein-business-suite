@@ -3,12 +3,12 @@
 /*
  * 7.2.11 Public form renderer (`/f/[token]`), usable by external visitors without signing in.
  */
+import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCheck } from "@/components/ui/icons";
-import { MAX_UPLOAD_BYTES } from "@/lib/files";
 import { FORM_UPLOAD_EXT, type FormFieldConfig } from "@/lib/forms";
 import { formatDuration, parseDuration } from "@/lib/number-format";
 import type { Prop } from "@/lib/props/types";
@@ -25,7 +25,9 @@ export function PublicFormClient({
   people,
   tableTitle,
   fields,
+  maxUploadMb,
 }: {
+  maxUploadMb: number;
   token: string;
   title: string;
   description: string | null;
@@ -44,6 +46,7 @@ export function PublicFormClient({
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const t = useTranslations("database.publicForm");
 
   const setVal = (id: string, v: unknown) => setValues((prev) => ({ ...prev, [id]: v }));
 
@@ -60,7 +63,7 @@ export function PublicFormClient({
         if (prop.type === "duration" && typeof raw === "string" && raw.trim()) {
           const mins = parseDuration(raw);
           if (mins === null) {
-            setError(`${prop.name}: Enter hours and minutes as hh:mm.`);
+            setError(t("needsTime", { name: prop.name }));
             return;
           }
           serialized[prop.id] = mins;
@@ -78,7 +81,7 @@ export function PublicFormClient({
       const res = await fetch(`/api/forms/${token}/submit`, { method: "POST", body: fd });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; thankYou?: string; redirectUrl?: string | null };
       if (!res.ok || !data.ok) {
-        setError(data.error ?? "Couldn't submit your response.");
+        setError(data.error ?? t("failed"));
         return;
       }
       if (data.redirectUrl && /^https:\/\//i.test(data.redirectUrl)) {
@@ -94,13 +97,13 @@ export function PublicFormClient({
   if (done) {
     return (
       <div role="status" className="flex flex-col items-start gap-4 pt-2">
-        <h1 className="sr-only">Response submitted</h1>
+        <h1 className="sr-only">{t("submitted")}</h1>
         <p className="flex items-start gap-2.5 text-md text-ink">
           <IconCheck size={20} className="mt-0.5 shrink-0 text-success-ink" aria-hidden />
           <span className="min-w-0">{done}</span>
         </p>
         <Button variant="ghost" onClick={() => (setDone(null), setLoadedAt(Date.now()))} className="-ml-3">
-          Submit another response
+          {t("another")}
         </Button>
       </div>
     );
@@ -145,7 +148,7 @@ export function PublicFormClient({
                   onChange={(e) => setVal(prop.id, e.target.checked)}
                   className="size-4 accent-(--accent)"
                 />
-                <span>Yes</span>
+                <span>{t("yes")}</span>
               </label>
             ) : prop.type === "select" || prop.type === "status" ? (
               <select
@@ -155,7 +158,7 @@ export function PublicFormClient({
                 onChange={(e) => setVal(prop.id, e.target.value || null)}
                 className={cx(fieldClass, "border-line-input h-11 px-3 text-base sm:h-9 sm:px-2.5")}
               >
-                <option value="">Choose…</option>
+                <option value="">{t("choose")}</option>
                 {prop.options.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name}
@@ -170,7 +173,7 @@ export function PublicFormClient({
                 onChange={(e) => setVal(prop.id, e.target.value ? [e.target.value] : null)}
                 className={cx(fieldClass, "border-line-input h-11 px-3 text-base sm:h-9 sm:px-2.5")}
               >
-                <option value="">Choose…</option>
+                <option value="">{t("choose")}</option>
                 {people.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.name}
@@ -211,7 +214,7 @@ export function PublicFormClient({
                   className="min-w-0 text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover"
                 />
                 <p id={`fld-${prop.id}-limits`} className="text-sm text-ink-3">
-                  {FORM_UPLOAD_EXT.map((x) => x.toUpperCase()).join(", ")}. Up to {Math.min(prop.config?.files?.max ?? 5, 5)} files, {MAX_UPLOAD_BYTES / 1024 / 1024} MB in total.
+                  {t("limits", { types: FORM_UPLOAD_EXT.map((x) => x.toUpperCase()).join(", "), max: Math.min(prop.config?.files?.max ?? 5, 5), mb: maxUploadMb })}
                 </p>
               </>
             ) : (
@@ -219,7 +222,7 @@ export function PublicFormClient({
                 id={`fld-${prop.id}`}
                 type={prop.type === "email" ? "email" : prop.type === "url" ? "url" : prop.type === "phone" ? "tel" : prop.type === "date" ? "date" : prop.type === "number" || prop.type === "rating" || prop.type === "progress" || prop.type === "currency" ? "number" : prop.type === "time" ? "time" : "text"}
                 required={f.required}
-                placeholder={prop.type === "duration" ? `hh:mm (e.g. ${formatDuration(90)})` : undefined}
+                placeholder={prop.type === "duration" ? t("durationHint", { example: formatDuration(90) }) : undefined}
                 value={typeof val === "string" || typeof val === "number" ? String(val) : ""}
                 onChange={(e) => setVal(prop.id, e.target.value)}
                 className={cx(fieldClass, "border-line-input h-11 px-3 text-base sm:h-9 sm:px-2.5")}
@@ -238,7 +241,7 @@ export function PublicFormClient({
 
       <div className="pt-2">
         <Button type="submit" variant="primary" size="lg" disabled={pending} className="max-sm:w-full">
-          {pending ? "Submitting…" : submitLabel || "Submit"}
+          {pending ? t("submitting") : submitLabel || t("submit")}
         </Button>
       </div>
     </form>

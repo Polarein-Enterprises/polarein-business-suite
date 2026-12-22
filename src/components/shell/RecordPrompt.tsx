@@ -6,6 +6,7 @@
  * hides that meeting's prompt in this browser. Off unless Settings ▸ Notifications ▸ Ask me to record planned meetings.
  */
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { acquireCapture, setPendingCapture, type CaptureMode } from "@/components/meetings/live/capture";
@@ -25,6 +26,7 @@ const dismissed = (): string[] => {
 
 export function RecordPrompt({ enabled }: { enabled: boolean }) {
   const router = useRouter();
+  const t = useTranslations("shell.recordPrompt");
   const [items, setItems] = useState<Item[]>([]);
   const [auto, setAuto] = useState<Auto[]>([]);
   const [mic, setMic] = useState<string>("granted");
@@ -45,10 +47,10 @@ export function RecordPrompt({ enabled }: { enabled: boolean }) {
     };
     void poll();
     readMic();
-    const t = setInterval(poll, hasAuto ? 10_000 : 30_000);
+    const timer = setInterval(poll, hasAuto ? 10_000 : 30_000);
     return () => {
       stop = true;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, [enabled, hasAuto]);
   // The start time has come and no bot took the meeting: record the microphone now. Mic permission must already be granted;
@@ -82,33 +84,33 @@ export function RecordPrompt({ enabled }: { enabled: boolean }) {
     setItems((cur) => cur.filter((i) => i.id !== id));
   };
   return (
-    <div className="fixed right-6 bottom-6 z-50 flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2" role="region" aria-label="Record a meeting">
+    <div className="fixed right-6 bottom-6 z-50 flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2" role="region" aria-label={t("region")}>
       {notice.length ? (
         <div role="alert" className="toast-in flex flex-col gap-2 rounded-md bg-overlay p-3 text-sm shadow-lg">
-          <p className="text-ink">Allow the microphone so transcribing can start by itself{notice.length === 1 ? ` for ${notice[0].title}` : ""}.</p>
+          <p className="text-ink">{t("allowText", { one: notice.length === 1 ? "yes" : "no", title: notice.length === 1 ? notice[0].title : "" })}</p>
           <div className="flex justify-end">
-            <Button variant="primary" size="sm" onClick={() => void acquireCapture("in_person").then((h) => h.stop()).catch(() => undefined).finally(readMic)}>Allow microphone</Button>
+            <Button variant="primary" size="sm" onClick={() => void acquireCapture("in_person").then((h) => h.stop()).catch(() => undefined).finally(readMic)}>{t("allowMic")}</Button>
           </div>
         </div>
       ) : null}
       {auto.filter((a) => failed[a.id]).map((a) => (
         <div key={a.id} role="alert" className="toast-in flex flex-col gap-2 rounded-md bg-overlay p-3 text-sm shadow-lg">
           <p className="text-ink">
-            <span className="font-semibold">{a.title}</span> could not start transcribing by itself. {failed[a.id]}
+            {t.rich("failed", { title: a.title, reason: failed[a.id], b: (c) => <span className="font-semibold">{c}</span> })}
           </p>
           <div className="flex justify-end">
-            <Button variant="primary" size="sm" onClick={() => router.push(`/meetings/${a.id}?begin=1`)}>Start recording</Button>
+            <Button variant="primary" size="sm" onClick={() => router.push(`/meetings/${a.id}?begin=1`)}>{t("start")}</Button>
           </div>
         </div>
       ))}
       {items.map((i) => (
         <div key={i.id} role="status" aria-live="polite" className="toast-in flex flex-col gap-2 rounded-md bg-overlay p-3 text-sm shadow-lg">
           <p className="text-ink">
-            Record <span className="font-semibold">{i.title}</span>?
+            {t.rich("record", { title: i.title, b: (c) => <span className="font-semibold">{c}</span> })}
           </p>
           <div className="flex justify-end gap-1.5">
-            <Button variant="ghost" size="sm" onClick={() => hide(i.id)}>Not now</Button>
-            <Button variant="primary" size="sm" onClick={() => (hide(i.id), router.push(`/meetings/${i.id}?begin=1`))}>Start recording</Button>
+            <Button variant="ghost" size="sm" onClick={() => hide(i.id)}>{t("notNow")}</Button>
+            <Button variant="primary" size="sm" onClick={() => (hide(i.id), router.push(`/meetings/${i.id}?begin=1`))}>{t("start")}</Button>
           </div>
         </div>
       ))}

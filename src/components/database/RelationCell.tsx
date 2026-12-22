@@ -5,12 +5,13 @@
  * viewer lacks access to the target), and opens a popover picker searching the target table via
  * `searchRelationTargets`. Writes go through `setRelationLinks` (updating `row_links` on both sides).
  */
+import { useTranslations } from "next-intl";
 import { OpenBlockersBadge, useOpenBlockers } from "./more/BlockerWarning";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
 import { Fragment, Suspense, lazy, useEffect, useRef, useState, useTransition } from "react";
 import { createLinkedRow, searchLinkObjects, searchRelationTargets, setRelationLinks } from "@/server/relation-actions";
-import { KIND_LABEL, OBJECT_KINDS, objectHref, parseKinds, type ObjectKind } from "@/lib/object-links";
+import { OBJECT_KINDS, objectHref, parseKinds, type ObjectKind } from "@/lib/object-links";
 import type { LinkItem } from "@/server/relations";
 import type { AnyProp } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
@@ -69,6 +70,7 @@ export function useGridReturn() {
 }
 
 export function RelationDisplay({ value, onRemove }: { value: unknown; onRemove?: (id: string) => void }) {
+  const t = useTranslations("database.relation");
   const items = normalizeLinks(value);
   if (!items.length) return null;
   const hidden = items.filter((i) => i.restricted).length;
@@ -79,12 +81,12 @@ export function RelationDisplay({ value, onRemove }: { value: unknown; onRemove?
           <span key={item.id} className="group/chip inline-flex h-5 max-w-40 shrink-0 items-center rounded-xs bg-hover text-sm font-medium text-ink-2 transition-colors hover:bg-active hover:text-ink">
             <Link href={objectHref(item.kind, item.id)} onClick={(e) => e.stopPropagation()} className="flex min-w-0 items-center gap-1 px-1.5 underline-offset-2 hover:underline">
               <KindMark kind={item.kind} icon={item.icon} iconUrl={item.iconUrl} title={item.title} size={11} />
-              <span className="truncate">{item.title || "Untitled"}</span>
+              <span className="truncate">{item.title || t("untitled")}</span>
             </Link>
             {onRemove ? (
               <span
                 role="button"
-                aria-label={`Unlink ${item.title || "Untitled"}`}
+                aria-label={t("unlink", { title: item.title || t("untitled") })}
                 onClick={(e) => (e.stopPropagation(), e.preventDefault(), onRemove(item.id))}
                 className="mr-0.5 hidden size-4 shrink-0 cursor-pointer place-items-center rounded-xs text-ink-3 hover:text-ink group-hover/chip:grid"
               >
@@ -96,7 +98,7 @@ export function RelationDisplay({ value, onRemove }: { value: unknown; onRemove?
       )}
       {hidden ? (
         <span className="inline-flex h-5 shrink-0 items-center rounded-xs bg-hover px-1.5 text-sm text-ink-3">
-          <span className="truncate">{hidden} linked {hidden === 1 ? "row" : "rows"}</span>
+          <span className="truncate">{t("hidden", { count: hidden })}</span>
         </span>
       ) : null}
     </span>
@@ -143,6 +145,8 @@ export function RelationCell({
   const [, start] = useTransition();
   const toast = useUndo(6000);
   const back = useGridReturn();
+  const tr = useTranslations("database.relation");
+  const tKind = useTranslations("labels.objectKind");
 
   useEffect(() => setDraft(null), [value]);
   const current = draft ?? normalizeLinks(value);
@@ -176,7 +180,7 @@ export function RelationCell({
     return (
       <>
         <button type="button" onClick={() => setSetup(true)} className="flex h-9 w-full items-center px-2 text-left text-sm text-ink-3 outline-none hover:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
-          Configure relation
+          {tr("configure")}
         </button>
         {setup ? <Suspense fallback={null}><PropEditor prop={prop} open onOpenChange={setSetup} /></Suspense> : null}
       </>
@@ -258,7 +262,7 @@ export function RelationCell({
           </>
         ) : (
           <span className="flex items-center gap-1 text-sm text-ink-3 opacity-0 group-hover:opacity-100">
-            <IconPlus size={12} /> Link
+            <IconPlus size={12} /> {tr("link")}
           </span>
         )}
       </RP.Trigger>
@@ -282,15 +286,15 @@ export function RelationCell({
                 toggle({ id: last.id, title: last.title, iconEmoji: null });
               } else if (e.key === "Tab") setOpen(false);
             }}
-            placeholder={anyKinds ? "Search…" : "Search rows…"}
-            aria-label="Search related rows"
+            placeholder={anyKinds ? tr("search") : tr("searchRows")}
+            aria-label={tr("searchLabel")}
             className="mb-1 h-8 w-full border-b border-line bg-transparent px-2 text-base text-ink outline-none placeholder:text-ink-4"
           />
           {anyKinds && anyKinds.length > 1 ? (
             <div className="mb-1 flex flex-wrap gap-1 px-1">
               {[null, ...anyKinds].map((k) => (
                 <button key={k ?? "all"} type="button" aria-pressed={kindFilter === k} onClick={() => setKindFilter(k)} className={cx("h-6 rounded-full px-2 text-xs outline-none transition-colors", kindFilter === k ? "bg-active text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}>
-                  {k ? KIND_LABEL[k] : "All"}
+                  {k ? tKind(k) : tr("all")}
                 </button>
               ))}
             </div>
@@ -305,7 +309,7 @@ export function RelationCell({
               const head = anyKinds && !on && opt.kind && (i === 0 || ordered[i - 1].kind !== opt.kind || selectedIds.has(ordered[i - 1].id));
               return (
                 <Fragment key={opt.id}>
-                {head ? <p className="px-2 pt-1.5 pb-0.5 text-xs font-medium text-ink-3">{KIND_LABEL[opt.kind!]}</p> : null}
+                {head ? <p className="px-2 pt-1.5 pb-0.5 text-xs font-medium text-ink-3">{tKind(opt.kind!)}</p> : null}
                 <button
                   type="button"
                   aria-pressed={on}
@@ -317,7 +321,7 @@ export function RelationCell({
                   {opt.kind ? <KindMark kind={opt.kind} icon={opt.iconEmoji} iconUrl={opt.iconUrl} title={opt.title} size={14} /> : null}
                   <span className="flex-1 truncate">
                     {!opt.kind && opt.iconEmoji ? `${opt.iconEmoji} ` : ""}
-                    {opt.title || "Untitled"}
+                    {opt.title || tr("untitled")}
                   </span>
                   {opt.hint ? <span className="max-w-24 shrink-0 truncate text-xs text-ink-4">{opt.hint}</span> : null}
                   {on ? <IconCheck size={14} className="text-accent-text" /> : null}
@@ -328,16 +332,16 @@ export function RelationCell({
             })()}
             {next !== null ? (
               <button type="button" onClick={more} disabled={loading} className="flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm text-ink-3 outline-none hover:bg-hover hover:text-ink">
-                {loading ? "Loading…" : "Load more"}
+                {loading ? tr("loading") : tr("loadMore")}
               </button>
             ) : null}
-            {loading && !options.length ? <p className="px-2 py-1.5 text-sm text-ink-3">Loading…</p> : null}
-            {!loading && !options.length && !current.length ? <p className="px-2 py-1.5 text-sm text-ink-3">No rows match.</p> : null}
+            {loading && !options.length ? <p className="px-2 py-1.5 text-sm text-ink-3">{tr("loading")}</p> : null}
+            {!loading && !options.length && !current.length ? <p className="px-2 py-1.5 text-sm text-ink-3">{tr("noMatch")}</p> : null}
           </div>
           {q.trim() && !anyKinds ? (
             <button type="button" onClick={create} className="mt-1 flex min-h-8 w-full items-center gap-2 rounded-sm border-t border-line px-2 text-left text-base text-ink-2 outline-none hover:bg-hover hover:text-ink">
               <IconPlus size={12} className="shrink-0" />
-              <span className="truncate">Create “{q.trim()}”</span>
+              <span className="truncate">{tr("create", { title: q.trim() })}</span>
             </button>
           ) : null}
         </RP.Content>

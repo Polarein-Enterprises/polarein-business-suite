@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import createNextIntlPlugin from "next-intl/plugin";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
 /*
@@ -37,6 +38,9 @@ const nextConfig: NextConfig = {
       { source: "/s/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Content-Type-Options", value: "nosniff" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] },
       // 7.7: API, MCP and OAuth answers are per person and per token; the digest unsubscribe page is public but never cached or indexed.
       ...["/api/v1/:path*", "/mcp", "/oauth/:path*"].map((source) => ({ source, headers: [{ key: "Cache-Control", value: "no-store" }] })),
+      // 7.8: setup and invitation pages are public and carry one-time codes; exports are a person's own.
+      ...["/setup", "/invite/:path*"].map((source) => ({ source, headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] })),
+      { source: "/api/organisation/exports/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
       { source: "/unsubscribe/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] },
     ];
   },
@@ -47,8 +51,11 @@ const nextConfig: NextConfig = {
   },
 };
 
+// 7.8 GP-14: next-intl reads src/i18n/request.ts.
+const withNextIntl = createNextIntlPlugin();
+
 // Source maps upload only when SENTRY_AUTH_TOKEN is set (CI / release builds); otherwise the build is untouched and offline.
-export default withSentryConfig(nextConfig, {
+export default withSentryConfig(withNextIntl(nextConfig), {
   org: "polarein-users",
   project: "pbs",
   authToken: process.env.SENTRY_AUTH_TOKEN,

@@ -19,6 +19,7 @@ import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
 import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes } from "./pages";
+import { withoutOutsideMentions } from "./outsiders";
 import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
 import { liveLink } from "./public-share";
@@ -31,6 +32,8 @@ import { oneLine, rateLimit, renderEmail } from "@/lib/send";
 import { meetingAccess } from "./meetings/core";
 import { deliver, emailConfig, emailReady, sentLastHour } from "./mailer";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { translator } from "@/i18n/translator";
+import { localesFor, perLanguage } from "./recipient-words";
 
 const { pages, pageShares, shareLinks, users, teamspaces, teamspaceMembers, teams, auditLog } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -80,6 +83,7 @@ export async function getShareState(pageId: string) {
     if (!a?.level) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
     const { page } = a;
     const chain = await chainOf(id);
+    const t = translator((await localesFor(db, [user.id]))(user.id).language, "server.share");
     const ids = chain.map((c) => c.id);
     const client = isClient(user); // 7.6 AC-6: a client sees the page, never who else has it or its link
     const [allShares, titles, people, spaces, link, requests, orgTeams, subs] = await Promise.all([
@@ -105,7 +109,7 @@ export async function getShareState(pageId: string) {
     const shares = allShares.filter(isLive); // an ended share no longer applies (and isn't listed)
     const clients = canShareWithClients(await orgSecurity(user.workspaceId), user.role);
     const { grants, cut } = principalLevels(toNodes(chain, shares));
-    const title = new Map(titles.map((t) => [t.id, t.title || "Untitled"]));
+    const title = new Map(titles.map((p) => [p.id, p.title || t("untitled")]));
     const person = new Map(people.map((p) => [p.id, p]));
     const space = new Map(spaces.map((t) => [t.id, t]));
     const teamById = new Map(orgTeams.map((t) => [t.id, t]));
@@ -117,35 +121,35 @@ export async function getShareState(pageId: string) {
       const [ou] = await db.select().from(users).where(eq(users.id, a.ownerId));
       ownerLevel = ou ? ((await pageAccess(ou, id))?.level ?? null) : null;
     }
-    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? "Owner", sub: [owner?.email, ownerLevel ? "" : "No access"].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null, clientActions: [] });
+    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? t("owner"), sub: [owner?.email, ownerLevel ? "" : t("noAccess")].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null, clientActions: [] });
     if (page.teamspaceId && !cut && !client) {
       const ts = space.get(page.teamspaceId);
-      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: `Everyone in ${ts?.name ?? "the teamspace"}`, sub: "Owners: Full access · Members: Can edit · Viewers: Can view · Guests: only if invited", level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null, clientActions: [] });
+      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: t("everyoneIn", { name: ts?.name ?? t("theTeamspace") }), sub: t("roleSummary"), level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null, clientActions: [] });
     }
     let workspace: { level: Level; shareId: string | null; from: string | null } | null = null;
     for (const [principal, g] of grants) {
       const [kind, pid] = principal.split(":") as ["user" | "ts" | "team" | "ws", string];
       if (client) continue;
       const own = kind === "ws" ? shares.find((s) => s.pageId === id && s.workspaceWide) : shares.find((s) => s.pageId === id && (kind === "user" ? s.userId === pid : kind === "team" ? s.teamId === pid : s.teamspaceId === pid));
-      const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? "a parent page" };
+      const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? t("parentPage") };
       const base = { level: g.level, from, shareId: own?.id ?? null, expiresAt: own?.expiresAt?.toISOString() ?? null, clientActions: own?.clientActions ?? [] };
-      if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? "a parent page") };
+      if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? t("parentPage")) };
       else if (kind === "user") {
         if (pid === a.ownerId) continue; // listed once, as the owner
         const p = person.get(pid);
-        entries.push({ key: principal, kind: "user", id: pid, name: p?.name ?? "Someone", sub: [p?.company, p?.email].filter(Boolean).join(" · "), ...base });
+        entries.push({ key: principal, kind: "user", id: pid, name: p?.name ?? t("someone"), sub: [p?.company, p?.email].filter(Boolean).join(" · "), ...base });
       } else if (kind === "team") {
-        const t = teamById.get(pid);
-        entries.push({ key: principal, kind: "team", id: pid, name: t?.name ?? "A team", sub: t ? `${t.members} ${t.members === 1 ? "person" : "people"}${t.kind === "clients" ? " · Clients" : ""}` : "Team", ...base });
+        const team = teamById.get(pid);
+        entries.push({ key: principal, kind: "team", id: pid, name: team?.name ?? t("aTeam"), sub: team ? `${t("teamPeople", { count: team.members })}${team.kind === "clients" ? ` · ${t("clients")}` : ""}` : t("team"), ...base });
       } else {
-        const t = space.get(pid);
-        entries.push({ key: principal, kind: "teamspace", id: pid, name: `${t?.name ?? "A teamspace"} members`, sub: `${t?.members ?? 0} people`, ...base });
+        const ts = space.get(pid);
+        entries.push({ key: principal, kind: "teamspace", id: pid, name: t("teamspaceMembers", { name: ts?.name ?? t("aTeamspace") }), sub: t("memberCount", { count: ts?.members ?? 0 }), ...base });
       }
     }
     const org = canManageOrg(user.role);
     return {
       pageId: id,
-      title: page.title || "Untitled",
+      title: page.title || t("untitled"),
       kind: page.kind,
       canManage: a.canShare,
       /** Full access (or an owner/admin): may change the two settings and give or take Full access. */
@@ -334,14 +338,22 @@ export async function invite(
   });
 }
 
-const ROLE = { full: "Full access", edit: "Editor", comment: "Commenter", view: "Viewer" } as const;
 
 /** Inbox notification for each person (kind access_granted), plus an email when the workspace has email set up and they haven't turned it off. */
 async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, people: { id: string; name: string; email: string; settings: unknown }[], lv: Level, message: string) {
   if (!people.length) return;
-  const title = page.title || "Untitled";
-  const detail = { subject: `${user.name} shared ‘${title}’ with you`, message: message.slice(0, 2000), label: `${ROLE[lv]} access` };
-  await db.insert(schema.notifications).values(people.map((p) => ({ workspaceId: user.workspaceId, userId: p.id, actorId: user.id, pageId: page.id, kind: "access_granted" as const, sourceId: `share:${randomUUID()}`, detail })));
+  const locale = await localesFor(db, people.map((p) => p.id));
+  const words = perLanguage((language) => {
+    const t = translator(language, "server.share");
+    const mail = translator(language, "mail.send");
+    return { t, mail };
+  });
+  const said = (userId: string) => {
+    const { t, mail } = words(locale(userId).language);
+    const title = page.title || t("untitled");
+    return { t, mail, title, detail: { subject: t("sharedWithYou", { name: user.name, title }), message: message.slice(0, 2000), label: t("level", { level: lv }) } };
+  };
+  await db.insert(schema.notifications).values(people.map((p) => ({ workspaceId: user.workspaceId, userId: p.id, actorId: user.id, pageId: page.id, kind: "access_granted" as const, sourceId: `share:${randomUUID()}`, detail: said(p.id).detail })));
   const cfg = await emailConfig(user.workspaceId);
   if (!emailReady(cfg)) return;
   const wanting = people.filter((p) => readSettings(p.settings)["notifications.emailSentToYou"] !== false);
@@ -349,10 +361,13 @@ async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, 
   const origin = await appOrigin();
   if (!origin) return; // no trusted address for the link (APP_URL unset): the inbox notice above still went out
   const url = `${origin}/p/${page.id}`;
-  const subject = oneLine(detail.subject);
   await deliver(
     cfg,
-    wanting.map((p) => ({ to: p.email, subject, ...renderEmail({ senderName: user.name, workspaceName: "", subject, message, itemLabel: `‘${title}’`, url, accessLine: `You are a ${ROLE[lv].toLowerCase()}.`, snapshot: null }) })),
+    wanting.map((p) => {
+      const { mail, title, detail } = said(p.id);
+      const subject = oneLine(detail.subject);
+      return { to: p.email, subject, ...renderEmail({ senderName: user.name, workspaceName: "", subject, message, itemLabel: mail("item", { title }), url, accessLine: mail("youAreA", { level: lv }), snapshot: null }, mail) };
+    }),
     { workspaceId: user.workspaceId, senderId: user.id, replyTo: { name: user.name, address: user.email }, pageId: page.id, itemRef: `share:${page.id}` },
   );
 }
@@ -551,6 +566,8 @@ export async function commentOp(pageId: string, input: CommentOp): Promise<Resul
     const a = await pageAccess(user, uuid.parse(pageId));
     if (!a?.level || !atLeast(a.level, "comment")) throw new AppError("FORBIDDEN", "You can view this page but not comment on it.");
     const v = op.parse(input);
+    // Mentions of people outside the workspace are dropped; the comment itself still saves.
+    if ("body" in v) v.body = (await withoutOutsideMentions(user.workspaceId, v.body)) as typeof v.body;
     const role = atLeast(a.level, "edit") ? "editor" : "comment";
     const out = await changeLiveDoc(a.page.id, user.name, (doc) => settle(run1(doc)));
     if ("error" in out) throw out.error instanceof AppError ? out.error : new AppError("FORBIDDEN", out.error instanceof Error ? out.error.message : "Couldn't save the comment.");

@@ -15,6 +15,8 @@ COPY . .
 # NEXT_PUBLIC_* values are inlined into the browser bundle here, so they are build arguments, not runtime settings.
 ARG NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:1234
 ARG NEXT_PUBLIC_SENTRY_DSN=
+# No default on purpose: when it is not passed, the variable does not exist and the browser uses <this host>:1235 (live/capture.ts).
+ARG NEXT_PUBLIC_REALTIME_URL
 RUN pnpm build && rm -rf .next/cache
 
 FROM base

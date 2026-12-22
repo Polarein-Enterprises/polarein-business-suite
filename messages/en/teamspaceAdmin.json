@@ -1,0 +1,63 @@
+{
+  "banner": "{count, plural, one {{count} teamspace has no owner} other {{count} teamspaces have no owner}}",
+  "search": "Search teamspaces",
+  "access": { "label": "Access", "all": "All", "open": "Open", "closed": "Closed", "private": "Private" },
+  "noMatch": "No teamspaces match.",
+  "selected": "{count} selected",
+  "selectAll": "Select all teamspaces",
+  "select": "Select {name}",
+  "clear": "Clear",
+  "cancel": "Cancel",
+  "pages": "Pages",
+  "pageCount": "{count, plural, one {{count} page} other {{count} pages}}",
+  "noOwner": "No owner",
+  "manage": "Manage",
+  "manageName": "Manage {name}",
+  "addMe": "Add me",
+  "addMeTo": "Add me to {name}",
+  "makeOwner": "Make me owner",
+  "makeOwnerOf": "Make me owner of {name}",
+  "join": {
+    "title": "Join {name}?",
+    "ownerTitle": "Become the owner of {name}?",
+    "recorded": "This is recorded in the admin log."
+  },
+  "archive": {
+    "bulk": "Archive",
+    "title": "{count, plural, one {Archive {count} teamspace?} other {Archive {count} teamspaces?}}",
+    "confirm": "Archive"
+  },
+  "add": {
+    "bulk": "Add people to selected",
+    "title": "Add members",
+    "results": "Result",
+    "search": "Search people",
+    "none": "Nobody to add.",
+    "role": "Role",
+    "roles": { "member": "Member", "owner": "Owner" },
+    "confirm": "{count, plural, =0 {Add} one {Add {count} person} other {Add {count} people}}",
+    "adding": "Adding…",
+    "done": "Done",
+    "summary": "{added} added, {already} already in, {refused} refused",
+    "pair": "{person} · {teamspace}",
+    "status": { "added": "Added", "already": "Already in", "refused": "Refused" }
+  },
+  "drawer": {
+    "tabs": "Section",
+    "general": "General",
+    "members": "Members",
+    "loading": "Loading…",
+    "retry": "Try again",
+    "name": "Name",
+    "description": "Description",
+    "joinToEdit": "Add yourself to edit the icon, description and roles",
+    "defaultOpen": "A default teamspace stays Open",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "inactive": "{email} (inactive)",
+    "remove": "Remove {name}",
+    "noMembers": "No members.",
+    "counts": { "members": "Members", "pages": "Pages", "lastEdit": "Last edit", "created": "Created" }
+  }
+}

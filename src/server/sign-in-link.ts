@@ -15,6 +15,8 @@ import { memberships } from "./auth";
 import { db, schema } from "./db";
 import { deliver, emailReady, signInMailConfig } from "./mailer";
 import { hit, sweep } from "./rate-limit";
+import { translator } from "@/i18n/translator";
+import { localesFor } from "./recipient-words";
 
 const { loginTokens } = schema;
 const MAX_LIVE_LINKS = 3; // per address: a stranger asking for links can't invalidate yours, nor send you more than this many
@@ -65,14 +67,17 @@ export async function issueSignInLink(email: string): Promise<SignInLinkResult> 
   const cfg = await signInMailConfig();
   const dev = process.env.NODE_ENV !== "production";
   if (emailReady(cfg)) {
+    const locale = await localesFor(db, [rows[0].id]);
+    const t = translator(locale(rows[0].id).language, "mail.signIn");
+    const note = t("once", { minutes: String(MAGIC_LINK_MINUTES) });
     const [r] = await deliver(
       cfg,
       [
         {
           to: email,
-          subject: "Your PBS sign-in link",
-          text: `Sign in to PBS: ${url}\n\nThe link works once, for ${MAGIC_LINK_MINUTES} minutes. If you didn't ask for it, ignore this email.`,
-          html: `<p>Sign in to PBS:</p><p><a href="${escapeHtml(url)}">Sign in</a></p><p style="color:#666">The link works once, for ${MAGIC_LINK_MINUTES} minutes. If you didn't ask for it, ignore this email.</p>`,
+          subject: t("subject"),
+          text: t("text", { url, minutes: String(MAGIC_LINK_MINUTES) }),
+          html: `<p>${escapeHtml(t("lead"))}</p><p><a href="${escapeHtml(url)}">${escapeHtml(t("button"))}</a></p><p style="color:#666">${escapeHtml(note)}</p>`,
         },
       ],
       { workspaceId: rows[0].workspaceId, senderId: rows[0].id, itemRef: "login", redact: token },

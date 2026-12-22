@@ -7,6 +7,7 @@
  * with each open.
  */
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
@@ -16,10 +17,11 @@ import { cx } from "@/components/ui/cx";
 import { IconAtRisk, IconCheck, IconCopy, IconInfo, IconNotetaker } from "@/components/ui/icons";
 import { Switch } from "@/components/ui/Switch";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { LANGUAGE_LABEL } from "@/lib/meetings/settings";
+import type { LANGUAGE_LABEL } from "@/lib/meetings/settings";
 import { titleFromPattern } from "@/lib/meetings/templates";
 import { addAttendees, startMeeting } from "@/server/meeting-actions";
 import { acquireCapture, hasMicrophone, NO_MIC, setPendingCapture, type CaptureMode } from "../live/capture";
+import { useCaptureText } from "../live/captureText";
 import { AttendeePicker, type Attendee, type Person } from "./AttendeePicker";
 import type { PageRef } from "./PagePicker";
 import { ClientPicker } from "./ClientPicker";
@@ -48,7 +50,7 @@ export const stickyFooter = "sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-wrap it
 /** A small (i) whose text lives in a tooltip, for help that would otherwise be a line under a field. */
 export { InfoTip };
 
-const CAPTURE_HELP = "Your microphone records from the start. The call opens in its own tab; add its audio from the meeting page (Chrome tab share) so the others are heard too. Headphones give the cleanest transcript.";
+const LANGUAGE_IDS: Language[] = ["en", "hi", "hinglish"];
 
 export const attendeesFor = (t: TemplateOption | undefined, people: Person[]): Attendee[] => (t?.defaultAttendeeIds ?? []).filter((id) => people.some((p) => p.id === id)).map((userId) => ({ userId }));
 
@@ -57,25 +59,27 @@ export const autoTitle = (t: TemplateOption | undefined, page: PageRef | null, a
   titleFromPattern(t?.titlePattern ?? "{template}, {date}", { template: t?.name ?? "Meeting", project: page?.title, at, timeZone });
 
 export function TemplateSelect({ templates, value, onChange, id }: { templates: TemplateOption[]; value: string; onChange: (id: string) => void; id?: string }) {
+  const t = useTranslations("meetings.start");
   return (
     <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={selectClass}>
-      {templates.map((t) => (
-        <option key={t.id} value={t.id}>
-          {t.iconEmoji ? `${t.iconEmoji}  ` : ""}
-          {t.name}
+      {templates.map((x) => (
+        <option key={x.id} value={x.id}>
+          {x.iconEmoji ? `${x.iconEmoji}  ` : ""}
+          {x.name}
         </option>
       ))}
-      <option value="">No type</option>
+      <option value="">{t("noType")}</option>
     </select>
   );
 }
 
 export function LanguageSelect({ value, onChange, id }: { value: Language; onChange: (l: Language) => void; id?: string }) {
+  const t = useTranslations("meetings.language");
   return (
     <select id={id} value={value} onChange={(e) => onChange(e.target.value as Language)} className={selectClass}>
-      {(Object.keys(LANGUAGE_LABEL) as Language[]).map((l) => (
+      {LANGUAGE_IDS.map((l) => (
         <option key={l} value={l}>
-          {LANGUAGE_LABEL[l]}
+          {t(l)}
         </option>
       ))}
     </select>
@@ -86,14 +90,18 @@ export function LanguageSelect({ value, onChange, id }: { value: Language; onCha
 export type StartContext = { type: "teamspace" | "page"; id: string; name: string };
 
 export function StartDialog({ open, onOpenChange, consentText, startContext, platform, onPlatform, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (open: boolean) => void; consentText: string; startContext?: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
+  const t = useTranslations("meetings.start");
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Start new meeting" className="max-w-xl">
+    <Dialog open={open} onOpenChange={onOpenChange} title={t("title")} className="max-w-xl">
       <StartForm {...ctx} consentText={consentText} startContext={startContext ?? null} platform={platform} onPlatform={onPlatform} />
     </Dialog>
   );
 }
 
 function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
+  const t = useTranslations("meetings.start");
+  const tc = useTranslations("meetings.context");
+  const captureText = useCaptureText();
   const router = useRouter();
   const [mode, setMode] = useState<CaptureMode>("online");
   const [attendees, setAttendees] = useState<Attendee[]>([]);
@@ -121,7 +129,7 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!consent || busy) return;
-    if (mode === "online" && platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError("Paste the meeting link (it must start with https://).");
+    if (mode === "online" && platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError(t("needLink"));
     setBusy("start");
     setError(null);
     // Opened here, inside the click, so popup blockers allow it; it gets the call link once the meeting exists.
@@ -165,41 +173,41 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
 
   return (
     <form onSubmit={start} className="flex flex-col gap-4">
-      <Input aria-label="Title" placeholder="Title" value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+      <Input aria-label={t("titleLabel")} placeholder={t("titleLabel")} value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
 
       {mode === "online" ? (
       <div className="flex flex-col gap-1.5">
-        <Field label="Video link">{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
-        {platform === "other" ? <Field label="Meeting link">{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
+        <Field label={t("videoLink")}>{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
+        {platform === "other" ? <Field label={t("meetingLink")}>{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
       </div>
       ) : null}
 
       <fieldset className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <Segmented
-            label="How it's recorded"
+            label={t("how")}
             value={mode}
             onChange={setMode}
             options={[
-              { value: "in_person", label: "In person", title: "This device's microphone" },
-              { value: "online", label: "Online", title: "Your microphone, with the call opened in a new tab" },
+              { value: "in_person", label: t("inPerson"), title: t("deviceMic") },
+              { value: "online", label: t("online"), title: t("callMic") },
             ]}
           />
-          {mode === "online" ? <InfoTip text={CAPTURE_HELP} /> : null}
+          {mode === "online" ? <InfoTip text={t("captureHelp")} /> : null}
         </div>
         
       </fieldset>
 
       <div className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium text-ink-2">Attendees</span>
+        <span className="text-sm font-medium text-ink-2">{t("attendees")}</span>
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
       </div>
       <ClientPicker value={clients} onChange={setClients} />
-      <Field label={<span className="inline-flex items-center gap-1">Where it lives <InfoTip text={contextHint(context)} /></span>}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
+      <Field label={<span className="inline-flex items-center gap-1">{t("where")} <InfoTip text={contextHint(context, tc)} /></span>}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
       {mode === "online" && ["zoom", "teams", "webex"].includes(platform) ? (
         <label className="flex items-start gap-2 text-sm text-ink-2">
           <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
-          Waiting room: people wait until the host lets them in
+          {t("waitingRoom")}
         </label>
       ) : null}
       {mode === "online" && platform !== "none" ? (
@@ -210,17 +218,17 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
       ) : null}
       <label title={consentText} className="flex cursor-pointer items-start gap-2.5 text-sm font-medium text-ink">
         <input type="checkbox" required className={checkboxClass} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-        Everyone knows this is recorded
+        {t("consent")}
       </label>
 
       {error || noMic ? (
         <div role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft p-3 text-sm text-danger-ink">
           <IconAtRisk size={16} className="mt-px shrink-0" />
           <div className="flex flex-col items-start gap-2">
-            <span>{error ?? NO_MIC}</span>
+            <span>{captureText(error ?? NO_MIC)}</span>
             {noMic || micFailed ? (
               <Button size="sm" onClick={() => void notesOnly()} disabled={Boolean(busy)}>
-                Take notes without recording
+                {t("takeNotes")}
               </Button>
             ) : null}
           </div>
@@ -229,14 +237,14 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
 
       <div className={stickyFooter}>
         <button type="button" onClick={() => void notesOnly()} disabled={busy === "notes"} className="text-sm font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline disabled:opacity-50">
-          {busy === "notes" ? "Opening…" : "Notes only"}
+          {busy === "notes" ? t("opening") : t("notesOnly")}
         </button>
         <span className="flex-1" />
         <DialogClose asChild>
-          <Button variant="ghost">Cancel</Button>
+          <Button variant="ghost">{t("cancel")}</Button>
         </DialogClose>
         <Button type="submit" variant="primary" disabled={!consent || Boolean(busy) || (context.type === "page" && !context.id)}>
-          {busy === "start" ? "Starting…" : "Start meeting"}
+          {busy === "start" ? t("starting") : t("start")}
         </Button>
       </div>
     </form>

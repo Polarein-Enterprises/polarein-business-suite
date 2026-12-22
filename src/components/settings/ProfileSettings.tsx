@@ -4,6 +4,7 @@
  * Settings ▸ Account details (docs/org-settings-spec.md §2.3): photo, preferred name and job title (saved on blur or
  * Enter, with a quiet "Saved") and the sign-in email (read-only). Devices live in Sessions and devices.
  */
+import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { Popover } from "radix-ui";
 import { useRef, useState, useTransition } from "react";
@@ -21,6 +22,7 @@ type Props = {
 };
 
 export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
+  const t = useTranslations("settings.profile");
   const router = useRouter();
   const [pending, start] = useTransition();
   const [errors, setErrors] = useState<Partial<Record<"name" | "jobTitle" | "photo", string>>>({});
@@ -59,7 +61,7 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
     });
 
   const text = (key: "name" | "jobTitle", label: string, auto: string, initial: string, required = false) => (
-    <Field label={label} error={errors[key]} hint={saved === key ? "Saved" : undefined}>
+    <Field label={label} error={errors[key]} hint={saved === key ? t("saved") : undefined}>
       {(p) => (
         <Input
           {...p}
@@ -75,7 +77,7 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
   );
 
   return (
-    <section aria-label="Account details" className="flex flex-col gap-8">
+    <section aria-label={t("accountDetails")} className="flex flex-col gap-8">
       <div className="flex items-center gap-4">
         <Avatar name={name} url={avatarUrl} size="xl" />
         <div className="flex flex-col gap-1.5">
@@ -83,7 +85,7 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
             <Popover.Root open={open} onOpenChange={setOpen}>
               <Popover.Trigger asChild>
                 <Button size="sm" variant="secondary" disabled={pending}>
-                  {avatarUrl ? "Change photo" : "Upload photo"}
+                  {avatarUrl ? t("changePhoto") : t("uploadPhoto")}
                 </Button>
               </Popover.Trigger>
               <Popover.Portal>
@@ -94,20 +96,20 @@ export function ProfileSettings({ name, jobTitle, email, avatarUrl }: Props) {
             </Popover.Root>
             {avatarUrl ? (
               <Button size="sm" variant="ghost" disabled={pending} onClick={() => photo(null)}>
-                Remove
+                {t("remove")}
               </Button>
             ) : null}
           </div>
           <p className="text-xs text-ink-3" aria-live="polite">
-            {errors.photo ? <span className="text-danger-ink">{errors.photo}</span> : saved === "photo" ? "Saved" : "Crop and zoom after choosing."}
+            {errors.photo ? <span className="text-danger-ink">{errors.photo}</span> : saved === "photo" ? t("saved") : t("cropAndZoom")}
           </p>
         </div>
       </div>
 
       <div className="flex max-w-md flex-col gap-4">
-        {text("name", "Preferred name", "name", name, true)}
-        {text("jobTitle", "Job title", "organization-title", jobTitle)}
-        <Field label="Email" hint="Changing your email comes with sign-in, which is coming later.">
+        {text("name", t("preferredName"), "name", name, true)}
+        {text("jobTitle", t("jobTitle"), "organization-title", jobTitle)}
+        <Field label={t("email")} hint={t("changingYourEmailComes")}>
           {(p) => <Input {...p} value={email} readOnly className="text-ink-3" />}
         </Field>
       </div>

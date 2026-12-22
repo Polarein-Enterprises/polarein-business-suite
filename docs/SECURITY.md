@@ -16,6 +16,14 @@ What to set, and what is known and accepted. Reporting a problem: tell the organ
 
 If you set it to a number larger than the proxies you really have, the leftmost entries are client-controlled again; if smaller, you rate-limit your own proxy. Check with the header your proxy actually sends.
 
+## Public forms: upload size
+
+An anonymous form takes at most 25 MB per answer (less if the organisation's limit is lower), whatever the organisation allows signed-in people. All public form bodies held at once are limited to 250 MB per web server process; past that PBS answers "try again in a minute".
+
+## Backups on a dedicated server
+
+`deploy/polarein` writes backups to `/var/lib/pbs-backups` (owned by root, mode 0700), which no container mounts, so the app cannot change what is later restored. Copy them off the server.
+
 ## APP_URL
 
 Links in emails (sign-in, share, send) and the OAuth redirect addresses use `APP_URL`, never the request's `Host` header. Without `APP_URL`, only a development server falls back to a local or private-network host. In production, PBS refuses to send those links until it is set (the Send dialog says so; the sign-in form tells the visitor to ask an admin).
@@ -35,7 +43,7 @@ Both are moderate and reported by `pnpm audit`; each entry says why it is not pa
 
 - **Audit log is append-only.** `audit_log` has a trigger that refuses DELETE, and refuses UPDATE except where only `actor_id` or `page_id` is set to null by a foreign key. Workspace purge sets a transaction flag (`pbs.purge`) that allows DELETE; tests use the same flag. **Accepted risk (plan Q10):** the database role that owns the tables can still drop the trigger or TRUNCATE the table. Keep database access to the operator.
 - **Origin check on mutating routes.** `src/server/assert-origin.ts` refuses a POST that carries a foreign `Origin` on route handlers that take a session. Exempt, by design: the Google calendar webhook (called by Google, not from a browser), public form submit (anonymous by design, rate limited), and the phone-call stub (`/api/meetings/phone`, rate limited). Server Functions keep Next's own Origin and Host check.
-- **Public link tokens** are 256-bit random values, compared by unique-index lookup. Failures return one identical "no longer works" page. Responses carry `noindex` and `Cache-Control: private, no-store`. Reads are rate limited per address and per link when `TRUST_PROXY` is set (see above). Sentry masks `/s/<token>` paths.
+- **Public link tokens** are 256-bit random values, compared by unique-index lookup. Failures return one identical "no longer works" page. Responses carry `noindex` and `Cache-Control: private, no-store`. Reads are rate limited per address and per link when `TRUST_PROXY` is set (see above). Sentry masks secret links (`/s/`, `/f/`, `/forms/`, `/invite/`, `/unsubscribe/`, `?t=` and `?token=`) in addresses, messages, exceptions, logs and breadcrumbs.
 - **Guests and clients never receive internal comments.** Clients connect to a derived read-only collab document that holds the page body and client-visible threads only. Their comments go through the server comment path and are written as client-visible. The member document is never sent to a client.
 - **Removed people are rechecked every 60 seconds.** Open collab and realtime connections re-check the person and page level every 60 s and close on loss. Removal closes their sockets at once and disconnects their Google connection. Removal takes effect on the next request.
 

@@ -6,7 +6,7 @@ test("guests see no organisation page; members see the read-only ones; owners an
   for (const [slug] of ORG_SECTIONS) {
     assert.equal(canSeeOrgSection("guest", slug), false, slug);
     assert.equal(canSeeOrgSection("owner", slug), true, slug);
-    assert.equal(canSeeOrgSection("admin", slug), true, slug);
+    assert.equal(canSeeOrgSection("admin", slug), slug !== "data", slug); // 7.8: the full export is for owners
   }
   const member = ORG_SECTIONS.filter(([s]) => canSeeOrgSection("member", s)).map(([s]) => s);
   assert.deepEqual(member, ["general", "company", "people", "teamspaces", "meetings"]);
@@ -27,4 +27,15 @@ test("settings titles", () => {
   assert.equal(settingsTitle("/settings/voice"), "Voice profile");
   assert.equal(settingsTitle("/settings/organisation/meetings"), "Meetings");
   assert.equal(searchSettings("voice", "guest").length, 0);
+});
+
+test("7.8 GP-10: keywords find a page; General's words only for those who see those settings", () => {
+  const pages = (q: string, role: "owner" | "admin" | "member") => searchSettings(q, role).map((h) => h.href);
+  assert.ok(pages("zone", "member").includes("/settings/preferences"));
+  assert.ok(pages("welcome", "member").includes("/settings/preferences"));
+  assert.ok(pages("trash", "owner").includes("/settings/organisation/general"));
+  assert.deepEqual(pages("trash", "member"), []);
+  assert.ok(pages("api and", "admin").includes("/settings/organisation/api"));
+  assert.deepEqual(pages("export", "admin").includes("/settings/organisation/data"), false);
+  assert.ok(pages("export", "owner").includes("/settings/organisation/data"));
 });

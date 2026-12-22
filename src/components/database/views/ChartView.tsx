@@ -5,6 +5,9 @@
  * views rendered through the shared SVG chart primitives (src/components/charts/*) using `applyView` group
  * calculations computed on the server (src/server/views.ts + src/lib/views/charts.ts).
  */
+import { useTranslations } from "next-intl";
+import { groupLabel } from "./labels";
+import { useUserLocale } from "@/i18n/user-locale";
 import { Popover as RP } from "radix-ui";
 import { useMemo } from "react";
 import { Bars, Columns } from "@/components/charts/Bars";
@@ -18,22 +21,18 @@ import { formatNumber } from "@/lib/number-format";
 import { numberFormatOf } from "@/lib/props/registry";
 import type { CalcFn, Prop } from "@/lib/props/types";
 import { extractChartGroups, resolveChartConfig, type ChartConfig } from "@/lib/views/charts";
-import { CALC_LABEL, kindOf, type Bucket, type ViewSpec } from "@/lib/views/spec";
+import { kindOf, type Bucket, type ViewSpec } from "@/lib/views/spec";
 import type { ViewProps } from "../DatabaseView";
 import { checkClass, popClass, selectClass } from "../toolbar/styles";
 import { ViewBar } from "./cards";
 
 const HEIGHT_PX: Record<ChartConfig["height"], number> = { s: 140, m: 220, l: 300, xl: 400 };
 const Y_FNS: CalcFn[] = ["count_all", "sum", "average", "median", "min", "max", "count_values", "count_unique", "checked"];
-const DATE_BUCKETS: [Exclude<Bucket, { size: number }>, string][] = [
-  ["day", "Day"],
-  ["week", "Week"],
-  ["month", "Month"],
-  ["quarter", "Quarter"],
-  ["year", "Year"],
-];
+const DATE_BUCKETS = ["day", "week", "month", "quarter", "year"] as const;
 
 export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
+  const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   // L2: an unsaved chart shows its defaults; only a change in the settings saves the spec.
   const chart = useMemo(() => resolveChartConfig(spec, state.props), [spec, state.props]);
 
@@ -41,26 +40,27 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const yProp = chart.y.propId ? state.props.find((p) => p.id === chart.y.propId) : undefined;
   const numFmt = yProp ? numberFormatOf(yProp) : undefined;
   const format = useMemo(
-    () => (n: number | null) => (n === null ? "–" : numFmt && chart.y.fn !== "count_all" && chart.y.fn !== "count_values" && chart.y.fn !== "count_unique" ? formatNumber(n, numFmt) : fmt(n)),
-    [numFmt, chart.y.fn],
+    () => (n: number | null) => (n === null ? "–" : numFmt && chart.y.fn !== "count_all" && chart.y.fn !== "count_values" && chart.y.fn !== "count_unique" ? formatNumber(n, numFmt) : fmt(n, loc)),
+    [numFmt, chart.y.fn, loc],
   );
 
-  const { groups, total, sum } = useMemo(() => extractChartGroups(state.data, spec, state.props), [state.data, spec, state.props]);
+  // Headings in the language files' words; the groups' own labels stay English (src/lib/views/apply.ts).
+  const { groups, total, sum } = useMemo(() => {
+    const res = extractChartGroups(state.data, spec, state.props);
+    const raw = new Map(state.data.groups.map((g) => [g.key, g]));
+    return { ...res, groups: res.groups.map((g) => ({ ...g, label: raw.get(g.key)?.label ? groupLabel(t, raw.get(g.key)!, xProp, chart.x?.bucket) : t("group.noValue") })) };
+  }, [state.data, spec, state.props]); // eslint-disable-line react-hooks/exhaustive-deps
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch } });
   const numericProps = state.props.filter((p) => kindOf(p) === "number");
   const needProp = chart.y.fn !== "count_all";
 
-  const caption =
-    chart.y.fn === "count_all"
-      ? "Count of rows"
-      : `${CALC_LABEL[chart.y.fn]} of ${yProp?.name ?? "…"}`;
+  const caption = chart.y.fn === "count_all" ? t("chart.countRows") : t("chart.calcOf", { calc: t(`calc.${chart.y.fn}`), name: yProp?.name ?? "…" });
 
   return (
     <div className="flex flex-col gap-3">
       <ViewBar>
         <span className="mr-auto min-w-0 truncate text-sm font-medium text-ink-2">
-          {caption}
-          {xProp && chart.kind !== "number" ? ` by ${xProp.name}` : ""}
+          {xProp && chart.kind !== "number" ? t("chart.by", { caption, name: xProp.name }) : caption}
         </span>
         <ChartSettings chart={chart} setChart={setChart} props={state.props} numericProps={numericProps} xProp={xProp} needProp={needProp} disabled={specReadOnly} />
       </ViewBar>
@@ -72,7 +72,7 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
           </BigNumber>
         </div>
       ) : !groups.length ? (
-        <p className="py-4 text-sm text-ink-3">No data matches the current filters.</p>
+        <p className="py-4 text-sm text-ink-3">{t("chart.noData")}</p>
       ) : (
         <div className="py-2">
           {chart.kind === "bar" ? (
@@ -107,27 +107,28 @@ function ChartSettings({
   needProp: boolean;
   disabled: boolean;
 }) {
+  const t = useTranslations("databaseViews");
   const isDate = xProp && kindOf(xProp) === "date";
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <IconButton label="Chart options" icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
+        <IconButton label={t("chart.options")} icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Chart options">
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("chart.options")}>
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
-            <label htmlFor="ch-kind">Chart type</label>
+            <label htmlFor="ch-kind">{t("chart.type")}</label>
             <select id="ch-kind" value={chart.kind} onChange={(e) => setChart({ kind: e.target.value as ChartConfig["kind"] })} className={selectClass}>
-              <option value="bar">Vertical bar</option>
-              <option value="hbar">Horizontal bar</option>
-              <option value="line">Line</option>
-              <option value="pie">Pie</option>
-              <option value="donut">Donut</option>
-              <option value="number">Number</option>
+              <option value="bar">{t("chart.bar")}</option>
+              <option value="hbar">{t("chart.hbar")}</option>
+              <option value="line">{t("chart.line")}</option>
+              <option value="pie">{t("chart.pie")}</option>
+              <option value="donut">{t("chart.donut")}</option>
+              <option value="number">{t("chart.number")}</option>
             </select>
             {chart.kind !== "number" ? (
               <>
-                <label htmlFor="ch-x">X axis</label>
+                <label htmlFor="ch-x">{t("chart.xAxis")}</label>
                 <select
                   id="ch-x"
                   value={chart.x?.propId ?? ""}
@@ -145,16 +146,16 @@ function ChartSettings({
                 </select>
                 {isDate ? (
                   <>
-                    <label htmlFor="ch-bucket">Group date by</label>
+                    <label htmlFor="ch-bucket">{t("chart.groupDate")}</label>
                     <select
                       id="ch-bucket"
                       value={typeof chart.x?.bucket === "string" ? chart.x.bucket : "month"}
                       onChange={(e) => chart.x && setChart({ x: { ...chart.x, bucket: e.target.value as Exclude<Bucket, { size: number }> } })}
                       className={selectClass}
                     >
-                      {DATE_BUCKETS.map(([k, l]) => (
+                      {DATE_BUCKETS.map((k) => (
                         <option key={k} value={k}>
-                          {l}
+                          {t(`bucket.${k}`)}
                         </option>
                       ))}
                     </select>
@@ -162,7 +163,7 @@ function ChartSettings({
                 ) : null}
               </>
             ) : null}
-            <label htmlFor="ch-fn">Y axis</label>
+            <label htmlFor="ch-fn">{t("chart.yAxis")}</label>
             <select
               id="ch-fn"
               value={chart.y.fn}
@@ -175,13 +176,13 @@ function ChartSettings({
             >
               {Y_FNS.map((fn) => (
                 <option key={fn} value={fn}>
-                  {CALC_LABEL[fn]}
+                  {t(`calc.${fn}`)}
                 </option>
               ))}
             </select>
             {needProp ? (
               <>
-                <label htmlFor="ch-yprop">Value column</label>
+                <label htmlFor="ch-yprop">{t("chart.valueColumn")}</label>
                 <select id="ch-yprop" value={chart.y.propId ?? ""} onChange={(e) => setChart({ y: { ...chart.y, propId: e.target.value || undefined } })} className={selectClass}>
                   {(["sum", "average", "median", "min", "max"].includes(chart.y.fn) ? numericProps : props).map((p) => (
                     <option key={p.id} value={p.id}>
@@ -191,28 +192,28 @@ function ChartSettings({
                 </select>
               </>
             ) : null}
-            <label htmlFor="ch-height">Height</label>
+            <label htmlFor="ch-height">{t("chart.height")}</label>
             <select id="ch-height" value={chart.height} onChange={(e) => setChart({ height: e.target.value as ChartConfig["height"] })} className={selectClass}>
-              <option value="s">Small</option>
-              <option value="m">Medium</option>
-              <option value="l">Large</option>
-              <option value="xl">Extra large</option>
+              <option value="s">{t("chart.small")}</option>
+              <option value="m">{t("chart.medium")}</option>
+              <option value="l">{t("chart.large")}</option>
+              <option value="xl">{t("chart.extraLarge")}</option>
             </select>
             <label htmlFor="ch-cum" className="col-span-2 flex items-center gap-2">
               <input id="ch-cum" type="checkbox" checked={chart.cumulative} onChange={(e) => setChart({ cumulative: e.target.checked })} className={checkClass} />
-              Cumulative
+              {t("chart.cumulative")}
             </label>
             <label htmlFor="ch-omit" className="col-span-2 flex items-center gap-2">
               <input id="ch-omit" type="checkbox" checked={chart.omitZero} onChange={(e) => setChart({ omitZero: e.target.checked })} className={checkClass} />
-              Omit zero values
+              {t("chart.omitZero")}
             </label>
             <label htmlFor="ch-labels" className="col-span-2 flex items-center gap-2">
               <input id="ch-labels" type="checkbox" checked={chart.labels} onChange={(e) => setChart({ labels: e.target.checked })} className={checkClass} />
-              Show data labels
+              {t("chart.labels")}
             </label>
             <label htmlFor="ch-grid" className="col-span-2 flex items-center gap-2">
               <input id="ch-grid" type="checkbox" checked={chart.grid} onChange={(e) => setChart({ grid: e.target.checked })} className={checkClass} />
-              Show grid lines
+              {t("chart.gridLines")}
             </label>
           </div>
         </RP.Content>

@@ -6,6 +6,7 @@
  * Sent rows link to their task, or say "Task removed".
  */
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { addActionItem, listActionItems, listTaskTargets, sendActionItems, setActionDone, updateActionItem } from "@/server/meeting-actions";
 import { Button } from "@/components/ui/Button";
@@ -23,6 +24,7 @@ type Target = Extract<Awaited<ReturnType<typeof listTaskTargets>>, { ok: true }>
 const cell = "h-8 rounded-sm border border-transparent bg-transparent px-1.5 text-sm text-ink hover:border-line-input focus:border-accent focus:bg-field focus:outline-none disabled:hover:border-transparent";
 
 export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fail }: { view: View; isAdmin: boolean; people: Person[]; startOf: (id: string) => number | undefined; onJump: (id: string) => void; notify: (m: string) => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.actions");
   const canEdit = view.level === "edit" || view.level === "full";
   const [rows, setRows] = useState<Row[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -48,7 +50,7 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
     if (row) await load();
   };
 
-  if (!rows) return <p className="text-sm text-ink-3">Loading action items…</p>;
+  if (!rows) return <p className="text-sm text-ink-3">{t("loading")}</p>;
   const live = rows.filter((r) => r.item.status !== "dismissed");
   const dismissed = rows.filter((r) => r.item.status === "dismissed");
   const sent = live.filter((r) => r.item.status === "sent").length;
@@ -63,8 +65,8 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
       <li key={item.id} className={cx("flex flex-wrap items-start gap-x-2 gap-y-1 border-b border-line-faint py-2", item.status === "dismissed" && "opacity-60")}>
         <input
           type="checkbox"
-          aria-label={`Done: ${item.text}`}
-          title="Done"
+          aria-label={t("doneNamed", { text: item.text })}
+          title={t("done")}
           disabled={!canEdit}
           checked={Boolean(item.doneAt)}
           onChange={(e) => void tick(item.id, e.target.checked)}
@@ -72,8 +74,8 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
         />
         <input
           type="checkbox"
-          aria-label={`Select ${item.text}`}
-          title="Select to send"
+          aria-label={t("selectNamed", { text: item.text })}
+          title={t("selectToSend")}
           disabled={off}
           checked={picked.has(item.id)}
           onChange={(e) => setPicked((s) => (e.target.checked ? new Set(s).add(item.id) : new Set([...s].filter((x) => x !== item.id))))}
@@ -85,87 +87,87 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
             key={item.text}
             disabled={off}
             maxLength={300}
-            aria-label="Action item"
+            aria-label={t("item")}
             onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== item.text && void patch(item.id, { text: e.target.value.trim() })}
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             className={cx(cell, "w-full text-base", item.doneAt && "text-ink-3 line-through")}
           />
           <span className="flex flex-wrap items-center gap-x-2 px-1.5 text-xs text-ink-3">
-            {item.source === "ai" ? "From the notes" : "Added by hand"}
-            {item.priority ? <span className="capitalize">· {item.priority}</span> : null}
-            {item.status === "suggested" ? <span className="text-warning-ink">· Suggested to a team owner, waiting</span> : null}
+            {item.source === "ai" ? t("fromNotes") : t("byHand")}
+            {item.priority ? <span className="capitalize">· {["low", "medium", "high", "urgent"].includes(item.priority) ? t(`priority.${item.priority}`) : item.priority}</span> : null}
+            {item.status === "suggested" ? <span className="text-warning-ink">{t("suggested")}</span> : null}
             <Chips ids={item.sourceSegmentIds} startOf={startOf} onJump={onJump} />
             {item.sendError && !isSent ? <span className="text-danger-ink">{item.sendError}</span> : null}
           </span>
         </div>
         <select
-          aria-label="Owner"
+          aria-label={t("owner")}
           disabled={off}
           value={item.ownerUserId ?? ""}
           onChange={(e) => void patch(item.id, e.target.value ? { ownerUserId: e.target.value, ownerName: people.find((p) => p.id === e.target.value)?.name ?? null } : { ownerUserId: null, ownerName: null })}
           className={cx(cell, "w-40", !item.ownerUserId && item.ownerName && "text-warning-ink")}
         >
-          <option value="">{item.ownerName && !item.ownerUserId ? `${item.ownerName} (pick who)` : "No owner"}</option>
+          <option value="">{item.ownerName && !item.ownerUserId ? t("pickWho", { name: item.ownerName }) : t("noOwner")}</option>
           {owners.map((a) => <option key={a.userId!} value={a.userId!}>{a.name}</option>)}
           {people.filter((p) => !owners.some((a) => a.userId === p.id)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <span className="flex flex-col">
           <input
             type="date"
-            aria-label="Due date"
+            aria-label={t("due")}
             disabled={off}
             value={item.dueDate ?? ""}
             onChange={(e) => void patch(item.id, { dueDate: e.target.value || null })}
             className={cx(cell, "w-36 num")}
           />
-          {item.dueText ? <span className="px-1.5 text-xs text-ink-3">“{item.dueText}”</span> : null}
-          {item.dueDate && item.dueDate < heldOn ? <span className="flex items-center gap-1 px-1.5 text-xs text-warning-ink"><IconWarning size={12} />Before the meeting</span> : null}
+          {item.dueText ? <span className="px-1.5 text-xs text-ink-3">{t("quoted", { text: item.dueText })}</span> : null}
+          {item.dueDate && item.dueDate < heldOn ? <span className="flex items-center gap-1 px-1.5 text-xs text-warning-ink"><IconWarning size={12} />{t("beforeMeeting")}</span> : null}
         </span>
         <span className="flex h-8 w-32 items-center justify-end gap-1 text-sm">
           {isSent ? (
             item.taskRowId && !taskDeleted ? (
               <Link href={`/p/${item.taskRowId}`} className="flex items-center gap-1 rounded-xs text-accent-text hover:underline" title={taskTitle ?? undefined}>
-                Open task <IconArrowUpRight size={12} />
+                {t("openTask")} <IconArrowUpRight size={12} />
               </Link>
             ) : (
-              <span className="text-ink-3">Task removed</span>
+              <span className="text-ink-3">{t("removed")}</span>
             )
           ) : canEdit ? (
             <Button size="sm" variant="ghost" onClick={() => void patch(item.id, { status: item.status === "dismissed" ? "proposed" : "dismissed" })}>
-              {item.status === "dismissed" ? "Restore" : "Dismiss"}
+              {item.status === "dismissed" ? t("restore") : t("dismiss")}
             </Button>
           ) : (
-            <span className="text-ink-3">Proposed</span>
+            <span className="text-ink-3">{t("proposed")}</span>
           )}
-          {isSent ? <span className="ml-1 rounded-full bg-success-soft px-1.5 text-xs text-success-ink">Sent</span> : null}
+          {isSent ? <span className="ml-1 rounded-full bg-success-soft px-1.5 text-xs text-success-ink">{t("sent")}</span> : null}
         </span>
       </li>
     );
   };
 
   return (
-    <section aria-label="Action items" className="flex flex-col gap-3">
+    <section aria-label={t("title")} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold text-ink">Action items</h2>
-        <span className="mr-auto text-sm text-ink-3 num">{live.length ? `${sent} of ${live.length} sent` : ""}</span>
+        <h2 className="text-lg font-semibold text-ink">{t("title")}</h2>
+        <span className="mr-auto text-sm text-ink-3 num">{live.length ? t("sentOf", { sent, total: live.length }) : ""}</span>
         {canEdit ? (
           <>
-            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => void add()}>Add action item</Button>
+            <Button size="sm" variant="ghost" icon={<IconPlus size={14} />} onClick={() => void add()}>{t("add")}</Button>
             <Button size="sm" variant="ghost" disabled={!sendable.length} onClick={() => (picked.size || setPicked(new Set(sendable.map((r) => r.item.id))), setSendOpen(true))}>
-              Send to one table
+              {t("oneTable")}
             </Button>
             <Button size="sm" variant="primary" disabled={!live.some((r) => r.item.status !== "sent")} onClick={() => setReviewOpen(true)}>
-              Review and create tasks
+              {t("review")}
             </Button>
           </>
         ) : null}
       </div>
-      {!live.length ? <p className="text-sm text-ink-3">No action items{view.meeting.summaryStatus === "ready" ? " were found in this meeting." : " yet. They come with the summary."}</p> : null}
+      {!live.length ? <p className="text-sm text-ink-3">{t("none", { found: view.meeting.summaryStatus === "ready" ? "yes" : "no" })}</p> : null}
       <ul className="flex flex-col">{live.map(renderRow)}</ul>
       {dismissed.length ? (
         <div>
           <button type="button" className="rounded-xs text-sm text-ink-3 hover:text-ink" aria-expanded={showDismissed} onClick={() => setShowDismissed(!showDismissed)}>
-            Dismissed ({dismissed.length})
+            {t("dismissed", { count: dismissed.length })}
           </button>
           {showDismissed ? <ul className="flex flex-col">{dismissed.map(renderRow)}</ul> : null}
         </div>
@@ -179,7 +181,7 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
           picked={picked}
           setPicked={setPicked}
           onClose={() => setSendOpen(false)}
-          onSent={(n, name) => (notify(`${n} task${n === 1 ? "" : "s"} created in ${name}`), void load())}
+          onSent={(n, name) => (notify(t("created", { count: n, name })), void load())}
           fail={fail}
         />
       ) : null}
@@ -187,9 +189,10 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
   );
 }
 
-const FIELD_LABEL: Record<string, string> = { title: "Title", owner: "Owner", due: "Due date", detail: "Details", meeting_link: "Meeting link" };
+const FIELDS = ["title", "owner", "due", "detail", "meeting_link"];
 
 function SendDialog({ view, isAdmin, rows, picked, setPicked, onClose, onSent, fail }: { view: View; isAdmin: boolean; rows: Row[]; picked: Set<string>; setPicked: (s: Set<string>) => void; onClose: () => void; onSent: (n: number, name: string) => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.send");
   const [targets, setTargets] = useState<Target[] | null>(null);
   const [targetId, setTargetId] = useState("");
   const [sending, setSending] = useState(false);
@@ -199,10 +202,10 @@ function SendDialog({ view, isAdmin, rows, picked, setPicked, onClose, onSent, f
     void act(listTaskTargets(view.id), fail).then((r) => {
       if (!r) return;
       setTargets(r.targets);
-      setTargetId(pick ?? (r.defaultId && r.targets.some((t) => t.id === r.defaultId) ? r.defaultId : (r.targets.find((t) => t.canAdd)?.id ?? "")));
+      setTargetId(pick ?? (r.defaultId && r.targets.some((x) => x.id === r.defaultId) ? r.defaultId : (r.targets.find((x) => x.canAdd)?.id ?? "")));
     });
   useEffect(() => loadTargets(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const t = targets?.find((x) => x.id === targetId);
+  const target = targets?.find((x) => x.id === targetId);
   const chosen = rows.filter((r) => picked.has(r.item.id));
   const send = async () => {
     setSending(true);
@@ -210,7 +213,7 @@ function SendDialog({ view, isAdmin, rows, picked, setPicked, onClose, onSent, f
     setSending(false);
     if (!r) return;
     const okN = r.results.filter((x) => x.ok).length;
-    const bad = Object.fromEntries(r.results.filter((x) => !x.ok).map((x) => [x.itemId, x.error ?? "Failed"]));
+    const bad = Object.fromEntries(r.results.filter((x) => !x.ok).map((x) => [x.itemId, x.error ?? t("failed")]));
     setErrors(bad);
     if (okN) onSent(okN, r.targetName);
     setPicked(new Set(Object.keys(bad)));
@@ -220,54 +223,54 @@ function SendDialog({ view, isAdmin, rows, picked, setPicked, onClose, onSent, f
     <Dialog
       open
       onOpenChange={(o) => !o && !sending && onClose()}
-      title={<span title="Each ticked item becomes a row in the table, linked back to this meeting.">Send to tasks</span>}
+      title={<span title={t("tip")}>{t("title")}</span>}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={sending}>Cancel</Button>
-          <Button variant="primary" disabled={!t?.canAdd || !chosen.length || sending} onClick={() => void send()}>
-            {sending ? "Sending…" : `Send ${chosen.length} task${chosen.length === 1 ? "" : "s"}`}
+          <Button variant="ghost" onClick={onClose} disabled={sending}>{t("cancel")}</Button>
+          <Button variant="primary" disabled={!target?.canAdd || !chosen.length || sending} onClick={() => void send()}>
+            {sending ? t("sending") : t("send", { count: chosen.length })}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3">
-        {!targets ? <p className="text-sm text-ink-3">Loading destinations…</p> : null}
+        {!targets ? <p className="text-sm text-ink-3">{t("loading")}</p> : null}
         {targets ? (
           <div className="flex items-end gap-2">
             <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm text-ink-3">
-              Destination
+              {t("destination")}
               <select value={targetId} onChange={(e) => setTargetId(e.target.value)} className="h-8 rounded-sm border border-line-input bg-field px-2 text-sm text-ink">
               {targets.map((x) => (
                 <option key={x.id} value={x.id} disabled={!x.canAdd}>
-                  {x.name} ({x.tableTitle}){x.canAdd ? "" : " · you can't add rows"}
+                  {t("option", { name: x.name, table: x.tableTitle })}{x.canAdd ? "" : t("cannotAdd")}
                 </option>
               ))}
               </select>
             </label>
-            <Button icon={<IconPlus size={14} />} onClick={() => setAdding(true)}>Add destination</Button>
+            <Button icon={<IconPlus size={14} />} onClick={() => setAdding(true)}>{t("add")}</Button>
           </div>
         ) : null}
-        {t ? (
+        {target ? (
           <ul className="flex flex-col gap-0.5 rounded-sm bg-surface-sunken px-3 py-2 text-xs text-ink-2">
-            {Object.keys(FIELD_LABEL).map((k) => {
-              const id = t.fieldMap[k as keyof typeof t.fieldMap] as string | undefined;
-              const prop = t.props.find((p) => p.id === id);
+            {FIELDS.map((k) => {
+              const id = target.fieldMap[k as keyof typeof target.fieldMap] as string | undefined;
+              const prop = target.props.find((p) => p.id === id);
               return (
                 <li key={k}>
-                  {FIELD_LABEL[k]} → {prop ? prop.name : <span className="text-warning-ink">no field, so {FIELD_LABEL[k].toLowerCase()}s won't be sent</span>}
+                  {t(`field.${k}`)} → {prop ? prop.name : <span className="text-warning-ink">{t("noField", { name: t(`field.${k}`).toLowerCase() })}</span>}
                 </li>
               );
             })}
-            {t.problems.map((p) => <li key={p} className="text-warning-ink">{p}</li>)}
+            {target.problems.map((p) => <li key={p} className="text-warning-ink">{p}</li>)}
           </ul>
         ) : null}
         <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto">
           {rows.map(({ item }) => (
             <li key={item.id} className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-1 accent-(--color-accent)" checked={picked.has(item.id)} aria-label={`Send ${item.text}`} onChange={(e) => setPicked(e.target.checked ? new Set(picked).add(item.id) : new Set([...picked].filter((x) => x !== item.id)))} />
+              <input type="checkbox" className="mt-1 accent-(--color-accent)" checked={picked.has(item.id)} aria-label={t("sendNamed", { text: item.text })} onChange={(e) => setPicked(e.target.checked ? new Set(picked).add(item.id) : new Set([...picked].filter((x) => x !== item.id)))} />
               <span className="min-w-0 flex-1">
                 {item.text}
-                {!item.ownerUserId ? <span className="ml-1.5 text-xs text-warning-ink">No owner</span> : null}
+                {!item.ownerUserId ? <span className="ml-1.5 text-xs text-warning-ink">{t("noOwner")}</span> : null}
                 {errors[item.id] ? <span className="block text-xs text-danger-ink">{errors[item.id]}</span> : null}
               </span>
             </li>

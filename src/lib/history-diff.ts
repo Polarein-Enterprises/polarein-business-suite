@@ -44,11 +44,11 @@ export function diffBlocks(before: string[], after: string[]): DiffRow[] {
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /** Side-by-side body for the preview frame: one grid row per DiffRow, older on the left. Status colours from globals.css. */
-export function diffHTML(rows: DiffRow[], olderLabel: string, newerLabel: string) {
+export function diffHTML(rows: DiffRow[], olderLabel: string, newerLabel: string, summary = (changes: number) => (changes ? `${changes} block${changes === 1 ? "" : "s"} changed. Removed on the left, added on the right.` : "No changes between these versions.")) {
   const cell = (html: string | undefined, mark: string) => `<div class="c ${html === undefined ? "empty" : mark}">${html ?? ""}</div>`;
   const marks = { same: ["", ""], added: ["", "add"], removed: ["del", ""], changed: ["del", "add"] } as const;
   const changes = rows.filter((r) => r.kind !== "same").length;
   return `<style>.g{display:grid;grid-template-columns:1fr 1fr;column-gap:16px}.h{font-size:13px;color:#888;padding-bottom:8px}.c{padding:0 8px;border-left:2px solid transparent;min-width:0}.c>*:first-child{margin-top:4px}.del{border-color:oklch(0.67 0.17 32);background:oklch(0.67 0.17 32/0.12)}.add{border-color:oklch(0.7 0.12 172);background:oklch(0.7 0.12 172/0.12)}.empty{background:repeating-linear-gradient(135deg,transparent 0 6px,#ffffff08 6px 12px)}</style>
-<p class="h">${changes ? `${changes} block${changes === 1 ? "" : "s"} changed. Removed on the left, added on the right.` : "No changes between these versions."}</p>
+<p class="h">${esc(summary(changes))}</p>
 <div class="g"><div class="h">${esc(olderLabel)}</div><div class="h">${esc(newerLabel)}</div>${rows.map((r) => cell(r.before, marks[r.kind][0]) + cell(r.after, marks[r.kind][1])).join("")}</div>`;
 }

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dayGroups, inboxHref, inboxSentence, inTab } from "./inbox";
+import { translator } from "../i18n/translator";
+import type { Words } from "./notify/sentences";
 
 test("day groups follow calendar days in the given zone", () => {
   const now = new Date("2026-12-15T10:00:00+05:30");
@@ -46,4 +48,18 @@ test("7.7 rows: a stored event gives the fixed sentence (folded counts too); old
   assert.ok(inTab({ kind: "assignment", ...row }, "assignment") && !inTab({ kind: "assignment", ...row }, "review"));
   assert.ok(inTab({ kind: "reminder", ...row }, "other") && inTab({ kind: "sent_to_you", ...row }, "other") && !inTab({ kind: "mention", ...row }, "other"));
   assert.ok(!inTab({ kind: "comment", readAt: null, archivedAt: "x" }, "comment"));
+});
+
+test("7.8: the reader's words give the same English as no words at all", () => {
+  const t = translator("en", "events") as unknown as Words;
+  const base = { pageId: "p", pageTitle: "Plan", actorName: "Ann" };
+  const notes = [
+    ...["mention", "comment_mention", "show", "access_request", "access_granted", "reminder", "unknown", "meeting", "google_reconnect"].map((kind) => ({ ...base, kind })),
+    { ...base, actorName: null, kind: "sent_to_you" },
+    { ...base, kind: "sent_to_you", detail: { label: "the row ‘Task’" } },
+    { ...base, kind: "review", params: { event: "review.completed", title: "Plan", outcome: "changes_requested" as const } },
+    { ...base, kind: "x", params: { event: "row.person_added" }, groupCount: 3 },
+    { ...base, kind: "mention", params: { event: "from.a.later.version" } },
+  ];
+  for (const n of notes) assert.deepEqual(inboxSentence(n, t), inboxSentence(n), n.kind);
 });

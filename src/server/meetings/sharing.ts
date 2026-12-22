@@ -145,7 +145,7 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
     for (const p of people) await put({ userId: p.id }, p.role === "guest");
     for (const t of spaces) await put({ teamspaceId: t.id }, false);
     for (const t of groups) await put({ teamId: t.id }, false);
-    await notify(tx, { workspaceId: user.workspaceId, userIds: created, actorId: user.id, meetingId, sourceId: `meeting-share:${meetingId}`, subject: `shared the meeting ${a.title || "Untitled"} with you` });
+    await notify(tx, { workspaceId: user.workspaceId, userIds: created, actorId: user.id, meetingId, sourceId: `meeting-share:${meetingId}`, subject: (t) => t("sharedWithYou", { title: a.title || t("untitled") }) });
     await meetingAudit(tx, user, meetingId, "shared", { users: userIds, teamspaces: tsIds, teams: teamIds, level: v.level, guests: people.filter((p) => p.role === "guest").length });
   });
   return { shared: people.length + spaces.length + groups.length };

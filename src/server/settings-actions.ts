@@ -9,6 +9,7 @@ import { redirect } from "next/navigation";
 import { DEFAULTS, normalize, readWorkspaceSettings, resolveSettings, settingsSchema, type Settings } from "@/lib/appearance";
 import { WORKSPACE_KEYS, workspaceSettingsSchema } from "@/lib/workspace-settings";
 import { LAYOUT_KEY } from "@/lib/home-layout";
+import { builtinChoicesToKeep, FORMAT_KEYS, PERSON_GENERAL_KEYS } from "@/lib/general-settings";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { z } from "zod";
@@ -34,14 +35,22 @@ export async function getWorkspaceDefaults(): Promise<Settings> {
 }
 
 /** Store a person's settings, dropping the ones equal to what they'd inherit (built-in + workspace). */
-async function store(userId: string, next: Settings) {
+async function store(userId: string, next: Settings, cleared: string[] = []) {
   const inherited = resolveSettings(DEFAULTS, await getWorkspaceDefaults(), null);
   const u = schema.users;
   // "home.layout" (the Workspace home, src/server/home-actions.ts) and the photo live in the same column and are kept as they are.
+  // 7.8: so are the language and tips keys, and a built-in date or number choice this screen can't send back.
+  const keep = sql.join(
+    [
+      ...PERSON_GENERAL_KEYS.map((k) => sql`${k}::text, ${u.settings} -> ${k}::text`),
+      ...builtinChoicesToKeep(next, inherited, cleared).filter(([k]) => k !== "workspace.timezone").map(([k, d]) => sql`${k}::text, case when ${u.settings} ->> ${k}::text = ${d}::text then ${u.settings} -> ${k}::text end`),
+    ],
+    sql`, `,
+  );
   await db
     .update(u)
     .set({
-      settings: sql`${JSON.stringify(normalize(next, inherited))}::jsonb || jsonb_strip_nulls(jsonb_build_object(${LAYOUT_KEY}::text, ${u.settings} -> ${LAYOUT_KEY}::text, ${AVATAR_KEY}::text, ${u.settings} -> ${AVATAR_KEY}::text, ${SHORTCUTS_KEY}::text, ${u.settings} -> ${SHORTCUTS_KEY}::text, ${RECENT_KEY}::text, ${u.settings} -> ${RECENT_KEY}::text, ${SECTIONS_KEY}::text, ${u.settings} -> ${SECTIONS_KEY}::text))`,
+      settings: sql`${JSON.stringify(normalize(next, inherited))}::jsonb || jsonb_strip_nulls(jsonb_build_object(${keep})) || jsonb_strip_nulls(jsonb_build_object(${LAYOUT_KEY}::text, ${u.settings} -> ${LAYOUT_KEY}::text, ${AVATAR_KEY}::text, ${u.settings} -> ${AVATAR_KEY}::text, ${SHORTCUTS_KEY}::text, ${u.settings} -> ${SHORTCUTS_KEY}::text, ${RECENT_KEY}::text, ${u.settings} -> ${RECENT_KEY}::text, ${SECTIONS_KEY}::text, ${u.settings} -> ${SECTIONS_KEY}::text))`,
     })
     .where(eq(u.id, userId));
   revalidatePath("/", "layout");
@@ -85,13 +94,14 @@ export async function updateSettings(patch: Record<string, unknown>): Promise<Sa
   delete next[SHORTCUTS_KEY];
   delete next[RECENT_KEY]; // the sidebar's own (src/server/sidebar-actions.ts); store() keeps them
   delete next[SECTIONS_KEY];
+  for (const k of PERSON_GENERAL_KEYS) delete next[k]; // 7.8, saved by general/general-settings-actions.ts; store() keeps them
   for (const [k, v] of Object.entries(patch ?? {})) {
     if (v === null) delete next[k];
     else next[k] = v;
   }
   const r = settingsSchema.safeParse(next);
   if (!r.success) return { ok: false, error: firstError(r.error) };
-  await store(user.id, r.data);
+  await store(user.id, r.data, FORMAT_KEYS.filter((k) => patch?.[k] === null));
   return { ok: true };
 }
 
@@ -112,11 +122,16 @@ export async function saveWorkspaceSettings(input: unknown): Promise<Saved> {
   const next = normalize(r.data);
   const ws = schema.workspaces;
   const drop = [...WORKSPACE_KEYS, "pages.fullWidth"];
+  // 7.8: a built-in date or number choice made on the new settings screen stays; `next` can't carry it.
+  const keep = sql.join(
+    builtinChoicesToKeep(r.data, DEFAULTS).map(([k, d]) => sql`${k}::text, case when ${ws.settings} ->> ${k}::text = ${d}::text then ${ws.settings} -> ${k}::text end`).concat(sql`'_', null`),
+    sql`, `,
+  );
   await db.transaction(async (tx) => {
     await tx
       .update(ws)
       .set({
-        settings: sql`(${ws.settings} - ${sql.raw(`array[${drop.map((k) => `'${k}'`).join(",")}]::text[]`)}) || ${JSON.stringify(next)}::jsonb`,
+        settings: sql`(${ws.settings} - ${sql.raw(`array[${drop.map((k) => `'${k}'`).join(",")}]::text[]`)}) || jsonb_strip_nulls(jsonb_build_object(${keep})) || ${JSON.stringify(next)}::jsonb`,
       })
       .where(eq(ws.id, user.workspaceId));
     await tx.insert(schema.auditLog).values({

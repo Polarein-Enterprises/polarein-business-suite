@@ -10,10 +10,11 @@ import { checkGoogleClaims, googleConfig, googleRedirectUri, safeEqual } from "@
 import { safeNext } from "@/lib/safe-next";
 import { memberships, startSession } from "@/server/auth";
 import { db, schema } from "@/server/db";
+import { claimFirstAdmin, SETUP_COOKIE } from "@/server/general/setup";
 
 const { users } = schema;
 
-async function verifiedEmail(url: URL): Promise<string | "no-workspace" | "removed" | null> {
+async function verifiedEmail(url: URL): Promise<string | "no-workspace" | "removed" | "setup-domain" | "setup-taken" | null> {
   const c = googleConfig();
   const jar = await cookies();
   const [state, verifier] = (jar.get("pbs_oauth")?.value ?? "").split(".");
@@ -29,8 +30,16 @@ async function verifiedEmail(url: URL): Promise<string | "no-workspace" | "remov
   const idToken = tokenRes.ok ? ((await tokenRes.json()) as { id_token?: string }).id_token : undefined;
   if (!idToken) return null;
   const info = await fetch(`https://oauth2.googleapis.com/tokeninfo?${new URLSearchParams({ id_token: idToken })}`, { signal: AbortSignal.timeout(10_000) });
-  const email = info.ok ? checkGoogleClaims(await info.json(), c.clientId) : null;
-  if (!email) return null;
+  const claims = info.ok ? ((await info.json()) as Record<string, unknown>) : null;
+  const email = claims ? checkGoogleClaims(claims, c.clientId) : null;
+  if (!claims || !email) return null;
+  // 7.8 GP-3: only a browser holding the setup wizard's cookie on a server being set up can claim the first owner.
+  const setup = jar.get(SETUP_COOKIE)?.value;
+  if (setup) {
+    const r = await claimFirstAdmin({ email, name: claims.name }, setup);
+    if (r === "claimed") jar.delete(SETUP_COOKIE);
+    else if (r !== "not_setup") return `setup-${r}`;
+  }
   if ((await memberships(email)).length) return email;
   // Google has just proved this email is theirs, so it is fine to say why they are out (7.6 AC-15).
   const [gone] = await db.select({ id: users.id }).from(users).where(and(eq(users.email, email), isNotNull(users.removedAt))).limit(1);
@@ -47,6 +56,8 @@ export async function GET(request: Request) {
       console.error("[pbs auth] Google sign-in failed:", e instanceof Error ? e.message : e);
     }
   }
+  if (email === "setup-domain") redirect("/setup?e=domain");
+  if (email === "setup-taken") redirect("/setup?e=taken");
   if (email === "removed") redirect("/login?e=removed");
   if (email === "no-workspace") redirect("/login?e=no-workspace");
   if (!email) redirect("/login?e=google");

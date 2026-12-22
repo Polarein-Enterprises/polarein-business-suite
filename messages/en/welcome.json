@@ -1,0 +1,41 @@
+{
+  "flow": {
+    "title": "Welcome",
+    "count": "Step {current} of {total}",
+    "skip": "Skip",
+    "next": "Next",
+    "finish": "Finish",
+    "saving": "Saving…",
+    "replayNote": "Replay it from Settings > My account"
+  },
+  "profile": { "title": "Your name", "name": "Name", "pictureTip": "Your picture comes from Google" },
+  "region": {
+    "title": "Language and time",
+    "language": "Language",
+    "firmLanguage": "Same as the firm ({name})",
+    "timeZone": "Time zone",
+    "firmZone": "Firm time ({zone})",
+    "computer": "Your computer says {zone}.",
+    "useComputer": "Use that instead",
+    "dateFormat": "Date format",
+    "timeFormat": "Time format",
+    "hours24": "24-hour",
+    "hours12": "12-hour",
+    "preview": "Now: {when}"
+  },
+  "teamspaces": { "title": "Join teamspaces", "members": "{count, plural, one {{count} member} other {{count} members}}" },
+  "tour": {
+    "count": "{current} of {total}",
+    "sidebar": { "title": "Sidebar", "body": "Your teamspaces and pages are in the sidebar." },
+    "slash": { "title": "The / menu", "body": "Type / on a page to add a block, a table or a file." },
+    "inbox": { "title": "Inbox and Search", "body": "Mentions arrive in the Inbox, and ⌘K searches everything." },
+    "settings": { "title": "Settings", "body": "Change your name, language and theme in Settings." }
+  },
+  "tips": {
+    "close": "Close tip",
+    "favorite_page": "Star a page to keep it in Favorites.",
+    "slash_menu": "Type / to add any kind of block.",
+    "search_everything": "Press ⌘K to search everything.",
+    "inbox_mentions": "Mentions and requests arrive in your Inbox."
+  }
+}

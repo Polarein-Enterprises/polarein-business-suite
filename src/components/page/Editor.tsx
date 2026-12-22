@@ -6,6 +6,8 @@
  * every keystroke syncs, and the status line follows the provider (Saved / Saving… / Offline).
  * PBS's own blocks, the @ chips and the comment schema are in src/components/editor/.
  */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
 import "@blocknote/mantine/style.css";
 import { registerLivePage } from "@/lib/live-page";
 import { HocuspocusProvider } from "@hocuspocus/provider";
@@ -155,16 +157,6 @@ function useDirectory() {
   return dir;
 }
 
-const LABEL: Record<Status, string> = {
-  connecting: "Connecting…",
-  saved: "Saved",
-  saving: "Saving…",
-  offline: "Offline. Edits are kept in this browser and sync when you're back.",
-  offlineTab: "Offline. Keep this tab open: edits sync when you're back.",
-  denied: "You can't open this page's content. Reload, or ask for access.",
-  retrying: "Can't reach the server. Edits are kept in this browser; retrying…",
-};
-
 /**
  * `level` is my access (src/lib/access.ts): below edit the editor is read-only, and at comment my comments go
  * through the server (ServerThreadStore). `commentsOnly` hosts just the comments panel (a table's comments).
@@ -187,6 +179,7 @@ const PbsSideMenu = (props: React.ComponentProps<typeof SideMenu>) => (
 
 export type InlineComments = { onClose: () => void; onCount?: (open: number) => void };
 export default function Editor({ pageId, userName, readOnly = false, level = "edit", commentsOnly: commentsOnlyProp = false, embedded: embeddedProp = false, description = false, onEditor, inline }: { pageId: string; userName: string; readOnly?: boolean; level?: Level; commentsOnly?: boolean; embedded?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void; /** A table row's comment popup: only the comments panel, open, inside the host's popover. */ inline?: InlineComments }) {
+  const t = useTranslations("page.editor");
   const commentsOnly = commentsOnlyProp || !!inline;
   const embedded = embeddedProp || !!inline;
   const { conn, status } = useProvider(pageId);
@@ -237,7 +230,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
   return (
     <DirectoryContext.Provider value={dir}>
       <HostPageContext.Provider value={pageId}>
-      <div ref={wrap} className={inline ? "pbs-editor pbs-comments-inline relative flex flex-col gap-2" : "pbs-editor relative flex flex-col gap-2"} onMouseOver={hoverComment ? trackHover : undefined}>
+      <div ref={wrap} data-tour={embedded || description ? undefined : "editor"} className={inline ? "pbs-editor pbs-comments-inline relative flex flex-col gap-2" : "pbs-editor relative flex flex-col gap-2"} onMouseOver={hoverComment ? trackHover : undefined}>
         {conn && dir ? (
           <CollabEditor
             key={conn.doc.guid}
@@ -272,15 +265,15 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
               setCommentsOpen(true);
             }}
           >
-            Comment
+            {t("comment")}
           </button>
         ) : null}
         <p className={commentsOnly || embedded || description ? "hidden" : "flex items-center gap-2 text-xs text-ink-3"}>
           <span role="status" aria-live="polite">
-            {status === "saved" && !atLeast(level, "edit") ? (level === "comment" ? "You can comment" : "View only") : LABEL[status]}
+            {status === "saved" && !atLeast(level, "edit") ? (level === "comment" ? t("canComment") : t("viewOnly")) : t(`status.${status}`)}
           </span>
           <button type="button" className="rounded-xs px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-ink" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((o) => !o)}>
-            {commentsOpen ? "Hide comments" : "Comments"}
+            {commentsOpen ? t("hideComments") : t("comments")}
           </button>
           {galleryEditor && !readOnly && atLeast(level, "edit") ? <ComponentGallery editor={galleryEditor} /> : null}
         </p>
@@ -325,6 +318,9 @@ export function CollabEditor({
   onCloseComments: () => void;
   onCount?: (open: number) => void;
 }) {
+  const t = useTranslations("editor");
+  const tc = useTranslations("labels.component");
+  const loc = useUserLocale();
   const dirRef = useRef(dir);
   dirRef.current = dir;
   const isClient = useContext(ClientShellContext);
@@ -339,7 +335,7 @@ export function CollabEditor({
     collabEditorOptions(doc, provider.awareness ?? undefined, userName, {
       schema: pageSchema,
       uploadFile: (file: File) => uploadFile(file, pageId, { ask: true }),
-      extensions: [CommentsExtension({ threadStore, resolveUsers: resolveUsersFrom(() => dirRef.current), schema: commentSchema }), pbsShortcuts()],
+      extensions: [CommentsExtension({ threadStore, resolveUsers: resolveUsersFrom(() => dirRef.current, t), schema: commentSchema }), pbsShortcuts()],
       // Paste a bare link: it lands as a link as usual, then we offer to turn it into an embed or bookmark.
       pasteHandler: ({ event, editor, defaultPasteHandler }) => {
         const text = event.clipboardData?.getData("text/plain") ?? "";
@@ -416,9 +412,10 @@ export function CollabEditor({
   }, [editor, onEditor]);
   // Stable component types: an inline arrow is a new type on every render, and would remount (close) an open block menu or toolbar when the page changes.
   const Toolbar = useMemo(() => function PbsToolbar() {
+    const t = useTranslations("editor");
     return (
       <FormattingToolbar>
-        {getFormattingToolbarItems(turnIntoItems(editor))}
+        {getFormattingToolbarItems(turnIntoItems(editor, t))}
         <ProofButton />
       </FormattingToolbar>
     );
@@ -445,14 +442,16 @@ export function CollabEditor({
       <SuggestionMenuController triggerCharacter="/" getItems={async (query) => {
           // BlockNote ranks in menu order, so "graph" put Paragraph (it contains "graph") above Graph: titles that start with the query go first.
           const q = query.trim().toLowerCase();
-          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description, pageId }), query);
+          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description, pageId }, t, tc), query);
           if (!q) return hits;
-          const ranked = [...hits.filter((i) => i.title.toLowerCase().startsWith(q)), ...hits.filter((i) => !i.title.toLowerCase().startsWith(q))];
+          // The English title counts too, so typing it ranks the same in every language.
+          const starts = (i: (typeof hits)[number]) => i.title.toLowerCase().startsWith(q) || !!i.en?.toLowerCase().startsWith(q);
+          const ranked = [...hits.filter(starts), ...hits.filter((i) => !starts(i))];
           // Keep each group contiguous (the menu keys groups by name; split groups warn about duplicate keys).
           const order = [...new Set(ranked.map((i) => i.group))];
           return ranked.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
         }} />
-      <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query)} />
+      <SuggestionMenuController triggerCharacter="@" getItems={async (query) => mentionItems(editor, dirRef.current, query, t, loc)} />
       <SideMenuController sideMenu={PbsSideMenu} />
       {coarse ? (readOnly ? null : <MobileToolbar panel={!embedded} />) : <FormattingToolbarController formattingToolbar={Toolbar} />}
       <FloatingComposerController floatingComposer={Composer} />

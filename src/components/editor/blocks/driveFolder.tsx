@@ -6,10 +6,11 @@
  * folder gets the name card from DriveCardView and no list. Subfolders open in place (the position is never saved).
  */
 import { createReactBlockSpec } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { attachOnce, DriveApiContext, DriveCardView, primeDriveCard } from "@/components/drive/DriveCards";
 import { FileIcon, FolderIcon } from "@/components/drive/drive-icons";
-import { KIND_LABEL, NewGoogleFileDialog, SAVE_OFF_HINT, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
+import { KIND_LABEL, NewGoogleFileDialog, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { Button } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
 import { Segmented } from "@/components/ui/Segmented";
@@ -19,6 +20,9 @@ import { DisabledReason, Tooltip } from "@/components/ui/Tooltip";
 import { IconArrowUpRight, IconChevronRight, IconLink, IconMore, IconRefresh, IconUpload } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { openInGoogle, type DriveItem, type DriveListing } from "@/lib/drive";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
+import { browserToday } from "@/components/drive/app-text";
 import { uploadToDriveFolder } from "@/lib/upload-client";
 import { linkDriveFile, listFolderBlock } from "@/server/drive-actions";
 import { uploadDestinationOptions } from "@/server/drive-upload-actions";
@@ -35,22 +39,22 @@ const REAL: FolderApi = (q) => listFolderBlock(q);
 
 const STALE_MS = 60_000;
 const small = "btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11";
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 /** A folder that opens in place; a shortcut or a file opens in Google (a shortcut can't leave the linked tree). */
 const inPlace = (i: DriveItem) => i.isFolder && !i.shortcut;
 
 function RowMenu({ item, canAdd, onAdd }: { item: DriveItem; canAdd: boolean; onAdd: (i: DriveItem) => void }) {
+  const t = useTranslations("editor.driveFolder");
   const [open, setOpen] = useState(false);
   const url = openInGoogle(item.webViewLink, null);
   if (!url && !(canAdd && !item.isFolder)) return null;
   return (
-    <Popover open={open} onOpenChange={setOpen} align="end" className="w-48 p-1" trigger={<button type="button" aria-label={`More for ${item.name}`} className={small}><IconMore size={16} /></button>}>
+    <Popover open={open} onOpenChange={setOpen} align="end" className="w-48 p-1" trigger={<button type="button" aria-label={t("more", { name: item.name })} className={small}><IconMore size={16} /></button>}>
       {canAdd && !item.isFolder && !item.unavailable ? (
-        <button type="button" className="flex h-9 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setOpen(false), onAdd(item))}>Add to page</button>
+        <button type="button" className="flex h-9 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setOpen(false), onAdd(item))}>{t("addToPage")}</button>
       ) : null}
       {url ? (
         <button type="button" className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setOpen(false), void navigator.clipboard?.writeText(url))}>
-          <IconLink size={14} /> Copy link
+          <IconLink size={14} /> {t("copyLink")}
         </button>
       ) : null}
     </Popover>
@@ -58,7 +62,9 @@ function RowMenu({ item, canAdd, onAdd }: { item: DriveItem; canAdd: boolean; on
 }
 
 function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view: View; canAdd: boolean; onOpen: (i: DriveItem) => void; onAdd: (i: DriveItem) => void }) {
-  if (!items.length) return <p className="px-3 py-6 text-center text-sm text-ink-3">Nothing here</p>;
+  const t = useTranslations("editor.driveFolder");
+  const loc = useUserLocale();
+  if (!items.length) return <p className="px-3 py-6 text-center text-sm text-ink-3">{t("empty")}</p>;
   return (
     <ul className={view === "grid" ? "grid grid-cols-1 gap-2 p-2 sm:grid-cols-3 lg:grid-cols-4" : "divide-y divide-line"}>
       {items.map((i) => {
@@ -68,7 +74,7 @@ function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view
             {i.isFolder ? <FolderIcon /> : <FileIcon />}
             <span className="min-w-0 flex-1 truncate text-sm text-ink">{i.name}</span>
             {i.shortcut ? <IconArrowUpRight size={12} className="shrink-0 text-ink-3" /> : null}
-            {view === "list" && !i.isFolder ? <span className="hidden shrink-0 text-xs text-ink-3 sm:inline">{when(i.modifiedAt)}</span> : null}
+            {view === "list" && !i.isFolder ? <span className="hidden shrink-0 text-xs text-ink-3 sm:inline">{i.modifiedAt ? formatDate(i.modifiedAt, loc, browserToday()) : ""}</span> : null}
           </>
         );
         const cls = cx("flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left", view === "grid" ? "px-2 py-1.5" : "px-3 py-1.5");
@@ -90,6 +96,8 @@ function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view
 }
 
 export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort, onAdd, onPlace, api = REAL }: { linkId: string; view: View; sort: Sort; pageId: string | null; canAdd: boolean; onView: (v: View) => void; onSort: (s: Sort) => void; onAdd: (file: DriveItem) => Promise<string | null>; /** puts the new file on the page (GW-11) */ onPlace?: (c: Created) => void; api?: FolderApi }) {
+  const t = useTranslations("editor.driveFolder");
+  const tKind = useTranslations("drive.kind");
   const driveApi = useContext(DriveApiContext);
   const [trail, setTrail] = useState<FolderCrumb[]>([]);
   const [data, setData] = useState<FolderBlockResult | null>(null);
@@ -136,10 +144,10 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
     return () => document.removeEventListener("visibilitychange", back);
   }, [load]);
 
-  if (error && !data) return <div className="flex items-center gap-2 rounded-lg border border-line px-3 py-2.5 text-sm text-ink-3" role="alert">{error}<Button size="sm" variant="ghost" className="max-[767px]:h-11" onClick={() => void load({ fresh: true })}>Try again</Button></div>;
+  if (error && !data) return <div className="flex items-center gap-2 rounded-lg border border-line px-3 py-2.5 text-sm text-ink-3" role="alert">{error}<Button size="sm" variant="ghost" className="max-[767px]:h-11" onClick={() => void load({ fresh: true })}>{t("retry")}</Button></div>;
   if (!data)
     return (
-      <SkeletonGroup className="flex flex-col gap-2 rounded-lg border border-line p-3" label="Loading the folder…">
+      <SkeletonGroup className="flex flex-col gap-2 rounded-lg border border-line p-3" label={t("loading")}>
         {[0, 1, 2].map((k) => <Skeleton key={k} className="h-4" w={`${70 - k * 15}%`} />)}
       </SkeletonGroup>
     );
@@ -153,7 +161,7 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
     try {
       for (const f of list) await uploadToDriveFolder(f, pageId, folder); // the helper shows the reason (25 MB cap, no access) itself
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't upload the file.");
+      setError(e instanceof Error ? e.message : t("uploadFailed"));
     } finally {
       setUploading(false);
       if (pick.current) pick.current.value = "";
@@ -167,7 +175,7 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-canvas">
       <div className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1">
-        <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto max-[767px]:basis-full">
+        <nav aria-label={t("path")} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto max-[767px]:basis-full">
           <ServiceLogo id="google_drive" size={16} decorative className="mx-1 shrink-0" />
           {crumbs.map((c, i) => (
             <span key={c.id || "root"} className="flex shrink-0 items-center">
@@ -176,16 +184,16 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
             </span>
           ))}
         </nav>
-        <Segmented size="sm" className="max-[767px]:*:h-11" label="Sort" value={sort} onChange={onSort} options={[{ value: "name", label: "Name" }, { value: "modified", label: "Modified" }]} />
-        <Segmented size="sm" className="max-[767px]:*:h-11" label="View" value={view} onChange={onView} options={[{ value: "list", label: "List" }, { value: "grid", label: "Grid" }]} />
-        <Tooltip content="Refresh">
-          <button type="button" aria-label="Refresh" className={small} onClick={() => void load({ fresh: true })}><IconRefresh size={16} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} /></button>
+        <Segmented size="sm" className="max-[767px]:*:h-11" label={t("sort")} value={sort} onChange={onSort} options={[{ value: "name", label: t("name") }, { value: "modified", label: t("modified") }]} />
+        <Segmented size="sm" className="max-[767px]:*:h-11" label={t("view")} value={view} onChange={onView} options={[{ value: "list", label: t("list") }, { value: "grid", label: t("grid") }]} />
+        <Tooltip content={t("refresh")}>
+          <button type="button" aria-label={t("refresh")} className={small} onClick={() => void load({ fresh: true })}><IconRefresh size={16} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} /></button>
         </Tooltip>
         {canAdd && pageId && open ? (
-          <Popover open={menu} onOpenChange={setMenu} align="end" className="w-40 p-1" trigger={<Button size="sm" variant="ghost" className="max-[767px]:h-11">New</Button>}>
+          <Popover open={menu} onOpenChange={setMenu} align="end" className="w-40 p-1" trigger={<Button size="sm" variant="ghost" className="max-[767px]:h-11">{t("new")}</Button>}>
             {(Object.keys(KIND_LABEL) as NewKind[]).map((k) => (
               <button key={k} type="button" className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setMenu(false), setMaking({ kind: k, folder: { id: sub ?? open, name: trail.length ? trail[trail.length - 1].name : root } }))}>
-                <ServiceLogo id="google_drive" size={16} decorative /> Google {KIND_LABEL[k]}
+                <ServiceLogo id="google_drive" size={16} decorative /> {t("googleKind", { kind: tKind(k) })}
               </button>
             ))}
           </Popover>
@@ -194,14 +202,14 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
           <>
             <input ref={pick} type="file" multiple hidden onChange={(e) => void uploadHere(e.target.files)} />
             {(() => {
-              const b = <button type="button" aria-label="Upload here" className={cx(small, !up.saveOn && "opacity-50")} disabled={!up.saveOn || uploading} onClick={() => pick.current?.click()}><IconUpload size={16} /></button>;
-              return up.saveOn ? <Tooltip content="Upload here">{b}</Tooltip> : <DisabledReason reason={SAVE_OFF_HINT}>{b}</DisabledReason>;
+              const b = <button type="button" aria-label={t("uploadHere")} className={cx(small, !up.saveOn && "opacity-50")} disabled={!up.saveOn || uploading} onClick={() => pick.current?.click()}><IconUpload size={16} /></button>;
+              return up.saveOn ? <Tooltip content={t("uploadHere")}>{b}</Tooltip> : <DisabledReason reason={t("saveOff")}>{b}</DisabledReason>;
             })()}
           </>
         ) : null}
         {googleUrl ? (
-          <Tooltip content="Open in Google">
-            <a className={small} href={googleUrl} target="_blank" rel="noopener noreferrer" aria-label="Open in Google"><IconArrowUpRight size={16} /></a>
+          <Tooltip content={t("openGoogle")}>
+            <a className={small} href={googleUrl} target="_blank" rel="noopener noreferrer" aria-label={t("openGoogle")}><IconArrowUpRight size={16} /></a>
           </Tooltip>
         ) : null}
       </div>
@@ -210,12 +218,13 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
         <Rows items={items} view={view} canAdd={canAdd} onOpen={(i) => setTrail([...trail, { id: i.id, name: i.name }])} onAdd={async (i) => setError(await onAdd(i))} />
       </div>
       {making && pageId ? <NewGoogleFileDialog open onOpenChange={(o) => !o && setMaking(null)} pageId={pageId} initialKind={making.kind} fixedFolder={making.folder} onCreated={(c) => (onPlace?.(c), void load({ fresh: true }))} /> : null}
-      {next ? <div className="border-t border-line p-1.5 text-center"><Button size="sm" variant="ghost" className="max-[767px]:h-11" loading={busy} onClick={() => void load({ cursor: next })}>Show more</Button></div> : null}
+      {next ? <div className="border-t border-line p-1.5 text-center"><Button size="sm" variant="ghost" className="max-[767px]:h-11" loading={busy} onClick={() => void load({ cursor: next })}>{t("showMore")}</Button></div> : null}
     </div>
   );
 }
 
 function DriveFolderView({ block, editor }: { block: { id: string; props: { linkId: string; name: string; view: string; sort: string } }; editor: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const t = useTranslations("editor.driveFolder");
   const pageId = useContext(HostPageContext);
   const api = useContext(DriveApiContext);
   const [picking, setPicking] = useState(false);
@@ -232,7 +241,7 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
         open={picking}
         onOpenChange={setPicking}
         mode="folder"
-        title="Add a folder from Drive"
+        title={t("add")}
         onPick={async (p) => {
           setPickError(null);
           const r = await api.link(pageId!, p.id);
@@ -263,10 +272,10 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
         <FolderBody linkId={linkId} view={view} sort={sort} pageId={pageId} canAdd={editable} onView={(v) => set({ view: v })} onSort={(s) => set({ sort: s })} onAdd={addToPage} onPlace={place} />
       ) : editable ? (
         <Button variant="secondary" className="max-[767px]:h-11" onClick={() => setPicking(true)}>
-          <ServiceLogo id="google_drive" size={16} decorative /> Add a folder from Drive
+          <ServiceLogo id="google_drive" size={16} decorative /> {t("add")}
         </Button>
       ) : (
-        <span className="text-sm text-ink-3">No Drive folder</span>
+        <span className="text-sm text-ink-3">{t("none")}</span>
       )}
       {picker}
       {pickError ? <p role="alert" className="px-2 py-1 text-sm text-danger-ink">{pickError}</p> : null}

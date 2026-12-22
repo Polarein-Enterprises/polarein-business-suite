@@ -8,7 +8,7 @@
 export type PageFontGroup = "Sans" | "Serif" | "Display" | "Mono";
 export type PageFont = { id: string; label: string; group: PageFontGroup; stack: string };
 
-const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif';
 const SERIF = 'ui-serif, Georgia, "Times New Roman", serif';
 const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const f = (id: string, label: string, group: PageFontGroup, fallback: string): PageFont => ({ id, label, group, stack: `var(--font-pf-${id}), ${fallback}` });

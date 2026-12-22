@@ -6,6 +6,10 @@
  * Google decides what a person sees; this only shows it. A bottom sheet on phones, where the left list is a dropdown.
  * `api` is injectable so the sandbox and tests can run it without Google; it defaults to the real server actions.
  */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
+import { browserToday } from "./app-text";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -16,7 +20,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { IconChevronRight, IconPlus, IconRefresh, IconSearch } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { FileIcon, FolderIcon } from "./drive-icons";
-import { googleConnectUrl, PREVIEW_LABEL, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
+import { googleConnectUrl, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
 import { pickerAncestors, pickerChose, pickerFolder, pickerNewFolder, pickerRoots, pickerSearch } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
 import { resolveDefaultFolder } from "@/server/drive-folder-actions";
@@ -42,23 +46,25 @@ type Where = { kind: "recent" } | { kind: "drives" } | { kind: "folder"; trail: 
 type Problem = { code: string; error: string } | null;
 
 const SORT_KEY = "pbs.drive.sort";
-const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 
 /** One file or folder row: open a folder by clicking it, "Select" when the mode allows picking it. */
 export function DriveRow({ it, mode, onOpen, onSelect }: { it: DriveItem; mode: Mode; onOpen: (it: DriveItem) => void; onSelect: (it: DriveItem) => void }) {
+  const t = useTranslations("drive.picker");
+  const tKind = useTranslations("labels.drivePreview");
+  const loc = useUserLocale();
   const selectable = !it.unavailable && ((mode === "folder" && it.isFolder) || (mode !== "folder" && !it.isFolder));
   return (
     <div role="listitem" className={cx("group flex min-h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 hover:bg-hover min-[768px]:min-h-10", it.unavailable && "opacity-50")}>
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-1.5 text-left disabled:cursor-default" disabled={!it.isFolder || it.unavailable} onClick={() => onOpen(it)} title={it.unavailable ? "Shortcut to an unavailable item" : undefined}>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-1.5 text-left disabled:cursor-default" disabled={!it.isFolder || it.unavailable} onClick={() => onOpen(it)} title={it.unavailable ? t("unavailableShortcut") : undefined}>
         {it.isFolder ? <FolderIcon /> : <FileIcon />}
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{it.name}</span>
-        {it.shortcut ? <span className="text-xs text-ink-3">Shortcut</span> : null}
-        <span className="w-20 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.isFolder ? "" : PREVIEW_LABEL[previewKindOf(it.mimeType)]}</span>
-        <span className="w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{date(it.modifiedAt)}</span>
+        {it.shortcut ? <span className="text-xs text-ink-3">{t("shortcut")}</span> : null}
+        <span className="w-20 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.isFolder ? "" : tKind(previewKindOf(it.mimeType))}</span>
+        <span className="w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.modifiedAt ? formatDate(it.modifiedAt, loc, browserToday()) : ""}</span>
       </button>
       {selectable && !(mode === "any" && it.isFolder) ? (
         <Button size="sm" variant="secondary" className="max-[767px]:h-11 max-[767px]:mr-1" onClick={() => onSelect(it)}>
-          Select
+          {t("select")}
         </Button>
       ) : null}
     </div>
@@ -66,6 +72,7 @@ export function DriveRow({ it, mode, onOpen, onSelect }: { it: DriveItem; mode: 
 }
 
 export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REAL, pageId, teamspaceId }: { open: boolean; onOpenChange: (o: boolean) => void; mode: Mode; title?: string; onPick: (p: Picked) => void; api?: PickerApi; pageId?: string | null; teamspaceId?: string | null }) {
+  const t = useTranslations("drive.picker");
   const [roots, setRoots] = useState<DriveRoots | null>(null);
   const [where, setWhere] = useState<Where>({ kind: "drives" });
   const [items, setItems] = useState<DriveItem[] | null>(null);
@@ -217,67 +224,67 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
   const blocked = problem && ["NOT_CONNECTED", "NEEDS_RECONNECT", "SCOPE_MISSING"].includes(problem.code);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={title ?? (mode === "folder" ? "Choose a folder" : "Choose from Drive")} className="sm:max-w-3xl! sm:w-[48rem]! max-sm:top-0 max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none sm:h-[34rem]">
+    <Dialog open={open} onOpenChange={onOpenChange} title={title ?? (mode === "folder" ? t("chooseFolder") : t("chooseFile"))} className="sm:max-w-3xl! sm:w-[48rem]! max-sm:top-0 max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none sm:h-[34rem]">
       <div className="flex min-h-0 flex-1 gap-4 max-sm:flex-col">
-        <nav aria-label="Where to look" className="flex w-44 shrink-0 flex-col gap-0.5 max-sm:hidden">
+        <nav aria-label={t("where")} className="flex w-44 shrink-0 flex-col gap-0.5 max-sm:hidden">
           {def ? (
-            <button type="button" className={side} onClick={() => void jump(def)} title={`${def.name}${def.source === "teamspace" ? ", the teamspace's folder" : def.source === "recent" ? ", your latest folder" : ", this page's folder"}`}>
+            <button type="button" className={side} onClick={() => void jump(def)} title={t(def.source === "teamspace" ? "fromTeamspace" : def.source === "recent" ? "fromRecent" : "fromPage", { name: def.name })}>
               <FolderIcon />
-              <span className="min-w-0 flex-1 truncate">Default folder</span>
+              <span className="min-w-0 flex-1 truncate">{t("defaultFolder")}</span>
             </button>
           ) : null}
           {(roots?.recent.length ?? 0) > 0 ? (
             <button type="button" className={side} aria-current={where.kind === "recent"} onClick={() => goLeft("recent")}>
-              Recent
+              {t("recent")}
             </button>
           ) : null}
           <button type="button" className={side} aria-current={leftValue === "my"} onClick={() => goLeft("my")}>
             <ServiceLogo id="google_drive" size={16} decorative />
-            My Drive
+            {t("myDrive")}
           </button>
           <button type="button" className={side} aria-current={where.kind === "drives" || leftValue.startsWith("sd:")} onClick={() => goLeft("drives")}>
-            Shared drives
+            {t("sharedDrives")}
           </button>
           <button type="button" className={side} aria-current={where.kind === "shared"} onClick={() => goLeft("shared")}>
-            Shared with me
+            {t("sharedWithMe")}
           </button>
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-          <select aria-label="Where to look" className={cx(selectAutoClass, "sm:hidden")} value={leftValue} onChange={(e) => goLeft(e.target.value)}>
-            {def ? <option value="default">Jump to default folder</option> : null}
-            {(roots?.recent.length ?? 0) > 0 ? <option value="recent">Recent</option> : null}
-            <option value="my">My Drive</option>
-            <option value="drives">Shared drives</option>
+          <select aria-label={t("where")} className={cx(selectAutoClass, "sm:hidden")} value={leftValue} onChange={(e) => goLeft(e.target.value)}>
+            {def ? <option value="default">{t("jumpDefault")}</option> : null}
+            {(roots?.recent.length ?? 0) > 0 ? <option value="recent">{t("recent")}</option> : null}
+            <option value="my">{t("myDrive")}</option>
+            <option value="drives">{t("sharedDrives")}</option>
             {roots?.sharedDrives.map((d) => (
               <option key={d.id} value={`sd:${d.id}`}>
                 {d.name}
               </option>
             ))}
-            <option value="shared">Shared with me</option>
-            {leftValue === "other" ? <option value="other">This folder</option> : null}
+            <option value="shared">{t("sharedWithMe")}</option>
+            {leftValue === "other" ? <option value="other">{t("thisFolder")}</option> : null}
           </select>
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <IconSearch size={16} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-              <Input aria-label="Search Drive" placeholder="Search" className="pl-8!" value={q} onChange={(e) => {
+              <Input aria-label={t("searchLabel")} placeholder={t("search")} className="pl-8!" value={q} onChange={(e) => {
                 setQ(e.target.value);
                 if (e.target.value) return setSearching((s) => s ?? { everywhere: false });
                 setSearching(null);
                 if (here) void loadFolder(here);
               }} />
             </div>
-            <select aria-label="Sort" className={selectAutoClass} value={sort} onChange={(e) => (localStorage.setItem(SORT_KEY, e.target.value), setSort(e.target.value as "name" | "modified"))}>
-              <option value="name">Name</option>
-              <option value="modified">Last modified</option>
+            <select aria-label={t("sort")} className={selectAutoClass} value={sort} onChange={(e) => (localStorage.setItem(SORT_KEY, e.target.value), setSort(e.target.value as "name" | "modified"))}>
+              <option value="name">{t("byName")}</option>
+              <option value="modified">{t("byModified")}</option>
             </select>
-            <Tooltip content="Refresh">
-              <Button size="md" variant="ghost" aria-label="Refresh" className="max-[767px]:size-11" onClick={() => (here ? void loadFolder(here, { fresh: true }) : void 0)}>
+            <Tooltip content={t("refresh")}>
+              <Button size="md" variant="ghost" aria-label={t("refresh")} className="max-[767px]:size-11" onClick={() => (here ? void loadFolder(here, { fresh: true }) : void 0)}>
                 <IconRefresh size={16} />
               </Button>
             </Tooltip>
           </div>
           {where.kind === "folder" && !searching ? (
-            <ol aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-sm text-ink-3">
+            <ol aria-label={t("path")} className="flex flex-wrap items-center gap-1 text-sm text-ink-3">
               {where.trail.map((c, i) => (
                 <li key={`${c.id}-${i}`} className="flex items-center gap-1">
                   {i > 0 ? <IconChevronRight size={12} aria-hidden /> : null}
@@ -288,29 +295,29 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
               ))}
             </ol>
           ) : searching ? (
-            <div role="group" aria-label="Search where" className="flex items-center gap-1 text-sm">
+            <div role="group" aria-label={t("searchWhere")} className="flex items-center gap-1 text-sm">
               {([false, true] as const).map((ev) => (
                 <button key={String(ev)} type="button" aria-pressed={searching.everywhere === ev} className="rounded-sm px-2 py-1 text-ink-3 hover:bg-hover hover:text-ink aria-pressed:bg-active aria-pressed:font-medium aria-pressed:text-ink max-[767px]:min-h-11" onClick={() => setSearching({ everywhere: ev })}>
-                  {ev ? "Search all of Drive" : "This folder"}
+                  {ev ? t("searchAll") : t("thisFolder")}
                 </button>
               ))}
             </div>
           ) : null}
-          <div className="min-h-0 flex-1 overflow-auto rounded-sm border border-line" role="list" aria-label="Files and folders" aria-busy={busy}>
+          <div className="min-h-0 flex-1 overflow-auto rounded-sm border border-line" role="list" aria-label={t("list")} aria-busy={busy}>
             {denied ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                 <ServiceLogo id="google_drive" size={28} />
                 <p className="text-sm text-ink">{denied.name}</p>
                 <Button variant="primary" className="max-[767px]:h-11" onClick={() => window.open(`https://drive.google.com/drive/folders/${encodeURIComponent(denied.folderId)}`, "_blank", "noopener")}>
-                  Ask for access
+                  {t("askAccess")}
                 </Button>
               </div>
             ) : blocked ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                 <ServiceLogo id="google_drive" size={28} />
-                <p className="text-sm text-ink-2">{problem!.code === "SCOPE_MISSING" ? "Viewing Drive is off for your account." : problem!.code === "NEEDS_RECONNECT" ? "Reconnect Google to use Drive." : "Connect Google Drive to browse your files."}</p>
+                <p className="text-sm text-ink-2">{problem!.code === "SCOPE_MISSING" ? t("viewingOff") : problem!.code === "NEEDS_RECONNECT" ? t("reconnectToUse") : t("connectToBrowse")}</p>
                 <Button variant="primary" className="max-[767px]:h-11" onClick={() => (window.location.href = connectUrl(problem!.code === "NEEDS_RECONNECT" ? "connect" : "drive_view"))}>
-                  {problem!.code === "SCOPE_MISSING" ? "Allow viewing Drive" : problem!.code === "NEEDS_RECONNECT" ? "Reconnect Google" : "Connect Google Drive"}
+                  {problem!.code === "SCOPE_MISSING" ? t("allowViewing") : problem!.code === "NEEDS_RECONNECT" ? t("reconnect") : t("connect")}
                 </Button>
               </div>
             ) : rows === null ? (
@@ -326,20 +333,20 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
               <>
                 {problem ? (
                   <div role="alert" className="flex items-center justify-between gap-3 border-b border-line bg-danger-soft px-3 py-2 text-sm text-danger-ink">
-                    {problem.code === "GOOGLE_UNAVAILABLE" ? "Google is busy, retrying" : problem.error}
+                    {problem.code === "GOOGLE_UNAVAILABLE" ? t("busy") : problem.error}
                     <Button size="sm" variant="ghost" onClick={() => (here ? void loadFolder(here, { fresh: true }) : void 0)}>
-                      Retry
+                      {t("retry")}
                     </Button>
                   </div>
                 ) : null}
-                {rows.length === 0 && !problem ? <p className="p-6 text-center text-sm text-ink-3">{searching ? "No matches" : "Nothing here"}</p> : null}
+                {rows.length === 0 && !problem ? <p className="p-6 text-center text-sm text-ink-3">{searching ? t("noMatches") : t("empty")}</p> : null}
                 {rows.map((it, i) => (
                   <DriveRow key={`${it.id}-${i}`} it={it} mode={mode} onOpen={openItem} onSelect={pickRow} />
                 ))}
                 {next ? (
                   <div className="p-2 text-center">
                     <Button size="sm" variant="ghost" className="max-[767px]:h-11" disabled={busy} onClick={() => (here || where.kind === "shared") && void loadFolder(where.kind === "shared" ? { id: "shared", name: "", driveId: null } : here!, { cursor: next })}>
-                      Show more
+                      {t("showMore")}
                     </Button>
                   </div>
                 ) : null}
@@ -348,9 +355,9 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
           </div>
           {naming !== null ? (
             <form className="flex items-center gap-2" onSubmit={(e) => (e.preventDefault(), void makeFolder())}>
-              <Input aria-label="New folder name" autoFocus placeholder="Folder name" value={naming} maxLength={255} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(null))} />
+              <Input aria-label={t("newFolderName")} autoFocus placeholder={t("folderName")} value={naming} maxLength={255} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(null))} />
               <Button type="submit" variant="primary" className="max-[767px]:h-11">
-                Create
+                {t("create")}
               </Button>
             </form>
           ) : null}
@@ -360,18 +367,18 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
         {here && !searching && !denied ? (
           <Button variant="ghost" className="max-[767px]:h-11" onClick={() => setNaming("")}>
             <IconPlus size={14} />
-            New folder
+            {t("newFolder")}
           </Button>
         ) : (
           <span />
         )}
         <div className="flex gap-2">
           <Button variant="secondary" className="max-[767px]:h-11" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t("cancel")}
           </Button>
           {(mode === "folder" || mode === "any") && here && !searching && !denied ? (
             <Button variant="primary" className="max-[767px]:h-11" onClick={pickHere}>
-              Select this folder
+              {t("selectFolder")}
             </Button>
           ) : null}
         </div>

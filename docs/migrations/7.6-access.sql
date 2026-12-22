@@ -137,3 +137,42 @@ begin
 end $$;
 drop trigger if exists audit_log_append_only on audit_log;
 create trigger audit_log_append_only before update or delete on audit_log for each row execute function audit_log_append_only();
+
+-- CHECK constraints again, after the tables exist. When drizzle-kit push created the tables first (CI, fresh installs),
+-- the CREATE TABLE above is skipped and its inline checks never ran (as 7.7-platform.sql). Names match Postgres's auto-names.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'client_companies_name_check' and conrelid = 'client_companies'::regclass) then
+    alter table client_companies add constraint client_companies_name_check check (char_length(name) between 1 and 80);
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'org_roles_name_check' and conrelid = 'org_roles'::regclass) then
+    alter table org_roles add constraint org_roles_name_check check (char_length(name) between 1 and 80);
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'org_roles_capabilities_check' and conrelid = 'org_roles'::regclass) then
+    alter table org_roles add constraint org_roles_capabilities_check check (capabilities <@ array['invite','create_teamspaces','view_audit','export','manage_teams','manage_teamspace_settings']::text[]);
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'view_shares_one_principal' and conrelid = 'view_shares'::regclass) then
+    alter table view_shares add constraint view_shares_one_principal check ((user_id is not null)::int + (team_id is not null)::int = 1);
+  end if;
+end $$;
+-- schema.ts names this one client_view_scopes_fields_check, so a drizzle-first database already has it under that name.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname in ('client_view_scopes_field_ids_check', 'client_view_scopes_fields_check') and conrelid = 'client_view_scopes'::regclass) then
+    alter table client_view_scopes add constraint client_view_scopes_field_ids_check check (cardinality(field_ids) >= 1);
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'teamspace_join_requests_message_check' and conrelid = 'teamspace_join_requests'::regclass) then
+    alter table teamspace_join_requests add constraint teamspace_join_requests_message_check check (char_length(message) <= 500);
+  end if;
+end $$;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'teamspace_join_requests_status_check' and conrelid = 'teamspace_join_requests'::regclass) then
+    alter table teamspace_join_requests add constraint teamspace_join_requests_status_check check (status in ('pending','granted','dismissed'));
+  end if;
+end $$;

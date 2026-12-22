@@ -9,9 +9,12 @@
 import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition } from "react";
 import { createWorkspace, switchWorkspace } from "@/server/auth-actions";
-import { canManageOrg, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
+import { canManageOrg, type OrgRole } from "@/lib/org";
+import { formatNumber } from "@/lib/format";
+import { useUserLocale } from "@/i18n/user-locale";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
@@ -46,7 +49,6 @@ export const CREATE_WORKSPACE_EVENT = "pbs:create-workspace";
 export const INVITE_EVENT = "pbs:invite";
 export const openInvite = () => window.dispatchEvent(new CustomEvent(INVITE_EVENT));
 
-export const memberCount = (n: number) => `${n.toLocaleString("en-IN")} ${n === 1 ? "member" : "members"}`;
 const smallButton =
   "flex h-7 cursor-default items-center gap-1.5 rounded-sm border border-line-strong px-2.5 text-sm text-ink-2 outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink";
 
@@ -62,6 +64,9 @@ export function OrgMark({ name, logoUrl, icon, size = 20 }: { name: string; logo
 
 export function WorkspaceMenu({ account, workspaceName }: { account: Account; workspaceName: string }) {
   const router = useRouter();
+  const t = useTranslations("shell.workspaceMenu");
+  const loc = useUserLocale();
+  const memberCount = (n: number) => t("members", { count: n, formatted: formatNumber(n, loc, "en-IN") });
   const [pending, start] = useTransition();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +107,7 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
       <DM.Root>
         {/* The rail shows only the mark; the tooltip names it. */}
         <Tooltip content={workspaceName} side="right">
-          <DM.Trigger className="sb-row h-8! flex-1 pr-4 text-ink! outline-none hover:bg-hover data-[state=open]:bg-hover" aria-label={`${workspaceName}: switch organisation`} aria-busy={pending || undefined}>
+          <DM.Trigger className="sb-row h-8! flex-1 pr-4 text-ink! outline-none hover:bg-hover data-[state=open]:bg-hover" aria-label={t("switch", { name: workspaceName })} aria-busy={pending || undefined}>
             <span className="sb-ico">
               <OrgMark name={workspaceName} logoUrl={current?.logoUrl} icon={current?.icon} />
             </span>
@@ -118,7 +123,7 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
                 <div className="flex min-w-0 flex-col leading-tight">
                   <span className="truncate font-semibold text-ink">{workspaceName}</span>
                   <span className="num truncate text-xs text-ink-3">
-                    {canManageOrg(account.role) ? `${ORG_ROLE_LABEL[account.role]} · ` : ""}
+                    {canManageOrg(account.role) ? `${t(`roles.${account.role}`)} · ` : ""}
                     {memberCount(current?.members ?? 0)}
                   </span>
                 </div>
@@ -126,12 +131,12 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
               <div className="flex gap-1.5">
                 <DM.Item asChild className={smallButton}>
                   <Link href={account.role === "guest" ? "/settings/account" : "/settings/organisation/general"}>
-                    <IconGear size={14} /> Settings
+                    <IconGear size={14} /> {t("settings")}
                   </Link>
                 </DM.Item>
                 {account.canInvite ? (
                   <DM.Item className={smallButton} onSelect={openInvite}>
-                    <IconUserPlus size={14} /> Invite members
+                    <IconUserPlus size={14} /> {t("invite")}
                   </DM.Item>
                 ) : null}
               </div>
@@ -147,16 +152,16 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col py-1 leading-tight">
                   <span className={w.deletesOn ? "truncate text-ink-3" : "truncate text-ink"}>{w.name}</span>
-                  <span className="num text-xs text-ink-3">{w.deletesOn ? `Deletes ${w.deletesOn}` : memberCount(w.members)}</span>
+                  <span className="num text-xs text-ink-3">{w.deletesOn ? t("deletes", { date: w.deletesOn }) : memberCount(w.members)}</span>
                 </span>
-                {w.id === account.currentId ? <IconCheck size={16} className="shrink-0 text-accent-text" aria-label="Current organisation" /> : i < 9 ? <Kbd className="max-[767px]:hidden">{`${mod}${i + 1}`}</Kbd> : null}
+                {w.id === account.currentId ? <IconCheck size={16} className="shrink-0 text-accent-text" aria-label={t("current")} /> : i < 9 ? <Kbd className="max-[767px]:hidden">{`${mod}${i + 1}`}</Kbd> : null}
               </DM.Item>
             ))}
             {account.canCreateOrg ? (
               <>
                 <DM.Separator className="my-1 h-px bg-line" />
                 <DM.Item className={itemClass} onSelect={() => setCreating(true)}>
-                  <IconPlus size={15} /> Create organisation
+                  <IconPlus size={15} /> {t("create")}
                 </DM.Item>
               </>
             ) : null}
@@ -174,8 +179,8 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
           setCreating(o);
           setError(null);
         }}
-        title="Create organisation"
-        description="A new organisation with you as its owner. Invite people once it's set up."
+        title={t("create")}
+        description={t("createDescription")}
       >
         <form
           className="flex flex-col gap-4"
@@ -192,14 +197,14 @@ export function WorkspaceMenu({ account, workspaceName }: { account: Account; wo
           }}
         >
           <label className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-ink-3">Name</span>
-            <Input name="name" required maxLength={80} autoFocus placeholder="Acme Pvt Ltd" />
+            <span className="text-xs font-medium text-ink-3">{t("name")}</span>
+            <Input name="name" required maxLength={80} autoFocus placeholder={t("namePlaceholder")} />
           </label>
           {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setCreating(false)}>Cancel</Button>
+            <Button onClick={() => setCreating(false)}>{t("cancel")}</Button>
             <Button type="submit" variant="primary" disabled={pending}>
-              {pending ? "Creating…" : "Create"}
+              {pending ? t("creating") : t("createButton")}
             </Button>
           </div>
         </form>

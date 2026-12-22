@@ -6,6 +6,9 @@
  * through onMore (kind "meeting"; the page mounts ScheduleDialog with `prefill`). Task adds a row to the person's own Task table
  * (decision 21; chosen in the settings gear, or inline here once when none is set yet).
  */
+import { useTranslations } from "next-intl";
+import { formatDate, formatTime, type UserLocale } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import { useEffect, useState } from "react";
 import * as rowActions from "@/server/calendar-row-actions";
 import { Button } from "@/components/ui/Button";
@@ -22,11 +25,10 @@ type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: stri
 type RowApi = { addTaskRow?: (input: { title: string; date: string }) => Promise<Result<unknown>>; getTaskTable?: () => Promise<Result<{ sourceId: string | null }>> };
 const rows = rowActions as unknown as RowApi;
 
-const when = (d: NewItemDraft, tz: string) => {
-  if (d.allDay) return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${d.start}T00:00:00Z`)) + ", all day";
-  const day = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(new Date(d.start));
-  const t = (iso: string) => wallTime(iso, tz).slice(11, 16);
-  return `${day}, ${t(d.start)}–${t(d.end)}`;
+const dateShape = { weekday: "short", day: "numeric", month: "short" } as const;
+const timedWhen = (d: NewItemDraft, loc: UserLocale, tz: string) => {
+  const hm = (iso: string) => formatTime(new Date(iso), loc, gb(tz), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return `${formatDate(new Date(d.start), loc, gb(tz), dateShape)}, ${hm(d.start)}–${hm(d.end)}`;
 };
 const dayOf = (d: NewItemDraft, tz: string) => (d.allDay ? d.start : wallTime(d.start, tz).slice(0, 10));
 
@@ -46,6 +48,9 @@ export function QuickCreate({ draft, anchor, timeZone, onClose, onSaved, onMore 
 }
 
 function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string; onSaved: (row?: Extract<ItemRef, { type: "row" }>) => void; onMore: (d: NewItemDraft) => void }) {
+  const t = useTranslations("calendar.quickCreate");
+  const tCommon = useTranslations("calendar.common");
+  const loc = useCalendarLocale();
   const [kind, setKind] = useState<Kind>("event");
   const [title, setTitle] = useState(draft.title);
   const [hasTable, setHasTable] = useState<boolean | null>(null);
@@ -68,7 +73,7 @@ function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string;
     if (kind === "event") {
       const r = await createQuickEvent(next);
       setBusy(false);
-      return r.ok ? onSaved() : setError(r.code === "GOOGLE_RECONNECT" ? "Reconnect Google to save events." : r.error);
+      return r.ok ? onSaved() : setError(r.code === "GOOGLE_RECONNECT" ? tCommon("reconnectToSave") : r.error);
     }
     const r = await rows.addTaskRow!({ title: next.title, date: dayOf(draft, tz) });
     setBusy(false);
@@ -79,27 +84,27 @@ function Body({ draft, tz, onSaved, onMore }: { draft: NewItemDraft; tz: string;
   return (
     <form onSubmit={save} className="flex flex-col gap-4">
       <Segmented
-        label="Create"
+        label={t("create")}
         fill
         className="w-full"
         value={kind}
         onChange={setKind}
         options={[
-          { value: "event", label: "Event" },
-          { value: "meeting", label: "Meeting" },
-          { value: "task", label: "Task", disabled: !taskReady, title: taskReady ? undefined : "Tasks aren't available yet" },
+          { value: "event", label: t("event") },
+          { value: "meeting", label: t("meeting") },
+          { value: "task", label: t("task"), disabled: !taskReady, title: taskReady ? undefined : t("noTasks") },
         ]}
       />
-      <Input aria-label="Title" autoFocus value={title} maxLength={kind === "task" ? 200 : 1024} placeholder={kind === "meeting" ? "Meeting title" : kind === "task" ? "Task title" : "Add title"} onChange={(e) => setTitle(e.target.value)} />
+      <Input aria-label={t("title")} autoFocus value={title} maxLength={kind === "task" ? 200 : 1024} placeholder={kind === "meeting" ? t("meetingTitle") : kind === "task" ? t("taskTitle") : t("addTitle")} onChange={(e) => setTitle(e.target.value)} />
       <p className="num flex items-center gap-2 px-1 text-sm text-ink-2">
-        {when(draft, tz)}
+        {draft.allDay ? t("allDay", { date: formatDate(new Date(`${draft.start}T00:00:00Z`), loc, gb(), dateShape) }) : timedWhen(draft, loc, tz)}
       </p>
       {kind === "task" && hasTable === false ? <TaskTableSelect onSaved={(id) => setHasTable(Boolean(id))} /> : null}
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       <div className="-mx-4 -mb-4 flex items-center justify-between gap-2 border-t border-line px-4 py-3">
-        {kind === "event" ? <Button size="sm" variant="ghost" className="-ml-2" onClick={() => onMore({ ...next, kind: "event" })}>More options</Button> : <span />}
+        {kind === "event" ? <Button size="sm" variant="ghost" className="-ml-2" onClick={() => onMore({ ...next, kind: "event" })}>{t("more")}</Button> : <span />}
         <Button type="submit" size="sm" variant="primary" loading={busy} disabled={busy || (kind === "task" && (!hasTable || !title.trim()))}>
-          {kind === "meeting" ? "Schedule…" : kind === "task" ? "Add task" : "Save"}
+          {kind === "meeting" ? t("schedule") : kind === "task" ? t("addTask") : t("save")}
         </Button>
       </div>
     </form>

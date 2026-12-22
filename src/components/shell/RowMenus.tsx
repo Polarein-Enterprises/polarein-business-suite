@@ -8,10 +8,11 @@
  */
 import type { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { setFavorite, setTeamspaceShowProgress, trashPage } from "@/server/actions";
 import { pageLastEdited } from "@/server/sidebar-actions";
-import { formatWhen } from "@/components/page-tools/HistoryPanel";
+import { useFormatWhen } from "@/components/page-tools/HistoryPanel";
 import { itemClass } from "@/components/database/AddMenu";
 import { IconArchive, IconArrowUpRight, IconCheck, IconCopy, IconLink, IconLogOut, IconPage, IconPencil, IconSliders, IconStar, IconTrash, IconUserPlus } from "@/components/ui/icons";
 
@@ -26,42 +27,45 @@ const copy = (path: string) => void navigator.clipboard.writeText(new URL(path, 
 function LastEdited({ pageId }: { pageId: string }) {
   const [info, setInfo] = useState<{ name: string | null; at: string } | null | undefined>();
   useEffect(() => void pageLastEdited(pageId).then(setInfo), [pageId]);
+  const t = useTranslations("shell.rowMenu");
+  const formatWhen = useFormatWhen();
   if (!info) return null;
-  return <p className="px-2.5 pt-1.5 pb-1 text-xs text-ink-3">Last edited by {info.name ?? "someone"} · {formatWhen(info.at)}</p>;
+  return <p className="px-2.5 pt-1.5 pb-1 text-xs text-ink-3">{t("lastEdited", { name: info.name ?? t("someone"), when: formatWhen(info.at) })}</p>;
 }
 
 export type PageMenuNode = { id: string; title: string; canEdit?: boolean };
 
 export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: Prim; node: PageMenuNode; fav: boolean; onRename: () => void; onIcon: () => void; onMove: () => void }) {
   const router = useRouter();
+  const t = useTranslations("shell.rowMenu");
   const [, start] = useTransition();
   const canEdit = node.canEdit !== false;
   return (
     <>
       <P.Item className={itemClass} onSelect={() => start(async () => void (await setFavorite(node.id, !fav)))}>
-        <IconStar size={15} /> {fav ? "Remove from Favorites" : "Add to Favorites"}
+        <IconStar size={15} /> {fav ? t("removeFavorite") : t("addFavorite")}
       </P.Item>
       <P.Item className={itemClass} onSelect={() => copy(`/p/${node.id}`)}>
-        <IconLink size={15} /> Copy link
+        <IconLink size={15} /> {t("copyLink")}
       </P.Item>
       <P.Item className={itemClass} onSelect={() => router.push(`/p/${node.id}/copy`)}>
-        <IconCopy size={15} /> Duplicate…
+        <IconCopy size={15} /> {t("duplicate")}
       </P.Item>
       {canEdit ? (
         <>
           <P.Item className={itemClass} onSelect={onRename}>
-            <IconPencil size={15} /> Rename <Hint>F2</Hint>
+            <IconPencil size={15} /> {t("rename")} <Hint>F2</Hint>
           </P.Item>
           <P.Item className={itemClass} onSelect={onIcon}>
-            <IconPage size={15} /> Change icon
+            <IconPage size={15} /> {t("changeIcon")}
           </P.Item>
           <P.Item className={itemClass} onSelect={onMove}>
-            <IconArrowUpRight size={15} /> Move to…
+            <IconArrowUpRight size={15} /> {t("moveTo")}
           </P.Item>
         </>
       ) : null}
       <P.Item className={itemClass} onSelect={() => window.open(`/p/${node.id}`, "_blank", "noopener")}>
-        <IconArrowUpRight size={15} /> Open in new tab
+        <IconArrowUpRight size={15} /> {t("openNewTab")}
       </P.Item>
       {canEdit ? (
         <>
@@ -76,7 +80,7 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
               })
             }
           >
-            <IconTrash size={15} /> Move to Trash
+            <IconTrash size={15} /> {t("moveToTrash")}
           </P.Item>
         </>
       ) : null}
@@ -91,32 +95,33 @@ export type TeamspaceMenuInfo = { id: string; name: string; canManageSettings: b
 /** `showProgress` adds the "Progress bar" toggle (it lived in the "+" menu until "+" became the new-item chooser). */
 export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRename, onIcon, onLeave, onArchive }: { P: Prim; ts: TeamspaceMenuInfo; isAdmin: boolean; href?: string; showProgress?: boolean; onRename: () => void; onIcon: () => void; onLeave: () => void; onArchive: () => void }) {
   const router = useRouter();
+  const t = useTranslations("shell.rowMenu");
   return (
     <>
       {href ? (
         <P.Item className={itemClass} onSelect={() => router.push(href)}>
-          <IconArrowUpRight size={15} /> Open teamspace page
+          <IconArrowUpRight size={15} /> {t("openTeamspace")}
         </P.Item>
       ) : null}
       {ts.canManageSettings ? (
         <>
           <P.Item className={itemClass} onSelect={onRename}>
-            <IconPencil size={15} /> Rename <Hint>F2</Hint>
+            <IconPencil size={15} /> {t("rename")} <Hint>F2</Hint>
           </P.Item>
           <P.Item className={itemClass} onSelect={onIcon}>
-            <IconPage size={15} /> Change icon
+            <IconPage size={15} /> {t("changeIcon")}
           </P.Item>
           <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}`)}>
-            <IconSliders size={15} /> Teamspace settings
+            <IconSliders size={15} /> {t("teamspaceSettings")}
           </P.Item>
         </>
       ) : null}
       <P.Item className={itemClass} onSelect={() => copy(`/t/${ts.id}`)}>
-        <IconLink size={15} /> Copy link
+        <IconLink size={15} /> {t("copyLink")}
       </P.Item>
       {ts.canManagePeople ? (
         <P.Item className={itemClass} onSelect={() => router.push(`/t/${ts.id}`)}>
-          <IconUserPlus size={15} /> Add members
+          <IconUserPlus size={15} /> {t("addMembers")}
         </P.Item>
       ) : null}
       {showProgress !== undefined ? (
@@ -126,16 +131,16 @@ export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRenam
               <IconCheck size={14} />
             </P.ItemIndicator>
           </span>
-          Progress bar
+          {t("progressBar")}
         </P.CheckboxItem>
       ) : null}
       <P.Separator className="my-1 h-px bg-line" />
       <P.Item className={itemClass} onSelect={onLeave}>
-        <IconLogOut size={15} /> Leave teamspace
+        <IconLogOut size={15} /> {t("leave")}
       </P.Item>
       {isAdmin ? (
         <P.Item className={itemClass} onSelect={onArchive}>
-          <IconArchive size={15} /> Archive
+          <IconArchive size={15} /> {t("archive")}
         </P.Item>
       ) : null}
     </>

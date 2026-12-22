@@ -1,11 +1,12 @@
 "use client";
 
 /* Interactive parts of the teamspace overview (/t/[id]): edit dialog, team, resources, page tree. */
+import { useTranslations } from "next-intl";
 import { useId, useMemo, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { addResource, removeResource, updateTeamspace } from "@/server/actions";
 import { setTaskTable } from "@/server/meeting-actions";
 import { setTeamspaceMemberLevel } from "@/server/teamspace-join-actions";
-import { LEVELS, LEVEL_LABEL } from "@/lib/access";
+import { LEVELS } from "@/lib/access";
 import type { TeamspaceOverview } from "@/server/pages";
 import { ExpansionProvider, HomeSection, useTree } from "@/components/shell/PageTree";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -17,7 +18,7 @@ import { TeamspaceDriveFolder } from "@/components/drive/TeamspaceDriveFolder";
 import { cx } from "@/components/ui/cx";
 import { buildTrees } from "@/lib/tree";
 import { safeHref } from "@/lib/safe-url";
-import { STATUS_LABEL, VISIBILITY_LABEL } from "@/lib/teamspace";
+import { STATUS_LABEL } from "@/lib/teamspace";
 
 type Ts = TeamspaceOverview["teamspace"];
 
@@ -38,15 +39,15 @@ export function Section({ title, action, children }: { title: string; action?: R
 }
 
 
-const optional = <span className="text-xs font-normal text-ink-3">Optional</span>;
-
-const OWNERS_ONLY = "Only teamspace owners and organisation admins can change this.";
-
 /**
  * `tables`: this teamspace's tables, for Progress source "From a table". `canSettings`: name, access and
  * default access (owners, admins, or a role with manage_teamspace_settings); `canManage`: the task table (owners and admins); members edit the rest.
  */
 export function EditDetails({ ts, tables = [], canManage = true, canSettings = canManage, taskTable = null }: { ts: Ts; tables?: { id: string; title: string }[]; canManage?: boolean; canSettings?: boolean; taskTable?: { id: string; source: "mapped" | "detected" } | null }) {
+  const t = useTranslations("workspace.teamspace");
+  /** A field label with its grey note after it ("Optional"). */
+  const note = (c: ReactNode) => <span className="text-xs font-normal text-ink-3">{c}</span>;
+  const withOptional = (key: "description" | "project" | "client" | "scope" | "reckonProject" | "startDate" | "targetDate") => t.rich(key, { b: note });
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState(ts.progressTable ?? "");
   // Which table meeting action items land in: the saved choice, else automatic ("" = a table named Tasks, if any).
@@ -54,7 +55,7 @@ export function EditDetails({ ts, tables = [], canManage = true, canSettings = c
   // 7.6 AC-3: the default access for members ("" = no cap, today's roles only).
   const [memberLevel, setMemberLevel] = useState<string>(ts.memberLevel ?? "");
   // Progress is typed by hand only when it comes from neither a table nor Reckon.
-  const derived = source ? "From the table" : ts.reckonProject ? "From Reckon" : null;
+  const derived = source ? t("fromTable") : ts.reckonProject ? t("fromReckon") : null;
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
   const formId = useId();
@@ -82,12 +83,12 @@ export function EditDetails({ ts, tables = [], canManage = true, canSettings = c
       });
       if (!r.ok) return setError(r.error);
       if (canManage && taskSel !== (taskTable?.source === "mapped" ? taskTable.id : "")) {
-        const t = await setTaskTable(ts.id, taskSel || null);
-        if (!t.ok) return setError(t.error);
+        const done = await setTaskTable(ts.id, taskSel || null);
+        if (!done.ok) return setError(done.error);
       }
       if (canSettings && memberLevel !== (ts.memberLevel ?? "")) {
-        const t = await setTeamspaceMemberLevel(ts.id, memberLevel || null);
-        if (!t.ok) return setError(t.error);
+        const done = await setTeamspaceMemberLevel(ts.id, memberLevel || null);
+        if (!done.ok) return setError(done.error);
       }
       setOpen(false);
     });
@@ -102,16 +103,16 @@ export function EditDetails({ ts, tables = [], canManage = true, canSettings = c
         setTaskSel(taskTable?.source === "mapped" ? taskTable.id : "");
         setMemberLevel(ts.memberLevel ?? "");
       }}
-      trigger={<Button size="sm">Edit details</Button>}
-      title="Edit details"
-      className="max-[767px]:[&_[aria-label=Close]]:size-11"
+      trigger={<Button size="sm">{t("editDetails")}</Button>}
+      title={t("editDetails")}
+      className="max-[767px]:[&_[data-close]]:size-11"
       footer={
         <>
           <Button variant="ghost" className="max-[767px]:h-11" onClick={() => setOpen(false)}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button variant="primary" className="max-[767px]:h-11" type="submit" form={formId} disabled={pending}>
-            Save
+            {t("save")}
           </Button>
         </>
       }
@@ -119,58 +120,58 @@ export function EditDetails({ ts, tables = [], canManage = true, canSettings = c
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
         {/* The icon is changed by clicking it in the header (TeamspaceIconEditor). */}
         <div className="grid gap-3">
-          <Field label="Name" hint={canSettings ? undefined : OWNERS_ONLY}>{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required disabled={!canSettings} />}</Field>
+          <Field label={t("name")} hint={canSettings ? undefined : t("ownersOnly")}>{(p) => <Input {...p} name="name" defaultValue={ts.name} maxLength={60} required disabled={!canSettings} />}</Field>
         </div>
-        <Field label={<>Description {optional}</>}>{(p) => <Textarea {...p} name="description" defaultValue={ts.description ?? ""} maxLength={4000} />}</Field>
+        <Field label={withOptional("description")}>{(p) => <Textarea {...p} name="description" defaultValue={ts.description ?? ""} maxLength={4000} />}</Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
-          <Field label={<>Project {optional}</>}>{(p) => <Input {...p} name="project" defaultValue={ts.project ?? ""} maxLength={200} />}</Field>
-          <Field label={<>Client {optional}</>}>{(p) => <Input {...p} name="client" defaultValue={ts.client ?? ""} maxLength={200} />}</Field>
+          <Field label={withOptional("project")}>{(p) => <Input {...p} name="project" defaultValue={ts.project ?? ""} maxLength={200} />}</Field>
+          <Field label={withOptional("client")}>{(p) => <Input {...p} name="client" defaultValue={ts.client ?? ""} maxLength={200} />}</Field>
         </div>
-        <Field label={<>Scope {optional}</>}>{(p) => <Textarea {...p} name="scope" defaultValue={ts.scope ?? ""} maxLength={4000} />}</Field>
-        <Field label="Progress source" hint={source ? "Done rows (status in the Complete group, cancelled left out) over all rows." : "Manual: type the % below."}>
+        <Field label={withOptional("scope")}>{(p) => <Textarea {...p} name="scope" defaultValue={ts.scope ?? ""} maxLength={4000} />}</Field>
+        <Field label={t("progressSource")} hint={source ? t("sourceTableHint") : t("sourceManualHint")}>
           {(p) => (
             <select {...p} value={source} onChange={(e) => setSource(e.target.value)} className={selectClass}>
-              <option value="">Manual</option>
-              {tables.map((t) => (
-                <option key={t.id} value={t.id}>
-                  From a table: {t.title || "Untitled"}
+              <option value="">{t("manual")}</option>
+              {tables.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {t("fromNamedTable", { title: x.title || t("untitled") })}
                 </option>
               ))}
             </select>
           )}
         </Field>
-        <Field label={<>Reckon project {optional}</>} hint="Project id or link. When set (and no table is chosen), progress comes live from Reckon.">
+        <Field label={withOptional("reckonProject")} hint={t("reckonHint")}>
           {(p) => <Input {...p} name="reckonProject" defaultValue={ts.reckonProject ?? ""} maxLength={300} />}
         </Field>
         <div className="grid gap-3 min-[480px]:grid-cols-2">
-          <Field label="Status">
+          <Field label={t("status")}>
             {(p) => (
               <select {...p} name="status" defaultValue={ts.status} className={selectClass}>
-                {Object.entries(STATUS_LABEL).map(([v, l]) => (
+                {(Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[]).map((v) => (
                   <option key={v} value={v}>
-                    {l}
+                    {t(`statuses.${v}`)}
                   </option>
                 ))}
               </select>
             )}
           </Field>
-          <Field label={<>Progress, % {derived ? <span className="text-xs font-normal text-ink-3">{derived}</span> : optional}</>}>
+          <Field label={t.rich("progressPercent", { note: derived ?? t("optional"), b: note })}>
             {(p) => <Input {...p} key={derived ?? "manual"} name="progress" type="number" inputMode="numeric" min={0} max={100} step={1} defaultValue={derived ? "" : (ts.progress ?? "")} disabled={Boolean(derived)} placeholder={derived ?? undefined} />}
           </Field>
-          <Field label={<>Start date {optional}</>}>{(p) => <Input {...p} name="startDate" type="date" defaultValue={ts.startDate ?? ""} />}</Field>
-          <Field label={<>Target date {optional}</>}>{(p) => <Input {...p} name="targetDate" type="date" defaultValue={ts.targetDate ?? ""} />}</Field>
+          <Field label={withOptional("startDate")}>{(p) => <Input {...p} name="startDate" type="date" defaultValue={ts.startDate ?? ""} />}</Field>
+          <Field label={withOptional("targetDate")}>{(p) => <Input {...p} name="targetDate" type="date" defaultValue={ts.targetDate ?? ""} />}</Field>
         </div>
         <label className="flex h-7 items-center gap-2 text-base text-ink-2">
           <input type="checkbox" name="showProgress" defaultChecked={ts.showProgress} />
-          Show progress bar
+          {t("showProgress")}
         </label>
-        <Field label="Meeting tasks table" hint={canManage ? "Action items confirmed from a meeting become rows in this table. Automatic uses a table named Tasks." : OWNERS_ONLY}>
+        <Field label={t("tasksTable")} hint={canManage ? t("tasksTableHint") : t("ownersOnly")}>
           {(p) => (
             <select {...p} value={taskSel} disabled={!canManage} onChange={(e) => setTaskSel(e.target.value)} className={selectClass}>
-              <option value="">{taskTable?.source === "detected" ? `Automatic: ${tables.find((t) => t.id === taskTable.id)?.title || "Tasks"}` : "Automatic (a table named Tasks)"}</option>
-              {tables.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title || "Untitled"}
+              <option value="">{taskTable?.source === "detected" ? t("automaticDetected", { name: tables.find((x) => x.id === taskTable.id)?.title || t("tasks") }) : t("automatic")}</option>
+              {tables.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.title || t("untitled")}
                 </option>
               ))}
             </select>
@@ -178,23 +179,23 @@ export function EditDetails({ ts, tables = [], canManage = true, canSettings = c
         </Field>
         {canSettings ? <TeamspaceDriveFolder teamspaceId={ts.id} name={ts.defaultDriveFolderName} /> : null}
         <fieldset className="flex flex-col gap-1.5" disabled={!canSettings}>
-          <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
+          <legend className="mb-1.5 text-sm font-medium text-ink">{t("access")}</legend>
           {(["open", "closed", "private"] as const).map((v) => (
             <label key={v} className="flex h-7 items-center gap-2 text-base text-ink-2">
               <input type="radio" name="visibility" value={v} defaultChecked={ts.visibility === v} />
-              {VISIBILITY_LABEL[v]}
+              {t(`visibility.${v}`)}
             </label>
           ))}
-          {canSettings ? null : <p className="text-sm text-ink-3">{OWNERS_ONLY}</p>}
+          {canSettings ? null : <p className="text-sm text-ink-3">{t("ownersOnly")}</p>}
         </fieldset>
         {canSettings ? (
-          <Field label="Default access for members">
+          <Field label={t("defaultAccess")}>
             {(p) => (
               <select {...p} value={memberLevel} onChange={(e) => setMemberLevel(e.target.value)} className={selectClass}>
-                <option value="">Member role as set</option>
+                <option value="">{t("asSet")}</option>
                 {LEVELS.filter((l) => l !== "full").map((l) => (
                   <option key={l} value={l}>
-                    {LEVEL_LABEL[l]}
+                    {t(`levels.${l}`)}
                   </option>
                 ))}
               </select>
@@ -215,6 +216,7 @@ export function EditDetails({ ts, tables = [], canManage = true, canSettings = c
 export { TeamMembers } from "./TeamMembers";
 
 export function Resources({ teamspaceId, resources }: { teamspaceId: string; resources: TeamspaceOverview["resources"] }) {
+  const t = useTranslations("workspace.teamspace");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -230,7 +232,7 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
   };
   return (
     <Section
-      title="Resources"
+      title={t("resources")}
       action={
         <Dialog
           open={open}
@@ -240,26 +242,26 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
           }}
           trigger={
             <Button size="sm" variant="ghost" icon={<IconPlus size={14} />}>
-              Add link
+              {t("addLink")}
             </Button>
           }
-          title="Add link"
+          title={t("addLink")}
           footer={
             <>
               <Button variant="ghost" onClick={() => setOpen(false)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button variant="primary" type="submit" form={formId} disabled={pending}>
-                Add
+                {t("add")}
               </Button>
             </>
           }
         >
           <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
-            <Field label="Link" error={error}>
+            <Field label={t("link")} error={error}>
               {(p) => <Input {...p} name="url" type="url" placeholder="https://" required autoFocus />}
             </Field>
-            <Field label={<>Title {optional}</>} hint="Leave empty to use the site name.">
+            <Field label={t.rich("title", { b: (c) => <span className="text-xs font-normal text-ink-3">{c}</span> })} hint={t("titleHint")}>
               {(p) => <Input {...p} name="title" maxLength={200} />}
             </Field>
           </form>
@@ -276,7 +278,7 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
                 <span className="truncate text-xs text-ink-3">{URL.canParse(r.url) ? new URL(r.url).hostname : r.url}</span>
               </a>
               <IconButton
-                label={`Remove ${r.title}`}
+                label={t("removeItem", { name: r.title })}
                 icon={<IconClose size={14} />}
                 size="sm"
                 disabled={pending}
@@ -286,7 +288,7 @@ export function Resources({ teamspaceId, resources }: { teamspaceId: string; res
           ))}
         </ul>
       ) : (
-        <p className="text-base text-ink-3">No links yet.</p>
+        <p className="text-base text-ink-3">{t("noLinks")}</p>
       )}
     </Section>
   );

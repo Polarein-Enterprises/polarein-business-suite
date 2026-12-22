@@ -6,6 +6,7 @@
  * draggable (data: the meeting id, never the link) so the attendee chips and the people list can take it as a drop (Attendees.tsx).
  */
 import { useState } from "react";
+import { useTranslations } from "next-intl";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
@@ -21,6 +22,8 @@ import { act, type View } from "./shared";
 export const JOIN_LINK_DRAG_TYPE = "application/x-pbs-join-link";
 
 export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdmin: boolean; onChanged: () => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.joinLink");
+  const tp = useTranslations("meetings.platform");
   const m = view.meeting;
   const canEdit = view.level === "edit" || view.level === "full";
   const [busy, setBusy] = useState(false);
@@ -32,7 +35,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
   const others = view.attendees.filter((a) => a.userId && a.userId !== view.owner?.id).length;
   const create = async (p?: PlatformId) => {
     setMenu(false);
-    const url = p === "other" ? window.prompt("Paste the meeting link (https://…)")?.trim() : undefined;
+    const url = p === "other" ? window.prompt(t("prompt"))?.trim() : undefined;
     if (p === "other" && !url) return;
     setBusy(true);
     const r = await act(regenerateJoinLink(view.id, p, url), fail);
@@ -46,10 +49,10 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
       {PLATFORM_IDS.filter((p) => !states || states.some((s) => s.id === p)).map((p) => {
         const st = states?.find((s) => s.id === p);
         return (
-          <button key={p} type="button" role="menuitem" aria-label={PLATFORM_LABEL[p]} onClick={() => void create(p)} className="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover">
+          <button key={p} type="button" role="menuitem" aria-label={p === "other" ? t("otherLink") : PLATFORM_LABEL[p]} onClick={() => void create(p)} className="flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover">
             <ServiceLogo id={SERVICE_FOR[p]} size={20} />
             <span className="flex-1" />
-            {st ? <span className="text-xs text-ink-3">{stateText(st)}</span> : null}
+            {st ? <span className="text-xs text-ink-3">{stateText(st, tp)}</span> : null}
           </button>
         );
       })}
@@ -64,7 +67,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
 
   if (m.platformStatus === "ready" && m.joinUrl) {
     const url = m.joinUrl;
-    const label = m.platform !== "none" ? `${PLATFORM_LABEL[m.platform as PlatformId]} link` : "Video link";
+    const label = m.platform !== "none" ? t("platformLink", { name: m.platform === "other" ? t("otherLink") : PLATFORM_LABEL[m.platform as PlatformId] }) : t("videoLink");
     return (
       <section aria-label={label} className={card}>
         <div className="flex items-center gap-2">
@@ -73,31 +76,31 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
         </div>
         <div
           draggable={canEdit}
-          title={canEdit ? "Drag onto a person to send them the link" : undefined}
+          title={canEdit ? t("drag") : undefined}
           onDragStart={(e) => (e.dataTransfer.setData(JOIN_LINK_DRAG_TYPE, view.id), (e.dataTransfer.effectAllowed = "copy"))}
           className={cx("flex min-w-0 items-center gap-1 rounded-sm bg-surface py-1 pr-1 pl-3 text-sm", canEdit && "cursor-grab active:cursor-grabbing")}
         >
           <a href={url} target="_blank" rel="noopener noreferrer" className="num min-w-0 flex-1 truncate text-ink-2 hover:underline">
             {url.replace(/^https:\/\//, "")}
           </a>
-          <IconButton label={copied ? "Copied" : "Copy video link"} icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void navigator.clipboard.writeText(url).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))} />
+          <IconButton label={copied ? t("copied") : t("copy")} icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void navigator.clipboard.writeText(url).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))} />
         </div>
         {canEdit ? (
-          <div role="toolbar" aria-label="Link actions" className="-mx-1 flex flex-wrap items-center gap-1">
-            {others > 0 ? <IconButton label="Share to attendees" icon={<IconShare size={16} />} disabled={busy} onClick={() => void act(shareJoinLink(view.id), fail).then((r) => r && setShared(`Sent to ${r.notified} ${r.notified === 1 ? "person" : "people"} in PBS.`))} /> : null}
+          <div role="toolbar" aria-label={t("actions")} className="-mx-1 flex flex-wrap items-center gap-1">
+            {others > 0 ? <IconButton label={t("shareAttendees")} icon={<IconShare size={16} />} disabled={busy} onClick={() => void act(shareJoinLink(view.id), fail).then((r) => r && setShared(t("sent", { count: r.notified, who: t("person", { count: r.notified }) })))} /> : null}
             <ShareLinkTo view={view} fail={fail} onSaid={setShared} iconOnly />
             <ShareLinkTo view={view} fail={fail} email onSaid={setShared} iconOnly />
             {m.status === "scheduled" ? <ShareLinkTo view={view} fail={fail} invite onSaid={setShared} iconOnly /> : null}
-            <IconButton label="Regenerate link" icon={<IconRefresh size={16} />} disabled={busy} onClick={() => void create()} />
-            {chooser(<IconButton label="Change platform" icon={<IconVideo size={16} />} disabled={busy} />)}
-            <IconButton label="Remove link" icon={<IconTrash size={16} />} disabled={busy} onClick={() => void act(removeJoinLink(view.id), fail).then((r) => r !== undefined && onChanged())} />
+            <IconButton label={t("regenerate")} icon={<IconRefresh size={16} />} disabled={busy} onClick={() => void create()} />
+            {chooser(<IconButton label={t("change")} icon={<IconVideo size={16} />} disabled={busy} />)}
+            <IconButton label={t("remove")} icon={<IconTrash size={16} />} disabled={busy} onClick={() => void act(removeJoinLink(view.id), fail).then((r) => r !== undefined && onChanged())} />
           </div>
         ) : null}
         {canEdit && m.platformError?.startsWith("Reconnect Google") ? (
           <p className="flex flex-wrap items-center gap-x-2 text-sm">
             <span className="text-danger-ink">{m.platformError}</span>
             <a href={`/api/connections/google?return=${encodeURIComponent(`/meetings/${view.id}`)}`} className="font-medium text-accent-text underline-offset-4 hover:underline">
-              Reconnect Google
+              {t("reconnect")}
             </a>
           </p>
         ) : null}
@@ -108,32 +111,32 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
 
   const text =
     m.platformStatus === "pending" || busy
-      ? "Creating the link…"
+      ? t("creating")
       : m.platformStatus === "needs_connection" || m.platformStatus === "failed"
-        ? (m.platformError ?? "The link couldn't be created.")
-        : "No video link yet.";
+        ? (m.platformError ?? t("failed"))
+        : t("none");
   const needsConnect = m.platformStatus === "needs_connection" && m.platform === "google_meet" && !m.platformError?.includes("Keys & connections");
   const reconnect = m.platformError?.startsWith("Reconnect Google");
   return (
-    <section aria-label="Video link" className={cx(card, "flex-row flex-wrap items-center gap-2 text-sm", m.platformStatus === "failed" ? "text-danger-ink" : "text-ink-3")}>
+    <section aria-label={t("videoLink")} className={cx(card, "flex-row flex-wrap items-center gap-2 text-sm", m.platformStatus === "failed" ? "text-danger-ink" : "text-ink-3")}>
       <IconLink size={14} className="shrink-0" />
       <span>{text}</span>
       {m.platformStatus === "needs_connection" && !needsConnect && isAdmin ? (
         <a href="/settings/organisation/keys" className="font-medium text-accent-text underline-offset-4 hover:underline">
-          Open Keys &amp; connections
+          {t("openKeys")}
         </a>
       ) : null}
       {needsConnect ? (
         <a href={`/api/connections/google?return=${encodeURIComponent(`/meetings/${view.id}`)}`} className="font-medium text-accent-text underline-offset-4 hover:underline">
-          {reconnect ? "Reconnect Google" : "Connect Google"}
+          {reconnect ? t("reconnect") : t("connect")}
         </a>
       ) : null}
       {canEdit && m.platformStatus === "failed" && m.platform !== "none" ? (
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void create()}>
-          Try again
+          {t("tryAgain")}
         </Button>
       ) : null}
-      {canEdit ? chooser(<Button size="sm" variant="secondary" disabled={busy}>{m.platformStatus === "none" ? "Add a video link" : "Use another platform"}</Button>) : null}
+      {canEdit ? chooser(<Button size="sm" variant="secondary" disabled={busy}>{m.platformStatus === "none" ? t("add") : t("another")}</Button>) : null}
       {canEdit && m.status === "scheduled" ? <ShareLinkTo view={view} fail={fail} invite onSaid={setShared} /> : null}
       {shared ? <span role="status" className="text-sm text-ink-3">{shared}</span> : null}
     </section>

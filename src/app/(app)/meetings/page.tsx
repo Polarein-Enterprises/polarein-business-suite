@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import { MeetingsHome, type ListFilter } from "@/components/meetings/list/MeetingsHome";
 import { consentFor, effectiveProvider, NO_PROVIDER } from "@/lib/meetings/settings";
 import { configuredProviders } from "@/server/meetings/providers";
@@ -10,7 +11,10 @@ import { homeRails } from "@/server/meetings/home";
 import { PLATFORM_IDS } from "@/lib/integrations";
 import { getCurrentUser } from "@/server/session";
 
-export const metadata = { title: "Meetings" };
+export async function generateMetadata() {
+  const t = await getTranslations("meetings.page");
+  return { title: t("title") };
+}
 
 type Search = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (typeof v === "string" && v ? v : undefined);

@@ -7,6 +7,7 @@
  * "Add to teamspace" menu (the keyboard and phone path). `compact` shows names only (sidebar, dialogs);
  * `addTo` swaps the menu for one teamspace's "Add selected" button and a per-row "Add".
  */
+import { useTranslations } from "next-intl";
 import { DropdownMenu as DM } from "radix-ui";
 import { useEffect, useId, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useDndMonitor, useDraggable } from "@dnd-kit/core";
@@ -38,9 +39,9 @@ export function MemberList({
   people,
   teamspaces,
   meId,
-  label = "People",
+  label: labelProp,
   compact = false,
-  hint = "Drag people onto a teamspace",
+  hint: hintProp,
   addTo,
   onOpen: onOpenProp,
 }: {
@@ -59,6 +60,9 @@ export function MemberList({
   /** Open a person (their panel): double-click or Enter, as in Finder. A single click only selects. */
   onOpen?: (p: MemberListPerson) => void;
 }) {
+  const t = useTranslations("workspaceTools.people");
+  const label = labelProp ?? t("label");
+  const hint = hintProp ?? t("hint");
   const [sel, setSel] = useState<Selection>(emptySelection);
   const [active, setActive] = useState<string | null>(null);
   // With no onOpen, opening a person shows their PersonPanel (one per list).
@@ -77,7 +81,7 @@ export function MemberList({
   const dragged = (p: MemberListPerson) => (selectedSet.has(p.id) ? [p, ...people.filter((x) => x.id !== p.id && selectedSet.has(x.id))] : [p]);
   const dragData = (p: MemberListPerson): DragData => ({
     kind: "people",
-    label: dragged(p).length === 1 ? p.name : `${dragged(p).length} people`,
+    label: dragged(p).length === 1 ? p.name : t("many", { count: dragged(p).length }),
     ids: () => dragged(p).filter((x) => x.active !== false).map((x) => x.id),
     overlay: () => {
       const list = dragged(p);
@@ -180,24 +184,24 @@ export function MemberList({
       <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         {n ? (
           <>
-            <span className="num font-semibold text-ink">{n} selected</span>
+            <span className="num font-semibold text-ink">{t("selected", { count: n })}</span>
             {addTo ? (
               <Button size="sm" onClick={() => add(addTo.id, addTo.name, sendable(sel).map((p) => p.id))}>
-                Add selected
+                {t("addSelected")}
               </Button>
             ) : (
             <DM.Root>
               <DM.Trigger asChild>
                 <Button size="sm" disabled={!teamspaces.length} className={chevTrigger}>
-                  Add to teamspace <IconChevronDown size={16} className="shrink-0" />
+                  {t("addToTeamspace")} <IconChevronDown size={16} className="shrink-0" />
                 </Button>
               </DM.Trigger>
               <DM.Portal>
                 <DM.Content align="start" sideOffset={4} className="pop-in z-50 max-h-80 min-w-52 overflow-y-auto rounded-md bg-overlay p-1">
-                  {teamspaces.map((t) => (
-                    <DM.Item key={t.id} className={itemClass} onSelect={() => add(t.id, t.name, sendable(sel).map((p) => p.id))}>
-                      <span className="flex w-4 justify-center"><TeamspaceIcon emoji={t.iconEmoji} url={t.iconUrl} /></span>
-                      <span className="truncate">{t.name}</span>
+                  {teamspaces.map((s) => (
+                    <DM.Item key={s.id} className={itemClass} onSelect={() => add(s.id, s.name, sendable(sel).map((p) => p.id))}>
+                      <span className="flex w-4 justify-center"><TeamspaceIcon emoji={s.iconEmoji} url={s.iconUrl} /></span>
+                      <span className="truncate">{s.name}</span>
                     </DM.Item>
                   ))}
                 </DM.Content>
@@ -205,13 +209,13 @@ export function MemberList({
             </DM.Root>
             )}
             <Button size="sm" variant="ghost" onClick={() => setSel(emptySelection)}>
-              Clear
+              {t("clear")}
             </Button>
           </>
         ) : (
           <span className="text-ink-3">
             {hint}
-            {compact ? null : ". Shift-click to select several."}
+            {compact ? null : t("shiftHint")}
           </span>
         )}
         <span role="status" aria-live="polite" className="text-ink-2">
@@ -221,10 +225,10 @@ export function MemberList({
 
       {compact ? null : (
       <div aria-hidden className={cx(grid, "border-b border-line py-2 text-xs font-medium text-ink-3")}>
-        <span>Name</span>
-        <span className="hidden @min-[400px]:block">Role</span>
-        <span className="hidden @min-[640px]:block">Email</span>
-        {showId ? <span className="hidden @min-[640px]:block">Employee ID</span> : null}
+        <span>{t("name")}</span>
+        <span className="hidden @min-[400px]:block">{t("roleColumn")}</span>
+        <span className="hidden @min-[640px]:block">{t("email")}</span>
+        {showId ? <span className="hidden @min-[640px]:block">{t("employeeId")}</span> : null}
       </div>
       )}
       <div
@@ -280,10 +284,10 @@ export function MemberList({
                 >
                   {p.name}
                 </a>
-                {p.id === meId ? <span className="ml-2 text-sm font-normal text-ink-3">You</span> : null}
-                {p.active === false ? <span className="ml-2 text-sm font-normal text-ink-3">Inactive</span> : null}
+                {p.id === meId ? <span className="ml-2 text-sm font-normal text-ink-3">{t("you")}</span> : null}
+                {p.active === false ? <span className="ml-2 text-sm font-normal text-ink-3">{t("inactive")}</span> : null}
                 {!compact && p.teams?.length
-                  ? p.teams.slice(0, 2).map((t) => <TeamChip key={t.id} team={t} className="ml-1.5 align-[1px] max-w-28" />)
+                  ? p.teams.slice(0, 2).map((team) => <TeamChip key={team.id} team={team} className="ml-1.5 align-[1px] max-w-28" />)
                   : null}
                 {!compact && (p.teams?.length ?? 0) > 2 ? <span className="num ml-1 text-xs text-ink-3">+{p.teams!.length - 2}</span> : null}
               </span>
@@ -298,7 +302,7 @@ export function MemberList({
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-label={`Add ${p.name}`}
+                  aria-label={t("addNamed", { name: p.name })}
                   disabled={p.active === false}
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
@@ -306,7 +310,7 @@ export function MemberList({
                     add(addTo.id, addTo.name, [p.id]);
                   }}
                 >
-                  Add
+                  {t("add")}
                 </Button>
               ) : null}
             </DraggableRow>

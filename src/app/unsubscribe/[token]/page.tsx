@@ -4,15 +4,23 @@
  * Outside the app shell, so no sign-in. No-store and noindex come from next.config.ts and the metadata below.
  */
 import type { Metadata } from "next";
+import { NextIntlClientProvider } from "next-intl";
+import { getTranslations } from "next-intl/server";
+import { areaMessages } from "@/i18n/request";
 import { UnsubscribeButton } from "./UnsubscribeButton";
 
-export const metadata: Metadata = { title: "Unsubscribe", robots: { index: false, follow: false, nocache: true }, referrer: "no-referrer" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("public.unsubscribe");
+  return { title: t("title"), robots: { index: false, follow: false, nocache: true }, referrer: "no-referrer" };
+}
 
 export default async function UnsubscribePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   return (
     <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", padding: 24, background: "var(--bg, Canvas)", color: "var(--fg, CanvasText)" }}>
-      <UnsubscribeButton token={token} />
+      <NextIntlClientProvider messages={await areaMessages("public")}>
+        <UnsubscribeButton token={token} />
+      </NextIntlClientProvider>
     </main>
   );
 }

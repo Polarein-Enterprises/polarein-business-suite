@@ -1,21 +1,22 @@
 "use client";
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
+import { useTranslations } from "next-intl";
 import { createContext, useContext, useEffect, useState, useTransition } from "react";
 import { inspectPropImpact, loadPropTable, rollupExposure, updateProp } from "@/server/database-actions";
 import { getTargetDatabaseProps, relationShrinkImpact } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { uuid } from "@/lib/uuid";
 import type { PropConfig, PropOption } from "@/lib/props/types";
-import { groupOf, TAG_BG, TAG_INK, hasOptions, nextColor, REGISTRY, STATUS_GROUP_LABEL, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
+import { groupOf, TAG_BG, TAG_INK, hasOptions, nextColor, STATUS_GROUPS, type AnyProp, type AnyRow } from "@/lib/props/registry";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { IconClose, IconPencil, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { CELL_REGISTRY, colorOptions, control, Row } from "./cell-registry";
+import { CELL_REGISTRY, control, Row, useColorOptions } from "./cell-registry";
 import { FormulaEditor } from "./FormulaEditor";
 import { HideFromRow } from "./HideFromRow";
-import { createdText, useLibrary } from "./option-library";
+import { useCreatedText, useLibrary } from "./option-library";
 
 /** The table around the column being edited, for the formula editor's suggestions and row preview. Views provide it. */
 export type PropTable = { props: AnyProp[]; rows: AnyRow[]; people: { id: string; name: string; email?: string }[] };
@@ -29,14 +30,16 @@ export function PropEditor({ prop, className, open: openProp, onOpenChange }: { 
   const [own, setOwn] = useState(false);
   const open = openProp ?? own;
   const setOpen = onOpenChange ?? setOwn;
+  const t = useTranslations("database.propEditor");
+  const tt = useTranslations("database.propType");
   const trigger =
     openProp === undefined ? (
       <button type="button" className={className}>
-        <IconPencil size={14} /> Edit property
+        <IconPencil size={14} /> {t("editProperty")}
       </button>
     ) : undefined;
   return (
-    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[aria-label=Close]]:size-11" title="Edit property" description={`${REGISTRY[prop.type].label} property`}>
+    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[data-close]]:size-11" title={t("editProperty")} description={t("typeProperty", { type: tt(prop.type) })}>
       {open ? <Body prop={prop} close={() => setOpen(false)} /> : null}
     </Dialog>
   );
@@ -71,6 +74,8 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [shrink, setShrink] = useState<{ n: number; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const [impactWarn, setImpactWarn] = useState<{ impact: PropImpact; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const table = useTable(prop.id);
+  const t = useTranslations("database.propEditor");
+  const tg = useTranslations("database.statusGroup");
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
   const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
   // TB-6 (8): a changed rollup that reads a table some of this table's viewers can't open needs an "I understand" first.
@@ -129,9 +134,9 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       }}
     >
       <div className="flex flex-col gap-3">
-        <Row label="Name">{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required className={control} />}</Row>
-        <Row label="Description">
-          {(id) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} placeholder="Shown when someone hovers the column" className={control} />}
+        <Row label={t("name")}>{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required className={control} />}</Row>
+        <Row label={t("description")}>
+          {(id) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} placeholder={t("descriptionHint")} className={control} />}
         </Row>
         <HideFromRow propId={prop.id} />
       </div>
@@ -139,9 +144,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       {rollupChanged && exposed !== null ? (
         <label className="flex items-start gap-2 text-sm text-ink-2">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-(--accent)" />
-          <span>
-            People who can open this table but not {exposed || "that table"} will see these values. <span className="font-medium text-ink">I understand</span>
-          </span>
+          <span>{t.rich("exposure", { table: exposed || t("thatTable"), b: (c) => <span className="font-medium text-ink">{c}</span> })}</span>
         </label>
       ) : null}
       {prop.type === "formula" ? (
@@ -158,16 +161,16 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
               onChange={(formula) => setConfig((c) => ({ ...c, formula }))}
             />
           ) : (
-            <p className="text-sm text-ink-3">Loading…</p>
+            <p className="text-sm text-ink-3">{t("loading")}</p>
           )}
         </div>
       ) : null}
       {hasOptions(prop.type) ? (
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           {prop.type === "status" ? (
-            STATUS_GROUPS.map((g) => <Options key={g} title={STATUS_GROUP_LABEL[g]} group={g} all={options} onChange={setOptions} names={lib.names} />)
+            STATUS_GROUPS.map((g) => <Options key={g} title={tg(g)} group={g} all={options} onChange={setOptions} names={lib.names} />)
           ) : (
-            <Options title="Options" all={options} onChange={setOptions} names={lib.names} />
+            <Options title={t("options")} all={options} onChange={setOptions} names={lib.names} />
           )}
         </div>
       ) : null}
@@ -179,21 +182,21 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       {shrink ? (
         <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
           <p className="mb-2 font-medium text-ink">
-            {shrink.n} {shrink.n === 1 ? "row has" : "rows have"} several links. Only the first stays.
+            {t("severalLinks", { count: shrink.n })}
           </p>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setShrink(null)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button type="button" variant="primary" disabled={saving} onClick={() => void commitSave(shrink.patch)}>
-              Keep one link
+              {t("keepOne")}
             </Button>
           </div>
         </div>
       ) : null}
       {impactWarn ? (
         <div className="rounded-md border border-line bg-warning-soft p-3 text-sm">
-          <p className="mb-1 font-medium text-ink">These show the column’s name and will show the new one:</p>
+          <p className="mb-1 font-medium text-ink">{t("renameShows")}</p>
           <ul className="mb-2 list-disc pl-5 text-ink-2">
             {renameNoticeLines(impactWarn.impact).map((l) => (
               <li key={l}>{l}</li>
@@ -201,20 +204,20 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
           </ul>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setImpactWarn(null)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button type="button" variant="primary" disabled={saving} onClick={() => void commitSave(impactWarn.patch)}>
-              Rename anyway
+              {t("renameAnyway")}
             </Button>
           </div>
         </div>
       ) : null}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={close}>
-          Cancel
+          {t("cancel")}
         </Button>
         <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={saving || !name.trim() || formulaError || needsAck}>
-          {saving ? "Saving…" : "Save"}
+          {saving ? t("saving") : t("save")}
         </Button>
       </div>
     </form>
@@ -244,13 +247,17 @@ function useRelatedProps(props: AnyProp[] | undefined): Record<string, AnyProp[]
 /** One list of options: all of them, or one status group's. Removing an option clears it from every row on save. */
 function Options({ title, group, all, onChange, names }: { title: string; group?: PropOption["group"]; all: PropOption[]; onChange: (o: PropOption[]) => void; names: Record<string, string> }) {
   const list = all.filter((o) => !group || o.group === group);
+  const t = useTranslations("database.propEditor");
+  const tg = useTranslations("database.statusGroup");
+  const colorOptions = useColorOptions();
+  const createdText = useCreatedText();
   const put = (id: string, patch: Partial<PropOption>) => onChange(all.map((o) => (o.id === id ? { ...o, ...patch } : o)));
   const add = () => onChange([...all, { id: uuid().slice(0, 8), name: `Option ${all.length + 1}`, color: nextColor(all), ...(group ? { group } : {}) }]);
   return (
     <section aria-label={title} className="flex flex-col gap-1">
       <div className="flex items-center justify-between">
         <h3 className="text-xs font-medium text-ink-3">{title}</h3>
-        <button type="button" onClick={add} aria-label={`Add an option to ${title}`} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+        <button type="button" onClick={add} aria-label={t("addOption", { title })} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
           <IconPlus size={14} />
         </button>
       </div>
@@ -260,8 +267,8 @@ function Options({ title, group, all, onChange, names }: { title: string; group?
           <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-xs text-xs font-medium" style={{ background: TAG_BG[o.color] ?? TAG_BG.gray, color: TAG_INK[o.color] ?? TAG_INK.gray }}>
             {(o.name.trim()[0] ?? "A").toUpperCase()}
           </span>
-          <input value={o.name} onChange={(e) => put(o.id, { name: e.target.value })} maxLength={100} aria-label="Option name" className={cx(control, "flex-1")} />
-          <select value={o.color} onChange={(e) => put(o.id, { color: e.target.value as PropOption["color"] })} aria-label={`Colour of ${o.name}`} className={cx(control, "max-w-24")}>
+          <input value={o.name} onChange={(e) => put(o.id, { name: e.target.value })} maxLength={100} aria-label={t("optionName")} className={cx(control, "flex-1")} />
+          <select value={o.color} onChange={(e) => put(o.id, { color: e.target.value as PropOption["color"] })} aria-label={t("colourOf", { name: o.name })} className={cx(control, "max-w-24")}>
             {colorOptions.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
@@ -269,22 +276,22 @@ function Options({ title, group, all, onChange, names }: { title: string; group?
             ))}
           </select>
           {group ? (
-            <select value={o.group} onChange={(e) => put(o.id, { group: e.target.value as PropOption["group"] })} aria-label={`Group of ${o.name}`} className={cx(control, "max-w-32")}>
+            <select value={o.group} onChange={(e) => put(o.id, { group: e.target.value as PropOption["group"] })} aria-label={t("groupOf", { name: o.name })} className={cx(control, "max-w-32")}>
               {STATUS_GROUPS.map((g) => (
                 <option key={g} value={g}>
-                  {STATUS_GROUP_LABEL[g]}
+                  {tg(g)}
                 </option>
               ))}
             </select>
           ) : null}
-          <button type="button" onClick={() => onChange(all.filter((x) => x.id !== o.id))} aria-label={`Delete ${o.name}`} className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+          <button type="button" onClick={() => onChange(all.filter((x) => x.id !== o.id))} aria-label={t("deleteNamed", { name: o.name })} className="grid size-7 shrink-0 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
             <IconClose size={14} />
           </button>
         </div>
         {o.createdAt || o.createdBy ? <p className="pl-8 text-xs text-ink-3">{createdText(o, names)}</p> : null}
         </div>
       ))}
-      {!list.length ? <p className="text-sm text-ink-3">No options.</p> : null}
+      {!list.length ? <p className="text-sm text-ink-3">{t("noOptions")}</p> : null}
     </section>
   );
 }

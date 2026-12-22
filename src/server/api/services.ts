@@ -11,8 +11,9 @@ import { apiError, type ApiErrorCode } from "@/lib/api/errors";
 import { requestFingerprint, validIdempotencyKey } from "@/lib/api/fingerprint";
 import { OPERATIONS, type OperationName, type Target } from "@/lib/api/scopes";
 import { cappedBytes, isTooLarge } from "@/lib/capped-body";
-import { cleanName, contentDisposition, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
+import { cleanName, contentDisposition, resolveMime } from "@/lib/files";
 import { threadsOf } from "@/lib/threads";
+import { uploadLimit } from "../general/upload-limit";
 import { addProp, addRow, setCell, updateProp } from "../database-actions";
 import { createPage, trashPage, updatePageMeta } from "../actions";
 import { appendBlocks, type AppendBlock } from "../collab-append";
@@ -37,7 +38,6 @@ const { pages, databaseProps, pageOrigins, pageDocs, files } = schema;
 
 const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 export const MAX_JSON_BYTES = 1024 * 1024;
-const MAX_UPLOAD_BODY = MAX_UPLOAD_BYTES + 64 * 1024;
 const uuid = z.uuid();
 
 /** Thrown by handlers; becomes the one error body. */
@@ -140,7 +140,7 @@ export async function serve(request: Request, auth: ApiAuth, spec: Spec, params:
 
     const query = new URL(request.url).searchParams;
     const contentType = request.headers.get("content-type") ?? "";
-    const cap = spec.upload ? MAX_UPLOAD_BODY : MAX_JSON_BYTES;
+    const cap = spec.upload ? (await uploadLimit(auth.token.workspaceId)).bytes + 64 * 1024 : MAX_JSON_BYTES;
     let bytes: Uint8Array<ArrayBuffer> = new Uint8Array(0);
     if (request.method !== "GET") {
       if (Number(request.headers.get("content-length")) > cap) return await failWith("LIMIT", "That request is too large.");
@@ -520,7 +520,8 @@ export const R = {
       if (!pid.success) throw fail("VALIDATION", "Send the page in pageId.", "pageId");
       if (!(file instanceof File)) throw fail("VALIDATION", "Choose a file to upload.", "file");
       if (file.size === 0) throw fail("VALIDATION", "This file is empty.", "file");
-      if (file.size > MAX_UPLOAD_BYTES) throw fail("LIMIT", `Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`, "file");
+      const limit = await uploadLimit(c.auth.token.workspaceId);
+      if (file.size > limit.bytes) throw fail("LIMIT", `Files can be up to ${limit.mb} MB.`, "file");
       await livePage(c.auth, pid.data, "edit");
       const raw = new Uint8Array(await file.arrayBuffer());
       const upload = await normalizeImage({ bytes: raw, name: cleanName(file.name), mime: resolveMime(raw, file.type) }).catch(() => null);

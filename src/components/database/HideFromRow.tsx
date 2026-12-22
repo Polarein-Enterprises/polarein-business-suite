@@ -1,20 +1,22 @@
 "use client";
 
 /* 7.6 AC-25: "Hide from" in the property editor. Shown to owners and admins only (the server says who); each tick saves at once. */
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition } from "react";
 import { getFieldVisibility, setFieldVisibility } from "@/server/hidden-field-actions";
 import type { Audience } from "@/lib/hidden-audience";
 import { Row } from "./cell-registry";
 
-const CHOICES: { id: Audience; label: string; tip: string }[] = [
-  { id: "guest", label: "Guests and clients", tip: "They never see this column, its values, or anything calculated from it." },
-  { id: "member", label: "Members", tip: "Owners and admins always see it." },
-];
+const CHOICES = [
+  { id: "guest", label: "guest", tip: "guestTip" },
+  { id: "member", label: "member", tip: "memberTip" },
+] as const satisfies readonly { id: Audience; label: string; tip: string }[];
 
 export function HideFromRow({ propId }: { propId: string }) {
   const [state, setState] = useState<{ hidden: Audience[]; locked: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const t = useTranslations("database.hideFrom");
   useEffect(() => {
     let live = true;
     void getFieldVisibility(propId).then((r) => live && r.ok && r.data.canSet && setState({ hidden: r.data.hiddenFrom, locked: r.data.locked }));
@@ -32,13 +34,13 @@ export function HideFromRow({ propId }: { propId: string }) {
       else setError(r.error);
     });
   return (
-    <Row label="Hide from">
+    <Row label={t("label")}>
       {() => (
         <div className="flex flex-col gap-1">
           {CHOICES.map((c) => (
-            <label key={c.id} title={c.tip} className="flex min-h-11 items-center gap-2 text-sm text-ink sm:min-h-7">
+            <label key={c.id} title={t(c.tip)} className="flex min-h-11 items-center gap-2 text-sm text-ink sm:min-h-7">
               <input type="checkbox" className="size-4 accent-(--accent)" disabled={pending || state.locked} checked={state.hidden.includes(c.id)} onChange={() => toggle(c.id)} />
-              {c.label}
+              {t(c.label)}
             </label>
           ))}
           {error ? <p className="text-xs text-red-500">{error}</p> : null}

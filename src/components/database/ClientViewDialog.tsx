@@ -4,6 +4,7 @@
  * 7.6 AC-10: share one saved table view with clients and choose what they see: fields, an extra filter, "their company only",
  * row peek, export and an Approval column. Rendered from the table's toolbar for people with Full access on a shared view.
  */
+import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -28,6 +29,7 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
   const [expires, setExpires] = useState("");
   const [note, setNote] = useState("");
   const [pending, start] = useTransition();
+  const t = useTranslations("database.clientShare");
 
   const load = () => void listViewShares(viewId).then((r) => (r.ok ? setData(r.data) : setNote(r.error)));
   const edit = (id: string | "new") => {
@@ -64,11 +66,11 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
       open={open}
       onOpenChange={(o) => (setOpen(o), o && (setEditing(null), setNote(""), load()))}
       trigger={
-        <Button size="sm" variant="ghost" icon={<IconUsers size={14} />} title="Share this view with clients">
-          Clients
+        <Button size="sm" variant="ghost" icon={<IconUsers size={14} />} title={t("hint")}>
+          {t("button")}
         </Button>
       }
-      title="Share with clients"
+      title={t("title")}
     >
       <div className="flex flex-col gap-3">
         {note ? <p role="alert" className="text-sm text-danger-ink">{note}</p> : null}
@@ -78,52 +80,52 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
               <div key={s.id} className="flex min-h-11 items-center justify-between gap-2 border-b border-line">
                 <span className="truncate text-sm text-ink">{s.label}</span>
                 <span className="flex shrink-0 gap-1">
-                  <Button size="sm" variant="ghost" onClick={() => edit(s.id)}>Edit</Button>
-                  <Button size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => ((await unshareView(s.id)).ok ? load() : setNote("Couldn't remove.")))}>Remove</Button>
+                  <Button size="sm" variant="ghost" onClick={() => edit(s.id)}>{t("edit")}</Button>
+                  <Button size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => ((await unshareView(s.id)).ok ? load() : setNote(t("removeFailed"))))}>{t("remove")}</Button>
                 </span>
               </div>
             ))}
-            <Button variant="primary" onClick={() => edit("new")} disabled={!data}>Add client or group</Button>
+            <Button variant="primary" onClick={() => edit("new")} disabled={!data}>{t("add")}</Button>
           </>
         ) : (
           <>
             {editing === "new" ? (
-              <select aria-label="Client or group" className={selectClass} value={who} onChange={(e) => setWho(e.target.value)}>
-                <option value="">Choose…</option>
+              <select aria-label={t("who")} className={selectClass} value={who} onChange={(e) => setWho(e.target.value)}>
+                <option value="">{t("choose")}</option>
                 {data?.clients.map((c) => <option key={c.id} value={`u:${c.id}`}>{c.name} · {c.company}</option>)}
-                {data?.groups.map((g) => <option key={g.id} value={`t:${g.id}`}>{g.name} (group)</option>)}
+                {data?.groups.map((g) => <option key={g.id} value={`t:${g.id}`}>{t("group", { name: g.name })}</option>)}
               </select>
             ) : null}
             <fieldset className="flex flex-col">
-              <legend className="mb-1 text-sm font-medium text-ink-2">Fields</legend>
+              <legend className="mb-1 text-sm font-medium text-ink-2">{t("fields")}</legend>
               {data?.fields.map((f) => (
-                <label key={f.id} title={f.allowed ? undefined : "Can't be shown to clients"} className="flex min-h-11 items-center gap-2 text-sm text-ink min-[768px]:min-h-8">
+                <label key={f.id} title={f.allowed ? undefined : t("notAllowed")} className="flex min-h-11 items-center gap-2 text-sm text-ink min-[768px]:min-h-8">
                   <input type="checkbox" className="size-4 accent-(--accent)" disabled={!f.allowed} checked={scope.fieldIds.includes(f.id)} onChange={() => toggle(f.id)} />
                   <span className={f.allowed ? "" : "text-ink-3"}>{f.name}</span>
                 </label>
               ))}
             </fieldset>
             <div className="flex items-center justify-between gap-3 text-sm text-ink">
-              Only rows matching
+              {t("matching")}
               <FilterEditor props={(data?.filterProps ?? []) as Prop[]} people={[]} filter={scope.extraFilter as FilterGroup} onChange={(f) => patch({ extraFilter: f })} />
             </div>
-            {sw("Their company's rows only", "companyMode")}
-            {sw("Open a row", "allowRowPeek")}
-            {sw("Export CSV", "allowExport")}
+            {sw(t("companyOnly"), "companyMode")}
+            {sw(t("openRow"), "allowRowPeek")}
+            {sw(t("exportCsv"), "allowExport")}
             <label className="flex min-h-11 items-center justify-between gap-3 text-sm text-ink min-[768px]:min-h-8">
-              Approve column
-              <select aria-label="Approve column" className={`${selectClass} max-w-48`} value={scope.allowApproveProp ?? ""} onChange={(e) => patch({ allowApproveProp: e.target.value || null })}>
-                <option value="">None</option>
+              {t("approveColumn")}
+              <select aria-label={t("approveColumn")} className={`${selectClass} max-w-48`} value={scope.allowApproveProp ?? ""} onChange={(e) => patch({ allowApproveProp: e.target.value || null })}>
+                <option value="">{t("none")}</option>
                 {approvals.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </label>
             <label className="flex min-h-11 items-center justify-between gap-3 text-sm text-ink min-[768px]:min-h-8">
-              Ends on
+              {t("endsOn")}
               <input type="date" className={`${selectClass} max-w-48`} value={expires} onChange={(e) => setExpires(e.target.value)} />
             </label>
             <div className="flex justify-end gap-2 pt-1">
-              <Button onClick={() => setEditing(null)}>Cancel</Button>
-              <Button variant="primary" onClick={save} disabled={pending || (editing === "new" && !who) || !scope.fieldIds.length}>Save</Button>
+              <Button onClick={() => setEditing(null)}>{t("cancel")}</Button>
+              <Button variant="primary" onClick={save} disabled={pending || (editing === "new" && !who) || !scope.fieldIds.length}>{t("save")}</Button>
             </div>
           </>
         )}

@@ -1,8 +1,11 @@
+import { getTranslations } from "next-intl/server";
 import { OrgBillingForm } from "@/components/settings/org/OrgBillingForm";
 import { getOrgGeneral } from "@/server/org";
 import { orgPageUser } from "@/server/org-gate";
 
-export const metadata = { title: "Billing details" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("billing") };
+}
 
 export default async function OrgBillingPage() {
   const user = await orgPageUser("billing");

@@ -10,6 +10,7 @@
  * `onLinkDrop` makes every row a drop target for the join-link chip (drag type application/x-pbs-join-link).
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Avatar } from "@/components/settings/org/TeamChip";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -43,6 +44,7 @@ export function PeopleSelect({
   onLinkDrop?: (personId: string, meetingId: string) => void;
   hint?: string;
 }) {
+  const t = useTranslations("meetings.people");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<Selection>({ ids: new Set(), anchor: null });
   const [focus, setFocus] = useState<string | null>(null);
@@ -71,8 +73,8 @@ export function PeopleSelect({
   };
   const all = () => setSel((c) => selectAll(order, c));
   const confirm = () => n && !busy && onConfirm([...sel.ids]);
-  const addTeamspace = (t: PickTeamspace) => {
-    const ids = t.memberIds.filter((id) => byId.has(id));
+  const addTeamspace = (s: PickTeamspace) => {
+    const ids = s.memberIds.filter((id) => byId.has(id));
     setSel((c) => ({ ids: new Set([...c.ids, ...ids]), anchor: c.anchor ?? ids[0] ?? null }));
   };
 
@@ -109,8 +111,8 @@ export function PeopleSelect({
     <div className="flex flex-col gap-2">
       <Input
         type="search"
-        aria-label="Search people"
-        placeholder="Search people"
+        aria-label={t("search")}
+        placeholder={t("search")}
         value={q}
         autoFocus
         onChange={(e) => setQ(e.target.value)}
@@ -121,26 +123,26 @@ export function PeopleSelect({
         }}
       />
       {teamspaces.length ? (
-        <div className="flex flex-wrap items-center gap-1" aria-label="Add a whole teamspace">
-          <span className="text-xs text-ink-3">Teamspace</span>
-          {teamspaces.map((t) => (
-            <button key={t.id} type="button" onClick={() => addTeamspace(t)} className="h-6 rounded-full border border-line px-2 text-xs text-ink-2 hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark)" title={`Add all ${t.memberIds.length} members`}>
-              {t.name} <span className="text-ink-3">{t.memberIds.length}</span>
+        <div className="flex flex-wrap items-center gap-1" aria-label={t("wholeTeamspace")}>
+          <span className="text-xs text-ink-3">{t("teamspace")}</span>
+          {teamspaces.map((s) => (
+            <button key={s.id} type="button" onClick={() => addTeamspace(s)} className="h-6 rounded-full border border-line px-2 text-xs text-ink-2 hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark)" title={t("addAll", { count: s.memberIds.length })}>
+              {s.name} <span className="text-ink-3">{s.memberIds.length}</span>
             </button>
           ))}
         </div>
       ) : null}
       <div className="flex items-center gap-1 text-xs text-ink-3">
-        <span role="status" aria-live="polite" className="num mr-auto">{n} selected</span>
-        <Button size="sm" variant="ghost" onClick={all} disabled={!order.length}>Select all</Button>
-        <Button size="sm" variant="ghost" onClick={() => setSel({ ids: new Set(), anchor: null })} disabled={!n}>Clear</Button>
+        <span role="status" aria-live="polite" className="num mr-auto">{t("selected", { count: n })}</span>
+        <Button size="sm" variant="ghost" onClick={all} disabled={!order.length}>{t("selectAll")}</Button>
+        <Button size="sm" variant="ghost" onClick={() => setSel({ ids: new Set(), anchor: null })} disabled={!n}>{t("clear")}</Button>
       </div>
       {chips.length ? (
-        <ul aria-label="Selected" className="flex max-h-16 flex-wrap gap-1 overflow-y-auto">
+        <ul aria-label={t("selectedList")} className="flex max-h-16 flex-wrap gap-1 overflow-y-auto">
           {chips.map((p) => (
             <li key={p.id} className="inline-flex h-6 max-w-44 items-center gap-1 rounded-full border border-line bg-surface-raised pr-0.5 pl-2 text-xs text-ink">
               <span className="truncate">{p.name}</span>
-              <button type="button" aria-label={`Deselect ${p.name}`} onClick={() => setSel((c) => ({ ...c, ids: new Set([...c.ids].filter((x) => x !== p.id)) }))} className="grid size-5 place-items-center rounded-full text-ink-3 hover:bg-hover hover:text-ink">
+              <button type="button" aria-label={t("deselect", { name: p.name })} onClick={() => setSel((c) => ({ ...c, ids: new Set([...c.ids].filter((x) => x !== p.id)) }))} className="grid size-5 place-items-center rounded-full text-ink-3 hover:bg-hover hover:text-ink">
                 <IconClose size={10} />
               </button>
             </li>
@@ -151,7 +153,7 @@ export function PeopleSelect({
         ref={list}
         role="listbox"
         aria-multiselectable="true"
-        aria-label="People"
+        aria-label={t("list")}
         aria-activedescendant={focus ? `${uid}-${focus}` : undefined}
         tabIndex={0}
         onKeyDown={onKey}
@@ -179,7 +181,7 @@ export function PeopleSelect({
               <input
                 type="checkbox"
                 tabIndex={-1}
-                aria-label={`Select ${p.name}`}
+                aria-label={t("select", { name: p.name })}
                 checked={on}
                 onChange={() => undefined}
                 onClick={(e) => (e.stopPropagation(), click(e, p.id, true))}
@@ -187,11 +189,11 @@ export function PeopleSelect({
               />
               <Avatar name={p.name} />
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              {p.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Client</span> : null}
+              {p.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">{t("client")}</span> : null}
             </li>
           );
         })}
-        {!shown.length ? <li className="px-2 py-1.5 text-sm text-ink-3">{pool.length ? "No one by that name." : "Everyone is already here."}</li> : null}
+        {!shown.length ? <li className="px-2 py-1.5 text-sm text-ink-3">{pool.length ? t("noMatch") : t("allHere")}</li> : null}
       </ul>
       {hint ? <p className="text-xs text-ink-3">{hint}</p> : null}
       <Button size="sm" disabled={!n || busy} onClick={confirm} className="self-end">

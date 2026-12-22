@@ -5,6 +5,7 @@
  * visible (and at once when it comes back). Off in Settings ▸ Notifications ▸ Pop-up alerts.
  */
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setNotificationsRead } from "@/server/editor-actions";
 import { isGoogleNotice } from "@/lib/inbox";
@@ -16,6 +17,7 @@ type Item = { id: string; kind: string; pageId: string; pageTitle: string; actor
 
 export function LiveToasts({ enabled }: { enabled: boolean }) {
   const router = useRouter();
+  const t = useTranslations("shell.liveToasts");
   const [items, setItems] = useState<Item[]>([]);
   const after = useRef<string | null>(null);
   const seen = useRef(new Set<string>());
@@ -35,12 +37,12 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
       if (fresh.length) setItems((cur) => [...fresh.reverse(), ...cur].slice(0, 3));
     };
     void poll();
-    const t = setInterval(poll, 20_000);
+    const timer = setInterval(poll, 20_000);
     const onShow = () => !document.hidden && void poll();
     document.addEventListener("visibilitychange", onShow);
     return () => {
       stop = true;
-      clearInterval(t);
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", onShow);
     };
   }, [enabled]);
@@ -48,17 +50,17 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
   // Each pop-up stays 20 s unless it's acted on.
   useEffect(() => {
     if (!items.length) return;
-    const t = setTimeout(() => setItems((cur) => cur.slice(0, -1)), TOAST_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setItems((cur) => cur.slice(0, -1)), TOAST_MS);
+    return () => clearTimeout(timer);
   }, [items]);
 
   if (!items.length) return null;
   const dismiss = (id: string) => setItems((cur) => cur.filter((i) => i.id !== id));
   return (
-    <div className="fixed right-6 bottom-6 z-50 flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2" role="region" aria-label="Alerts">
+    <div className="fixed right-6 bottom-6 z-50 flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2" role="region" aria-label={t("alerts")}>
       {items.map((i, n) => {
-        const who = i.actorName ?? "Someone";
-        const title = i.pageTitle || "Untitled";
+        const who = i.actorName ?? t("someone");
+        const title = i.pageTitle || t("untitled");
         return (
           <div key={i.id} role="status" aria-live="polite" data-state="open" className="toast-in relative flex flex-col gap-2 overflow-hidden rounded-md bg-overlay p-3 text-sm shadow-lg">
             {/* Time left before the oldest pop-up goes; the timer restarts whenever the list changes, and so does the bar. */}
@@ -67,23 +69,17 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
               {isGoogleNotice(i.kind) ? (
                 <span className="font-semibold">{i.detail?.subject ?? "Google"}</span>
               ) : i.kind === "reminder" ? (
-                <>
-                  <span className="font-semibold">Reminder</span> on ‘{title}’
-                </>
+                t.rich("reminder", { title, b: (c) => <span className="font-semibold">{c}</span> })
               ) : i.kind === "show" ? (
-                <>
-                  <span className="font-semibold">{who}</span> wants to show you ‘{title}’
-                </>
+                t.rich("show", { who, title, b: (c) => <span className="font-semibold">{c}</span> })
               ) : (
-                <>
-                  <span className="font-semibold">{who}</span> sent you {i.detail?.label ?? `‘${title}’`}
-                </>
+                t.rich("sent", { who, what: i.detail?.label ?? t("quoted", { title }), b: (c) => <span className="font-semibold">{c}</span> })
               )}
             </p>
             {i.detail?.message ? <p className="line-clamp-3 text-ink-2">{i.detail.message}</p> : null}
             <div className="flex justify-end gap-1.5">
               <Button variant="ghost" size="sm" onClick={() => dismiss(i.id)}>
-                Dismiss
+                {t("dismiss")}
               </Button>
               <Button
                 variant="primary"
@@ -94,7 +90,7 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
                   router.push(i.pageId ? `/p/${i.pageId}${i.detail?.blockId ? `#${i.detail.blockId}` : ""}` : "/inbox");
                 }}
               >
-                Open
+                {t("open")}
               </Button>
             </div>
           </div>

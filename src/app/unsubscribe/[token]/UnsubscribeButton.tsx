@@ -1,8 +1,10 @@
 "use client";
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { unsubscribeDigest } from "@/server/notification-prefs-actions";
 
 export function UnsubscribeButton({ token }: { token: string }) {
+  const t = useTranslations("public.unsubscribe");
   const [state, setState] = useState<"idle" | "busy" | "done" | "failed">("idle");
   const go = async () => {
     setState("busy");
@@ -15,7 +17,7 @@ export function UnsubscribeButton({ token }: { token: string }) {
   return (
     <div style={{ textAlign: "center", maxWidth: 360, fontFamily: "system-ui, -apple-system, sans-serif" }}>
       <h1 style={{ fontSize: 20, fontWeight: 600, margin: "0 0 20px" }}>
-        {state === "done" ? "You are unsubscribed." : state === "failed" ? "This link no longer works." : "Daily digest"}
+        {state === "done" ? t("done") : state === "failed" ? t("failed") : t("digest")}
       </h1>
       {state !== "done" && state !== "failed" && (
         <button
@@ -23,7 +25,7 @@ export function UnsubscribeButton({ token }: { token: string }) {
           disabled={state === "busy"}
           style={{ font: "inherit", fontSize: 14, fontWeight: 500, padding: "10px 18px", minHeight: 44, borderRadius: 10, border: 0, cursor: "pointer", background: "#0071e3", color: "#fff", opacity: state === "busy" ? 0.6 : 1 }}
         >
-          Unsubscribe from the daily digest
+          {t("button")}
         </button>
       )}
     </div>

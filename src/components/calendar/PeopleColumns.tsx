@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "next-intl";
+import { formatTime } from "@/lib/format";
+import { gb, useCalendarLocale } from "./formats";
 import { useEffect, useRef } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { IconLock } from "@/components/ui/icons";
@@ -15,7 +18,6 @@ import "./team.css";
 export type PersonColumn = { personId: string; name: string; items: CalendarItemData[]; note?: string };
 
 const MIN_PER_DAY = 1440;
-const fmt = (zone: string) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const hourLabel = (h: number) => (h === 0 ? "" : `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`);
 
 type Placed = { item: CalendarItemData; top: number; height: number; lane: number; lanes: number };
@@ -53,7 +55,10 @@ function place(items: CalendarItemData[], from: number): Placed[] {
 
 export function PeopleColumns({ columns, rangeFrom, timeZone, activeId, nowMs }: { columns: PersonColumn[]; rangeFrom: string; timeZone: string; activeId: string; nowMs: number }) {
   const from = Date.parse(rangeFrom);
-  const f = fmt(timeZone);
+  const t = useTranslations("calendar.team");
+  const tCommon = useTranslations("calendar.common");
+  const loc = useCalendarLocale();
+  const hm = (ms: number) => formatTime(ms, loc, gb(timeZone), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Open at 8 AM like the Calendar page (scrollTime 08:00).
@@ -74,7 +79,7 @@ export function PeopleColumns({ columns, rangeFrom, timeZone, activeId, nowMs }:
             {c.note ? <div className={`team-note${c.personId === activeId ? " is-active" : ""}`}>{c.note}</div> : null}
           </div>
         ))}
-        <div className="team-allday-label team-gutter">All day</div>
+        <div className="team-allday-label team-gutter">{t("allDay")}</div>
         {columns.map((c) => (
           <div key={c.personId} className={`team-allday${c.personId === activeId ? " is-active" : ""}`}>
             {c.items.filter((i) => i.allDay).map((i) => (
@@ -97,21 +102,20 @@ export function PeopleColumns({ columns, rangeFrom, timeZone, activeId, nowMs }:
           <div key={c.personId} className={`team-col${c.personId === activeId ? " is-active" : ""}`} data-person={c.personId}>
             {place(c.items, from).map(({ item, top, height, lane, lanes }) => {
               const busy = item.kind === "busy";
-              const s = new Date(Date.parse(item.start));
-              const time = `${f.format(s)}${item.end ? `–${f.format(new Date(Date.parse(item.end)))}` : ""}`;
+              const time = `${hm(Date.parse(item.start))}${item.end ? `–${hm(Date.parse(item.end))}` : ""}`;
               return (
                 <div
                   key={item.id}
                   className={`${itemClass(item)} pbs-cal-block pbs-cal-col team-ev${height < 40 ? " is-short" : ""}`}
                   style={{ top: `${(top / 60) * 64}px`, height: `${(height / 60) * 64 - 2}px`, insetInlineStart: `${(lane / lanes) * 100}%`, width: `calc(${100 / lanes}% - 4px)` }}
                   data-kind={item.kind}
-                  title={`${item.title || "(No title)"} ${time}`}
+                  title={`${item.title || tCommon("noTitle")} ${time}`}
                 >
                   <div className="pbs-cal-inner">
                     {busy ? (
                       <div className="pbs-cal-head">
                         <IconLock size={12} className="team-lock" />
-                        <div className="pbs-cal-title">Busy</div>
+                        <div className="pbs-cal-title">{t("busy")}</div>
                       </div>
                     ) : (
                       <CalendarItem item={item} timeText="" timeClass="pbs-cal-time" titleClass="pbs-cal-title" />

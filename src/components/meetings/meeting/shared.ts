@@ -1,6 +1,7 @@
 /* 7.3 meeting page: shared types and small helpers (client and server safe). */
 import type { MeetingView } from "@/server/meetings/service";
 import { companyOf, speakerName } from "@/lib/meetings/transcript";
+import { formatDate, formatTime, type UserLocale } from "@/lib/format";
 
 export type View = MeetingView;
 export type Segment = { id: string; channel: string; speakerLabel: string; startMs: number; endMs: number; text: string; edited: boolean; isSuppressed: boolean; source: string };
@@ -16,15 +17,14 @@ export function speakerNamer(view: View) {
   return (label: string) => speakerName(label, owners, view.meeting.mode, view.owner?.name);
 }
 
-export const GAP_REASON: Record<string, string> = { network: "connection lost", mic_lost: "microphone lost", tab_ended: "tab sharing stopped", browser_closed: "browser closed", server_restart: "server restart", unknown: "no audio" };
-export const LANGUAGES: { id: "en" | "hi" | "hinglish"; label: string }[] = [
-  { id: "en", label: "English" },
-  { id: "hi", label: "Hindi" },
-  { id: "hinglish", label: "Automatic (English, Hindi or both)" },
-];
+export const LANGUAGES = ["en", "hi", "hinglish"] as const; // drawn as meetings.language.<id>
 
-export const fmtDate = (iso: string | Date, timeZone: string, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" }) => new Intl.DateTimeFormat("en-GB", { ...opts, timeZone }).format(new Date(iso));
-export const fmtTime = (iso: string | Date, timeZone: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone }).format(new Date(iso));
+const EN: UserLocale = { language: "en" };
+export const fmtDate = (iso: string | Date, timeZone: string, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" }, loc: UserLocale = EN) => formatDate(iso, loc, { locale: "en-GB", timeZone }, opts);
+export const fmtTime = (iso: string | Date, timeZone: string, loc: UserLocale = EN) => formatTime(iso, loc, { locale: "en-GB", timeZone }, { hour: "2-digit", minute: "2-digit" });
+
+/** What `act` says when the server can't be reached; the meeting page draws it in the person's language. */
+export const OFFLINE = "Couldn't reach the server. Check your connection and try again.";
 
 /** Runs a server action result: returns data or shows the error through `fail`. */
 export async function act<T>(p: Promise<{ ok: true; data: T } | { ok: false; error: string }>, fail: (msg: string) => void): Promise<T | undefined> {
@@ -33,7 +33,7 @@ export async function act<T>(p: Promise<{ ok: true; data: T } | { ok: false; err
     if (r.ok) return r.data;
     fail(r.error);
   } catch {
-    fail("Couldn't reach the server. Check your connection and try again.");
+    fail(OFFLINE);
   }
   return undefined;
 }

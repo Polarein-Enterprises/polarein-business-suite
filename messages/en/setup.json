@@ -1,0 +1,122 @@
+{
+  "page": { "title": "Set up PBS" },
+  "common": {
+    "progress": "Step {at} of {of}",
+    "continue": "Continue",
+    "skip": "Skip for now",
+    "back": "Back",
+    "checkAgain": "Check again",
+    "checking": "Checking…",
+    "unreachable": "PBS couldn't be reached. Try again.",
+    "signedIn": "Signed in as {name} (Owner), {email}"
+  },
+  "token": {
+    "title": "Set up PBS",
+    "label": "Setup token",
+    "help": "Paste the setup token from your server screen",
+    "start": "Start"
+  },
+  "firm": {
+    "title": "Your firm",
+    "name": "Firm name",
+    "domain": "Google domain",
+    "domainHelp": "The part after the @ in your work email",
+    "timezone": "Time zone",
+    "language": "Language",
+    "error": {
+      "name": "Enter a name up to 80 characters, without hidden characters",
+      "googleDomain": "Enter a domain such as example.com",
+      "timezone": "Pick a time zone from the list"
+    }
+  },
+  "google": { "title": "Google check" },
+  "admin": {
+    "title": "Sign in with Google",
+    "domain": "Use your address at {domain}",
+    "signIn": "Sign in with Google",
+    "another": "Use another account",
+    "wrongDomain": "Sign in with your address at {domain}. Nothing was created."
+  },
+  "taken": { "title": "This server already has an owner", "signIn": "Sign in" },
+  "email": {
+    "title": "Email and checks",
+    "field": {
+      "host": "Mail server",
+      "port": "Port",
+      "security": "Encryption",
+      "user": "Username",
+      "password": "Password",
+      "fromName": "From name",
+      "fromAddress": "From address"
+    },
+    "passwordSaved": "Saved",
+    "test": "Send test email",
+    "sent": "Test email sent to {to}"
+  },
+  "checks": {
+    "label": "Server checks",
+    "fixLater": "Fix later",
+    "status": { "passed": "Passed", "failed": "Failed", "skipped": "Not set up" },
+    "title": {
+      "google": "Google sign-in",
+      "public_address": "Public address",
+      "realtime": "Live meeting connection",
+      "smtp": "Email",
+      "push": "Browser notifications",
+      "storage": "File storage",
+      "database": "Database",
+      "worker": "Background worker"
+    }
+  },
+  "teamspaces": {
+    "title": "Teamspaces",
+    "everyone": "Everyone",
+    "management": "Management",
+    "new": "Client or team",
+    "name": "Teamspace name",
+    "include": "Create {name}",
+    "created": "Created",
+    "visibility": "Visibility",
+    "access": { "open": "Open", "closed": "Closed", "private": "Private" },
+    "accessHelp": {
+      "open": "Anyone in the firm can find and join it",
+      "closed": "Anyone can see it; an owner adds people",
+      "private": "Only its members can see it"
+    }
+  },
+  "people": {
+    "title": "Invite people",
+    "emails": "Email addresses",
+    "emailsHelp": "Up to 50, separated by commas or lines",
+    "role": "Role",
+    "roles": { "owner": "Owner", "admin": "Admin", "member": "Member", "guest": "Guest" },
+    "teamspaces": "Add to teamspaces",
+    "message": "Message (optional)",
+    "send": "Send invitations",
+    "status": {
+      "invited": "Invited",
+      "member": "Already a member",
+      "pending": "Already invited",
+      "deactivated": "Deactivated",
+      "invalid": "Not valid",
+      "wrong_domain": "Other domain",
+      "duplicate": "Listed twice",
+      "invalid_email": "Not an email address",
+      "bad_name": "Name not allowed",
+      "name_too_long": "Name too long",
+      "malformed": "Couldn't read this"
+    },
+    "mail": {
+      "failed": "The email failed. Send them this link.",
+      "disabled": "Email isn't set up. Send them this link."
+    },
+    "link": "Invitation link for {email}",
+    "copy": "Copy",
+    "copied": "Copied"
+  },
+  "finish": {
+    "title": "Finish",
+    "later": "{count, plural, one {{count} thing to fix later} other {{count} things to fix later}}",
+    "finish": "Finish setup"
+  }
+}

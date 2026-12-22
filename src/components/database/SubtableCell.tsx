@@ -6,6 +6,7 @@
  * - the Sub-table cell ("▦ 3 items" and a progress bar) and the nested table that opens under its row (SubtableExpand).
  * TableView provides CellCommands; a cell outside a table view (a row page's property list) has none and no "/" menu.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -44,6 +45,7 @@ type Step = { header?: string; items: Item[] };
 export function useSlash(a: { rowId?: string; propId?: string; readOnly?: boolean; inputRef: RefObject<HTMLInputElement | null>; reset: () => void }) {
   const cmds = useContext(CellCommandsContext);
   const router = useRouter();
+  const tr = useTranslations("database.subtable");
   const [step, setStep] = useState<Step | null>(null);
   const [at, setAt] = useState(0);
   const rowId = a.rowId;
@@ -52,17 +54,17 @@ export function useSlash(a: { rowId?: string; propId?: string; readOnly?: boolea
 
   const tableInRow = async () => {
     if (!cmds || !rowId) return;
-    cmds.say("Adding a table to this row…");
+    cmds.say(tr("adding"));
     const r = await ensureRowTable({ rowId });
     if (!r.ok) return cmds.say(r.error);
     tableChanged(cmds.databaseId);
-    if (cmds.hasSubtable) return cmds.say(r.data.placed ? "Table added to the row's page" : "Table added, but the page body couldn't be reached to show it there");
+    if (cmds.hasSubtable) return cmds.say(r.data.placed ? tr("added") : tr("addedUnreachable"));
     setAt(0);
     setStep({
-      header: "Table added to the row's page. Show it in this table?",
+      header: tr("addedAsk"),
       items: [
-        { id: "col", label: "Add a Sub-table column", hint: "▦ N items per row; click to open it here", icon: <IconTable size={14} />, run: () => cmds.addSubtableColumn() },
-        { id: "no", label: "Not now", icon: <IconText size={14} />, run: () => undefined },
+        { id: "col", label: tr("addColumn"), hint: tr("addColumnHint"), icon: <IconTable size={14} />, run: () => cmds.addSubtableColumn() },
+        { id: "no", label: tr("notNow"), icon: <IconText size={14} />, run: () => undefined },
       ],
     });
   };
@@ -70,12 +72,12 @@ export function useSlash(a: { rowId?: string; propId?: string; readOnly?: boolea
     !cmds
       ? []
       : [
-          ...(cmds.editable ? [{ id: "table", label: "Table in this row", hint: "An inline table in the row's page", icon: <IconTable size={14} />, run: tableInRow }] : []),
+          ...(cmds.editable ? [{ id: "table", label: tr("tableInRow"), hint: tr("tableInRowHint"), icon: <IconTable size={14} />, run: tableInRow }] : []),
           ...(cmds.editable
             ? [
                 {
                   id: "page",
-                  label: "Sub-page in this row",
+                  label: tr("subPage"),
                   icon: <IconDocument size={14} />,
                   run: async () => {
                     const r = await createPage({ parentId: rowId });
@@ -85,8 +87,8 @@ export function useSlash(a: { rowId?: string; propId?: string; readOnly?: boolea
                 },
               ]
             : []),
-          { id: "open", label: "Open row", icon: <IconArrowUpRight size={14} />, run: () => cmds.openRow(rowId!) },
-          ...(cmds.schemaLocked ? [] : [{ id: "turn", label: "Turn into…", hint: "Change this column's type", icon: <IconPencil size={14} />, run: () => cmds.turnInto(a.propId!) }, { id: "add", label: "Add column…", icon: <IconPlus size={14} />, run: () => cmds.addColumn() }]),
+          { id: "open", label: tr("openRow"), icon: <IconArrowUpRight size={14} />, run: () => cmds.openRow(rowId!) },
+          ...(cmds.schemaLocked ? [] : [{ id: "turn", label: tr("turnInto"), hint: tr("turnIntoHint"), icon: <IconPencil size={14} />, run: () => cmds.turnInto(a.propId!) }, { id: "add", label: tr("addColumnMore"), icon: <IconPlus size={14} />, run: () => cmds.addColumn() }]),
         ];
 
   const pick = (it: Item) => {
@@ -120,13 +122,14 @@ export function useSlash(a: { rowId?: string; propId?: string; readOnly?: boolea
 }
 
 function SlashMenu({ anchor, step, at, onHover, onPick, onClose }: { anchor: RefObject<HTMLInputElement | null>; step: Step; at: number; onHover: (i: number) => void; onPick: (i: Item) => void; onClose: () => void }) {
+  const t = useTranslations("database.subtable");
   return (
     <RP.Root open onOpenChange={(o) => !o && onClose()}>
       <RP.Anchor virtualRef={anchor as RefObject<HTMLElement>} />
       <RP.Portal>
         <RP.Content align="start" sideOffset={4} collisionPadding={12} onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()} className="pop-in z-50 flex w-72 flex-col rounded-md bg-overlay p-1">
           {step.header ? <p className="px-2 py-1.5 text-sm text-ink-2">{step.header}</p> : null}
-          <div role="listbox" aria-label="Row commands" className="flex flex-col">
+          <div role="listbox" aria-label={t("commands")} className="flex flex-col">
             {step.items.map((it, i) => (
               <button
                 key={it.id}
@@ -156,6 +159,7 @@ function SlashMenu({ anchor, step, at, onHover, onPick, onClose }: { anchor: Ref
 export function SubtableCell({ prop, row, label }: { prop: AnyProp; row?: AnyRow; label: string }) {
   const cmds = useContext(CellCommandsContext);
   const [busy, setBusy] = useState(false);
+  const t = useTranslations("database.subtable");
   const v = row?.computed?.[prop.id] as SubtableValue | undefined;
   const key = row ? `${row.id}:${prop.id}` : "";
   const open = Boolean(cmds && key in cmds.opened);
@@ -182,23 +186,23 @@ export function SubtableCell({ prop, row, label }: { prop: AnyProp; row?: AnyRow
       aria-label={label}
       aria-expanded={open}
       onClick={click}
-      title={v ? "Click to open the table under this row. Cmd-click opens the row's page at the table." : "Add a table to this row"}
+      title={v ? t("openHint") : t("addHint")}
       className="flex h-9 w-full min-w-0 items-center gap-2 px-2 text-left text-ink-2 outline-none hover:bg-hover focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)"
     >
       <IconChevronDown size={12} className={cx("shrink-0 text-ink-3 transition-transform", !open && "-rotate-90")} />
       {v ? (
         <>
           <span className="num truncate">
-            ▦ {v.n} item{v.n === 1 ? "" : "s"}
+            ▦ {t("items", { count: v.n })}
           </span>
           {pct !== null ? (
-            <span role="progressbar" aria-label={`${v.done} of ${v.total} done`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} title={`${v.done} of ${v.total} done`} className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-line">
+            <span role="progressbar" aria-label={t("done", { done: String(v.done), total: String(v.total) })} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} title={t("done", { done: String(v.done), total: String(v.total) })} className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-line">
               <span className="block h-full rounded-full bg-(--accent-mark)" style={{ width: `${pct}%` }} />
             </span>
           ) : null}
         </>
       ) : (
-        <span className="truncate text-ink-3">▦ {busy ? "Adding…" : "Add table"}</span>
+        <span className="truncate text-ink-3">▦ {busy ? t("addingShort") : t("addTable")}</span>
       )}
     </button>
   );
@@ -207,6 +211,7 @@ export function SubtableCell({ prop, row, label }: { prop: AnyProp; row?: AnyRow
 /** The row's table, open under its row. Its changes refresh the count in the cell (`onChanged`). */
 export function SubtableExpand({ databaseId, title, onClose, onChanged }: { databaseId: string; title: string; onClose: () => void; onChanged: () => void }) {
   const timer = useRef<number | undefined>(undefined);
+  const t = useTranslations("database.subtable");
   const cb = useRef(onChanged);
   useEffect(() => void (cb.current = onChanged));
   useEffect(() => {
@@ -224,10 +229,10 @@ export function SubtableExpand({ databaseId, title, onClose, onChanged }: { data
       <div className="mb-1 flex items-center justify-between gap-2 px-1">
         <span className="truncate text-sm font-medium text-ink-2">{title}</span>
         <button type="button" onClick={onClose} className="rounded-xs px-1.5 py-0.5 text-xs text-ink-3 hover:bg-hover hover:text-ink">
-          Collapse
+          {t("collapse")}
         </button>
       </div>
-      <Suspense fallback={<p className="px-1 py-2 text-sm text-ink-3">Loading…</p>}>
+      <Suspense fallback={<p className="px-1 py-2 text-sm text-ink-3">{t("loading")}</p>}>
         <EmbeddedDatabaseView databaseId={databaseId} viewId="" compact />
       </Suspense>
     </div>

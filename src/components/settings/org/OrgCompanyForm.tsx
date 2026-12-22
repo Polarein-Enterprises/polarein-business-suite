@@ -5,6 +5,7 @@
  * identifiers and the registered address. Each field saves as you leave it; members see it read-only.
  * Server: saveOrgCompany (src/server/org-details-actions.ts).
  */
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import {
   cinError,
@@ -23,12 +24,15 @@ import {
 } from "@/lib/org";
 import { saveOrgCompany } from "@/server/org-details-actions";
 import { Input } from "@/components/ui/Input";
-import { AddressFields, AutoField, READ_ONLY_NOTE, Section, saveOn, selectClass, useAutosave, type Address } from "./autosave";
+import { AddressFields, AutoField, Section, saveOn, selectClass, useAutosave, type Address, useReadOnlyNote } from "./autosave";
 
 type IdKey = "taxId" | "pan" | "tan" | "cin" | "llpin" | "udyam";
 const ID_CHECK: Record<IdKey, (v: string) => string | null> = { taxId: gstinError, pan: panError, tan: tanError, cin: cinError, llpin: llpinError, udyam: udyamError };
 
 export function OrgCompanyForm({ orgName, details: d, canManage }: { orgName: string; details: OrgDetails; canManage: boolean }) {
+  const t = useTranslations("settings.org_company");
+  const ts = useTranslations("settings");
+  const readOnlyNote = useReadOnlyNote();
   const initial = {
     legalName: d.legalName ?? "",
     tradeName: d.tradeName ?? "",
@@ -84,14 +88,14 @@ export function OrgCompanyForm({ orgName, details: d, canManage }: { orgName: st
   return (
     <div className="flex flex-col gap-8">
       <p className="text-sm text-ink-3">
-        The details an accountant needs: they appear on invoices and documents the company issues.{canManage ? null : ` ${READ_ONLY_NOTE}`}
+        {t("detailsAccountant")}{canManage ? null : ` ${readOnlyNote}`}
       </p>
       <fieldset disabled={!canManage} className="contents">
-        <Section title="Company">
+        <Section title={t("company")}>
           <div className="grid gap-4 min-[640px]:grid-cols-2">
-            {text("legalName", "Legal name", orgName, "As registered, e.g. on the certificate of incorporation.")}
-            {text("tradeName", "Trade name", undefined, "The name on the GST certificate, if different.")}
-            <AutoField label="Entity type" status={status("entityType")} hint="Decides which registration numbers apply.">
+            {text("legalName", t("legalName"), orgName, t("asRegistered"))}
+            {text("tradeName", t("tradeName"), undefined, t("nameOnGst"))}
+            <AutoField label={t("entityType")} status={status("entityType")} hint={t("decidesWhichRegistrationNumbers")}>
               {(p) => (
                 <select
                   {...p}
@@ -102,16 +106,16 @@ export function OrgCompanyForm({ orgName, details: d, canManage }: { orgName: st
                     commit("entityType", { entityType: e.target.value });
                   }}
                 >
-                  <option value="">Not set</option>
-                  {ENTITY_TYPES.map(([key, label]) => (
+                  <option value="">{t("notSet")}</option>
+                  {ENTITY_TYPES.map(([key]) => (
                     <option key={key} value={key}>
-                      {label}
+                      {ts(`entityType.${key}`)}
                     </option>
                   ))}
                 </select>
               )}
             </AutoField>
-            <AutoField label="Date of incorporation" status={status("incorporatedOn")} hint={!v.incorporatedOn && d.foundedYear ? `Founded in ${d.foundedYear}. Add the exact date.` : undefined}>
+            <AutoField label={t("dateOfIncorporation")} status={status("incorporatedOn")} hint={!v.incorporatedOn && d.foundedYear ? t("foundedIn", { year: String(d.foundedYear) }) : undefined}>
               {(p) => (
                 <Input
                   {...p}
@@ -127,18 +131,18 @@ export function OrgCompanyForm({ orgName, details: d, canManage }: { orgName: st
           </div>
         </Section>
 
-        <Section title="Registration numbers" hint="Company identifiers only. Spaces are removed and letters capitalised as you leave a field.">
+        <Section title={t("registrationNumbers")} hint={t("companyIdentifiersOnlySpaces")}>
           <div className="grid gap-4 min-[640px]:grid-cols-2">
             {id("taxId", "GSTIN", "29ABCDE1234F1Z5", 20)}
-            {id("pan", "Company PAN", "ABCDE1234F", 12)}
+            {id("pan", t("companyPan"), "ABCDE1234F", 12)}
             {id("tan", "TAN", "BLRA12345B", 12)}
             {isCompanyEntity(v.entityType) ? id("cin", "CIN", "U72900KA2019PTC123456", 25) : null}
             {isLlp(v.entityType) ? id("llpin", "LLPIN", "AAB-1234", 10) : null}
-            {id("udyam", "Udyam (MSME) number", "UDYAM-KA-03-0012345", 24, "Optional")}
+            {id("udyam", t("udyamNumber"), "UDYAM-KA-03-0012345", 24, t("optional"))}
           </div>
         </Section>
 
-        <Section title="Registered address">
+        <Section title={t("registeredAddress")}>
           <AddressFields
             value={v.address}
             onChange={(address) => put({ address })}

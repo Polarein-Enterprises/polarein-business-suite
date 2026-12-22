@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+# 7.8 GP-2: runs a dedicated PBS server.  sudo deploy/polarein <command>   (install.sh is "polarein install")
+# Everything is inside functions and the last line exits, so "update" can safely replace this file while it runs.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ENV_FILE="$ROOT/.env"
+# Outside the repository and everything a container mounts, so the app can never swap or edit what root restores from.
+BACKUPS="${PBS_BACKUP_DIR:-/var/lib/pbs-backups}"
+IMAGE=pbs-dedicated
+
+say() { printf '%s\n' "$*"; }
+die() { printf '%s\n' "$*" >&2; exit 1; }
+dc() { docker compose -f "$ROOT/deploy/compose.dedicated.yaml" --env-file "$ENV_FILE" "$@"; }
+query() { dc exec -T db psql -U pbs -d pbs -v ON_ERROR_STOP=1 -Atc "$1" </dev/null; }
+db_up() { dc up -d --wait db </dev/null; }
+# A command in a new app container. A terminal is passed through when there is one, so the command can ask.
+app_run() {
+  if [ -t 0 ]; then dc run --rm --no-deps web "$@"; else dc run --rm --no-deps -T web "$@"; fi
+}
+env_get() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; }
+secret() { od -An -tx1 -N32 /dev/urandom | tr -d ' \n'; }
+
+confirm() { # confirm "what will happen" [--yes]
+  say "$1"
+  if [ "${2:-}" = "--yes" ]; then return 0; fi
+  local answer=""
+  printf 'Type yes to continue: '
+  read -r answer || true
+  [ "$answer" = "yes" ] || die "Stopped. Nothing was changed."
+}
+
+# Prints names only, never values.
+env_check() {
+  [ -f "$ENV_FILE" ] || die "No $ENV_FILE. Run: sudo deploy/install.sh"
+  local bad=0 name value
+  for name in PBS_DOMAIN APP_URL PBS_DB_PASSWORD APP_SECRET COLLAB_SECRET; do
+    [ -n "$(env_get "$name")" ] || { say "Missing in .env: $name"; bad=1; }
+  done
+  for name in PBS_DB_PASSWORD APP_SECRET COLLAB_SECRET; do
+    value=$(env_get "$name")
+    case "$value" in change-me*) say "$name is still the example value"; bad=1 ;; esac
+    [ "${#value}" -ge 32 ] || { say "$name is shorter than 32 characters"; bad=1; }
+  done
+  [ "$(env_get APP_URL)" = "https://$(env_get PBS_DOMAIN)" ] || { say "APP_URL must be https:// followed by PBS_DOMAIN"; bad=1; }
+  for name in PBS_DEV_AUTOLOGIN PBS_PLAIN_HTTP; do
+    value=$(env_get "$name")
+    [ -z "$value" ] || [ "$value" = "0" ] || { say "Remove $name from .env: it must never be on for a server"; bad=1; }
+  done
+  # shellcheck disable=SC2012 # ls is the one way to read the mode that is the same on every system
+  case "$(ls -ld "$ENV_FILE" | cut -c5-10)" in ------) ;; *) say ".env can be read by others: chmod 600 $ENV_FILE"; bad=1 ;; esac
+  [ "$bad" = 0 ] || die "Fix .env, then run the command again."
+  for name in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+    [ -n "$(env_get "$name")" ] || say "Note: $name is empty, so Google sign-in is off. Add it to .env, then: sudo deploy/polarein restart"
+  done
+}
+
+write_env() {
+  local domain="${PBS_DOMAIN:-}" email="${PBS_ADMIN_EMAIL:-}"
+  if [ -z "$domain" ]; then
+    printf 'Domain that points at this server (for example work.firm.in): '
+    read -r domain || true
+  fi
+  [[ "$domain" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "That is not a domain name. Use lower case, without https:// or a path."
+  if [ -z "$email" ]; then
+    printf 'Contact email for push notifications (Enter to skip): '
+    read -r email || true
+  fi
+  [ -z "$email" ] || [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || die "That is not an email address."
+  (
+    umask 077
+    {
+      echo "# Written by deploy/install.sh. Keep a private copy: without APP_SECRET, saved passwords and Google tokens cannot be read."
+      echo "DEPLOYMENT=dedicated"
+      echo "PBS_DOMAIN=$domain"
+      echo "APP_URL=https://$domain"
+      echo "PBS_DB_PASSWORD=$(secret)"
+      echo "APP_SECRET=$(secret)"
+      echo "COLLAB_SECRET=$(secret)"
+      echo "GOOGLE_CLIENT_ID="
+      echo "GOOGLE_CLIENT_SECRET="
+      [ -z "$email" ] || echo "VAPID_SUBJECT=mailto:$email"
+    } > "$ENV_FILE.new"
+    mv "$ENV_FILE.new" "$ENV_FILE"
+  )
+  say "Wrote $ENV_FILE (readable only by its owner)."
+}
+
+# Push keys, once, when a contact address is known. The keys go straight to .env and are never shown.
+push_keys() {
+  [ -n "$(env_get VAPID_SUBJECT)" ] && [ -z "$(env_get VAPID_PUBLIC_KEY)" ] || return 0
+  local keys
+  keys=$(dc run --rm --no-deps -T web pnpm exec tsx scripts/make-vapid.ts </dev/null 2>/dev/null | grep -E '^VAPID_(PUBLIC|PRIVATE)_KEY=[A-Za-z0-9_-]+$' || true)
+  if [ -n "$keys" ]; then
+    printf '%s\n' "$keys" >> "$ENV_FILE"
+  else
+    say "Could not make push keys; push stays off."
+  fi
+}
+
+# True when the app answers /api/health with a reachable database and the collab ports accept connections.
+healthy() {
+  local i
+  for ((i = 0; i < ${PBS_HEALTH_TRIES:-40}; i++)); do
+    if dc exec -T web node -e '
+      const net = require("net");
+      const tcp = (p) => new Promise((ok, no) => { const s = net.connect(p, "collab", () => { s.end(); ok(); }); s.on("error", no); s.setTimeout(3000, () => no(new Error("timeout"))); });
+      fetch("http://127.0.0.1:3100/api/health", { signal: AbortSignal.timeout(5000) }).then((r) => r.json())
+        .then((j) => { if (!j.ok) throw new Error("not ok"); return Promise.all([tcp(1234), tcp(1235)]); })
+        .then(() => process.exit(0), () => process.exit(1));
+    ' </dev/null >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 3
+  done
+  return 1
+}
+
+migrate() { dc run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts "$@" </dev/null; }
+
+workspace_count() {
+  if [ "$(query "select to_regclass('public.workspaces') is not null")" = "t" ]; then
+    query "select count(*) from workspaces"
+  else
+    echo 0
+  fi
+}
+
+# Only reached while there is no workspace. A new database: push, mark 7.3, migrate (why: scripts/migrate-lib.ts).
+prepare_database() {
+  local recorded=0
+  if [ "$(query "select to_regclass('public.schema_migrations') is not null")" = "t" ]; then
+    recorded=$(query "select count(*) from schema_migrations where name = '7.3-meetings.sql'")
+  fi
+  if [ "$recorded" = 0 ]; then
+    query "create extension if not exists pg_trgm" >/dev/null
+    dc run --rm --no-deps -T web pnpm exec drizzle-kit push --force </dev/null
+    migrate --mark 7.3-meetings.sql
+  fi
+  migrate
+}
+
+require_root() { [ "$(id -u)" = 0 ] || die "Run this with sudo."; }
+
+backups_dir() { mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS" && chown root:root "$BACKUPS"; }
+
+require_docker() {
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then return 0; fi
+  command -v apt-get >/dev/null 2>&1 || die "Install Docker with the compose plugin, and curl, then run this again."
+  say "Installing Docker and curl from the Ubuntu packages."
+  apt-get update
+  apt-get install -y docker.io docker-compose-v2 curl ca-certificates
+}
+
+cmd_install() {
+  require_root
+  require_docker
+  if [ -f "$ENV_FILE" ]; then say "Keeping the existing .env."; else write_env; fi
+  env_check
+  db_up
+  [ "$(workspace_count)" = 0 ] || die "Already installed. Use: sudo deploy/polarein update"
+
+  mkdir -p "$ROOT/uploads" "$ROOT/data"
+  chown -R 1000:1000 "$ROOT/uploads" "$ROOT/data" # the app runs as uid 1000
+  backups_dir
+
+  say "Building PBS (several minutes the first time)."
+  dc build web
+  prepare_database
+  push_keys
+  dc up -d --no-build
+  healthy || die "PBS did not become healthy. See: sudo deploy/polarein logs. Then run install.sh again."
+
+  local url
+  url=$(env_get APP_URL)
+  say "Checking $url (the certificate can take a minute)."
+  curl -fsS --retry 12 --retry-delay 5 --retry-all-errors --max-time 10 "$url/api/health" 2>/dev/null | grep -q '"ok":true' ||
+    die "$url does not answer over HTTPS. Point the A record at this server's address and open ports 80 and 443, then run install.sh again."
+
+  if [ "$(query "select count(*) from setup_state where setup_token_hash is not null")" = 0 ]; then
+    app_run pnpm exec tsx scripts/setup-token.ts --yes
+  else
+    say "A setup link was already printed. For a new one: sudo deploy/polarein setup-token"
+  fi
+  say "PBS is running at $url"
+}
+
+# Writes a dump, reads all of it back, and only then gives it its name. Sets DUMP.
+dump_database() {
+  backups_dir || return 1
+  DUMP="$BACKUPS/pbs-$(date -u +%Y%m%d-%H%M%S).dump"
+  (umask 077 && dc exec -T db pg_dump -U pbs -d pbs -Fc </dev/null > "$DUMP.partial") || return 1
+  [ -s "$DUMP.partial" ] || return 1
+  dc exec -T db pg_restore -f /dev/null < "$DUMP.partial" || return 1
+  mv "$DUMP.partial" "$DUMP"
+}
+
+cmd_backup() {
+  require_root
+  env_check
+  db_up
+  dump_database || die "The backup failed; no usable dump was written. Check the free disk space."
+  say "Database: $DUMP"
+  local files="${DUMP%.dump}.files.tar.gz"
+  (umask 077 && tar -czf "$files" -C "$ROOT" uploads data) || die "The database is saved, but the files archive failed: $files"
+  say "Files:    $files"
+  say "Keep a private copy of .env with them, away from this server."
+  local keep="${BACKUP_KEEP:-$(env_get BACKUP_KEEP)}" old
+  keep="${keep:-7}"
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || die "BACKUP_KEEP must be a number, 1 or more."
+  # The names hold the time, so the list is oldest first.
+  local dumps=("$BACKUPS"/pbs-*.dump)
+  for old in "${dumps[@]:0:$((${#dumps[@]} > keep ? ${#dumps[@]} - keep : 0))}"; do
+    rm -f "$old" "${old%.dump}.files.tar.gz"
+    say "Removed an old backup (BACKUP_KEEP=$keep): $old"
+  done
+}
+
+cmd_restore() {
+  require_root
+  local file="${1:-}" yes="${2:-}"
+  [ -f "$file" ] || die "Usage: sudo deploy/polarein restore <file.dump> [--yes]"
+  env_check
+  db_up
+  [ "$(workspace_count)" = 0 ] || die "This server already has a workspace. A backup is only restored into an empty install; nothing was changed."
+  mkdir -p "$ROOT/uploads"
+  [ -z "$(ls -A "$ROOT/uploads")" ] || die "$ROOT/uploads is not empty. Nothing was changed."
+  dc exec -T db pg_restore -f /dev/null < "$file" || die "That file is not a readable database dump. Nothing was changed."
+  confirm "This replaces the empty database of this install with $file." "$yes"
+  dc stop web collab </dev/null
+  dc exec -T db dropdb -U pbs --force pbs </dev/null
+  dc exec -T db createdb -U pbs pbs </dev/null
+  dc exec -T db pg_restore -U pbs -d pbs --exit-on-error --single-transaction < "$file"
+  local files="${file%.dump}.files.tar.gz"
+  if [ -f "$files" ]; then
+    tar -xzf "$files" -C "$ROOT" uploads data
+    chown -R 1000:1000 "$ROOT/uploads" "$ROOT/data"
+  else
+    say "No files archive beside the dump, so only the database was restored."
+  fi
+  migrate
+  dc up -d --no-build </dev/null
+  healthy || die "Restored, but PBS did not become healthy. See: sudo deploy/polarein logs"
+  say "Restored. Saved passwords and Google connections need the APP_SECRET of the server the backup came from."
+}
+
+applied_count() { query "select count(*) from schema_migrations"; }
+
+cmd_update() {
+  require_root
+  local pull=1
+  case "${1:-}" in
+    "") ;;
+    --no-pull) pull=0 ;;
+    *) die "Usage: sudo deploy/polarein update [--no-pull]" ;;
+  esac
+  env_check
+  db_up
+  [ "$(workspace_count)" != 0 ] || die "PBS is not set up yet. Run: sudo deploy/install.sh"
+
+  # The image that is running now, which is not always the newest one built.
+  local previous container
+  container=$(dc ps -q web </dev/null)
+  if [ -n "$container" ]; then
+    previous=$(docker inspect -f '{{.Image}}' "$container")
+  else
+    previous=$(docker image inspect -f '{{.Id}}' "$IMAGE:latest")
+  fi
+  docker tag "$previous" "$IMAGE:prev"
+
+  say "Backing up the database."
+  dump_database || die "The backup failed, so nothing was updated. Check the free disk space."
+  say "Backup: $DUMP"
+
+  if [ "$pull" = 1 ] && [ -e "$ROOT/.git" ]; then
+    git -C "$ROOT" pull --ff-only </dev/null || die "Could not fetch the new version. Nothing was updated."
+  fi
+  dc build web </dev/null || die "The new version did not build. The old one is still running and the database was not changed."
+
+  local before after database
+  before=$(applied_count)
+  if ! migrate; then
+    after=$(applied_count || echo unknown)
+    docker tag "$IMAGE:prev" "$IMAGE:latest"
+    if [ "$after" = "$before" ]; then database="The database was NOT changed."; else database="The database WAS partly changed (applied before: $before, now: $after)."; fi
+    die "A migration failed. The old version is still running. $database
+Backup from before the update: $DUMP
+Nothing was restored or deleted."
+  fi
+  after=$(applied_count)
+  if [ "$after" = "$before" ]; then database="The database was NOT changed."; else database="The database WAS changed ($((after - before)) migrations applied) and was left that way."; fi
+
+  if dc up -d --no-build --force-recreate web collab caddy </dev/null && healthy; then
+    say "Updated and healthy. $database"
+    say "Backup from before the update: $DUMP"
+    return 0
+  fi
+
+  say "The new version is not healthy. Going back to the previous image."
+  docker tag "$IMAGE:prev" "$IMAGE:latest"
+  local back="The previous version is running again and healthy."
+  { dc up -d --no-build --force-recreate web collab caddy </dev/null && healthy; } || back="The previous version did NOT come back healthy either. See: sudo deploy/polarein logs"
+  die "Update failed. $back
+$database
+Backup from before the update: $DUMP
+Nothing was restored or deleted. The code in $ROOT is still the new version."
+}
+
+cmd_restart() {
+  require_root
+  env_check
+  db_up
+  dc up -d --no-build --force-recreate web collab caddy
+  healthy || die "PBS did not become healthy. See: sudo deploy/polarein logs"
+  say "Restarted and healthy."
+}
+
+usage() {
+  say "Usage: sudo deploy/polarein <command>"
+  say "  install                 first install (same as deploy/install.sh)"
+  say "  update [--no-pull]      back up, get the new version, migrate, restart, check"
+  say "  restart                 restart the app after editing .env"
+  say "  logs [service]          follow the logs (web, collab, db, caddy)"
+  say "  env-check               check .env without showing any value"
+  say "  setup-token             a new setup link while setup is not finished"
+  say "  emergency-admin <email> a one-time sign-in link for an owner or admin"
+  say "  backup                  database dump and files into $BACKUPS"
+  say "  restore <file.dump>     put a backup into an empty install"
+}
+
+main() {
+  local cmd="${1:-help}"
+  [ $# -eq 0 ] || shift
+  case "$cmd" in
+    install) cmd_install ;;
+    update) cmd_update "$@" ;;
+    restart) cmd_restart ;;
+    logs) require_root; dc logs -f --tail=200 "$@" ;;
+    env-check) env_check; say ".env looks right." ;;
+    setup-token) require_root; env_check; db_up; app_run pnpm exec tsx scripts/setup-token.ts "$@" ;;
+    emergency-admin) require_root; env_check; db_up; app_run pnpm exec tsx scripts/emergency-admin.ts "$@" ;;
+    backup) cmd_backup ;;
+    restore) cmd_restore "$@" ;;
+    help | --help | -h) usage ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+main "$@"; exit $?

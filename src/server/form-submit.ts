@@ -2,7 +2,8 @@
  * Submitting a form (PRD 7.2 TB-11), shared by POST /api/forms/[token]/submit and the db tests (the route only
  * works out who is signed in). Order: form found (unknown or regenerated token: 404), open? (status, close date,
  * answer limit, table in Trash: "no longer taking answers"), who may answer (members forms: signed in with view
- * access), public abuse limits (per minute and per day, per daily-salted ip hash), body read through a byte cap,
+ * access), public abuse limits (per minute and per day, per daily-salted ip hash), body read through a byte cap (public
+ * forms: at most the 25 MB default, and counted against one allowance for all public bodies held at once),
  * spam check (honeypot, or sooner than 3 s after the page loaded: counted as spam_blocked, thank-you, no row),
  * fields validated before any file is written, then files saved under "forms/" and the row, its origin, the
  * count and the form_submissions row written in one transaction. If anything after saving fails, the saved
@@ -12,9 +13,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { atLeast } from "@/lib/access";
-import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
+import { cleanName, resolveMime } from "@/lib/files";
 import {
   buildFormRowPayload,
+  BusyError,
+  byteBudget,
   capStream,
   checkFormDaily,
   checkFormRateLimit,
@@ -23,6 +26,7 @@ import {
   FORM_DAILY_PER_IP,
   FORM_MAX_FILES,
   formIsOpen,
+  formUploadLimit,
   isAllowedFormUpload,
   isFormEligibleProp,
   isSpamAnswer,
@@ -35,16 +39,18 @@ import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { deleteFiles, saveFileBytes, sweepFormUploads } from "./files";
 import { normalizeImage } from "./heic";
+import { uploadLimit } from "./general/upload-limit";
 import { findForm } from "./org-security";
 import { pageAccess } from "./pages";
 import { hit } from "./rate-limit";
 import type { CurrentUser } from "./session";
 import { rowWritten } from "./table-engine";
+import { translator } from "@/i18n/translator";
+import { localesFor, perLanguage } from "./recipient-words";
 
 const { auditLog, files, formRateLimits, formSubmissions, databaseForms, notifications, pageDocs, pageOrigins, pageShares, pages, rowTemplates, teamspaceMembers, users } = schema;
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
-const MAX_BODY = MAX_UPLOAD_BYTES + 256 * 1024;
 const PLACEHOLDER_URL = "/api/files/00000000-0000-4000-8000-000000000000";
 const TZ = "Asia/Kolkata";
 
@@ -56,13 +62,27 @@ export const dailyIpHash = (ip: string, secret: string, now = new Date()) =>
 
 class ClosedError extends Error {}
 
+export const FORM_READING_BUDGET = 250 * 1024 * 1024;
+/** ponytail: per process (byteBudget); a proxy-level limit if PBS ever runs several web servers. */
+export const formReading = byteBudget(FORM_READING_BUDGET);
+
 export async function submitForm(req: Request, token: string, user: CurrentUser | null, opts: { now?: Date } = {}): Promise<Response> {
+  const share = formReading(); // held until the answer is handled, since the body stays in memory until then
+  try {
+    return await submit(req, token, user, opts, share.take);
+  } finally {
+    share.release();
+  }
+}
+
+async function submit(req: Request, token: string, user: CurrentUser | null, opts: { now?: Date }, take: (bytes: number) => boolean): Promise<Response> {
   const now = opts.now ?? new Date();
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return fail(404, "This form link isn't valid.");
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
-
   const row = await findForm(token); // null too while Settings ▸ Security "Allow public forms" is off
   if (!row) return fail(404, "This form link isn't valid.");
+  const limit = formUploadLimit(row.form.access, await uploadLimit(row.table.workspaceId)); // known before any of the body is read
+  const MAX_BODY = limit.bytes + 256 * 1024;
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${limit.mb} MB.`);
   const isMembers = row.form.access !== "public";
   if (!formIsOpen(row.form, { now, tableDeleted: Boolean(row.table.deletedAt) })) return fail(403, FORM_CLOSED);
 
@@ -98,9 +118,10 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
   if (!req.body) return fail(400, "Invalid form payload.");
   let formData: FormData;
   try {
-    formData = await new Response(capStream(req.body, MAX_BODY), { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
+    formData = await new Response(capStream(req.body, MAX_BODY, isMembers ? undefined : take), { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
   } catch (e) {
-    if (e instanceof TooLargeError || (e as { cause?: unknown })?.cause instanceof TooLargeError) return fail(413, `Submission exceeds ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+    if (e instanceof BusyError || (e as { cause?: unknown })?.cause instanceof BusyError) return fail(503, "Too many answers are being sent right now. Please try again in a minute.");
+    if (e instanceof TooLargeError || (e as { cause?: unknown })?.cause instanceof TooLargeError) return fail(413, `Submission exceeds ${limit.mb} MB.`);
     return fail(400, "Invalid form payload.");
   }
 
@@ -142,7 +163,7 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
     if (entries.length > cap) return fail(400, `${f.label || p.name}: attach up to ${cap} files.`);
     for (const file of entries) {
       totalBytes += file.size;
-      if (totalBytes > MAX_UPLOAD_BYTES) return fail(413, `Uploaded files exceed ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+      if (totalBytes > limit.bytes) return fail(413, `Uploaded files exceed ${limit.mb} MB.`);
       const bytes = new Uint8Array(await file.arrayBuffer());
       const name = cleanName(file.name);
       const mime = resolveMime(bytes, file.type);
@@ -257,6 +278,15 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
         detail: { formId: row.form.id, databasePageId: row.table.id, formTitle: row.form.name, ipHash, userAgent: (req.headers.get("user-agent") ?? "").slice(0, 300) },
       });
       if (recipients.length) {
+        const locale = await localesFor(tx, recipients);
+        const words = perLanguage((language) => {
+          const t = translator(language, "server.form");
+          return t;
+        });
+        const detail = (uid: string) => {
+          const t = words(locale(uid).language);
+          return { subject: row.form.name, label: t("newAnswerOn", { name: row.form.name }), message: t("newAnswer") };
+        };
         await tx.insert(notifications).values(
           recipients.map((uid) => ({
             workspaceId: row.table.workspaceId,
@@ -265,7 +295,7 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
             pageId: created.id,
             kind: "sent_to_you" as const,
             sourceId: `form:${created.id}:${randomUUID()}`,
-            detail: { subject: row.form.name, label: `New answer on ‘${row.form.name}’`, message: "New answer" },
+            detail: detail(uid),
           })),
         );
       }

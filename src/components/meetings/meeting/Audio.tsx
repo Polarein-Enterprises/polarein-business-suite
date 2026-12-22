@@ -6,19 +6,22 @@
  * A recording past its old due date shows the banner instead. There is no "keep longer" (HANDOFF rule 15).
  */
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { deleteAudioNow } from "@/server/meeting-actions";
 import { Segmented } from "@/components/ui/Segmented";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
+import { useUserLocale } from "@/i18n/user-locale";
 import { act, fmtDate, type View } from "./shared";
 
 export type AudioHandle = { seek(ms: number): void };
 type Rec = View["recordings"][number];
 
-const CHANNEL: Record<string, string> = { mic: "Us", tab: "Them", upload: "Recording" };
+const CHANNELS = ["mic", "tab", "upload"];
 
 export const AudioPlayer = forwardRef<AudioHandle, { rec: Rec; mode: string; onTime: (ms: number | null) => void }>(function AudioPlayer({ rec, mode, onTime }, ref) {
+  const t = useTranslations("meetings.audio");
   const el = useRef<HTMLAudioElement>(null);
   const [channel, setChannel] = useState(rec.audio.includes("tab") && mode === "online" ? "tab" : rec.audio[0]);
   const [rate, setRate] = useState(1);
@@ -44,10 +47,10 @@ export const AudioPlayer = forwardRef<AudioHandle, { rec: Rec; mode: string; onT
         className="h-9 min-w-0 flex-1"
       />
       {rec.audio.length > 1 ? (
-        <Segmented label="Channel" size="sm" value={channel} onChange={setChannel} options={rec.audio.map((c) => ({ value: c, label: CHANNEL[c] ?? c }))} />
+        <Segmented label={t("channelLabel")} size="sm" value={channel} onChange={setChannel} options={rec.audio.map((c) => ({ value: c, label: CHANNELS.includes(c) ? t(`channel.${c}`) : c }))} />
       ) : null}
       <select
-        aria-label="Playback speed"
+        aria-label={t("speed")}
         value={rate}
         onChange={(e) => {
           const r = Number(e.target.value);
@@ -63,9 +66,11 @@ export const AudioPlayer = forwardRef<AudioHandle, { rec: Rec; mode: string; onT
 });
 
 export function Retention({ view, rec, canManage, onChanged, fail }: { view: View; rec: Rec; canManage: boolean; onChanged: () => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.audio");
+  const loc = useUserLocale();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (rec.audioDeletedAt) return <p className="text-xs text-ink-3">Audio deleted on {fmtDate(rec.audioDeletedAt, view.timeZone)}. The transcript, notes and summary are kept.</p>;
+  if (rec.audioDeletedAt) return <p className="text-xs text-ink-3">{t("deletedOn", { date: fmtDate(rec.audioDeletedAt, view.timeZone, undefined, loc) })}</p>;
   if (!canManage || !rec.audio.length) return null; // nothing on disk to delete
   const due = rec.deleteStatus === "due";
   const remove = async () => {
@@ -76,21 +81,21 @@ export function Retention({ view, rec, canManage, onChanged, fail }: { view: Vie
     if (ok !== undefined) onChanged();
   };
   return (
-    <section aria-label="Audio" className="flex flex-col gap-2">
-      {due ? null : <h3 className="text-md font-semibold text-ink">Audio</h3>}
+    <section aria-label={t("title")} className="flex flex-col gap-2">
+      {due ? null : <h3 className="text-md font-semibold text-ink">{t("title")}</h3>}
       <div role={due ? "alert" : undefined} className={cx("flex flex-wrap items-center gap-2 text-sm", due ? "rounded-sm bg-warning-soft px-3 py-2 text-warning-ink" : "text-ink-3")}>
-        <span className="mr-auto min-w-0">{due ? "Audio is due for deletion. Nothing is deleted until you confirm." : "This recording is still stored."}</span>
-        <Button size="sm" variant={due ? "danger" : "ghost"} onClick={() => setConfirm(true)}>{due ? "Delete audio" : "Delete audio now"}</Button>
+        <span className="mr-auto min-w-0">{due ? t("due") : t("stored")}</span>
+        <Button size="sm" variant={due ? "danger" : "ghost"} onClick={() => setConfirm(true)}>{due ? t("delete") : t("deleteNow")}</Button>
       </div>
       <Dialog
         open={confirm}
         onOpenChange={(o) => !busy && setConfirm(o)}
-        title="Delete the audio?"
-        description={`The audio of ${view.title || "this meeting"} is deleted for everyone. This can't be undone. The transcript, notes and summary stay.`}
+        title={t("confirmTitle")}
+        description={t("confirmBody", { title: view.title || t("thisMeeting") })}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirm(false)} disabled={busy}>Cancel</Button>
-            <Button variant="danger" onClick={() => void remove()} disabled={busy}>{busy ? "Deleting…" : "Delete audio"}</Button>
+            <Button variant="ghost" onClick={() => setConfirm(false)} disabled={busy}>{t("cancel")}</Button>
+            <Button variant="danger" onClick={() => void remove()} disabled={busy}>{busy ? t("deleting") : t("delete")}</Button>
           </>
         }
       />

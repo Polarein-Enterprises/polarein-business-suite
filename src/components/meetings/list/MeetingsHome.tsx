@@ -9,6 +9,7 @@
  */
 import "./search-expand.css";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
@@ -20,20 +21,21 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { Kbd } from "@/components/ui/Kbd";
 import { IconAtRisk, IconCalendar, IconChevronDown, IconMenu, IconPlus, IconSearch, IconUpload, IconVideo } from "@/components/ui/icons";
-import { dateParts, displayTitle } from "@/lib/meetings/templates";
+import { formatDate } from "@/lib/format";
 import type { HomeRails } from "@/server/meetings/home";
 import { deleteMeetingForever, listMeetings, restoreMeeting, searchMeetings } from "@/server/meeting-actions";
 import type { PlatformId } from "@/lib/integrations";
 import { Popover } from "@/components/ui/Popover";
 import { Dialog } from "@/components/ui/Dialog";
 import type { MeetingListItem, MeetingSearchHit } from "@/server/meetings/service";
+import { useWords } from "../words";
 import { usePlatformChoice } from "../start/PlatformPicker";
 import { ScheduleDialog } from "../start/ScheduleDialog";
 import { StartDialog, type MeetingFormContext, type StartContext } from "../start/StartDialog";
 import { UploadDialog } from "../start/UploadDialog";
 import { HomeRail } from "./HomeRail";
 import { MeetingRow } from "./MeetingRow";
-import { groupByDay, splitSections } from "./sections";
+import { groupByDay, meetingTitle, shortDate, splitSections } from "./sections";
 
 export type ListFilter = {
   mine?: true;
@@ -95,6 +97,8 @@ export function MeetingsHome({
   startContext?: StartContext | null;
   scheduleContext?: StartContext | null;
 }) {
+  const t = useTranslations("meetings.home");
+  const words = useWords();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const { status: toast, show } = useUndo(5000);
@@ -183,11 +187,11 @@ export function MeetingsHome({
     setMore({ busy: false, error: null });
   };
 
-  const sections = splitSections([...live, ...upcoming, ...page.items], ctx.timeZone, now);
+  const sections = splitSections([...live, ...upcoming, ...page.items], ctx.timeZone, now, words);
   const empty = !sections.live.length && !sections.today.length && !sections.upcoming.length && !sections.past.length && !error;
 
   const hasRail = rails.items.length > 0 || rails.attention.length > 0;
-  const plannedDays = groupByDay([...sections.today, ...sections.upcoming], ctx.timeZone, now);
+  const plannedDays = groupByDay([...sections.today, ...sections.upcoming], ctx.timeZone, now, words);
 
   const tzAt = (m: { heldAt: string }) => new Date(m.heldAt);
   const day = (g: { label: string; items: MeetingListItem[] }, start: number) => (
@@ -196,22 +200,21 @@ export function MeetingsHome({
     </AgendaDay>
   );
   const showMain = hits === null && !filter.trash;
-  const dayFmt = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: ctx.timeZone });
   let n = 0;
   const strip = (title: string, items: MeetingListItem[], dated: boolean, tail?: React.ReactNode) =>
-    items.length || tail || title === "Today" ? (
+    items.length || tail || title === t("today") ? (
       <section key={title} aria-label={title} className="flex min-w-0 flex-col gap-2">
         <h2 className="text-sm font-medium text-ink-3">{title}</h2>
         <div className="pbs-scroll-fade -mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
           {items.map((m) => (
             <div key={m.id} className="flex w-[360px] max-w-[85vw] shrink-0 snap-start flex-col gap-1">
-              {dated ? <p className="num px-1 text-xs font-medium text-ink-3">{dayFmt.format(tzAt(m))}</p> : null}
+              {dated ? <p className="num px-1 text-xs font-medium text-ink-3">{formatDate(tzAt(m), words.loc, { locale: "en-GB", timeZone: ctx.timeZone }, { weekday: "short", day: "numeric", month: "short" })}</p> : null}
               <ul className="flex flex-col">
                 <MeetingRow m={m} i={n++} timeZone={ctx.timeZone} now={now} showContext />
               </ul>
             </div>
           ))}
-          {!items.length && !tail ? <p className="px-1 py-3 text-sm text-ink-3">Nothing today.</p> : null}
+          {!items.length && !tail ? <p className="px-1 py-3 text-sm text-ink-3">{t("nothingToday")}</p> : null}
           {tail}
         </div>
       </section>
@@ -220,16 +223,16 @@ export function MeetingsHome({
   return (
     <div className="flex max-w-[1120px] flex-col gap-6">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-3">
-        <h1 className="text-title font-semibold">Meetings</h1>
+        <h1 className="text-title font-semibold">{t("title")}</h1>
         <span className="flex-1" />
-        <nav aria-label="Meetings view" className="inline-flex rounded-full bg-active p-0.5 text-sm font-medium">
+        <nav aria-label={t("view")} className="inline-flex rounded-full bg-active p-0.5 text-sm font-medium">
           <span aria-current="page" className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-raised px-3 text-ink shadow-sm pointer-coarse:h-10">
             <IconMenu size={14} aria-hidden />
-            <span className="max-sm:sr-only">List</span>
+            <span className="max-sm:sr-only">{t("list")}</span>
           </span>
           <Link href="/meetings/calendar" className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-ink-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) pointer-coarse:h-10">
             <IconCalendar size={14} aria-hidden />
-            <span className="max-sm:sr-only">Calendar</span>
+            <span className="max-sm:sr-only">{t("calendar")}</span>
           </Link>
         </nav>
         {canStart ? <NewMeetingMenu blocked={Boolean(blocked)} onPick={setDialog} /> : null}
@@ -237,14 +240,14 @@ export function MeetingsHome({
       {canStart && blocked ? (
         <p role="status" className="flex items-center gap-3 rounded-md bg-surface px-4 py-3 text-base text-ink-2">
           <IconAtRisk size={16} className="shrink-0 text-warning" />
-          {blocked}
+          {t("noProvider")}
         </p>
       ) : null}
 
       <div className={cx("grid grid-cols-[minmax(0,1fr)] items-start gap-x-12 gap-y-6", showMain && (hasRail || ask) && "min-[1024px]:grid-cols-[minmax(0,1fr)_300px] min-[1024px]:grid-rows-[auto_auto_auto_1fr]")}>
         {filter.trash ? null : (
           <label className="mtg-search relative block min-[1024px]:col-span-full">
-            <span className="sr-only">Search meetings</span>
+            <span className="sr-only">{t("search")}</span>
             <IconSearch size={14} className="mtg-search-icon pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-3" />
             <input
               ref={searchRef}
@@ -252,7 +255,7 @@ export function MeetingsHome({
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => e.key === "Escape" && (setQ(""), searchRef.current?.blur())}
-              placeholder="Search titles, notes, summaries and transcripts"
+              placeholder={t("searchPlaceholder")}
               maxLength={200}
               className={cx(fieldClass, "border-line-input h-11 pr-9 pl-8.5 text-base min-[768px]:h-10")}
             />
@@ -261,7 +264,7 @@ export function MeetingsHome({
         )}
         {showMain && ask ? (
           <div className="flex flex-col gap-2 min-[1024px]:col-start-2 min-[1024px]:row-start-3">
-            <h2 className="text-md font-semibold text-ink max-[1023px]:sr-only">Ask your meetings</h2>
+            <h2 className="text-md font-semibold text-ink max-[1023px]:sr-only">{t("askHeading")}</h2>
             <AskBox />
           </div>
         ) : null}
@@ -291,23 +294,23 @@ export function MeetingsHome({
 
               {empty ? (
                 filtered ? (
-                  <p className="py-6 text-base text-ink-2">No meetings match these filters.</p>
+                  <p className="py-6 text-base text-ink-2">{t("noMatchFilters")}</p>
                 ) : (
                   <EmptyState canStart={canStart} />
                 )
               ) : (
                 <>
                   {/* Rohit's review (21 Dec): Today on top, then Upcoming, then Past, each a row that scrolls sideways. */}
-                  {strip("Today", [...sections.live, ...sections.today], false)}
-                  {strip("Upcoming", sections.upcoming, true)}
+                  {strip(t("today"), [...sections.live, ...sections.today], false)}
+                  {strip(t("upcoming"), sections.upcoming, true)}
                   {strip(
-                    "Past",
+                    t("past"),
                     sections.past.flatMap((g) => g.items),
                     true,
                     page.nextCursor ? (
                       <div className="flex w-40 shrink-0 snap-start flex-col items-center justify-center gap-2">
                         <Button onClick={() => void loadMore()} disabled={more.busy}>
-                          {more.busy ? "Loading…" : "Load more"}
+                          {more.busy ? t("loading") : t("loadMore")}
                         </Button>
                         {more.error ? <p className="text-sm text-danger-ink">{more.error}</p> : null}
                       </div>
@@ -316,7 +319,7 @@ export function MeetingsHome({
                 </>
               )}
               <Link href="/meetings?trash=1" className="w-fit rounded-xs px-1 text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline">
-                Trash
+                {t("trash")}
               </Link>
             </div>
             <div className={cx("min-w-0", ask ? "min-[1024px]:col-start-2 min-[1024px]:row-start-4" : "min-[1024px]:col-start-2 min-[1024px]:row-start-3")}>
@@ -350,13 +353,14 @@ export function MeetingsHome({
 
 /** The one primary action: Start now, Schedule for later, or add an existing recording. Each dialog has its own video platform choice. */
 function NewMeetingMenu({ blocked, onPick }: { blocked: boolean; onPick: (d: "start" | "schedule" | "upload") => void }) {
+  const t = useTranslations("meetings.home");
   const [open, setOpen] = useState(false);
   const item = "flex min-h-10 w-full items-center gap-3 rounded-[8px] px-2 text-left text-sm font-medium text-ink hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11";
   const go = (d: "start" | "schedule" | "upload") => (setOpen(false), onPick(d));
   const rows = [
-    { d: "start" as const, label: "Start now", key: "N", icon: <IconVideo size={16} />, tint: "bg-accent-soft text-accent-text", off: blocked },
-    { d: "schedule" as const, label: "Schedule for later", key: "S", icon: <IconCalendar size={16} />, tint: "bg-hover text-ink-2", off: false },
-    { d: "upload" as const, label: "Upload a recording", key: "U", icon: <IconUpload size={16} />, tint: "bg-hover text-ink-2", off: blocked },
+    { d: "start" as const, label: t("startNow"), key: "N", icon: <IconVideo size={16} />, tint: "bg-accent-soft text-accent-text", off: blocked },
+    { d: "schedule" as const, label: t("schedule"), key: "S", icon: <IconCalendar size={16} />, tint: "bg-hover text-ink-2", off: false },
+    { d: "upload" as const, label: t("upload"), key: "U", icon: <IconUpload size={16} />, tint: "bg-hover text-ink-2", off: blocked },
   ];
   // Arrow keys move between the enabled items; Esc is Radix's.
   const nav = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -373,13 +377,13 @@ function NewMeetingMenu({ blocked, onPick }: { blocked: boolean; onPick: (d: "st
       className="w-70 max-w-[calc(100vw-24px)] rounded-[12px] border-0 p-1.5 shadow-lg"
       trigger={
         <Button variant="primary" icon={<IconPlus size={14} />}>
-          New meeting
+          {t("newMeeting")}
           <span aria-hidden className="mx-0.5 h-4 w-px bg-current opacity-30" />
           <IconChevronDown size={14} />
         </Button>
       }
     >
-      <div role="menu" aria-label="New meeting" className="flex flex-col" onKeyDown={nav} ref={(el) => void (open && el && !el.contains(document.activeElement) && el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus())}>
+      <div role="menu" aria-label={t("newMeeting")} className="flex flex-col" onKeyDown={nav} ref={(el) => void (open && el && !el.contains(document.activeElement) && el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus())}>
         {rows.map((r) => (
           <button key={r.d} type="button" role="menuitem" disabled={r.off} className={item} onClick={() => go(r.d)}>
             <span aria-hidden className={cx("inline-flex size-7 shrink-0 items-center justify-center rounded-[7px]", r.tint)}>{r.icon}</span>
@@ -395,26 +399,28 @@ function NewMeetingMenu({ blocked, onPick }: { blocked: boolean; onPick: (d: "st
 const rowLink = "rounded-md transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark)";
 
 function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingSearchHit[]; error: string | null; timeZone: string }) {
+  const t = useTranslations("meetings.home");
+  const words = useWords();
   if (error) return <p role="alert" className="text-sm text-danger-ink">{error}</p>;
   if (!hits.length)
     return (
       <div className="flex flex-col gap-1 py-6" aria-live="polite">
-        <p className="text-base text-ink-2">No meetings match &ldquo;{q}&rdquo;.</p>
-        {/[a-z]/i.test(q) ? <p className="text-sm text-ink-3">For Hindi, try the word in Hindi letters, as it was spoken.</p> : null}
+        <p className="text-base text-ink-2">{t("searchNone", { query: q })}</p>
+        {/[a-z]/i.test(q) ? <p className="text-sm text-ink-3">{t("hindi")}</p> : null}
       </div>
     );
   return (
-    <ul className="flex max-w-[760px] flex-col" aria-live="polite" aria-label="Search results">
+    <ul className="flex max-w-[760px] flex-col" aria-live="polite" aria-label={t("results")}>
       {hits.map((h) => {
         const at = new Date(h.heldAt);
-        const where = (h.where === "Transcript" || h.where === "Speaker") && h.atMs !== null ? `${h.where} at ${clock(h.atMs)}` : h.where;
+        const where = (h.where === "Transcript" || h.where === "Speaker") && h.atMs !== null ? t("whereAt", { where: t(`where.${h.where}`), time: clock(h.atMs) }) : t(`where.${h.where}`);
         const href = h.segmentId ? `/meetings/${h.id}?seg=${h.segmentId}&q=${encodeURIComponent(q)}` : `/meetings/${h.id}`;
         return (
           <li key={`${h.id}${h.where}`}>
             <Link href={href} className={cx(rowLink, "flex flex-col gap-0.5 px-2 py-2.5")}>
               <span className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate text-base font-medium text-ink">{displayTitle(h.title, at, timeZone)}</span>
-                <span className="num shrink-0 text-sm text-ink-3">{dateParts(at, timeZone).date}</span>
+                <span className="min-w-0 flex-1 truncate text-base font-medium text-ink">{meetingTitle(h.title, at, timeZone, words)}</span>
+                <span className="num shrink-0 text-sm text-ink-3">{shortDate(at, timeZone, words.loc)}</span>
               </span>
               <span className="flex items-baseline gap-2 text-sm">
                 <span className="num shrink-0 rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent-text">{where}</span>
@@ -430,16 +436,19 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
 
 /** Only text: the header's New meeting is on screen whenever the person can start one. */
 function EmptyState({ canStart }: { canStart: boolean }) {
+  const t = useTranslations("meetings.home");
   return (
     <div className="flex flex-col items-start gap-3 py-8">
-      <h2 className="text-md font-semibold text-ink">{canStart ? "No meetings yet" : "Nothing shared with you yet"}</h2>
-      {canStart ? null : <p className="max-w-md text-base text-ink-3">Meetings shared with you, or held in a teamspace you belong to, show up here.</p>}
+      <h2 className="text-md font-semibold text-ink">{canStart ? t("emptyOwn") : t("emptyShared")}</h2>
+      {canStart ? null : <p className="max-w-md text-base text-ink-3">{t("emptyHint")}</p>}
     </div>
   );
 }
 
 /** Trash (owner's deleted meetings): Restore, or Delete forever after a confirm (audio files go too). */
 function TrashList({ items, timeZone, onChanged }: { items: MeetingListItem[]; timeZone: string; onChanged: (message: string) => void }) {
+  const t = useTranslations("meetings.home");
+  const words = useWords();
   const [confirm, setConfirm] = useState<MeetingListItem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = async (m: MeetingListItem, forever: boolean) => {
@@ -447,13 +456,13 @@ function TrashList({ items, timeZone, onChanged }: { items: MeetingListItem[]; t
     const r = await (forever ? deleteMeetingForever(m.id) : restoreMeeting(m.id));
     if (!r.ok) return setError(r.error);
     setConfirm(null);
-    onChanged(forever ? "Meeting deleted for good" : "Meeting restored");
+    onChanged(forever ? t("deleted") : t("restored"));
   };
   return (
-    <section aria-label="Trash" className="flex max-w-[760px] flex-col gap-2">
+    <section aria-label={t("trash")} className="flex max-w-[760px] flex-col gap-2">
       <div className="flex items-center gap-3">
-        <h2 className="text-md font-semibold text-ink">Trash</h2>
-        <Link href="/meetings" className="text-sm font-medium text-accent-text underline-offset-4 hover:underline">Back to meetings</Link>
+        <h2 className="text-md font-semibold text-ink">{t("trash")}</h2>
+        <Link href="/meetings" className="text-sm font-medium text-accent-text underline-offset-4 hover:underline">{t("back")}</Link>
       </div>
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       {items.length ? (
@@ -461,26 +470,26 @@ function TrashList({ items, timeZone, onChanged }: { items: MeetingListItem[]; t
           {items.map((m) => (
             <li key={m.id} className="flex items-center gap-3 py-2.5">
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-base text-ink">{displayTitle(m.title, new Date(m.heldAt), timeZone)}</span>
-                <span className="num text-sm text-ink-3">{dateParts(new Date(m.heldAt), timeZone).date}</span>
+                <span className="truncate text-base text-ink">{meetingTitle(m.title, new Date(m.heldAt), timeZone, words)}</span>
+                <span className="num text-sm text-ink-3">{shortDate(m.heldAt, timeZone, words.loc)}</span>
               </span>
-              <Button size="sm" variant="secondary" onClick={() => void run(m, false)}>Restore</Button>
-              <Button size="sm" variant="ghost" className="text-danger-ink" onClick={() => setConfirm(m)}>Delete forever</Button>
+              <Button size="sm" variant="secondary" onClick={() => void run(m, false)}>{t("restore")}</Button>
+              <Button size="sm" variant="ghost" className="text-danger-ink" onClick={() => setConfirm(m)}>{t("deleteForever")}</Button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-base text-ink-3">Trash is empty.</p>
+        <p className="text-base text-ink-3">{t("trashEmpty")}</p>
       )}
       <Dialog
         open={Boolean(confirm)}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={confirm ? `Delete "${displayTitle(confirm.title, new Date(confirm.heldAt), timeZone)}" forever?` : "Delete this meeting forever?"}
-        description="The notes, transcript, summary and audio are removed. This can't be undone."
+        title={confirm ? t("deleteTitle", { title: meetingTitle(confirm.title, new Date(confirm.heldAt), timeZone, words) }) : t("deleteThis")}
+        description={t("deleteBody")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button variant="danger" onClick={() => confirm && void run(confirm, true)}>Delete forever</Button>
+            <Button variant="ghost" onClick={() => setConfirm(null)}>{t("cancel")}</Button>
+            <Button variant="danger" onClick={() => confirm && void run(confirm, true)}>{t("deleteForever")}</Button>
           </>
         }
       />

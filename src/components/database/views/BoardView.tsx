@@ -11,25 +11,28 @@
  */
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDndMonitor, useDraggable } from "@dnd-kit/core";
+import { useTranslations } from "next-intl";
 import { DragCard, handles, noNativeDrag, useDropTarget, type DragData } from "@/components/dnd/DndProvider";
 import { addRow, setCell } from "@/server/database-actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { ALL, EMPTY } from "@/lib/views/apply";
 import { boardGroupable, boardMove } from "@/lib/views/board";
-import { visibleProps } from "@/lib/views/spec";
+import { visibleProps, type GroupBy } from "@/lib/views/spec";
 import { IconChevronDown, IconGrip, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { CardFields, CardPreview, cardOf, LayoutMenu, RowLink, useRowOpen, ViewBar, type Card } from "./cards";
 import { BulkBar, selectOnClick, useCardMenu, useRowSelection } from "./BulkBar";
+import { groupLabel } from "./labels";
 
 type Group = ViewState["data"]["groups"][number];
 const COL_W = { s: "w-56", m: "w-64", l: "w-80" } as const;
 const rowsOf = (g: Group) => (g.sub ? g.sub.flatMap((s) => s.rows) : g.rows);
 
 export function BoardView(v: ViewProps) {
+  const t = useTranslations("databaseViews");
   const { databaseId, spec, setSpec, state, act, people, readOnly: ro, specReadOnly, loadMore } = v;
   const groupProp = spec.group ? state.props.find((p) => p.id === spec.group!.propId) : undefined;
   const candidate = state.props.find((p) => p.type === "status") ?? state.props.find(boardGroupable);
@@ -103,7 +106,7 @@ export function BoardView(v: ViewProps) {
       <div className="flex flex-col">
         {bar}
         <p className="py-3 text-sm text-ink-3">
-          {candidate ? "Grouping this board…" : "A board needs a status, select, multi-select, person or checkbox property to make its columns. Add one, then group by it."}
+          {candidate ? t("board.grouping") : t("board.needsGroup")}
         </p>
       </div>
     );
@@ -118,6 +121,7 @@ export function BoardView(v: ViewProps) {
             key={g.key}
             group={g}
             prop={groupProp}
+            bucket={spec.group?.bucket}
             scope={databaseId}
             accepts={writable}
             width={COL_W[card.size]}
@@ -139,6 +143,7 @@ export function BoardView(v: ViewProps) {
 function Column({
   group: g,
   prop,
+  bucket,
   scope,
   accepts,
   width,
@@ -148,6 +153,7 @@ function Column({
 }: {
   group: Group;
   prop: Prop;
+  bucket?: GroupBy["bucket"];
   scope: string;
   accepts: boolean;
   width: string;
@@ -155,7 +161,8 @@ function Column({
   onMore?: () => void;
   children: React.ReactNode;
 }) {
-  const label = g.label || "No value";
+  const t = useTranslations("databaseViews");
+  const label = g.label ? groupLabel(t, g, prop, bucket) : t("group.noValue");
   // `group` rides along on the target's data: the board's drag monitor reads it to know where the card landed.
   const target = { accepts: ["row" as const], scope, label, disabled: !accepts, group: g.key };
   const { setNodeRef, isOver } = useDropTarget(target);
@@ -170,12 +177,12 @@ function Column({
       {children}
       {onMore && g.count > shown ? (
         <button type="button" onClick={onMore} className="num flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm text-ink-3 hover:bg-hover hover:text-ink">
-          <IconChevronDown size={14} /> Load more <span>({g.count - shown} more)</span>
+          <IconChevronDown size={14} /> {t("loadMore")} <span>{t("moreCount", { count: g.count - shown })}</span>
         </button>
       ) : null}
       {onNew ? (
         <button type="button" onClick={onNew} className="flex h-8 items-center gap-2 rounded-sm px-2 text-left text-sm text-ink-3 hover:bg-hover hover:text-ink">
-          <IconPlus size={14} /> New
+          <IconPlus size={14} /> {t("new")}
         </button>
       ) : null}
     </section>
@@ -213,7 +220,8 @@ const BoardCard = memo(function BoardCard({
   openIn: ViewProps["spec"]["openIn"];
   latest: Latest;
 }) {
-  const label = row.title || "Untitled";
+  const t = useTranslations("databaseViews");
+  const label = row.title || t("untitled");
   const link = latest.current.link(row);
   const body = (
     <>
@@ -232,10 +240,11 @@ const BoardCard = memo(function BoardCard({
  * those renders, so React skips the card's contents and only this shell updates.
  */
 function DragShell({ row, i, from, scope, label, body, draggable, dimmed, selected, latest }: { row: TableRow; i: number; from: string; scope: string; label: string; body: ReactNode; draggable: boolean; dimmed: boolean; selected: boolean; latest: Latest }) {
+  const t = useTranslations("databaseViews");
   const d = useDraggable({
     id: `row:${row.id}`,
     disabled: !draggable,
-    attributes: { roleDescription: "draggable card" },
+    attributes: { roleDescription: t("board.draggable") },
     data: {
       kind: "row",
       id: row.id,
@@ -267,7 +276,7 @@ function DragShell({ row, i, from, scope, label, body, draggable, dimmed, select
           type="button"
           {...d.attributes}
           {...h.keys}
-          aria-label={`Move ${label}`}
+          aria-label={t("board.move", { name: label })}
           className="absolute top-1 right-1 z-10 grid size-6 place-items-center rounded-xs text-ink-4 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-(--accent-mark) pointer-coarse:opacity-100"
         >
           <IconGrip size={14} />

@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PersonDetails } from "@/components/people/PersonPanel";
@@ -14,11 +15,12 @@ const load = async (id: string) => {
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
   const data = await load((await params).id);
   if (!data) notFound();
+  const t = await getTranslations("workspace.person");
   return (
     <div className="flex max-w-3xl flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-sm text-ink-3">
+      <nav aria-label={t("breadcrumb")} className="flex min-w-0 items-center gap-1 text-sm text-ink-3">
         <Link href="/people" className="rounded-xs px-1 transition-colors hover:bg-hover hover:text-ink">
-          People
+          {t("people")}
         </Link>
         <span className="text-ink-4">/</span>
         <span aria-current="page" className="truncate text-ink">
@@ -32,5 +34,6 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const data = await load((await params).id).catch(() => null);
-  return { title: data ? data.person.name : "Not found" };
+  const t = await getTranslations("workspace.person");
+  return { title: data ? data.person.name : t("notFound") };
 }

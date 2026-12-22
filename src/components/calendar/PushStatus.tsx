@@ -1,6 +1,7 @@
 "use client";
 
 /* 7.4 Push status (PBS-7.4.5): counts of synced, waiting and failed rows, the oldest waiting item, and each failed row with its reason and Retry. Opened from a source's ••• menu. */
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -10,12 +11,14 @@ import { getCalendarPushStatusAction, retryPushItemAction } from "@/server/calen
 
 type Status = Extract<Awaited<ReturnType<typeof getCalendarPushStatusAction>>, { ok: true }>["data"];
 
-const ago = (iso: string) => {
-  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-  return m < 1 ? "less than a minute" : m < 60 ? `${m} min` : `${Math.round(m / 60)} h`;
-};
+const minutesSince = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
 
 export function PushStatus({ open, onOpenChange, source }: { open: boolean; onOpenChange: (o: boolean) => void; source: { id: string; name: string } }) {
+  const t = useTranslations("calendar.pushStatus");
+  const ago = (iso: string) => {
+    const m = minutesSince(iso);
+    return m < 1 ? t("underMinute") : m < 60 ? t("minutes", { count: m }) : t("hours", { count: Math.round(m / 60) });
+  };
   const [s, setS] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -41,20 +44,20 @@ export function PushStatus({ open, onOpenChange, source }: { open: boolean; onOp
     </div>
   );
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={`Push status · ${source.name}`} footer={<Button onClick={() => onOpenChange(false)}>Close</Button>}>
+    <Dialog open={open} onOpenChange={onOpenChange} title={t("title", { name: source.name })} footer={<Button onClick={() => onOpenChange(false)}>{t("close")}</Button>}>
       {s === null && !error ? (
         <Skeleton className="h-16 w-full" />
       ) : s ? (
         <div className="flex flex-col gap-4">
           <div className="flex gap-2">
-            {stat("Synced", s.synced)}
-            {stat("Waiting", s.waiting)}
-            {stat("Failed", s.failed, s.failed ? "text-danger-ink" : "")}
+            {stat(t("synced"), s.synced)}
+            {stat(t("waiting"), s.waiting)}
+            {stat(t("failed"), s.failed, s.failed ? "text-danger-ink" : "")}
           </div>
           <p className="text-sm text-ink-3">
             {s.calendarName ? `${s.calendarName} · ` : ""}
-            {s.pushStatus === "active" ? "Pushing" : s.pushStatus === "backfilling" ? "First push in progress" : s.pushStatus === "off" ? "Not pushing" : s.pushStatus === "paused" ? "Paused" : "Needs attention"}
-            {s.oldestWaiting && s.waiting ? ` · oldest waiting ${ago(s.oldestWaiting)}` : ""}
+            {s.pushStatus === "active" ? t("active") : s.pushStatus === "backfilling" ? t("backfilling") : s.pushStatus === "off" ? t("off") : s.pushStatus === "paused" ? t("paused") : t("attention")}
+            {s.oldestWaiting && s.waiting ? ` · ${t("oldestWaiting", { time: ago(s.oldestWaiting) })}` : ""}
           </p>
           {s.reason ? <p className="text-sm text-danger-ink">{s.reason}</p> : null}
           {s.failedRows.length ? (
@@ -66,7 +69,7 @@ export function PushStatus({ open, onOpenChange, source }: { open: boolean; onOp
                     <span className="truncate text-sm text-danger-ink">{f.reason}</span>
                   </div>
                   <Button size="sm" onClick={() => retry(f.itemId)} disabled={pending}>
-                    Retry
+                    {t("retry")}
                   </Button>
                 </li>
               ))}

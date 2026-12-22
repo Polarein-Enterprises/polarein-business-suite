@@ -5,6 +5,7 @@
  * when clicked. Config JSON lives in block props so it syncs across collaborators via Yjs.
  */
 import { createReactBlockSpec } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useState } from "react";
 import { ButtonActionListEditor, RunActionButton } from "@/components/database/ButtonConfig";
@@ -18,6 +19,7 @@ import { buttonStepErrors, parseButtonBlockConfig, stringifyButtonBlockConfig, t
  * popover open with the errors under each step, and the block's saved actions are never replaced by an empty list.
  */
 function ButtonBlockView({ config, editable, onSave, onInsertBlocks }: { config: string; editable: boolean; onSave: (config: string) => void; onInsertBlocks: (blocks: { type: string; text: string }[]) => void }) {
+  const t = useTranslations("editor.button");
   const cfg = parseButtonBlockConfig(config);
   const [draft, setDraft] = useState<ButtonBlockConfig | null>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -37,9 +39,9 @@ function ButtonBlockView({ config, editable, onSave, onInsertBlocks }: { config:
       {editable ? (
         <RP.Root open={Boolean(draft)} onOpenChange={(o) => (o ? setDraft(cfg) : close(true))}>
           <RP.Trigger asChild>
-            <button type="button" aria-label="Configure button" className="inline-flex h-7 items-center gap-1 rounded-sm px-1.5 text-xs font-medium text-ink-4 transition-colors hover:bg-hover hover:text-ink-2">
+            <button type="button" aria-label={t("configureLabel")} className="inline-flex h-7 items-center gap-1 rounded-sm px-1.5 text-xs font-medium text-ink-4 transition-colors hover:bg-hover hover:text-ink-2">
               <IconSliders size={13} />
-              {!cfg.actions.length ? <span>Configure</span> : null}
+              {!cfg.actions.length ? <span>{t("configure")}</span> : null}
             </button>
           </RP.Trigger>
           <RP.Portal>
@@ -47,22 +49,22 @@ function ButtonBlockView({ config, editable, onSave, onInsertBlocks }: { config:
               {draft ? (
                 <>
                   <label className="mb-2 flex flex-col gap-1">
-                    <span className="text-xs font-medium text-ink-3">Button label</span>
+                    <span className="text-xs font-medium text-ink-3">{t("label")}</span>
                     <input value={draft.label} maxLength={100} onChange={(e) => setDraft({ ...draft, label: e.target.value })} className={`${fieldClass} h-8 border-line-input px-2 text-sm`} />
                   </label>
-                  <p className="mb-1.5 text-xs font-medium text-ink-3">Actions</p>
+                  <p className="mb-1.5 text-xs font-medium text-ink-3">{t("actions")}</p>
                   <ButtonActionListEditor actions={draft.actions} allowInsertBlocks errors={showErrors ? errors : {}} onChange={(actions) => setDraft({ ...draft, actions })} />
                   {showErrors && Object.keys(errors).length ? (
                     <p role="alert" className="mt-2 text-xs text-danger-ink">
-                      Fix the steps marked above to save, or discard your changes.
+                      {t("fix")}
                     </p>
                   ) : null}
                   <div className="mt-3 flex justify-end gap-2">
                     <Button size="sm" variant="ghost" onClick={() => close(false)}>
-                      Discard changes
+                      {t("discard")}
                     </Button>
                     <Button size="sm" variant="primary" onClick={() => close(true)}>
-                      Done
+                      {t("done")}
                     </Button>
                   </div>
                 </>

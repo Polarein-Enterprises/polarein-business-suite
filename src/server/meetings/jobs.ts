@@ -329,12 +329,12 @@ export async function staleMeetingCheck(now = new Date(), workspaceId?: string) 
     const tooLong = rec && ms > settings.maxMeetingMinutes * 60_000;
     // 10 minutes before the longest recording time the owner is told once (the notification's source id makes it idempotent).
     if (!silent && !longPause && !tooLong && ms >= (settings.maxMeetingMinutes - 10) * 60_000)
-      await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-maxwarn:${m.id}`, subject: "Your meeting will stop in 10 minutes", message: `Meetings stop at ${settings.maxMeetingMinutes} minutes. Stop and start again to keep recording.` });
+      await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-maxwarn:${m.id}`, subject: (t) => t("stopsSoon"), message: (t) => t("stopsAt", { minutes: String(settings.maxMeetingMinutes) }) });
     if (!silent && !longPause && !tooLong) continue;
     await stopMeeting(null, m.id, tooLong ? "limit_reached" : "auto_stale");
     stopped++;
     if (longPause || tooLong)
-      await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-autostop:${m.id}`, subject: longPause ? "Your paused meeting was stopped after 30 minutes" : "Your meeting reached the longest recording time and was stopped" });
+      await notify(db, { workspaceId: m.workspaceId, userIds: [m.ownerUserId], actorId: null, meetingId: m.id, sourceId: `meeting-autostop:${m.id}`, subject: (t) => (longPause ? t("pausedStopped") : t("limitStopped")) });
   }
   // Uploads abandoned for 7 days: the pieces go (spec Uploading edge cases).
   const old = await db.select({ id: recordings.id, meetingId: recordings.meetingId }).from(recordings).where(and(eq(recordings.kind, "upload"), eq(recordings.status, "open"), lt(recordings.createdAt, new Date(now.getTime() - 7 * 86_400_000))));

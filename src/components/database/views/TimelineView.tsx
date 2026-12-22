@@ -5,6 +5,7 @@
  * (day/week/month/quarter/year), optional left table, today marker, and dependency arrows when a relation
  * property is selected. Clicking a bar opens the row via `useRowOpen`; dragging a bar shifts its dates.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { setCell } from "@/server/database-actions";
@@ -20,38 +21,33 @@ import { IconChevronLeft, IconChevronRight, IconSliders } from "@/components/ui/
 import type { ViewProps } from "../DatabaseView";
 import { checkClass, popClass, selectClass } from "../toolbar/styles";
 import { allRows, RowLink, useRowOpen, ViewBar } from "./cards";
+import { monthName, type T } from "./labels";
 
 type TlSpec = NonNullable<ViewSpec["timeline"]>;
 type Zoom = TlSpec["zoom"];
 
 const PX_PER_DAY: Record<Zoom, number> = { day: 36, week: 16, month: 6, quarter: 2.5, year: 1 };
-const ZOOMS: [Zoom, string][] = [
-  ["day", "Day"],
-  ["week", "Week"],
-  ["month", "Month"],
-  ["quarter", "Quarter"],
-  ["year", "Year"],
-];
+const ZOOMS: Zoom[] = ["day", "week", "month", "quarter", "year"];
 const ROW_H = 36;
 const HEADER_H = 32;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-function tickDays(start: string, totalDays: number, zoom: Zoom): { offset: number; label: string }[] {
+function tickDays(t: T, start: string, totalDays: number, zoom: Zoom): { offset: number; label: string }[] {
   const out: { offset: number; label: string }[] = [];
   const step = zoom === "day" ? 1 : zoom === "week" ? 7 : 1;
   for (let i = 0; i <= totalDays; i += step) {
     const d = addDays(start, i);
     const [y, m, day] = d.split("-").map(Number);
-    if (zoom === "day") out.push({ offset: i, label: day === 1 ? `${day} ${MONTHS[m - 1]}` : String(day) });
-    else if (zoom === "week") out.push({ offset: i, label: `${day} ${MONTHS[m - 1]}` });
-    else if (zoom === "month" && day === 1) out.push({ offset: i, label: `${MONTHS[m - 1]} ${y}` });
-    else if (zoom === "quarter" && day === 1 && (m - 1) % 3 === 0) out.push({ offset: i, label: `Q${Math.floor((m - 1) / 3) + 1} ${y}` });
+    if (zoom === "day") out.push({ offset: i, label: day === 1 ? t("date.dayMonth", { day, month: monthName(t, m) }) : String(day) });
+    else if (zoom === "week") out.push({ offset: i, label: t("date.dayMonth", { day, month: monthName(t, m) }) });
+    else if (zoom === "month" && day === 1) out.push({ offset: i, label: t("date.monthYear", { month: monthName(t, m), year: String(y) }) });
+    else if (zoom === "quarter" && day === 1 && (m - 1) % 3 === 0) out.push({ offset: i, label: t("date.quarterYear", { quarter: Math.floor((m - 1) / 3) + 1, year: String(y) }) });
     else if (zoom === "year" && day === 1 && m === 1) out.push({ offset: i, label: String(y) });
   }
   return out;
 }
 
 export function TimelineView(v: ViewProps) {
+  const t = useTranslations("databaseViews");
   const { databaseId, spec, setSpec, state, act, mapRow, readOnly: ro, specReadOnly } = v;
   const dateProps = useMemo(() => state.props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time"), [state.props]);
   const relationProps = useMemo(() => state.props.filter((p) => p.type === "relation"), [state.props]);
@@ -105,7 +101,7 @@ export function TimelineView(v: ViewProps) {
   const pxDay = PX_PER_DAY[tl.zoom];
   const axisWidth = Math.max(640, Math.round(totalDays * pxDay));
   const todayX = daysBetween(axisStart, today) * pxDay;
-  const ticks = useMemo(() => tickDays(axisStart, totalDays, tl.zoom), [axisStart, totalDays, tl.zoom]);
+  const ticks = useMemo(() => tickDays(t, axisStart, totalDays, tl.zoom), [t, axisStart, totalDays, tl.zoom]);
 
   const scrollToday = () => {
     if (today < win.start || today > win.end) return setAnchor(today);
@@ -181,12 +177,12 @@ export function TimelineView(v: ViewProps) {
       <ViewBar>
         <div className="mr-auto flex min-w-0 items-center gap-1">
           <Button size="sm" onClick={scrollToday}>
-            Today
+            {t("today")}
           </Button>
-          <IconButton label="Earlier" icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} />
-          <IconButton label="Later" icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} />
-          <div role="radiogroup" aria-label="Zoom" className="ml-1 flex rounded-full bg-active p-0.5">
-            {ZOOMS.map(([z, label]) => (
+          <IconButton label={t("timeline.earlier")} icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} />
+          <IconButton label={t("timeline.later")} icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} />
+          <div role="radiogroup" aria-label={t("timeline.zoom")} className="ml-1 flex rounded-full bg-active p-0.5">
+            {ZOOMS.map((z) => (
               <button
                 key={z}
                 type="button"
@@ -195,25 +191,25 @@ export function TimelineView(v: ViewProps) {
                 onClick={() => !specReadOnly && setTl({ zoom: z })}
                 className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
-                {label}
+                {t(`bucket.${z}`)}
               </button>
             ))}
           </div>
           <label className="ml-2 flex items-center gap-1.5 text-xs text-ink-2">
             <input type="checkbox" checked={tl.showTable} disabled={specReadOnly} onChange={(e) => setTl({ showTable: e.target.checked })} className={checkClass} />
-            Table
+            {t("timeline.table")}
           </label>
         </div>
         <TimelineSettings spec={spec} setSpec={setSpec} tl={tl} setTl={setTl} dateProps={dateProps} relationProps={relationProps} disabled={specReadOnly} />
       </ViewBar>
 
       {!startProp ? (
-        <p className="py-3 text-sm text-ink-3">Add a Date column to show rows on a timeline.</p>
+        <p className="py-3 text-sm text-ink-3">{t("timeline.noDateColumn")}</p>
       ) : (
         <div className="flex overflow-hidden rounded-md border border-line">
           {tl.showTable ? (
             <div className="w-56 shrink-0 border-r border-line max-sm:w-36">
-              <div className="flex h-8 items-center border-b border-line px-2 text-xs font-medium text-ink-3">Item</div>
+              <div className="flex h-8 items-center border-b border-line px-2 text-xs font-medium text-ink-3">{t("timeline.item")}</div>
               {rows.map((r) => (
                 <div key={r.id} className="relative flex h-9 min-w-0 items-center border-b border-(--row-line) px-2 last:border-b-0 hover:bg-hover">
                   <RowLink row={r} link={link(r)} className="truncate text-sm font-medium" />
@@ -225,16 +221,16 @@ export function TimelineView(v: ViewProps) {
             <div className="relative" style={{ width: axisWidth, height: HEADER_H + rows.length * ROW_H }}>
               {/* Axis header */}
               <div className="relative h-8 border-b border-line">
-                {ticks.map((t) => (
-                  <span key={t.offset} className="num absolute top-0 flex h-8 items-center border-l border-line-faint pl-1.5 text-xs whitespace-nowrap text-ink-3" style={{ left: t.offset * pxDay }}>
-                    {t.label}
+                {ticks.map((tick) => (
+                  <span key={tick.offset} className="num absolute top-0 flex h-8 items-center border-l border-line-faint pl-1.5 text-xs whitespace-nowrap text-ink-3" style={{ left: tick.offset * pxDay }}>
+                    {tick.label}
                   </span>
                 ))}
               </div>
               {/* Gridlines under the bars, one per tick */}
               <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0" style={{ top: HEADER_H }}>
-                {ticks.map((t) => (
-                  <span key={t.offset} className="absolute inset-y-0 w-px bg-line-faint" style={{ left: t.offset * pxDay }} />
+                {ticks.map((tick) => (
+                  <span key={tick.offset} className="absolute inset-y-0 w-px bg-line-faint" style={{ left: tick.offset * pxDay }} />
                 ))}
               </div>
               {/* Today line */}
@@ -258,7 +254,7 @@ export function TimelineView(v: ViewProps) {
                 const left = from * pxDay;
                 const width = span ? Math.max(24, (to - from) * pxDay) : 0;
                 // ponytail: ~6.5 px per 12 px character; a title that won't fit goes after the bar, as in Notion.
-                const inside = width - 16 >= (r.title || "Untitled").length * 6.5;
+                const inside = width - 16 >= (r.title || t("untitled")).length * 6.5;
                 return (
                   <div key={r.id} className="relative h-9 border-b border-(--row-line) last:border-b-0" style={{ top: 0 }}>
                     {span ? (
@@ -274,7 +270,7 @@ export function TimelineView(v: ViewProps) {
                           e.stopPropagation();
                         }}
                         style={{ left, width }}
-                        title={`${r.title || "Untitled"}: ${span.start}${span.end !== span.start ? ` → ${span.end}` : ""}`}
+                        title={`${r.title || t("untitled")}: ${span.start}${span.end !== span.start ? ` → ${span.end}` : ""}`}
                         className={cx(
                           "absolute top-1.5 flex h-6 min-w-0 items-center rounded-sm border border-transparent bg-accent-soft px-2 text-xs text-ink transition-colors hover:border-(--accent-mark)",
                           writable && "cursor-grab active:cursor-grabbing",
@@ -291,7 +287,7 @@ export function TimelineView(v: ViewProps) {
                     ) : null}
                     {span ? null : (
                       <span className="flex h-full items-center px-3 text-xs text-ink-3" style={{ marginLeft: Math.max(0, todayX - 40) }}>
-                        {i === 0 || !tl.showTable ? `${r.title || "Untitled"} (no date)` : "No date"}
+                        {i === 0 || !tl.showTable ? t("timeline.noDateNamed", { name: r.title || t("untitled") }) : t("timeline.noDate")}
                       </span>
                     )}
                   </div>
@@ -323,15 +319,16 @@ function TimelineSettings({
   relationProps: Prop[];
   disabled: boolean;
 }) {
+  const t = useTranslations("databaseViews");
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <IconButton label="Timeline options" icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
+        <IconButton label={t("timeline.options")} icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Timeline options">
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("timeline.options")}>
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
-            <label htmlFor="tl-start">Start date</label>
+            <label htmlFor="tl-start">{t("timeline.start")}</label>
             <select id="tl-start" value={tl.startPropId} onChange={(e) => setTl({ startPropId: e.target.value })} className={selectClass}>
               {dateProps.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -339,9 +336,9 @@ function TimelineSettings({
                 </option>
               ))}
             </select>
-            <label htmlFor="tl-end">End date</label>
+            <label htmlFor="tl-end">{t("timeline.end")}</label>
             <select id="tl-end" value={tl.endPropId ?? ""} onChange={(e) => setTl({ endPropId: e.target.value || undefined })} className={selectClass}>
-              <option value="">Same as start</option>
+              <option value="">{t("timeline.sameAsStart")}</option>
               {dateProps.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -350,9 +347,9 @@ function TimelineSettings({
             </select>
             {relationProps.length ? (
               <>
-                <label htmlFor="tl-dep">Dependencies</label>
+                <label htmlFor="tl-dep">{t("timeline.dependencies")}</label>
                 <select id="tl-dep" value={tl.depPropId ?? ""} onChange={(e) => setTl({ depPropId: e.target.value || undefined })} className={selectClass}>
-                  <option value="">None</option>
+                  <option value="">{t("none")}</option>
                   {relationProps.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -361,11 +358,11 @@ function TimelineSettings({
                 </select>
               </>
             ) : null}
-            <label htmlFor="tl-open">Open rows in</label>
+            <label htmlFor="tl-open">{t("openRowsIn")}</label>
             <select id="tl-open" value={spec.openIn} onChange={(e) => setSpec({ openIn: e.target.value as ViewSpec["openIn"] })} className={selectClass}>
-              <option value="side">Side peek</option>
-              <option value="center">Centre peek</option>
-              <option value="full">Full page</option>
+              <option value="side">{t("openIn.side")}</option>
+              <option value="center">{t("openIn.center")}</option>
+              <option value="full">{t("openIn.full")}</option>
             </select>
           </div>
         </RP.Content>

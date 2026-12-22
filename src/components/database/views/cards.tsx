@@ -9,6 +9,7 @@
 import { PropGlyph } from "../PropLabel";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useMemo, useState, type ReactNode } from "react";
 import { updatePageMeta } from "@/server/actions";
 import type { TableRow } from "@/server/views";
@@ -40,6 +41,7 @@ export const allRows = (s: ViewState) => s.data.groups.flatMap((g) => [...g.rows
  * it once). The peek keeps the last copy of its row, so it stays open if an edit moves the row out of the view.
  */
 export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow" | "people" | "readOnly"> & Partial<Pick<ViewProps, "databaseId" | "dbLocked" | "setSpec" | "specReadOnly">>) {
+  const t = useTranslations("databaseViews");
   const [open, setOpen] = useState<{ row: TableRow; mode: "side" | "center" } | null>(null);
   const live = open ? (allRows(v.state).find((r) => r.id === open.row.id) ?? open.row) : null;
   const link = (row: TableRow) => ({
@@ -72,7 +74,7 @@ export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow
         onMode={(mode) => setOpen({ row: live, mode })}
         addProp={
           v.databaseId && !v.readOnly && !v.dbLocked ? (
-            <AddColumn label="Add a property" props={v.state.props} onAdd={(name, type, hint) => addPropRow(v.act, v.databaseId!, name, type, hint)} />
+            <AddColumn label={t("card.addProperty")} props={v.state.props} onAdd={(name, type, hint) => addPropRow(v.act, v.databaseId!, name, type, hint)} />
           ) : undefined
         }
       />
@@ -83,6 +85,7 @@ export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow
 
 /** A title link stretched over its card (`relative` on the card). Children of the card that must stay clickable sit above it (`relative z-10`). */
 export function RowLink({ row, link, className, children }: { row: TableRow; link: ReturnType<ReturnType<typeof useRowOpen>["link"]>; className?: string; children?: ReactNode }) {
+  const t = useTranslations("databaseViews");
   return (
     <Link
       {...link}
@@ -94,7 +97,7 @@ export function RowLink({ row, link, className, children }: { row: TableRow; lin
       )}
     >
       {row.iconEmoji ? <span className="mr-1.5">{row.iconEmoji}</span> : null}
-      <span className={row.title ? "text-ink" : "text-ink-3"}>{row.title || "Untitled"}</span>
+      <span className={row.title ? "text-ink" : "text-ink-3"}>{row.title || t("untitled")}</span>
       {children}
     </Link>
   );
@@ -155,26 +158,27 @@ export function CardPreview({ row, card, props }: { row: TableRow; card: Card; p
 /* ---------- layout menu: open in, and card preview, size and fit ---------- */
 
 export function LayoutMenu({ spec, setSpec, props, disabled, cards }: { spec: ViewSpec; setSpec: (p: Partial<ViewSpec>) => void; props: Prop[]; disabled: boolean; cards: boolean }) {
+  const t = useTranslations("databaseViews");
   const card = cardOf(spec);
   const setCard = (patch: Partial<Card>) => setSpec({ card: { ...card, ...patch } });
   const files = props.filter((p) => p.type === "files");
   return (
     <RP.Root>
       <RP.Trigger asChild>
-        <IconButton label="Layout" icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
+        <IconButton label={t("card.layout")} icon={<IconSliders size={15} />} size="sm" disabled={disabled} />
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Layout">
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("card.layout")}>
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
-            <label htmlFor="layout-open">Open rows in</label>
+            <label htmlFor="layout-open">{t("openRowsIn")}</label>
             <select id="layout-open" value={spec.openIn} onChange={(e) => setSpec({ openIn: e.target.value as ViewSpec["openIn"] })} className={selectClass}>
-              <option value="side">Side peek</option>
-              <option value="center">Centre peek</option>
-              <option value="full">Full page</option>
+              <option value="side">{t("openIn.side")}</option>
+              <option value="center">{t("openIn.center")}</option>
+              <option value="full">{t("openIn.full")}</option>
             </select>
             {cards ? (
               <>
-                <label htmlFor="layout-preview">Card preview</label>
+                <label htmlFor="layout-preview">{t("card.preview")}</label>
                 <select
                   id="layout-preview"
                   value={card.preview === "files" ? `files:${card.filesPropId ?? files[0]?.id ?? ""}` : card.preview}
@@ -184,23 +188,23 @@ export function LayoutMenu({ spec, setSpec, props, disabled, cards }: { spec: Vi
                   }}
                   className={selectClass}
                 >
-                  <option value="none">None</option>
-                  <option value="cover">Page cover</option>
+                  <option value="none">{t("none")}</option>
+                  <option value="cover">{t("card.pageCover")}</option>
                   {files.map((p) => (
                     <option key={p.id} value={`files:${p.id}`}>
                       {p.name}
                     </option>
                   ))}
                 </select>
-                <label htmlFor="layout-size">Card size</label>
+                <label htmlFor="layout-size">{t("card.size")}</label>
                 <select id="layout-size" value={card.size} onChange={(e) => setCard({ size: e.target.value as Card["size"] })} className={selectClass}>
-                  <option value="s">Small</option>
-                  <option value="m">Medium</option>
-                  <option value="l">Large</option>
+                  <option value="s">{t("card.small")}</option>
+                  <option value="m">{t("card.medium")}</option>
+                  <option value="l">{t("card.large")}</option>
                 </select>
                 <label htmlFor="layout-fit" className="col-span-2 flex items-center gap-2">
                   <input id="layout-fit" type="checkbox" checked={card.fit} onChange={(e) => setCard({ fit: e.target.checked })} className={checkClass} />
-                  Fit image <span className="text-ink-3">(show it whole)</span>
+                  {t.rich("card.fit", { i: (c) => <span className="text-ink-3">{c}</span> })}
                 </label>
               </>
             ) : null}

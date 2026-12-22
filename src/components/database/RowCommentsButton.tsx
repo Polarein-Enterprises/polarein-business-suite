@@ -4,6 +4,7 @@
  * The comment icon on a table row: a popover at the icon with that row's comments (the row page's own threads,
  * through the same collab doc and thread store). The row opened full size keeps the normal comments panel.
  */
+import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useEffect, useState, type ComponentType } from "react";
 import { IconComments } from "@/components/ui/icons";
@@ -17,6 +18,7 @@ export function RowCommentsButton({ rowId, title, count, level, userName }: { ro
   const [open, setOpen] = useState(false);
   const [live, setLive] = useState<number | null>(null);
   useEffect(() => setLive(null), [count]);
+  const t = useTranslations("database.rowComments");
   const n = live ?? count;
   return (
     <Popover
@@ -28,7 +30,7 @@ export function RowCommentsButton({ rowId, title, count, level, userName }: { ro
       trigger={
         <button
           type="button"
-          aria-label={n ? `${n} comment${n === 1 ? "" : "s"} on ${title || "Untitled"}` : `Comment on ${title || "Untitled"}`}
+          aria-label={n ? t("count", { count: n, title: title || t("untitled") }) : t("add", { title: title || t("untitled") })}
           className="num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink"
         >
           <IconComments size={13} />

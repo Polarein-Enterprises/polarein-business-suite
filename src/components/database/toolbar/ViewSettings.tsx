@@ -1,6 +1,7 @@
 "use client";
 
 /* View settings popover: name, layout, load limit, row height, frozen columns, personal or shared. Duplicate and delete live in the view tab's ••• menu. */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useState } from "react";
 import { IconButton } from "@/components/ui/Button";
@@ -9,7 +10,7 @@ import { IconClose, IconGear, IconLock, IconPlus, IconUsers } from "@/components
 import { COLOR_VAR, OPTION_COLORS, TAG_BG } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
 import type { OptionColor, Prop } from "@/lib/props/types";
-import { layoutPatch, LOAD_LIMITS, OP_LABEL, opsFor, VIEW_TYPES, type FilterOp, type ViewSpec } from "@/lib/views/spec";
+import { layoutPatch, LOAD_LIMITS, opsFor, VIEW_TYPES, type FilterOp, type ViewSpec } from "@/lib/views/spec";
 import { checkClass, inputClass, popClass, selectClass, typeItem } from "./styles";
 
 export function ViewSettings({
@@ -49,6 +50,7 @@ export function ViewSettings({
   fullWidth?: boolean;
   onFullWidth?: (on: boolean) => void;
 }) {
+  const t = useTranslations("databaseViews");
   const [draft, setDraft] = useState(name);
   const commit = () => {
     const n = draft.trim();
@@ -63,84 +65,84 @@ export function ViewSettings({
       }}
     >
       <RP.Trigger asChild>
-        <IconButton label="View settings" icon={<IconGear size={15} />} size="sm" disabled={disabled} />
+        <IconButton label={t("settings.title")} icon={<IconGear size={15} />} size="sm" disabled={disabled} />
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="View settings">
-          <Input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commit()} maxLength={100} aria-label="View name" />
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("settings.title")}>
+          <Input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commit()} maxLength={100} aria-label={t("settings.name")} />
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
             {/* Layout: switching keeps the view's columns, filters, sorts and groups, so Board → Table round-trips. */}
-            <label htmlFor="view-layout">Layout</label>
+            <label htmlFor="view-layout">{t("settings.layout")}</label>
             <select id="view-layout" value={spec.type} onChange={(e) => onSpec(layoutPatch(spec, e.target.value as ViewSpec["type"]))} className={selectClass}>
-              {VIEW_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t[0].toUpperCase() + t.slice(1)}
+              {VIEW_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {t(`viewType.${type}`)}
                 </option>
               ))}
             </select>
-            <label htmlFor="view-load">Load limit</label>
+            <label htmlFor="view-load">{t("settings.loadLimit")}</label>
             <select id="view-load" value={spec.loadLimit} onChange={(e) => onSpec({ loadLimit: Number(e.target.value) as ViewSpec["loadLimit"] })} className={selectClass}>
               {LOAD_LIMITS.map((n) => (
                 <option key={n} value={n}>
-                  {n} rows
+                  {t("settings.rowsOption", { count: n })}
                 </option>
               ))}
             </select>
-            <label htmlFor="view-height">Row height</label>
+            <label htmlFor="view-height">{t("settings.rowHeight")}</label>
             <select id="view-height" value={spec.rowHeight} onChange={(e) => onSpec({ rowHeight: e.target.value as ViewSpec["rowHeight"] })} className={selectClass}>
-              <option value="compact">Compact</option>
-              <option value="default">Default</option>
-              <option value="tall">Tall</option>
+              <option value="compact">{t("settings.compact")}</option>
+              <option value="default">{t("settings.default")}</option>
+              <option value="tall">{t("settings.tall")}</option>
             </select>
-            <label htmlFor="view-frozen">Freeze</label>
+            <label htmlFor="view-frozen">{t("settings.freeze")}</label>
             <select id="view-frozen" value={spec.frozen} onChange={(e) => onSpec({ frozen: Number(e.target.value) })} className={selectClass}>
-              <option value={0}>None</option>
-              <option value={1}>First column</option>
-              <option value={2}>First 2 columns</option>
-              <option value={3}>First 3 columns</option>
+              <option value={0}>{t("none")}</option>
+              <option value={1}>{t("settings.firstColumn")}</option>
+              <option value={2}>{t("settings.first2")}</option>
+              <option value={3}>{t("settings.first3")}</option>
             </select>
-            <label htmlFor="view-open-in">Open rows in</label>
+            <label htmlFor="view-open-in">{t("openRowsIn")}</label>
             <select id="view-open-in" value={spec.openIn} onChange={(e) => onSpec({ openIn: e.target.value as ViewSpec["openIn"] })} className={selectClass}>
-              <option value="side">Side peek</option>
-              <option value="center">Centre peek</option>
-              <option value="full">Full page</option>
+              <option value="side">{t("openIn.side")}</option>
+              <option value="center">{t("openIn.center")}</option>
+              <option value="full">{t("openIn.full")}</option>
             </select>
-            <label htmlFor="view-lines">Grid lines</label>
+            <label htmlFor="view-lines">{t("settings.gridLines")}</label>
             <select id="view-lines" value={spec.lines} onChange={(e) => onSpec({ lines: e.target.value as ViewSpec["lines"] })} className={selectClass}>
-              <option value="rows">Rows</option>
-              <option value="grid">Grid</option>
-              <option value="none">None</option>
+              <option value="rows">{t("settings.rows")}</option>
+              <option value="grid">{t("settings.grid")}</option>
+              <option value="none">{t("none")}</option>
             </select>
             <label htmlFor="view-wrap" className="col-span-2 flex items-center gap-2">
               <input id="view-wrap" type="checkbox" checked={spec.wrapAll} onChange={(e) => onSpec({ wrapAll: e.target.checked })} className={checkClass} />
-              Wrap all cells
+              {t("settings.wrapAll")}
             </label>
             {onShowDescription ? (
               <label htmlFor="view-description" className="col-span-2 flex items-center gap-2">
                 <input id="view-description" type="checkbox" checked={showDescription ?? true} onChange={(e) => onShowDescription(e.target.checked)} className={checkClass} />
-                Show description
+                {t("settings.showDescription")}
               </label>
             ) : null}
             {onFullWidth ? (
               <label htmlFor="view-width" className="col-span-2 flex items-center gap-2">
                 <input id="view-width" type="checkbox" checked={fullWidth ?? false} onChange={(e) => onFullWidth(e.target.checked)} className={checkClass} />
-                Full width
+                {t("settings.fullWidth")}
               </label>
             ) : null}
             {hasSubItems ? (
               <>
-                <label htmlFor="view-subitems">Sub-items</label>
+                <label htmlFor="view-subitems">{t("settings.subItems")}</label>
                 <select id="view-subitems" value={spec.subItems ?? "nested"} onChange={(e) => onSpec({ subItems: e.target.value as ViewSpec["subItems"] })} className={selectClass}>
-                  <option value="nested">Nested</option>
-                  <option value="flat">Flat</option>
-                  <option value="top">Top-level only</option>
+                  <option value="nested">{t("settings.nested")}</option>
+                  <option value="flat">{t("settings.flat")}</option>
+                  <option value="top">{t("settings.topOnly")}</option>
                 </select>
               </>
             ) : null}
           </div>
           {spec.type === "table" && !disabled ? (
             <button type="button" className={typeItem} onClick={() => window.dispatchEvent(new Event("pbs:title-settings"))}>
-              <IconGear size={14} /> Title settings
+              <IconGear size={14} /> {t("settings.titleSettings")}
             </button>
           ) : null}
           {props.length ? <ColorRulesSection props={props} rules={spec.colorRules} onChange={(colorRules) => onSpec({ colorRules })} /> : null}
@@ -149,8 +151,8 @@ export function ViewSettings({
               {canShare ? (
                 <button type="button" className={typeItem} onClick={() => onPersonal(!personal)}>
                   {personal ? <IconUsers size={14} /> : <IconLock size={14} />}
-                  {personal ? "Share with everyone" : "Make personal"}
-                  <span className="ml-auto text-xs text-ink-3">{personal ? "Only you see it" : "Everyone sees it"}</span>
+                  {personal ? t("settings.share") : t("settings.makePersonal")}
+                  <span className="ml-auto text-xs text-ink-3">{personal ? t("settings.onlyYou") : t("settings.everyone")}</span>
                 </button>
               ) : null}
             </div>
@@ -162,6 +164,7 @@ export function ViewSettings({
 }
 
 function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: ViewSpec["colorRules"]; onChange: (r: ViewSpec["colorRules"]) => void }) {
+  const t = useTranslations("databaseViews");
   const add = () => {
     const p = props.find((x) => x.type !== "title") ?? props[0];
     if (!p) return;
@@ -171,8 +174,8 @@ function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: V
   return (
     <div className="flex flex-col gap-1.5 border-t border-line pt-2">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-ink-3">Colour rules</span>
-        <button type="button" onClick={add} aria-label="Add colour rule" className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+        <span className="text-xs font-medium text-ink-3">{t("settings.colorRules")}</span>
+        <button type="button" onClick={add} aria-label={t("settings.addColorRule")} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
           <IconPlus size={13} />
         </button>
       </div>
@@ -203,7 +206,7 @@ function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: V
             <select value={cond.op} onChange={(e) => put({ op: e.target.value as FilterOp })} className={selectClass}>
               {ops.map((o) => (
                 <option key={o} value={o}>
-                  {OP_LABEL[o]}
+                  {t(`op.${o}`)}
                 </option>
               ))}
             </select>
@@ -211,18 +214,18 @@ function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: V
               <input
                 value={String(cond.value ?? "")}
                 onChange={(e) => put({ value: e.target.value })}
-                placeholder="Value"
+                placeholder={t("settings.ruleValue")}
                 className={cx(inputClass, "w-20")}
               />
             ) : null}
-            <select value={r.color} onChange={(e) => put({}, e.target.value as OptionColor)} aria-label="Rule colour" className={selectClass}>
+            <select value={r.color} onChange={(e) => put({}, e.target.value as OptionColor)} aria-label={t("settings.ruleColor")} className={selectClass}>
               {OPTION_COLORS.map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {t(`color.${c}`)}
                 </option>
               ))}
             </select>
-            <button type="button" onClick={() => onChange(rules.filter((_, j) => j !== i))} aria-label="Remove colour rule" className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+            <button type="button" onClick={() => onChange(rules.filter((_, j) => j !== i))} aria-label={t("settings.removeColorRule")} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
               <IconClose size={12} />
             </button>
           </div>

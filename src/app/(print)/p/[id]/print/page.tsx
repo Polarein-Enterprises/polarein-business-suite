@@ -3,6 +3,7 @@
  * "Save as PDF". Body from the stored Yjs state via BlockNote's HTML export (src/server/blocknote.ts).
  */
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { galleryCover } from "@/lib/page-options";
 import { PrintButton } from "@/components/page-tools/PrintButton";
 import { stateToHTML } from "@/server/blocknote";
@@ -59,6 +60,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
   const html = await stateToHTML(self?.state);
   const font = readPageOptions(page.pageOptions).font;
   const gallery = galleryCover(page.coverUrl);
+  const t = await getTranslations("page.route");
   return (
     <main className="pbs-print" style={fontStack(font) ? { fontFamily: fontStack(font)! } : undefined}>
       <style>{CSS}</style>
@@ -67,7 +69,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
       </div>
       {page.coverUrl ? <div className="pbs-print-cover" style={gallery ? { background: gallery.css } : { backgroundImage: `url(${page.coverUrl})`, backgroundPosition: `center ${page.coverPosition}%` }} /> : null}
       {page.iconEmoji ? <div className="text-page-icon">{page.iconEmoji}</div> : null}
-      <h1 className="pbs-print-title">{page.title || "Untitled"}</h1>
+      <h1 className="pbs-print-title">{page.title || t("untitled")}</h1>
       {/* BlockNote's HTML export of the page's own blocks: text is escaped by the exporter. */}
       <div className="pbs-print-body" dangerouslySetInnerHTML={{ __html: html }} />
     </main>
@@ -77,5 +79,6 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const page = await requirePage(await getCurrentUser(), id, "view").catch(() => null);
-  return { title: page ? page.title || "Untitled" : "Not found" };
+  const t = await getTranslations("page.route");
+  return { title: page ? page.title || t("untitled") : t("notFound") };
 }

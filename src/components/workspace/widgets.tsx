@@ -8,6 +8,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { createContext, useContext, useEffect, useId, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import { createPageFromTemplate } from "@/server/page-tools";
 import type { HomeExtras, WorkspaceHome } from "@/server/workspace";
@@ -23,9 +24,10 @@ import { IconPage, IconTable, IconTemplate, IconWorkspace } from "@/components/u
 import { NewPage } from "./NewPage";
 import { PageLink } from "./PageLink";
 import { CATALOGUE, parseConfig, stringifyConfig } from "@/lib/components";
-import { MEMBER_SORTS, RECENT_KINDS, TS_META, TS_SORTS, TS_STATUSES, TS_VIEWS, BUILTIN, type Widget, type WidgetSettings } from "@/lib/home-layout";
+import { MEMBER_SORTS, RECENT_KINDS, TS_META, TS_SORTS, TS_STATUSES, TS_VIEWS, type Widget, type WidgetSettings } from "@/lib/home-layout";
 import { inboxHref, inboxSentence } from "@/lib/inbox";
-import { STATUS_LABEL, timeAgo } from "@/lib/teamspace";
+import { formatDate, formatRelative, type UserLocale } from "@/lib/format";
+import { useUserLocale } from "@/i18n/user-locale";
 
 export type TsRow = HomeExtras["teamspaces"][number];
 export type HomeData = Omit<WorkspaceHome, "teamspaces"> &
@@ -46,8 +48,12 @@ export type Props<T extends Widget["type"]> = { w: Extract<Widget, { type: T }>;
 /** Edit mode: the drag handle beside a widget's title and its controls in place of its own action. Set by Home.tsx. */
 export const FrameCtx = createContext<{ grip: ReactNode; controls: ReactNode } | null>(null);
 
-export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-export const ago = (d: Date | null) => (d ? timeAgo(d) : "Never");
+/** "3 hours ago" for a last-edited time, or "Never". */
+export function useAgo() {
+  const t = useTranslations("workspace.home");
+  const loc = useUserLocale();
+  return (d: Date | null) => (d ? formatRelative(d, loc, Date.now()) : t("never"));
+}
 export const control = selectClass;
 const check = checkClass;
 /** A list row's hover fill, bled 8 px past the column so the glyphs stay on the column's edge. */
@@ -104,16 +110,17 @@ export function Check({ label, checked, onChange }: { label: string; checked: bo
 }
 
 export const toggle = <T extends string>(list: T[], v: T, on: boolean) => (on ? [...list, v] : list.filter((x) => x !== v));
-export const tsOptions = (data: HomeData, mine?: string): [string, string][] => [["", "Everywhere"], ...(mine ? [["mine", mine] as [string, string]] : []), ...data.myTeamspaces.map((t) => [t.id, t.name] as [string, string])];
+export const tsOptions = (data: HomeData, everywhere: string, mine?: string): [string, string][] => [["", everywhere], ...(mine ? [["mine", mine] as [string, string]] : []), ...data.myTeamspaces.map((t) => [t.id, t.name] as [string, string])];
 
 export function GreetingForm({ w, set }: Omit<Props<"greeting">, "data">) {
+  const t = useTranslations("workspace.home.greetingForm");
   return (
     <>
-      <Row label="Title">
-        <input value={w.settings.title} placeholder="Good morning, name" maxLength={80} onChange={(e) => set({ title: e.target.value })} className={control} />
+      <Row label={t("title")}>
+        <input value={w.settings.title} placeholder={t("placeholder")} maxLength={80} onChange={(e) => set({ title: e.target.value })} className={control} />
       </Row>
-      <Check label="Show workspace stats" checked={w.settings.showStats} onChange={(showStats) => set({ showStats })} />
-      <Check label="Show quick actions" checked={w.settings.actions} onChange={(actions) => set({ actions })} />
+      <Check label={t("stats")} checked={w.settings.showStats} onChange={(showStats) => set({ showStats })} />
+      <Check label={t("actions")} checked={w.settings.actions} onChange={(actions) => set({ actions })} />
     </>
   );
 }
@@ -122,7 +129,6 @@ export function GreetingForm({ w, set }: Omit<Props<"greeting">, "data">) {
 
 /** Column widths once the widget is 700 px wide; the name takes the rest. */
 const TS_COL: Record<string, string> = { status: "88px", progress: "120px", members: "72px", pages: "56px", lastEdited: "112px" };
-const TS_HEAD: Record<string, string> = { status: "Status", progress: "Progress", members: "Members", pages: "Pages", lastEdited: "Last edited" };
 const RIGHT = new Set(["members", "pages", "lastEdited"]);
 
 function shownTeamspaces(rows: TsRow[], s: WidgetSettings<"teamspaces">) {
@@ -134,10 +140,16 @@ function shownTeamspaces(rows: TsRow[], s: WidgetSettings<"teamspaces">) {
   return list;
 }
 
-function tsMeta(t: TsRow, meta: string[]) {
-  const progress = t.progress === null || !t.showProgress ? null : `${t.progress}%`;
-  const parts: Record<string, string | null> = { status: STATUS_LABEL[t.status], progress, members: plural(t.memberCount, "member"), pages: plural(t.pageCount, "page"), lastEdited: ago(t.lastEditedAt) };
-  return [...meta.map((m) => parts[m] ?? null), t.archived ? "Archived" : null, t.isMember ? null : "Not a member"].filter(Boolean).join(" · ");
+/** The one-line summary of a teamspace: the chosen fields, then "Archived" and "Not a member". */
+function useTsMeta() {
+  const th = useTranslations("workspace.home");
+  const tw = useTranslations("workspace.home.teamspacesWidget");
+  const ago = useAgo();
+  return (t: TsRow, meta: string[]) => {
+    const progress = t.progress === null || !t.showProgress ? null : `${t.progress}%`;
+    const parts: Record<string, string | null> = { status: th(`options.status.${t.status}`), progress, members: th("members", { count: t.memberCount }), pages: th("pages", { count: t.pageCount }), lastEdited: ago(t.lastEditedAt) };
+    return [...meta.map((m) => parts[m] ?? null), t.archived ? tw("archived") : null, t.isMember ? null : tw("notMember")].filter(Boolean).join(" · ");
+  };
 }
 
 const TsGlyph = ({ t }: { t: TsRow }) => (
@@ -152,13 +164,17 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
   const cols = s.meta.filter((m) => m !== "description");
   const desc = s.meta.includes("description");
   const showProgress = (t: TsRow) => s.meta.includes("progress") && t.showProgress && t.progress !== null;
+  const th = useTranslations("workspace.home");
+  const tw = useTranslations("workspace.home.teamspacesWidget");
+  const tsMeta = useTsMeta();
+  const ago = useAgo();
   return (
     <Section
-      title="Teamspaces"
+      title={th("builtin.teamspaces.name")}
       count={rows.length}
     >
       {!rows.length ? (
-        <Empty>{data.teamspaces.length ? "No teamspace matches this widget's filters." : "You're not in any teamspace yet."}</Empty>
+        <Empty>{data.teamspaces.length ? tw("noMatch") : tw("none")}</Empty>
       ) : s.view === "cards" ? (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3 pt-3">
           {rows.map((t, i) => (
@@ -173,7 +189,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
                   <span className="num mt-auto text-sm text-ink-3" suppressHydrationWarning>
                     {tsMeta(t, cols)}
                   </span>
-                  {showProgress(t) ? <ProgressBar percent={t.progress} label={`${t.name} progress`} thin /> : null}
+                  {showProgress(t) ? <ProgressBar percent={t.progress} label={tw("progress", { name: t.name })} thin /> : null}
                 </Link>
               </TeamspaceDropTarget>
             </li>
@@ -202,10 +218,10 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
             style={{ "--ts-cols": ["minmax(0,1fr)", ...cols.map((c) => TS_COL[c])].join(" ") } as CSSProperties}
             className="hidden h-8 items-center gap-x-4 text-xs text-ink-3 @min-[700px]:grid @min-[700px]:grid-cols-(--ts-cols)"
           >
-            <span className="pl-8">Teamspace</span>
+            <span className="pl-8">{th("teamspace")}</span>
             {cols.map((c) => (
               <span key={c} className={cx(RIGHT.has(c) && "text-right")}>
-                {TS_HEAD[c]}
+                {th(`options.meta.${c}`)}
               </span>
             ))}
           </div>
@@ -219,17 +235,17 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
                       <span className="flex min-w-0 flex-col">
                         <Title>{t.name}</Title>
                         {desc && t.description ? <span className="hidden truncate text-sm text-ink-3 @min-[700px]:block">{t.description}</span> : null}
-                        {t.archived || !t.isMember ? <span className="hidden text-sm text-ink-3 @min-[700px]:block">{t.archived ? "Archived" : "Not a member"}</span> : null}
+                        {t.archived || !t.isMember ? <span className="hidden text-sm text-ink-3 @min-[700px]:block">{t.archived ? tw("archived") : tw("notMember")}</span> : null}
                         <span className="num text-sm text-ink-3 @min-[700px]:hidden" suppressHydrationWarning>
                           {tsMeta(t, cols)}
                         </span>
-                        {showProgress(t) ? <ProgressBar percent={t.progress} label={`${t.name} progress`} thin className="mt-1 w-24 @min-[700px]:hidden" /> : null}
+                        {showProgress(t) ? <ProgressBar percent={t.progress} label={tw("progress", { name: t.name })} thin className="mt-1 w-24 @min-[700px]:hidden" /> : null}
                       </span>
                     </span>
                     {cols.map((c) =>
                       c === "status" ? (
                         <span key={c} className="hidden text-sm text-ink-2 @min-[700px]:block">
-                          {STATUS_LABEL[t.status]}
+                          {th(`options.status.${t.status}`)}
                         </span>
                       ) : c === "progress" ? (
                         <span key={c} className="hidden @min-[700px]:block">
@@ -237,7 +253,7 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
                             <span className="text-sm text-ink-3">–</span>
                           ) : (
                             <span className="flex items-center gap-2">
-                              <ProgressBar percent={t.progress} label={`${t.name} progress`} className="w-16" />
+                              <ProgressBar percent={t.progress} label={tw("progress", { name: t.name })} className="w-16" />
                               <span className="num text-sm text-ink-2">{t.progress}%</span>
                             </span>
                           )}
@@ -261,28 +277,30 @@ export function Teamspaces({ w, data }: Omit<Props<"teamspaces">, "set">) {
 
 export function TeamspacesForm({ w, set }: Omit<Props<"teamspaces">, "data">) {
   const s = w.settings;
+  const th = useTranslations("workspace.home");
+  const tw = useTranslations("workspace.home.teamspacesWidget");
   return (
     <>
-      <Row label="View">
-        <Segmented label="View" value={s.view} onChange={(view) => set({ view })} options={TS_VIEWS.map(([v, l]) => [v, l])} />
+      <Row label={tw("view")}>
+        <Segmented label={tw("view")} value={s.view} onChange={(view) => set({ view })} options={TS_VIEWS.map(([v]) => [v, th(`options.view.${v}`)])} />
       </Row>
       <fieldset className="flex flex-col">
-        <legend className="pb-1 text-xs font-medium text-ink-3">Show</legend>
-        {TS_META.map(([v, l]) => (
-          <Check key={v} label={l} checked={s.meta.includes(v)} onChange={(on) => set({ meta: TS_META.map(([m]) => m).filter((m) => (m === v ? on : s.meta.includes(m))) })} />
+        <legend className="pb-1 text-xs font-medium text-ink-3">{tw("show")}</legend>
+        {TS_META.map(([v]) => (
+          <Check key={v} label={th(`options.meta.${v}`)} checked={s.meta.includes(v)} onChange={(on) => set({ meta: TS_META.map(([m]) => m).filter((m) => (m === v ? on : s.meta.includes(m))) })} />
         ))}
       </fieldset>
-      <Row label="Sort">
-        <Select label="Sort" value={s.sort} onChange={(v) => set({ sort: v as typeof s.sort })} options={TS_SORTS.map(([v, l]) => [v, l])} />
+      <Row label={tw("sort")}>
+        <Select label={tw("sort")} value={s.sort} onChange={(v) => set({ sort: v as typeof s.sort })} options={TS_SORTS.map(([v]) => [v, th(`options.tsSort.${v}`)])} />
       </Row>
       <fieldset className="flex flex-col">
-        <legend className="pb-1 text-xs font-medium text-ink-3">Status (none ticked: all)</legend>
+        <legend className="pb-1 text-xs font-medium text-ink-3">{tw("status")}</legend>
         {TS_STATUSES.map((v) => (
-          <Check key={v} label={STATUS_LABEL[v]} checked={s.status.includes(v)} onChange={(on) => set({ status: toggle(s.status, v, on) })} />
+          <Check key={v} label={th(`options.status.${v}`)} checked={s.status.includes(v)} onChange={(on) => set({ status: toggle(s.status, v, on) })} />
         ))}
       </fieldset>
-      <Check label="Only teamspaces I'm in" checked={s.mine} onChange={(mine) => set({ mine })} />
-      <Check label="Show archived" checked={s.archived} onChange={(archived) => set({ archived })} />
+      <Check label={tw("onlyMine")} checked={s.mine} onChange={(mine) => set({ mine })} />
+      <Check label={tw("showArchived")} checked={s.archived} onChange={(archived) => set({ archived })} />
     </>
   );
 }
@@ -291,14 +309,22 @@ export function TeamspacesForm({ w, set }: Omit<Props<"teamspaces">, "data">) {
 
 type RecentRow = HomeData["recent"][number];
 
-function dayOf(d: Date, today: Date) {
-  const days = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+/** The calendar day `d` falls on, as a count, in the chosen time zone or else the browser's. */
+function dayIndex(d: Date, loc: UserLocale) {
+  const day = loc.timeZone ? formatDate(d, { language: "en", timeZone: loc.timeZone }, { locale: "en-CA", timeZone: loc.timeZone }, { year: "numeric", month: "2-digit", day: "2-digit" }) : d.toDateString();
+  return Date.parse(day) / 86_400_000;
+}
+
+function dayOf(d: Date, today: Date, loc: UserLocale, words: { today: string; yesterday: string }) {
+  const days = Math.round(dayIndex(today, loc) - dayIndex(d, loc));
+  if (days === 0) return words.today;
+  if (days === 1) return words.yesterday;
+  return formatDate(d, loc, new Intl.DateTimeFormat().resolvedOptions(), { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
 function RecentRows({ rows }: { rows: RecentRow[] }) {
+  const th = useTranslations("workspace.home");
+  const ago = useAgo();
   return (
     <ul className="">
       {rows.map((p, i) => {
@@ -309,13 +335,13 @@ function RecentRows({ rows }: { rows: RecentRow[] }) {
               <span className="flex min-w-0 items-center gap-3">
                 {glyph}
                 <span className="flex min-w-0 flex-col">
-                  <Title>{p.title || "Untitled"}</Title>
+                  <Title>{p.title || th("untitled")}</Title>
                   <span className="num truncate text-sm text-ink-3 @min-[700px]:hidden" suppressHydrationWarning>
-                    {p.teamspace ?? "My pages"} · {ago(p.lastEditedAt)}
+                    {p.teamspace ?? th("myPages")} · {ago(p.lastEditedAt)}
                   </span>
                 </span>
               </span>
-              <span className="hidden truncate text-sm text-ink-2 @min-[700px]:block">{p.teamspace ?? "My pages"}</span>
+              <span className="hidden truncate text-sm text-ink-2 @min-[700px]:block">{p.teamspace ?? th("myPages")}</span>
               <span className="num hidden truncate text-right text-sm text-ink-3 @min-[700px]:block" suppressHydrationWarning>
                 {ago(p.lastEditedAt)}
               </span>
@@ -330,6 +356,9 @@ function RecentRows({ rows }: { rows: RecentRow[] }) {
 export function Recent({ w, data }: Omit<Props<"recent">, "set">) {
   const s = w.settings;
   const mounted = useMounted();
+  const th = useTranslations("workspace.home");
+  const tr = useTranslations("workspace.home.recent");
+  const loc = useUserLocale();
   const rows = data.recent
     .filter((p) => (s.kind === "all" || (s.kind === "tables") === (p.kind === "database")) && (!s.teamspace || (s.teamspace === "mine" ? !p.teamspaceId : p.teamspaceId === s.teamspace)))
     .slice(0, s.count);
@@ -337,15 +366,15 @@ export function Recent({ w, data }: Omit<Props<"recent">, "set">) {
   if (s.groupByDay && mounted) {
     const today = new Date();
     for (const p of rows) {
-      const day = dayOf(p.lastEditedAt!, today);
+      const day = dayOf(p.lastEditedAt!, today, loc, { today: tr("today"), yesterday: tr("yesterday") });
       if (groups.at(-1)?.[0] === day) groups.at(-1)![1].push(p);
       else groups.push([day, [p]]);
     }
   }
   return (
-    <Section title="Recently edited">
+    <Section title={th("builtin.recent.name")}>
       {!rows.length ? (
-        <Empty>{data.recent.length ? "Nothing matches this widget's filters." : "Nothing edited yet."}</Empty>
+        <Empty>{data.recent.length ? tr("noMatch") : tr("none")}</Empty>
       ) : groups.length ? (
         <div className="flex flex-col gap-4">
           {groups.map(([day, list]) => (
@@ -364,18 +393,20 @@ export function Recent({ w, data }: Omit<Props<"recent">, "set">) {
 
 export function RecentForm({ w, data, set }: Props<"recent">) {
   const s = w.settings;
+  const th = useTranslations("workspace.home");
+  const tr = useTranslations("workspace.home.recent");
   return (
     <>
-      <Row label={`Show ${s.count} pages`}>
+      <Row label={th("showPages", { count: s.count })}>
         <input type="range" min={5} max={25} value={s.count} onChange={(e) => set({ count: Number(e.target.value) })} />
       </Row>
-      <Row label="Kind">
-        <Segmented label="Kind" value={s.kind} onChange={(kind) => set({ kind })} options={RECENT_KINDS.map(([v, l]) => [v, l])} />
+      <Row label={tr("kind")}>
+        <Segmented label={tr("kind")} value={s.kind} onChange={(kind) => set({ kind })} options={RECENT_KINDS.map(([v]) => [v, th(`options.kind.${v}`)])} />
       </Row>
-      <Row label="Teamspace">
-        <Select label="Teamspace" value={s.teamspace ?? ""} onChange={(v) => set({ teamspace: v || null })} options={tsOptions(data, "My pages")} />
+      <Row label={th("teamspace")}>
+        <Select label={th("teamspace")} value={s.teamspace ?? ""} onChange={(v) => set({ teamspace: v || null })} options={tsOptions(data, th("everywhere"), th("myPages"))} />
       </Row>
-      <Check label="Group by day" checked={s.groupByDay} onChange={(groupByDay) => set({ groupByDay })} />
+      <Check label={tr("groupByDay")} checked={s.groupByDay} onChange={(groupByDay) => set({ groupByDay })} />
     </>
   );
 }
@@ -392,25 +423,29 @@ export function Members({ w, data }: Omit<Props<"members">, "set">) {
   let people = s.teamspace ? data.people.filter((p) => rank.has(p.id)) : data.people;
   if (s.sort === "role") people = [...people].sort((a, b) => (rank.get(a.id) ?? 9) - (rank.get(b.id) ?? 9));
   if (s.sort === "title") people = [...people].sort((a, b) => (a.jobTitle ?? "￿").localeCompare(b.jobTitle ?? "￿"));
+  const th = useTranslations("workspace.home");
+  const tm = useTranslations("workspace.home.membersWidget");
   return (
-    <Section title="Members" count={people.length}>
-      {people.length ? <MemberList people={people} teamspaces={data.myTeamspaces} meId={data.meId} compact={s.compact} /> : <Empty>No one in this teamspace yet.</Empty>}
+    <Section title={th("builtin.members.name")} count={people.length}>
+      {people.length ? <MemberList people={people} teamspaces={data.myTeamspaces} meId={data.meId} compact={s.compact} /> : <Empty>{tm("none")}</Empty>}
     </Section>
   );
 }
 
 export function MembersForm({ w, data, set }: Props<"members">) {
   const s = w.settings;
+  const th = useTranslations("workspace.home");
+  const tm = useTranslations("workspace.home.membersWidget");
   return (
     <>
-      <Row label="Sort">
-        <Select label="Sort" value={s.sort} onChange={(v) => set({ sort: v as typeof s.sort })} options={MEMBER_SORTS.map(([v, l]) => [v, l])} />
+      <Row label={tm("sort")}>
+        <Select label={tm("sort")} value={s.sort} onChange={(v) => set({ sort: v as typeof s.sort })} options={MEMBER_SORTS.map(([v]) => [v, th(`options.memberSort.${v}`)])} />
       </Row>
-      <Row label="Teamspace">
-        <Select label="Teamspace" value={s.teamspace ?? ""} onChange={(v) => set({ teamspace: v || null })} options={tsOptions(data)} />
+      <Row label={th("teamspace")}>
+        <Select label={th("teamspace")} value={s.teamspace ?? ""} onChange={(v) => set({ teamspace: v || null })} options={tsOptions(data, th("everywhere"))} />
       </Row>
-      <Row label="Rows">
-        <Segmented label="Rows" value={s.compact ? "compact" : "detailed"} onChange={(v) => set({ compact: v === "compact" })} options={[["detailed", "Detailed"], ["compact", "Compact"]]} />
+      <Row label={tm("rows")}>
+        <Segmented label={tm("rows")} value={s.compact ? "compact" : "detailed"} onChange={(v) => set({ compact: v === "compact" })} options={[["detailed", tm("detailed")], ["compact", tm("compact")]]} />
       </Row>
     </>
   );
@@ -419,6 +454,8 @@ export function MembersForm({ w, data, set }: Props<"members">) {
 /* Page lists: Favorites, My pages, Shared with me ------------------------------------------------------- */
 
 function PageList({ rows, empty }: { rows: { id: string; title: string; iconEmoji: string | null; lastEditedAt?: Date | null }[]; empty: string }) {
+  const th = useTranslations("workspace.home");
+  const ago = useAgo();
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
     <ul className="">
@@ -429,7 +466,7 @@ function PageList({ rows, empty }: { rows: { id: string; title: string; iconEmoj
             <PageLink id={p.id} title={p.title} glyph={glyph} className={cx("group grid min-h-(--row-list) grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-2", ROW_HOVER)}>
               <span className="flex min-w-0 items-center gap-3">
                 {glyph}
-                <Title>{p.title || "Untitled"}</Title>
+                <Title>{p.title || th("untitled")}</Title>
               </span>
               {p.lastEditedAt !== undefined ? (
                 <span className="num text-right text-sm text-ink-3" suppressHydrationWarning>
@@ -444,55 +481,68 @@ function PageList({ rows, empty }: { rows: { id: string; title: string; iconEmoj
   );
 }
 
-export const Favorites = ({ data }: { data: HomeData }) => (
-  <Section title="Favorites" count={data.favorites.length}>
-    <PageList rows={data.favorites} empty="Star a page (☆ in its top bar) to keep it here." />
-  </Section>
-);
+export function Favorites({ data }: { data: HomeData }) {
+  const th = useTranslations("workspace.home");
+  return (
+    <Section title={th("builtin.favorites.name")} count={data.favorites.length}>
+      <PageList rows={data.favorites} empty={th("lists.favorites")} />
+    </Section>
+  );
+}
 
-export const MyPages = ({ data }: { data: HomeData }) => (
-  <Section title="My pages" count={data.myPages.length} action={<NewPage />}>
-    <PageList rows={data.myPages} empty="No private pages yet." />
-  </Section>
-);
+export function MyPages({ data }: { data: HomeData }) {
+  const th = useTranslations("workspace.home");
+  return (
+    <Section title={th("builtin.mypages.name")} count={data.myPages.length} action={<NewPage />}>
+      <PageList rows={data.myPages} empty={th("lists.myPages")} />
+    </Section>
+  );
+}
 
-export const Shared = ({ data }: { data: HomeData }) => (
-  <Section title="Shared with me" count={data.shared?.length}>
-    {data.shared ? <PageList rows={data.shared} empty="Nothing shared with you yet." /> : <SkeletonText lines={2} className="py-3 text-sm" />}
-  </Section>
-);
+export function Shared({ data }: { data: HomeData }) {
+  const th = useTranslations("workspace.home");
+  return (
+    <Section title={th("builtin.shared.name")} count={data.shared?.length}>
+      {data.shared ? <PageList rows={data.shared} empty={th("lists.shared")} /> : <SkeletonText lines={2} className="py-3 text-sm" />}
+    </Section>
+  );
+}
 
 /* Inbox --------------------------------------------------------------------------------------------------- */
 
 /** The Inbox page's sentence (src/lib/inbox.ts), on one line. */
 function InboxLine({ n }: { n: HomeData["inbox"]["latest"][number] }) {
-  const s = inboxSentence(n);
+  const s = inboxSentence(n, useTranslations("events"));
+  const th = useTranslations("workspace.home");
   return (
     <>
       {s.actor ? <span className="font-medium text-ink">{s.actor} </span> : null}
       {s.verb}
-      {s.page ? <span className="font-medium text-ink"> {n.pageTitle || "Untitled"}</span> : null}
+      {s.page ? <span className="font-medium text-ink"> {n.pageTitle || th("untitled")}</span> : null}
     </>
   );
 }
 
 export function Inbox({ data }: { data: HomeData }) {
   const { unread, latest } = data.inbox;
+  const th = useTranslations("workspace.home");
+  const ti = useTranslations("workspace.home.inbox");
+  const loc = useUserLocale();
   return (
     <Section
-      title="Inbox"
+      title={th("builtin.inbox.name")}
       count={unread}
       action={
         <Link href="/inbox" className={HEADER_LINK}>
-          Open Inbox
+          {ti("open")}
         </Link>
       }
     >
       {!latest.length ? (
-        <Empty>Nothing in your Inbox.</Empty>
+        <Empty>{ti("none")}</Empty>
       ) : (
         <>
-          <p className="num pb-2 text-sm text-ink-3">{unread ? `${unread} unread` : "All read"}</p>
+          <p className="num pb-2 text-sm text-ink-3">{unread ? ti("unread", { count: unread }) : ti("allRead")}</p>
           <ul className="">
             {latest.map((n) => (
               <li key={n.id} className="border-b border-line">
@@ -503,8 +553,8 @@ export function Inbox({ data }: { data: HomeData }) {
                       <InboxLine n={n} />
                     </span>
                     <span className="num text-xs text-ink-3" suppressHydrationWarning>
-                      {timeAgo(n.createdAt)}
-                      {n.readAt ? "" : " · Unread"}
+                      {formatRelative(n.createdAt, loc, Date.now())}
+                      {n.readAt ? "" : ti("unreadMark")}
                     </span>
                   </span>
                 </Link>
@@ -523,12 +573,14 @@ export function Templates({ data }: { data: HomeData }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
+  const th = useTranslations("workspace.home");
+  const tt = useTranslations("workspace.home.templates");
   return (
     <Section
-      title="Templates"
+      title={th("builtin.templates.name")}
       action={
         <Link href="/templates" className={HEADER_LINK}>
-          All templates
+          {tt("all")}
         </Link>
       }
     >
@@ -550,7 +602,7 @@ export function Templates({ data }: { data: HomeData }) {
             >
               <Glyph emoji={t.icon} fallback={<IconTemplate size={16} className="text-ink-3" />} />
               <Title>{t.name}</Title>
-              <span className="ml-auto text-sm text-ink-3 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">New page</span>
+              <span className="ml-auto text-sm text-ink-3 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">{th("newPage")}</span>
             </button>
           </li>
         ))}
@@ -560,7 +612,7 @@ export function Templates({ data }: { data: HomeData }) {
           {error}
         </p>
       ) : (
-        <p className="pt-2 text-xs text-ink-3">{pending ? "Creating…" : "Makes a page in My pages."}</p>
+        <p className="pt-2 text-xs text-ink-3">{pending ? tt("creating") : tt("makes")}</p>
       )}
     </Section>
   );
@@ -574,11 +626,17 @@ const ComponentBody = dynamic(() => import("@/components/editor/components/Compo
   loading: () => <SkeletonText lines={2} className="py-2 text-sm" />,
 });
 
-export const componentTitle = (w: Extract<Widget, { type: "component" }>) => parseConfig(w.settings.config).title || CATALOGUE.find((i) => i.kind === w.settings.kind)?.name || "Component";
+/** `fallback`: for a kind the catalogue doesn't name. The catalogue's own names are shared with the editor and stay as they are. */
+export function componentTitle(w: Extract<Widget, { type: "component" }>, tc: ReturnType<typeof useTranslations>, fallback: string) {
+  const item = CATALOGUE.find((i) => i.kind === w.settings.kind);
+  return parseConfig(w.settings.config).title || (item ? tc(`${item.key}.name`) : fallback);
+}
 
 export function Component({ w }: Omit<Props<"component">, "set" | "data">) {
+  const th = useTranslations("workspace.home");
+  const tc = useTranslations("labels.component");
   return (
-    <Section title={componentTitle(w)}>
+    <Section title={componentTitle(w, tc, th("component"))}>
       <div className="pt-2">
         <ComponentBody kind={w.settings.kind} c={parseConfig(w.settings.config)} />
       </div>

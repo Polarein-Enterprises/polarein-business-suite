@@ -14,6 +14,8 @@ import { capLevel, contextGrant, meetingLevel, meetingReveal, meetingScope, reve
 import { readSecurity } from "../../lib/org-security";
 import { readMeetingSettings } from "../../lib/meetings/settings";
 import { db, schema } from "../db";
+import { translator } from "../../i18n/translator";
+import { localesFor, perLanguage } from "../recipient-words";
 
 const { meetings, meetingAttendees, meetingShareScopes, pages, pageShares, teamMembers, teamspaceMembers, teamspaces, users, workspaces, meetingJobs, notifications } = schema;
 export type User = typeof users.$inferSelect;
@@ -266,12 +268,24 @@ export async function enqueue(q: Q, kind: JobKind, payload: Record<string, unkno
 
 /* Inbox alerts: notifications rows of kind "meeting" on the meeting's page ------------------------------- */
 
-export async function notify(q: Q, input: { workspaceId: string; userIds: string[]; actorId: string | null; meetingId: string; sourceId: string; subject: string; message?: string; invite?: boolean; extra?: { suggestion?: string } }) {
+/** A sentence in the receiver's words (the "server.meeting" messages). */
+export type Say = (t: (key: string, values?: Record<string, string | number>) => string) => string;
+
+export async function notify(q: Q, input: { workspaceId: string; userIds: string[]; actorId: string | null; meetingId: string; sourceId: string; subject: Say; message?: Say | string; invite?: boolean; extra?: { suggestion?: string } }) {
   const ids = [...new Set(input.userIds)].filter((u) => u !== input.actorId);
   if (!ids.length) return;
+  const locale = await localesFor(q, ids);
+  const words = perLanguage((language) => {
+    const t = translator(language, "server.meeting");
+    return t;
+  });
+  const detail = (userId: string) => {
+    const t = words(locale(userId).language);
+    return { subject: input.subject(t), message: typeof input.message === "function" ? input.message(t) : input.message, ...(input.invite ? { invite: true } : {}), ...(input.extra ?? {}) };
+  };
   await q
     .insert(notifications)
-    .values(ids.map((userId) => ({ workspaceId: input.workspaceId, userId, actorId: input.actorId, pageId: input.meetingId, kind: "meeting" as const, sourceId: input.sourceId, detail: { subject: input.subject, message: input.message, ...(input.invite ? { invite: true } : {}), ...(input.extra ?? {}) } })))
+    .values(ids.map((userId) => ({ workspaceId: input.workspaceId, userId, actorId: input.actorId, pageId: input.meetingId, kind: "meeting" as const, sourceId: input.sourceId, detail: detail(userId) })))
     .onConflictDoNothing();
 }
 

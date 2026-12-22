@@ -6,6 +6,7 @@
  * the workspace's time zone and the dialog says so. It can repeat; each repeat is its own planned meeting.
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass } from "@/components/ui/Input";
@@ -18,14 +19,13 @@ import { zonedToUtc } from "../list/sections";
 import { AttendeePicker, type Attendee } from "./AttendeePicker";
 import { ClientPicker } from "./ClientPicker";
 import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
-import { kindLabel, MAX_OCCURRENCES, MEETING_KINDS, REMINDER_MINUTES, type MeetingKind } from "@/lib/meetings/options";
+import { MAX_OCCURRENCES, MEETING_KINDS, REMINDER_MINUTES, type MeetingKind } from "@/lib/meetings/options";
 import { PlatformNote, PlatformSelect, type PlatformChoice } from "./PlatformPicker";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { attendeesFor, checkboxClass, selectClass, stickyFooter, type MeetingFormContext, type StartContext } from "./StartDialog";
 
-const REPEATS = { none: "Does not repeat", day: "Daily", week: "Weekly", month: "Monthly" } as const;
+const REPEATS = ["none", "day", "week", "month"] as const;
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];
-const lengthLabel = (n: number) => (n < 60 ? `${n} min` : `${n / 60 === Math.floor(n / 60) ? n / 60 : (n / 60).toFixed(1)} h`);
 
 /** The next half hour after `now`: its day ("YYYY-MM-DD") and time ("HH:MM") in the zone. */
 function nextSlot(now: Date, timeZone: string) {
@@ -50,14 +50,18 @@ function lengthFor(p: SchedulePrefill) {
 }
 
 export function ScheduleDialog({ open, onOpenChange, startContext, platform, onPlatform, onScheduled, prefill, ...ctx }: MeetingFormContext & { open: boolean; onOpenChange: (o: boolean) => void; startContext?: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onScheduled: (message: string) => void; prefill?: SchedulePrefill | null }) {
+  const t = useTranslations("meetings.schedule");
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title="Schedule a meeting" className="max-w-xl">
+    <Dialog open={open} onOpenChange={onOpenChange} title={t("title")} className="max-w-xl">
       <ScheduleForm {...ctx} prefill={prefill ?? null} startContext={startContext ?? null} platform={platform} onPlatform={onPlatform} onDone={(m) => (onOpenChange(false), onScheduled(m))} />
     </Dialog>
   );
 }
 
 function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspaces, notetaker, startContext, platform, onPlatform, onDone, prefill }: MeetingFormContext & { prefill: SchedulePrefill | null; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void; onDone: (message: string) => void }) {
+  const t = useTranslations("meetings.schedule");
+  const tc = useTranslations("meetings.context");
+  const lengthLabel = (n: number) => (n < 60 ? t("minutes", { count: n }) : t("hours", { count: n / 60 === Math.floor(n / 60) ? String(n / 60) : (n / 60).toFixed(1) }));
   const now = useMemo(() => new Date(), []);
   const today = dayKey(now, timeZone);
   const ids = useId();
@@ -75,7 +79,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const [customUrl, setCustomUrl] = useState("");
   const [dialIn, setDialIn] = useState("");
   const [tz, setTz] = useState(timeZone);
-  const [repeat, setRepeat] = useState<keyof typeof REPEATS>("none");
+  const [repeat, setRepeat] = useState<(typeof REPEATS)[number]>("none");
   const [every, setEvery] = useState(1);
   const [times, setTimes] = useState(4);
   const [waitingRoom, setWaitingRoom] = useState(false);
@@ -93,7 +97,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const googleEmail = video && platform === "google_meet";
   const startsAt = zonedToUtc(date, time, tz);
   const past = startsAt !== null && startsAt.getTime() < Date.now() - 60_000;
-  const timeError = !startsAt ? "Pick a date and a start time." : past ? "That time has already passed. Pick a later time." : undefined;
+  const timeError = !startsAt ? t("pickStart") : past ? t("passed") : undefined;
   const pageNeeded = context.type === "page" && !context.id;
   const form = useRef<HTMLFormElement>(null);
   // The menu that opened this dialog hands focus back to its button as it closes; take it again for the title.
@@ -106,7 +110,7 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !startsAt || timeError || pageNeeded || missingTitle) return;
-    if (video && platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError("Paste the meeting link (it must start with https://).");
+    if (video && platform === "other" && !/^https:\/\/\S+$/.test(customUrl.trim())) return setError(t("needLink"));
     setBusy(true);
     setError(null);
     const r = await scheduleMeeting({
@@ -128,18 +132,18 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
     setBusy(false);
     if (!r.ok) return setError(r.error);
     const link = r.data.link;
-    onDone(link && !link.ok ? `Scheduled. ${link.message}` : "series" in r.data ? `${r.data.series.length} meetings scheduled` : "Meeting scheduled");
+    onDone(link && !link.ok ? t("scheduledNote", { message: link.message }) : "series" in r.data ? t("series", { count: r.data.series.length }) : t("scheduled"));
   };
 
   return (
     <form ref={form} onSubmit={submit} className="flex flex-col gap-4">
-      <Field label="Title">{(f) => <Input {...f} value={title} maxLength={200} required autoFocus placeholder="Meeting title" onChange={(e) => setTitle(e.target.value)} />}</Field>
+      <Field label={t("titleLabel")}>{(f) => <Input {...f} value={title} maxLength={200} required autoFocus placeholder={t("titlePlaceholder")} onChange={(e) => setTitle(e.target.value)} />}</Field>
 
       <div className="flex flex-col gap-1.5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_7.5rem_7.5rem]">
-          <Field label="Date" className="col-span-2 sm:col-span-1">{(f) => <Input {...f} type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} className="num" />}</Field>
-          <Field label="Starts">{(f) => <Input {...f} type="time" step={300} value={time} onChange={(e) => setTime(e.target.value)} className="num" />}</Field>
-          <Field label="Length">
+          <Field label={t("date")} className="col-span-2 sm:col-span-1">{(f) => <Input {...f} type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} className="num" />}</Field>
+          <Field label={t("starts")}>{(f) => <Input {...f} type="time" step={300} value={time} onChange={(e) => setTime(e.target.value)} className="num" />}</Field>
+          <Field label={t("length")}>
             {(f) => (
               <select {...f} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className={cx(selectClass, "num")}>
                 {LENGTHS.map((n) => (
@@ -161,54 +165,54 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
 
       {kind === "video" ? (
         <>
-          <Field label="Video platform">{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
-          {platform === "other" ? <Field label="Meeting link">{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
+          <Field label={t("platform")}>{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
+          {platform === "other" ? <Field label={t("meetingLink")}>{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
         </>
       ) : null}
 
       <div className="flex flex-col gap-1.5">
-        <span id={`${ids}-att`} className="text-sm font-medium text-ink-2">Attendees</span>
+        <span id={`${ids}-att`} className="text-sm font-medium text-ink-2">{t("attendees")}</span>
         <AttendeePicker people={people} value={attendees} onChange={setAttendees} />
       </div>
 
       <>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Kind of meeting">
+            <Field label={t("kindLabel")}>
               {(f) => (
                 <select {...f} value={kind} onChange={(e) => setKind(e.target.value as MeetingKind)} className={selectClass}>
                   {MEETING_KINDS.map((k) => (
                     <option key={k} value={k}>
-                      {kindLabel[k]}
+                      {t(`kind.${k}`)}
                     </option>
                   ))}
                 </select>
               )}
             </Field>
           </div>
-          {kind === "phone" ? <Field label="Dial-in number and PIN">{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder="+91 80 1234 5678, PIN 4321#" onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
-          {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? "Room or address" : "Place (optional)"}>{(f) => <Input {...f} value={location} maxLength={300} placeholder="Room, address or phone" onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
-          <Field label={<span className="inline-flex items-center gap-1">Where it lives <InfoTip text={contextHint(context)} /></span>}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
-          <Field label="Agenda">{(f) => <Textarea {...f} value={agenda} maxLength={5000} rows={3} placeholder="What to cover" onChange={(e) => setAgenda(e.target.value)} />}</Field>
+          {kind === "phone" ? <Field label={t("dialIn")}>{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder={t("dialInPlaceholder")} onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
+          {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? t("room") : t("placeOptional")}>{(f) => <Input {...f} value={location} maxLength={300} placeholder={t("placePlaceholder")} onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
+          <Field label={<span className="inline-flex items-center gap-1">{t("where")} <InfoTip text={contextHint(context, tc)} /></span>}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
+          <Field label={t("agenda")}>{(f) => <Textarea {...f} value={agenda} maxLength={5000} rows={3} placeholder={t("agendaPlaceholder")} onChange={(e) => setAgenda(e.target.value)} />}</Field>
           <ClientPicker value={clients} onChange={setClients} />
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Repeat">
+            <Field label={t("repeatLabel")}>
               {(f) => (
-                <select {...f} value={repeat} onChange={(e) => setRepeat(e.target.value as keyof typeof REPEATS)} className={selectClass}>
-                  {Object.entries(REPEATS).map(([k, l]) => (
+                <select {...f} value={repeat} onChange={(e) => setRepeat(e.target.value as (typeof REPEATS)[number])} className={selectClass}>
+                  {REPEATS.map((k) => (
                     <option key={k} value={k}>
-                      {l}
+                      {t(`repeat.${k}`)}
                     </option>
                   ))}
                 </select>
               )}
             </Field>
-            <Field label="Reminder">
+            <Field label={t("reminder")}>
               {(f) => (
                 <select {...f} value={reminder} onChange={(e) => setReminder(Number(e.target.value))} className={selectClass}>
-                  <option value={0}>None</option>
+                  <option value={0}>{t("noReminder")}</option>
                   {REMINDER_MINUTES.map((n) => (
                     <option key={n} value={n}>
-                      {n >= 1440 ? "1 day before" : `${n} min before`}
+                      {n >= 1440 ? t("dayBefore") : t("minutesBefore", { count: n })}
                     </option>
                   ))}
                 </select>
@@ -217,11 +221,11 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
           </div>
           {repeat !== "none" ? (
             <div className="grid grid-cols-2 gap-3">
-              <Field label={`Every (${repeat === "day" ? "days" : repeat === "week" ? "weeks" : "months"})`}>{(f) => <Input {...f} type="number" min={1} max={30} value={every} onChange={(e) => setEvery(Math.max(1, Number(e.target.value) || 1))} className="num" />}</Field>
-              <Field label={<span className="inline-flex items-center gap-1">Number of meetings <InfoTip text={`Up to ${MAX_OCCURRENCES}. Each is planned (and gets its own link) now.`} /></span>}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
+              <Field label={t("every", { unit: repeat === "day" ? t("days") : repeat === "week" ? t("weeks") : t("months") })}>{(f) => <Input {...f} type="number" min={1} max={30} value={every} onChange={(e) => setEvery(Math.max(1, Number(e.target.value) || 1))} className="num" />}</Field>
+              <Field label={<span className="inline-flex items-center gap-1">{t("count")} <InfoTip text={t("countTip", { max: MAX_OCCURRENCES })} /></span>}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
             </div>
           ) : null}
-          <Field label="Time zone">
+          <Field label={t("timeZone")}>
             {(f) => (
               <select {...f} value={tz} onChange={(e) => setTz(e.target.value)} className={selectClass}>
                 {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((z) => (
@@ -239,21 +243,21 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
             </label>
           ) : null}
           {googleEmail ? (
-            <label className="flex w-fit items-center gap-2 text-sm text-ink-2" title="Google emails each attendee the invitation, and any later change or cancellation">
-              Email invitations
-              <Switch checked={emailInvites} onChange={(e) => setEmailChoice(e.target.checked)} aria-label="Email invitations" />
+            <label className="flex w-fit items-center gap-2 text-sm text-ink-2" title={t("emailTip")}>
+              {t("email")}
+              <Switch checked={emailInvites} onChange={(e) => setEmailChoice(e.target.checked)} aria-label={t("email")} />
             </label>
           ) : null}
           {video && ["zoom", "teams", "webex"].includes(platform) ? (
             <label className="flex items-start gap-2 text-sm text-ink-2">
               <input type="checkbox" className={checkboxClass} checked={waitingRoom} onChange={(e) => setWaitingRoom(e.target.checked)} />
-              Waiting room: people wait until the host lets them in
+              {t("waitingRoom")}
             </label>
           ) : null}
           <label className="flex items-start gap-2 text-sm text-ink-2">
             <input type="checkbox" className={checkboxClass} checked={autoTranscribe} onChange={(e) => setAutoTranscribe(e.target.checked)} />
             <span className="inline-flex items-center gap-1">
-              Transcribe automatically <InfoTip text="Starts transcribing at the start time with no click: the notetaker joins the call, or your open PBS tab records the microphone if it does not. It stops when the meeting really ends, then writes the notes. Turning this on is your consent to record." />
+              {t("auto")} <InfoTip text={t("autoTip")} />
             </span>
           </label>
       </>
@@ -266,10 +270,10 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
       ) : null}
       <div className={cx(stickyFooter, "justify-end")}>
         <DialogClose asChild>
-          <Button variant="ghost">Cancel</Button>
+          <Button variant="ghost">{t("cancel")}</Button>
         </DialogClose>
         <Button type="submit" variant="primary" disabled={busy || Boolean(timeError) || pageNeeded || missingTitle}>
-          {busy ? "Scheduling…" : "Schedule"}
+          {busy ? t("scheduling") : t("submit")}
         </Button>
       </div>
     </form>

@@ -4,6 +4,7 @@
  * 7.2.11 Table Forms builder: create multiple forms per table, toggle required & hidden pre-filled fields,
  * customize thank-you text, and copy public `/f/[token]` share links.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition } from "react";
 import { createDatabaseForm, deleteDatabaseForm, formChoices, listDatabaseForms, regenerateFormToken, updateDatabaseForm, type DatabaseForm } from "@/server/form-actions";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -63,6 +64,7 @@ export function FormsDialog({
   props: Prop[];
   readOnly: boolean;
 }) {
+  const t = useTranslations("database.forms");
   const [open, setOpen] = useState(false);
   const [forms, setForms] = useState<DatabaseForm[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -130,7 +132,7 @@ export function FormsDialog({
         chosenUserIds: f.chosenUserIds,
         opensAt: f.opensAt,
         opensRepeat: f.opensAt ? f.opensRepeat : null,
-      }).catch(() => ({ ok: false as const, error: "Couldn't save. Check your connection and try again." }));
+      }).catch(() => ({ ok: false as const, error: t("couldntSave") }));
       setNote(r.ok ? "Saved" : r.error);
       if (r.ok) setTimeout(() => setNote(""), 2500);
     });
@@ -146,7 +148,7 @@ export function FormsDialog({
   };
 
   const remove = (f: DatabaseForm) => {
-    if (!confirm(`Delete “${f.name}”? Its link stops working at once. Rows it already created stay in the table.`)) return;
+    if (!confirm(t("confirmDelete", { name: f.name }))) return;
     const id = f.id;
     start(async () => {
       const r = await deleteDatabaseForm(id);
@@ -158,7 +160,7 @@ export function FormsDialog({
   };
 
   const regenerate = (f: DatabaseForm) => {
-    if (!confirm("Make a new link for this form? The current link stops working at once.")) return;
+    if (!confirm(t("confirmLink"))) return;
     start(async () => {
       const r = await regenerateFormToken(f.id);
       if (!r.ok) return alert(r.error);
@@ -179,18 +181,18 @@ export function FormsDialog({
       onOpenChange={setOpen}
       trigger={
         <Button size="sm" variant="ghost" icon={<IconDocument size={14} />}>
-          Forms
+          {t("trigger")}
         </Button>
       }
-      title="Table forms"
+      title={t("title")}
     >
       <div className="flex flex-col gap-3">
         {restricted ? (
           <p role="note" className="rounded-sm bg-warning-soft px-3 py-2 text-sm text-warning-ink">
-            This table has restricted access. A form link lets anyone who has it add rows, so only people with Full access can create or change forms here.
+            {t("restricted")}
           </p>
         ) : null}
-        {!notEditor && !canManage ? <p className="text-sm text-ink-3">Only people with Full access on this table can create or change forms.</p> : null}
+        {!notEditor && !canManage ? <p className="text-sm text-ink-3">{t("fullAccessOnly")}</p> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1 border-b border-line">
           {forms.map((f) => (
             <button
@@ -203,22 +205,22 @@ export function FormsDialog({
                 f.id === active?.id ? "border-accent text-ink" : "border-transparent text-ink-3 hover:text-ink",
               )}
             >
-              {f.name || "Untitled form"}
+              {f.name || t("untitled")}
             </button>
           ))}
           {!readOnly ? (
             <Button size="sm" variant="ghost" icon={<IconPlus size={13} />} disabled={pending} onClick={createNew} className="mb-1">
-              New form
+              {t("new")}
             </Button>
           ) : null}
         </div>
 
         {!active ? (
           <div className="flex flex-col items-start gap-3 py-4">
-            <p className="text-sm text-ink-3">No forms yet. Create one to share a submission link.</p>
+            <p className="text-sm text-ink-3">{t("empty")}</p>
             {!readOnly ? (
               <Button variant="primary" icon={<IconPlus size={14} />} disabled={pending} onClick={createNew}>
-                New form
+                {t("new")}
               </Button>
             ) : null}
           </div>
@@ -230,84 +232,84 @@ export function FormsDialog({
               </a>
               <div className="flex items-center gap-1">
                 <Button size="sm" onClick={() => copyShareUrl(active.token)} icon={copied ? <IconCheck size={13} className="text-success-ink" /> : <IconCopy size={13} />}>
-                  {copied ? "Copied link" : "Copy link"}
+                  {copied ? t("copied") : t("copy")}
                 </Button>
                 {!readOnly ? (
                   <>
                     <Button size="sm" variant="ghost" disabled={pending} onClick={() => regenerate(active)} icon={<IconRefresh size={13} />}>
-                      New link
+                      {t("newLink")}
                     </Button>
-                    <IconButton label="Delete form" size="sm" disabled={pending} onClick={() => remove(active)} icon={<IconTrash size={14} />} className="text-ink-3 hover:bg-danger-soft hover:text-danger-ink" />
+                    <IconButton label={t("delete")} size="sm" disabled={pending} onClick={() => remove(active)} icon={<IconTrash size={14} />} className="text-ink-3 hover:bg-danger-soft hover:text-danger-ink" />
                   </>
                 ) : null}
               </div>
             </div> : null}
 
             <div className="grid gap-3">
-              <Field id="fb-name" label="Form name"><input id="fb-name" maxLength={80} disabled={readOnly} value={active.name} onChange={(e) => patchLocal(active.id, { name: e.target.value })} className={inputClass} /></Field>
-              <Field id="fb-title" label="Heading"><input id="fb-title" maxLength={120} disabled={readOnly} value={active.title} onChange={(e) => patchLocal(active.id, { title: e.target.value })} className={inputClass} /></Field>
-              <Field id="fb-desc" label="Intro"><textarea id="fb-desc" rows={2} maxLength={2000} disabled={readOnly} value={active.description ?? ""} onChange={(e) => patchLocal(active.id, { description: e.target.value || null })} className={cx(inputClass, "h-auto py-1.5")} /></Field>
+              <Field id="fb-name" label={t("name")}><input id="fb-name" maxLength={80} disabled={readOnly} value={active.name} onChange={(e) => patchLocal(active.id, { name: e.target.value })} className={inputClass} /></Field>
+              <Field id="fb-title" label={t("heading")}><input id="fb-title" maxLength={120} disabled={readOnly} value={active.title} onChange={(e) => patchLocal(active.id, { title: e.target.value })} className={inputClass} /></Field>
+              <Field id="fb-desc" label={t("intro")}><textarea id="fb-desc" rows={2} maxLength={2000} disabled={readOnly} value={active.description ?? ""} onChange={(e) => patchLocal(active.id, { description: e.target.value || null })} className={cx(inputClass, "h-auto py-1.5")} /></Field>
               <div className="grid grid-cols-2 gap-3">
-                <Field id="fb-btn" label="Button text"><input id="fb-btn" maxLength={30} disabled={readOnly} value={active.submitLabel} onChange={(e) => patchLocal(active.id, { submitLabel: e.target.value })} className={inputClass} /></Field>
-                <Field id="fb-redirect" label="Go to this address after sending (https)"><input id="fb-redirect" type="url" disabled={readOnly} placeholder="https://" value={active.redirectUrl ?? ""} onChange={(e) => patchLocal(active.id, { redirectUrl: e.target.value || null })} className={inputClass} /></Field>
+                <Field id="fb-btn" label={t("buttonText")}><input id="fb-btn" maxLength={30} disabled={readOnly} value={active.submitLabel} onChange={(e) => patchLocal(active.id, { submitLabel: e.target.value })} className={inputClass} /></Field>
+                <Field id="fb-redirect" label={t("redirect")}><input id="fb-redirect" type="url" disabled={readOnly} placeholder="https://" value={active.redirectUrl ?? ""} onChange={(e) => patchLocal(active.id, { redirectUrl: e.target.value || null })} className={inputClass} /></Field>
               </div>
-              <Field id="fb-thanks" label="Thank-you message"><input id="fb-thanks" maxLength={500} disabled={readOnly} value={active.thankYou} onChange={(e) => patchLocal(active.id, { thankYou: e.target.value })} className={inputClass} /></Field>
+              <Field id="fb-thanks" label={t("thanks")}><input id="fb-thanks" maxLength={500} disabled={readOnly} value={active.thankYou} onChange={(e) => patchLocal(active.id, { thankYou: e.target.value })} className={inputClass} /></Field>
             </div>
 
             <div className="grid gap-3 border-t border-line pt-3">
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-2">
-                <Segmented label="Status" value={active.status} onChange={(status) => patchLocal(active.id, { status })} options={[{ value: "draft", label: "Draft", disabled: readOnly }, { value: "open", label: "Open", disabled: readOnly }, { value: "closed", label: "Closed", disabled: readOnly }]} />
+                <Segmented label={t("status")} value={active.status} onChange={(status) => patchLocal(active.id, { status })} options={[{ value: "draft", label: t("draft"), disabled: readOnly }, { value: "open", label: t("open"), disabled: readOnly }, { value: "closed", label: t("closed"), disabled: readOnly }]} />
                 {active.status === "open" && active.maxSubmissions !== null && active.submissionsCount >= active.maxSubmissions ? (
-                  <span className="text-sm text-warning-ink">Closed (answer limit reached)</span>
+                  <span className="text-sm text-warning-ink">{t("closedLimit")}</span>
                 ) : active.status === "open" && active.acceptUntil && new Date(active.acceptUntil) <= new Date() ? (
-                  <span className="text-sm text-warning-ink">Closed (date passed)</span>
+                  <span className="text-sm text-warning-ink">{t("closedDate")}</span>
                 ) : null}
                 <Segmented
-                  label="Who can open it"
+                  label={t("access")}
                   value={active.access}
                   onChange={(a) => patchLocal(active.id, { access: a })}
-                  options={[{ value: "members", label: "Signed-in people", disabled: readOnly }, { value: "chosen", label: "Chosen people", disabled: readOnly }, { value: "public", label: "Anyone with the link", disabled: readOnly }]}
+                  options={[{ value: "members", label: t("members"), disabled: readOnly }, { value: "chosen", label: t("chosen"), disabled: readOnly }, { value: "public", label: t("public"), disabled: readOnly }]}
                 />
               </div>
-              {active.access === "chosen" ? <PeoplePick label="Chosen people" people={choices.people} value={active.chosenUserIds} onChange={(v) => patchLocal(active.id, { chosenUserIds: v })} disabled={readOnly} max={100} /> : null}
+              {active.access === "chosen" ? <PeoplePick label={t("chosen")} people={choices.people} value={active.chosenUserIds} onChange={(v) => patchLocal(active.id, { chosenUserIds: v })} disabled={readOnly} max={100} /> : null}
               <div className="grid grid-cols-2 gap-3">
-                <Field id="fb-opens" label="Opens">
+                <Field id="fb-opens" label={t("opens")}>
                   <input id="fb-opens" type="datetime-local" disabled={readOnly} value={active.opensAt ? toLocalInput(active.opensAt) : ""} onChange={(e) => patchLocal(active.id, e.target.value ? { opensAt: new Date(e.target.value).toISOString() } : { opensAt: null, opensRepeat: null })} className={inputClass} />
                 </Field>
-                <Field id="fb-repeat" label="Repeat">
+                <Field id="fb-repeat" label={t("repeat")}>
                   <select id="fb-repeat" disabled={readOnly || !active.opensAt} value={active.opensRepeat ?? ""} onChange={(e) => patchLocal(active.id, { opensRepeat: (e.target.value || null) as DatabaseForm["opensRepeat"] })} className={selectClass}>
-                    <option value="">Never</option>
-                    <option value="daily">Daily</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
+                    <option value="">{t("never")}</option>
+                    <option value="daily">{t("daily")}</option>
+                    <option value="weekly">{t("weekly")}</option>
+                    <option value="monthly">{t("monthly")}</option>
                   </select>
                 </Field>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <Field id="fb-until" label="Close on">
+                <Field id="fb-until" label={t("closeOn")}>
                   <input id="fb-until" type="datetime-local" disabled={readOnly} value={active.acceptUntil ? toLocalInput(active.acceptUntil) : ""} onChange={(e) => patchLocal(active.id, { acceptUntil: e.target.value ? new Date(e.target.value).toISOString() : null })} className={inputClass} />
                 </Field>
-                <Field id="fb-max" label="Close after N answers">
+                <Field id="fb-max" label={t("closeAfter")}>
                   <input id="fb-max" type="number" min={1} disabled={readOnly} value={active.maxSubmissions ?? ""} onChange={(e) => patchLocal(active.id, { maxSubmissions: e.target.value ? Math.max(1, Math.floor(Number(e.target.value))) : null })} className={inputClass} />
                 </Field>
               </div>
-              <Field id="fb-template" label="Template for new rows">
+              <Field id="fb-template" label={t("template")}>
                 <select id="fb-template" disabled={readOnly} value={active.rowTemplateId ?? ""} onChange={(e) => patchLocal(active.id, { rowTemplateId: e.target.value || null })} className={selectClass}>
-                  <option value="">None</option>
-                  {choices.templates.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
+                  <option value="">{t("none")}</option>
+                  {choices.templates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
                   ))}
                 </select>
               </Field>
-              <PeoplePick label="Tell these people" people={choices.people} value={active.notifyUserIds} onChange={(v) => patchLocal(active.id, { notifyUserIds: v })} disabled={readOnly} max={20} />
+              <PeoplePick label={t("tell")} people={choices.people} value={active.notifyUserIds} onChange={(v) => patchLocal(active.id, { notifyUserIds: v })} disabled={readOnly} max={20} />
               <label className="flex items-center gap-2 text-sm text-ink-2">
                 <input type="checkbox" disabled={readOnly} checked={active.notifyOwners} onChange={(e) => patchLocal(active.id, { notifyOwners: e.target.checked })} className={checkClass} />
-                Notify table owners on submit
+                {t("notifyOwners")}
               </label>
             </div>
 
             <div className="flex flex-col gap-0.5 border-t border-line pt-3">
-              <p className="mb-1 text-xs font-medium text-ink-3">Fields</p>
+              <p className="mb-1 text-xs font-medium text-ink-3">{t("fields")}</p>
               {orderedProps.map((prop) => {
                 const f = active.fields.find((x) => x.propId === prop.id);
                 const included = Boolean(f);
@@ -346,16 +348,16 @@ export function FormsDialog({
                       <>
                         <label className="flex items-center gap-1.5 text-ink-3">
                           <input type="checkbox" disabled={readOnly} checked={Boolean(f.required)} onChange={(e) => setField({ required: e.target.checked })} className={checkClass} />
-                          Required
+                          {t("required")}
                         </label>
                         <label className="flex items-center gap-1.5 text-ink-3">
                           <input type="checkbox" disabled={readOnly} checked={Boolean(f.hidden)} onChange={(e) => setField({ hidden: e.target.checked })} className={checkClass} />
-                          Hidden
+                          {t("hidden")}
                         </label>
                         {f.hidden && (prop.type === "select" || prop.type === "status") ? (
                           <select
                             disabled={readOnly}
-                            aria-label={`Pre-fill value for ${prop.name}`}
+                            aria-label={t("prefillOne", { name: prop.name })}
                             value={(() => {
                               const v = optionValue(prop, f.defaultValue);
                               return typeof v === "string" && prop.options.some((o) => o.id === v) ? v : "";
@@ -363,7 +365,7 @@ export function FormsDialog({
                             onChange={(e) => setField({ defaultValue: e.target.value || undefined })}
                             className={cx(selectClass, "h-7 w-40 text-sm")}
                           >
-                            <option value="">No pre-fill</option>
+                            <option value="">{t("noPrefill")}</option>
                             {prop.options.map((o) => (
                               <option key={o.id} value={o.id}>
                                 {o.name}
@@ -371,8 +373,8 @@ export function FormsDialog({
                             ))}
                           </select>
                         ) : f.hidden && prop.type === "multi_select" ? (
-                          <div role="group" aria-label={`Pre-fill values for ${prop.name}`} className="flex basis-full flex-wrap gap-1 pl-6">
-                            {prop.options.length ? null : <span className="text-ink-3">No options yet</span>}
+                          <div role="group" aria-label={t("prefillMany", { name: prop.name })} className="flex basis-full flex-wrap gap-1 pl-6">
+                            {prop.options.length ? null : <span className="text-ink-3">{t("noOptions")}</span>}
                             {prop.options.map((o) => {
                               const cur = optionValue(prop, f.defaultValue);
                               const arr = Array.isArray(cur) ? cur.filter((x): x is string => prop.options.some((p) => p.id === x)) : [];
@@ -400,10 +402,10 @@ export function FormsDialog({
                         ) : f.hidden ? (
                           <input
                             disabled={readOnly}
-                            aria-label={`Pre-fill value for ${prop.name}`}
+                            aria-label={t("prefillOne", { name: prop.name })}
                             value={f.defaultValue === undefined || f.defaultValue === null ? "" : String(f.defaultValue)}
                             onChange={(e) => setField({ defaultValue: e.target.value })}
-                            placeholder="Pre-fill value or @today"
+                            placeholder={t("prefillPlaceholder")}
                             className={cx(inputClass, "h-7 w-40 text-sm")}
                           />
                         ) : null}
@@ -416,9 +418,9 @@ export function FormsDialog({
 
             {!readOnly ? (
               <div className="flex items-center justify-end gap-3 pt-1">
-                {note ? <span role="status" className={cx("text-sm", note === "Saved" ? "text-success-ink" : "text-danger-ink")}>{note}</span> : null}
+                {note ? <span role="status" className={cx("text-sm", note === "Saved" ? "text-success-ink" : "text-danger-ink")}>{note === "Saved" ? t("saved") : note}</span> : null}
                 <Button variant="primary" disabled={pending} onClick={() => saveForm(active)}>
-                  {pending ? "Saving…" : "Save form"}
+                  {pending ? t("saving") : t("save")}
                 </Button>
               </div>
             ) : null}

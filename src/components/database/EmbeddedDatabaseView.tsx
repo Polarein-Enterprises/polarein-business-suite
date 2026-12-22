@@ -6,6 +6,7 @@
  * An inline database shows the database's own views: the tabs of its full page, edited in either place (Notion's model).
  * A linked view has views of its own over the database, and says so in its header.
  */
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
 import { addBlockView, claimEmbeddedView, deleteBlockView, duplicateBlockView, loadLinkedView, updateLinkedView, type LinkedViewPayload } from "@/server/linked-view-actions";
@@ -90,6 +91,7 @@ export function EmbeddedDatabaseView({
   /** M3: the block showing it, for an editor; a view owned by another block (a duplicate) is copied first and `onClaimed` gets the copy. */
   claim?: { hostPageId: string; blockId: string; onClaimed: (viewId: string) => void };
 }) {
+  const t = useTranslations("database.embedded");
   const [viewId, setViewId] = useState(shownId);
   /** The tab on screen now: a load that answers after a tab switch must not overwrite the new tab's spec or rows. */
   const viewIdNow = useRef(viewId);
@@ -161,7 +163,7 @@ export function EmbeddedDatabaseView({
         setStatus("ready");
       } catch {
         setStatus("error");
-        setError("Couldn't load this linked view.");
+        setError(t("loadError"));
       }
     },
     [viewId, databaseId, shown, search],
@@ -192,12 +194,12 @@ export function EmbeddedDatabaseView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewId]);
 
-  if (status === "loading") return <p className="py-2 text-sm text-ink-3">Loading view…</p>;
-  if (status === "denied") return <p className="py-2 text-sm text-ink-3">No access</p>;
-  if (status === "missing") return <p className="py-2 text-sm text-ink-3">This linked view no longer exists.</p>;
+  if (status === "loading") return <p className="py-2 text-sm text-ink-3">{t("loading")}</p>;
+  if (status === "denied") return <p className="py-2 text-sm text-ink-3">{t("noAccess")}</p>;
+  if (status === "missing") return <p className="py-2 text-sm text-ink-3">{t("gone")}</p>;
   const showDesc = showDescOverride ?? payload?.database.showDescription ?? true;
   if (status === "error" || !payload || !viewState || !spec) {
-    return <p className="py-2 text-sm text-danger-ink">{error ?? "Unable to show this view."}</p>;
+    return <p className="py-2 text-sm text-danger-ink">{error ?? t("unable")}</p>;
   }
 
   const lvlRo = !atLeast(payload.tableLevel, "edit");
@@ -293,8 +295,8 @@ export function EmbeddedDatabaseView({
           setSearch(q);
           void reload(specReadOnly ? spec : undefined, shown, q);
         }}
-        placeholder="Filter rows…"
-        aria-label="Filter rows"
+        placeholder={t("filterPlaceholder")}
+        aria-label={t("filter")}
         className={cx(fieldClass.replace("w-full ", ""), "h-7 w-32 border-line-input px-2 text-sm")}
       />
       <span data-edit-only className="inline-flex">
@@ -352,8 +354,8 @@ export function EmbeddedDatabaseView({
             void setDatabaseDescription(payload.database.id, descDraft).then((r) => (r.ok ? reload(undefined, shown, search) : fail(r.error))).finally(() => setDescDraft(null));
           }}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          placeholder="Add a description…"
-          aria-label="Table description"
+          placeholder={t("addDescription")}
+          aria-label={t("description")}
           className="w-full bg-transparent text-sm text-ink-2 outline-none placeholder:text-ink-4"
         />
       ) : (
@@ -362,7 +364,7 @@ export function EmbeddedDatabaseView({
     ) : null;
   const narrow = width < FOLD;
   const tabs = payload.tabs;
-  const activeTab = tabs.find((t) => t.id === viewId) ?? tabs[0];
+  const activeTab = tabs.find((tab) => tab.id === viewId) ?? tabs[0];
 
   return (
     <div ref={box} className={cx("@container flex min-w-0 flex-col gap-1", compact ? "" : "py-1")}>
@@ -370,20 +372,20 @@ export function EmbeddedDatabaseView({
       <div className="flex min-w-0 items-center gap-2">
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-md font-semibold text-ink">
           {payload.linked ? <IconArrowUpRight size={14} className="shrink-0 text-ink-3" /> : payload.database.iconEmoji ? <span>{payload.database.iconEmoji}</span> : <IconTable size={15} className="text-ink-4" />}
-          <span className="truncate">{payload.database.title || "Untitled"}</span>
+          <span className="truncate">{payload.database.title || t("untitled")}</span>
         </span>
         {payload.linked ? (
-          <span title="A linked view of this database: its views are separate from the database's own" className="shrink-0 rounded-xs bg-hover px-1.5 py-0.5 text-xs text-ink-3">
-            Linked view
+          <span title={t("linkedTitle")} className="shrink-0 rounded-xs bg-hover px-1.5 py-0.5 text-xs text-ink-3">
+            {t("linked")}
           </span>
         ) : null}
         {/* The full page is the same database: the same views, plus forms, templates and sharing. */}
         <Link
           href={`/p/${payload.database.id}`}
-          title={payload.linked ? "Open the source database" : payload.database.isInline ? "Open as a full page: the same database and views, plus forms and row templates" : undefined}
+          title={payload.linked ? t("openSourceTitle") : payload.database.isInline ? t("openPageTitle") : undefined}
           className="inline-flex h-6 items-center gap-0.5 rounded-sm px-1.5 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
         >
-          {payload.linked ? "Open source" : payload.database.isInline ? "Open as page" : "Open"} <IconArrowUpRight size={12} />
+          {payload.linked ? t("openSource") : payload.database.isInline ? t("openPage") : t("open")} <IconArrowUpRight size={12} />
         </Link>
       </div>
       {descriptionLine}
@@ -411,7 +413,7 @@ export function EmbeddedDatabaseView({
           {narrow ? (
             <RP.Root>
               <RP.Trigger asChild>
-                <IconButton label="More table tools" icon={<IconMore size={15} />} size="sm" />
+                <IconButton label={t("more")} icon={<IconMore size={15} />} size="sm" />
               </RP.Trigger>
               <RP.Portal>
                 <RP.Content align="end" sideOffset={4} collisionPadding={12} className={cx(popClass, "flex-row flex-wrap items-center gap-1")}>

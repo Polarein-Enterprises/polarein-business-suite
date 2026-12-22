@@ -7,6 +7,7 @@
  * setCells (one call, one optimistic step); relations through setRelationLinks.
  */
 import { isTypingTarget } from "@/lib/typing-target";
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { DropdownMenu as DM } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -27,6 +28,7 @@ import { chevTrigger, cx } from "@/components/ui/cx";
 import { Cell, TYPE_ICON } from "../cells";
 import { typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
+import type { T } from "./labels";
 
 type CellWrite = { rowId: string; propId: string; value: unknown };
 type Act = ViewProps["act"];
@@ -38,11 +40,11 @@ const fixRows = (s: ViewState, fix: (r: TableRow) => TableRow): ViewState => ({
 });
 
 /** Many cells and titles of one table: one optimistic step, one setCells call. */
-export function writeCells(act: Act, databaseId: string, cells: CellWrite[], titles: { rowId: string; title: string }[] = []) {
+export function writeCells(t: T, act: Act, databaseId: string, cells: CellWrite[], titles: { rowId: string; title: string }[] = []) {
   if (!cells.length && !titles.length) return;
   const cellMap = new Map<string, Record<string, unknown>>();
   for (const c of cells) cellMap.set(c.rowId, { ...(cellMap.get(c.rowId) ?? {}), [c.propId]: c.value });
-  const titleMap = new Map(titles.map((t) => [t.rowId, t.title]));
+  const titleMap = new Map(titles.map((x) => [x.rowId, x.title]));
   return act(
     (s) =>
       fixRows(s, (r) => {
@@ -55,7 +57,7 @@ export function writeCells(act: Act, databaseId: string, cells: CellWrite[], tit
       if (!r.ok) return r;
       // The rest were saved (the route refresh brings them in); the view's act shows this as a toast.
       const n = r.data.rejected.length;
-      if (n) return { ok: false as const, error: `${n} cell${n === 1 ? "" : "s"} couldn't be changed: ${r.data.rejected[0].error}` };
+      if (n) return { ok: false as const, error: t("bulk.cellsFailed", { count: n, error: r.data.rejected[0].error }) };
       return r;
     },
   );
@@ -64,9 +66,9 @@ export function writeCells(act: Act, databaseId: string, cells: CellWrite[], tit
 const linkId = (x: unknown) => (typeof x === "string" ? x : String((x as { id: unknown }).id));
 
 /** Sets `prop` to `value` on every row. List types can Add (each row keeps its own items) or Replace. */
-export function applyToRows(act: Act, databaseId: string, rows: Pick<TableRow, "id" | "props">[], prop: Prop, value: unknown, mode: BulkMode = "replace") {
+export function applyToRows(t: T, act: Act, databaseId: string, rows: Pick<TableRow, "id" | "props">[], prop: Prop, value: unknown, mode: BulkMode = "replace") {
   const out = bulkValues(rows.map((r) => ({ id: r.id, value: r.props[prop.id] ?? null })), value, mode);
-  if (prop.type !== "relation") return writeCells(act, databaseId, out.map((x) => ({ rowId: x.rowId, propId: prop.id, value: x.value })));
+  if (prop.type !== "relation") return writeCells(t, act, databaseId, out.map((x) => ({ rowId: x.rowId, propId: prop.id, value: x.value })));
   const by = new Map(out.map((x) => [x.rowId, x.value]));
   return act(
     (s) => fixRows(s, (r) => (by.has(r.id) ? { ...r, props: { ...r.props, [prop.id]: by.get(r.id) ?? [] } } : r)),
@@ -146,7 +148,6 @@ export function useCardMenu(sel: RowSelection, enabled: boolean) {
   return { ...m, onMenu };
 }
 
-const plural = (n: number) => `${n} row${n === 1 ? "" : "s"}`;
 const bulkEditable = (p: Prop) => p.type !== "title" && (REGISTRY[p.type]?.editable || (p.type === "relation" && Boolean(p.config?.relation?.databaseId)));
 
 /** Hands each Edit property change to the table's undo (TableView); before and after values of every row. */
@@ -195,6 +196,7 @@ export function useBulkRows(v: ViewProps, sel: RowSelection, onTrashed?: (ids: s
 
 /** The floating bar for 1+ selected rows (as Notion). Hidden for read-only viewers. */
 export function BulkBar({ v, sel, onStep, onTrashed, menu }: { v: ViewProps; sel: RowSelection; onStep?: OnStep; onTrashed?: (ids: string[]) => void; menu?: ReturnType<typeof useCardMenu> }) {
+  const t = useTranslations("databaseViews");
   const { rows, duplicate, trash } = useBulkRows(v, sel, onTrashed);
   if (v.readOnly || !rows.length) return null;
   return (
@@ -202,30 +204,30 @@ export function BulkBar({ v, sel, onStep, onTrashed, menu }: { v: ViewProps; sel
     {menu ? (
       <MenuAt at={menu.at} close={menu.close}>
         <DM.Item className={itemClass} onSelect={() => void duplicate()}>
-          <IconCopy size={14} /> Duplicate
+          <IconCopy size={14} /> {t("bulk.duplicate")}
         </DM.Item>
         <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={trash}>
-          <IconTrash size={14} /> Move to trash
+          <IconTrash size={14} /> {t("bulk.trash")}
         </DM.Item>
         <DM.Item className={itemClass} onSelect={sel.clear}>
-          <IconClose size={14} /> Clear selection
+          <IconClose size={14} /> {t("bulk.clearSelection")}
         </DM.Item>
       </MenuAt>
     ) : null}
     <div className="pointer-events-none fixed inset-x-0 bottom-20 z-40 flex justify-center px-3 md:bottom-6">
-      <div role="toolbar" aria-label={`${plural(rows.length)} selected`} className="pop-in pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-overlay p-1 shadow-lg">
-        <span className="num px-2 text-sm font-medium whitespace-nowrap text-ink">{rows.length} selected</span>
+      <div role="toolbar" aria-label={t("bulk.toolbar", { count: rows.length })} className="pop-in pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-overlay p-1 shadow-lg">
+        <span className="num px-2 text-sm font-medium whitespace-nowrap text-ink">{t("bulk.selected", { count: rows.length })}</span>
         <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />
         <EditProperty v={v} rows={rows} onStep={onStep} />
         <Button variant="ghost" size="sm" onClick={() => void duplicate()}>
-          <IconCopy size={14} /> Duplicate
+          <IconCopy size={14} /> {t("bulk.duplicate")}
         </Button>
         <Button variant="ghost" size="sm" onClick={trash} className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink">
-          <IconTrash size={14} /> Move to trash
+          <IconTrash size={14} /> {t("bulk.trash")}
         </Button>
         <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-line" />
-        <Button variant="ghost" size="sm" onClick={sel.clear} aria-label="Clear selection" title="Clear selection (Esc)">
-          <IconClose size={14} /> Clear
+        <Button variant="ghost" size="sm" onClick={sel.clear} aria-label={t("bulk.clearSelection")} title={t("bulk.clearTip")}>
+          <IconClose size={14} /> {t("bulk.clear")}
         </Button>
       </div>
     </div>
@@ -234,6 +236,7 @@ export function BulkBar({ v, sel, onStep, onTrashed, menu }: { v: ViewProps; sel
 }
 
 function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onStep?: OnStep }) {
+  const t = useTranslations("databaseViews");
   const [open, setOpen] = useState(false);
   const [propId, setPropId] = useState<string | null>(null);
   const [mode, setMode] = useState<BulkMode>("add");
@@ -261,7 +264,7 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
     const how = addable ? m : "replace";
     const after = bulkValues(base.map((r) => ({ id: r.id, value: r.props[prop.id] ?? null })), value, how);
     onStep?.({ cells: rows.map((r) => ({ rowId: r.id, propId: prop.id, value: r.props[prop.id] ?? null })), titles: [] }, { cells: after.map((x) => ({ rowId: x.rowId, propId: prop.id, value: x.value })), titles: [] });
-    return applyToRows(v.act, v.databaseId, base, prop, value, how);
+    return applyToRows(t, v.act, v.databaseId, base, prop, value, how);
   };
   const choose = (p: Prop) => {
     setPropId(p.id);
@@ -274,14 +277,14 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), setPropId(null))}>
       <RP.Trigger asChild>
         <Button variant="ghost" size="sm" className={chevTrigger}>
-          <IconPencil size={14} /> Edit property <IconChevronDown size={16} />
+          <IconPencil size={14} /> {t("bulk.editProperty")} <IconChevronDown size={16} />
         </Button>
       </RP.Trigger>
       <RP.Portal>
         <RP.Content side="top" align="start" sideOffset={8} collisionPadding={12} className="pop-in z-50 flex w-72 flex-col gap-1 rounded-md bg-overlay p-1 text-base">
           {!prop ? (
             <div className="flex max-h-72 flex-col overflow-y-auto">
-              <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">Set a property on {plural(rows.length)}</p>
+              <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">{t("bulk.setOn", { count: rows.length })}</p>
               {v.state.props.filter(bulkEditable).map((p) => {
                 const Icon = TYPE_ICON[p.type as keyof typeof TYPE_ICON] ?? IconText;
                 return (
@@ -294,12 +297,12 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
           ) : (
             <>
               <div className="flex items-center gap-1">
-                <button type="button" aria-label="Back to properties" onClick={() => setPropId(null)} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+                <button type="button" aria-label={t("bulk.back")} onClick={() => setPropId(null)} className="grid size-7 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
                   <IconChevronLeft size={14} />
                 </button>
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{prop.name}</span>
                 {addable ? (
-                  <span role="radiogroup" aria-label="How to apply" className="flex rounded-full bg-active p-0.5">
+                  <span role="radiogroup" aria-label={t("bulk.howToApply")} className="flex rounded-full bg-active p-0.5">
                     {(["add", "replace"] as const).map((m) => (
                       <button
                         key={m}
@@ -309,7 +312,7 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
                         onClick={() => (setMode(m), draft !== null && void apply(draft, m))}
                         className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", mode === m ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
                       >
-                        {m === "add" ? "Add" : "Replace"}
+                        {m === "add" ? t("bulk.add") : t("bulk.replace")}
                       </button>
                     ))}
                   </span>
@@ -320,7 +323,7 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
                   prop={prop as CellProp}
                   value={draft}
                   people={v.people}
-                  label={`${prop.name} of ${plural(rows.length)}`}
+                  label={t("bulk.cellLabel", { name: prop.name, count: rows.length })}
                   row={prop.type === "relation" ? rows[0] : undefined}
                   onChange={(val) => void apply(val)}
                   onLinks={async (items) => void (await apply(items))}
@@ -329,8 +332,8 @@ function EditProperty({ v, rows, onStep }: { v: ViewProps; rows: TableRow[]; onS
               </div>
               <p className="px-1 text-xs text-ink-3">
                 {rows.length === 1
-                  ? addable && mode === "add" ? "Adds to what the row already has." : "Sets the value on the row."
-                  : addable && mode === "add" ? `Adds to what each of the ${rows.length} rows already has.` : `Sets the value on all ${rows.length} rows.`}
+                  ? addable && mode === "add" ? t("bulk.addsOne") : t("bulk.setsOne")
+                  : addable && mode === "add" ? t("bulk.addsMany", { count: rows.length }) : t("bulk.setsMany", { count: rows.length })}
               </p>
             </>
           )}

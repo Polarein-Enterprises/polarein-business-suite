@@ -6,6 +6,10 @@
  * (Request access, Connect Google, Allow viewing Drive, Reconnect, Check again). The server decides; this only draws it.
  * `DriveApiContext` lets the sandbox and tests run without Google; it defaults to the real server actions.
  */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
+import { browserToday } from "./app-text";
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -14,7 +18,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconArrowUpRight, IconLink } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { clampPreviewHeight, googleConnectUrl, defaultPreviewHeight, PREVIEW_HEIGHT, PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
+import { clampPreviewHeight, googleConnectUrl, defaultPreviewHeight, PREVIEW_HEIGHT, type DriveCard } from "@/lib/drive";
 import { previewUrl } from "@/server/drive-preview-actions";
 import { attachLinkHere, linkDriveFile, requestAccess, resolveLinks } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
@@ -109,13 +113,15 @@ export function primeDriveCard(api: DriveApi, card: DriveCard) {
 }
 
 const bytes = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const here = () => (typeof window === "undefined" ? "/" : window.location.pathname + window.location.search);
 const connectHref = (set: "connect" | "drive_view") => googleConnectUrl({ set, returnTo: here() });
 const shell = "flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-canvas px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3";
 const act = "max-[767px]:h-11";
 
 export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: string; pageId: string | null; className?: string; canEdit?: boolean }) {
+  const t = useTranslations("drive.card");
+  const tKind = useTranslations("labels.drivePreview");
+  const loc = useUserLocale();
   const api = useContext(DriveApiContext);
   const { card, missing, again } = useDriveCard(linkId, pageId, canEdit);
   const [asking, setAsking] = useState(false);
@@ -125,10 +131,10 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
   const [error, setError] = useState<string | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
 
-  if (missing) return <div className={cx(shell, className)}><span className="text-sm text-ink-3">This Drive link isn&rsquo;t available.</span></div>;
+  if (missing) return <div className={cx(shell, className)}><span className="text-sm text-ink-3">{t("unavailableLink")}</span></div>;
   if (!card)
     return (
-      <SkeletonGroup className={cx(shell, className)} label="Checking with Google…">
+      <SkeletonGroup className={cx(shell, className)} label={t("checking")}>
         <Skeleton className="size-6" />
         <Skeleton className="h-3" w="40%" />
       </SkeletonGroup>
@@ -154,22 +160,22 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
 
   if (card.state === "open" && card.open) {
     const o = card.open;
-    const meta = [PREVIEW_LABEL[o.previewKind], bytes(o.sizeBytes), o.modifiedAt ? `Edited ${when(o.modifiedAt)}` : ""].filter(Boolean).join(" · ");
+    const meta = [tKind(o.previewKind), bytes(o.sizeBytes), o.modifiedAt ? t("edited", { date: formatDate(o.modifiedAt, loc, browserToday()) }) : ""].filter(Boolean).join(" · ");
     return (
       <div className={cx(shell, className)}>
         <Name />
         <span className="text-xs text-ink-3 max-sm:pl-[30px]">{meta}</span>
         <span className="flex items-center gap-1 max-sm:pl-[30px]">
           {o.openUrl ? (
-            <Tooltip content="Open in Google">
-              <a href={o.openUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open ${card.name} in Google`} className={cx("btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink", "max-[767px]:size-11")}>
+            <Tooltip content={t("openTip")}>
+              <a href={o.openUrl} target="_blank" rel="noopener noreferrer" aria-label={t("openNamed", { name: card.name })} className={cx("btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink", "max-[767px]:size-11")}>
                 <IconArrowUpRight size={16} />
               </a>
             </Tooltip>
           ) : null}
           {o.openUrl ? (
-            <Tooltip content="Copy link">
-              <button type="button" aria-label="Copy link" className="btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11" onClick={() => void navigator.clipboard?.writeText(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
+            <Tooltip content={t("copyLink")}>
+              <button type="button" aria-label={t("copyLink")} className="btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11" onClick={() => void navigator.clipboard?.writeText(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
                 <IconLink size={16} />
               </button>
             </Tooltip>
@@ -185,58 +191,58 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
         card.openUrl ? (
           <Button size="sm" variant="secondary" className={act} asChild>
             <a href={card.openUrl} target="_blank" rel="noopener noreferrer">
-              Open in Google
+              {t("openGoogle")}
             </a>
           </Button>
         ) : null
       ) : card.state === "trashed" ? (
-        status("This file is in Google\u2019s trash.")
+        status(t("trashed"))
       ) : card.state === "not_connected" ? (
         <Button size="sm" variant="secondary" className={act} onClick={() => (window.location.href = connectHref("connect"))}>
-          Connect Google
+          {t("connect")}
         </Button>
       ) : card.state === "needs_reconnect" ? (
         <Button size="sm" variant="secondary" className={act} onClick={() => (window.location.href = connectHref("connect"))}>
-          Reconnect Google
+          {t("reconnect")}
         </Button>
       ) : card.state === "scope_missing" ? (
         <Button size="sm" variant="secondary" className={act} onClick={() => (window.location.href = connectHref("drive_view"))}>
-          Allow viewing Drive
+          {t("allowViewing")}
         </Button>
       ) : card.state === "unavailable" ? (
         <>
-          {status("Couldn\u2019t check with Google right now.")}
+          {status(t("cannotCheck"))}
           <Button size="sm" variant="ghost" className={act} onClick={again}>
-            Try again
+            {t("tryAgain")}
           </Button>
         </>
       ) : (
         /* no_access */ <>
           {sent || card.request ? (
             <p ref={live} role="status" className="text-sm text-ink-2">
-              Requested{(sent?.to ?? card.request?.to) ? `. ${sent?.to ?? card.request?.to} was notified.` : "."}
+              {t("requested", { detail: (sent?.to ?? card.request?.to) ? t("notified", { name: (sent?.to ?? card.request?.to)! }) : "." })}
             </p>
           ) : (
-            status("You don\u2019t have access, or it was deleted.")
+            status(t("noAccess"))
           )}
           {!asking && !(sent || card.request) && pageId ? (
             <Button size="sm" variant="secondary" className={act} onClick={() => setAsking(true)}>
-              Request access
+              {t("requestAccess")}
             </Button>
           ) : null}
           <Button size="sm" variant="ghost" className={act} onClick={again}>
-            Check again
+            {t("checkAgain")}
           </Button>
         </>
       )}
       {asking ? (
         <form className="flex w-full items-center gap-2" onSubmit={(e) => (e.preventDefault(), void send())}>
-          <Input aria-label="Note for the person who can share it" autoFocus maxLength={300} placeholder="Add a note (optional)" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setAsking(false))} />
+          <Input aria-label={t("noteLabel")} autoFocus maxLength={300} placeholder={t("notePlaceholder")} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setAsking(false))} />
           <Button type="submit" variant="primary" size="sm" className={act} loading={busy}>
-            Send
+            {t("send")}
           </Button>
           <Button type="button" variant="ghost" size="sm" className={act} onClick={() => setAsking(false)}>
-            Cancel
+            {t("cancel")}
           </Button>
         </form>
       ) : null}
@@ -251,6 +257,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
 
 /** The picker plus the link step, for the Files cell and the Drive block: pick a file, link it to `pageId`, hand back the card. Errors show inside the picker's host as an alert. */
 export function DriveAddPicker({ pageId, open, onOpenChange, onLinked }: { pageId: string; open: boolean; onOpenChange: (o: boolean) => void; onLinked: (link: { linkId: string; card: DriveCard }) => void }) {
+  const t = useTranslations("drive.card");
   const api = useContext(DriveApiContext);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -260,7 +267,7 @@ export function DriveAddPicker({ pageId, open, onOpenChange, onLinked }: { pageI
         open={open}
         onOpenChange={onOpenChange}
         mode="file"
-        title="Add from Drive"
+        title={t("addFromDrive")}
         onPick={async (p) => {
           setError(null);
           const r = await api.link(pageId, p.id);
@@ -304,6 +311,7 @@ export function DriveImage({ linkId, pageId, name, thumb, className }: { linkId:
  * itself comes from the server only for them. The first 3 per page load alone; the rest wait for a click.
  */
 export function DrivePreviewView({ card, pageId, height, onHeight }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void }) {
+  const t = useTranslations("drive.preview");
   const api = useContext(DriveApiContext);
   const o = card.open!;
   const eager = useEagerSlot(pageId);
@@ -331,10 +339,10 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
           <button type="button" className="flex size-full flex-col items-center justify-center gap-2 text-sm text-ink-2 hover:bg-hover" onClick={() => setClicked(true)}>
             <ServiceLogo id="google_drive" size={24} decorative />
             <span className="max-w-full truncate px-3 font-medium text-ink">{card.name}</span>
-            Click to load preview
+            {t("clickToLoad")}
           </button>
         ) : url ? (
-          <iframe src={url} title={`Preview of ${card.name}`} sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" loading="lazy" className="size-full border-0" />
+          <iframe src={url} title={t("title", { name: card.name })} sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" loading="lazy" className="size-full border-0" />
         ) : (
           <Skeleton className="size-full" />
         )}
@@ -343,7 +351,7 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
         <div
           role="slider"
           tabIndex={0}
-          aria-label="Preview height"
+          aria-label={t("height")}
           aria-orientation="vertical"
           aria-valuemin={PREVIEW_HEIGHT.min}
           aria-valuemax={PREVIEW_HEIGHT.max}
@@ -362,15 +370,15 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
       )}
       <div className="flex flex-wrap items-center gap-1 text-xs text-ink-3">
         {o.openUrl ? (
-          <Tooltip content="Preview not loading? Open in Google">
+          <Tooltip content={t("notLoading")}>
             <a href={o.openUrl} target="_blank" rel="noopener noreferrer" className="btn inline-flex items-center gap-1 rounded-sm px-2 py-1 hover:bg-hover hover:text-ink max-[767px]:h-11">
-              Open in Google <IconArrowUpRight size={12} />
+              {t("openGoogle")} <IconArrowUpRight size={12} />
             </a>
           </Tooltip>
         ) : null}
         {o.previewKind !== "image" && on ? (
           <Button size="sm" variant="ghost" className={act} onClick={() => setAsImage((v) => !v)}>
-            {asImage ? "Show live preview" : "Show as image"}
+            {asImage ? t("live") : t("image")}
           </Button>
         ) : null}
       </div>

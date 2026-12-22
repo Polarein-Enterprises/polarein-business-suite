@@ -10,6 +10,7 @@ import { allSettingsSchema } from "@/lib/appearance";
 import { billingSchema, COMPANY_KEYS, companyIssues, companySchema, CURRENCIES, ORG_DEFAULTS, orgDetailsSchema } from "@/lib/org";
 import { db, schema } from "./db";
 import { checkIconFile } from "./files";
+import { dropPublicBranding } from "./general/public-branding";
 import { audit, requireAdmin, run } from "./org-run";
 import { AppError } from "./pages";
 import type { CurrentUser } from "./session";
@@ -46,6 +47,7 @@ async function editSettings(user: CurrentUser, action: string, edit: (s: Obj) =>
     await tx.update(workspaces).set({ settings: s, ...(name !== undefined ? { name } : {}) }).where(eq(workspaces.id, user.workspaceId));
     await audit(user, action, { keys }, tx);
   });
+  dropPublicBranding(); // name and logo show on /login
 }
 
 const d = orgDetailsSchema.shape;

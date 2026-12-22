@@ -30,6 +30,9 @@ const NOUN: Record<NotifyEvent, string> = {
   "table.recompute_failed": "a table", "user.removed": "a token",
 };
 
+/** 7.8: the recipient's words, from `translator(language, "events")` (messages/en/events.json). Without one the sentence is today's English. */
+export type Words = (key: string, values?: Record<string, string | number>) => string;
+
 /** One line of plain text: control characters and runs of space collapse, then cut at `max` characters. */
 export function clean(s: string | null | undefined, max: number): string {
   const t = (s ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
@@ -40,10 +43,12 @@ export function clean(s: string | null | undefined, max: number): string {
 const ACTOR_MAX = 80;
 const TITLE_MAX = 120;
 
-export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { actor: ACTOR_MAX, title: TITLE_MAX }): string {
-  const actor = clean(i.actor, max.actor) || NO_ACTOR;
-  const title = (!i.hideTitle && clean(i.title, max.title)) || NOUN[event];
+export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { actor: ACTOR_MAX, title: TITLE_MAX }, t?: Words): string {
+  if (!Object.hasOwn(NOUN, event)) return undefined as never; // an event this version does not know: the caller words it
+  const actor = clean(i.actor, max.actor) || (t ? t("someone") : NO_ACTOR);
+  const title = (!i.hideTitle && clean(i.title, max.title)) || (t ? t(`noun.${NOUN[event].split(" ")[1]}`) : NOUN[event]);
   const n = Math.max(1, Math.floor(i.count ?? 1));
+  if (t) return t(event === "review.completed" && i.outcome === "changes_requested" ? "changes_requested" : event.replace(".", "_"), { actor, title, count: n });
   switch (event) {
     case "mention.created": return `${actor} mentioned you in ${title}`;
     case "comment.created": return n > 1 ? `${actor} commented ${n} times on ${title}` : `${actor} commented on ${title}`;
@@ -75,13 +80,14 @@ const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length
 export function buildPushPayload(
   n: { id: string; event: NotifyEvent; actor?: string | null; title?: string | null; count?: number; outcome?: SentenceInput["outcome"] },
   prefs: { hideTitles?: boolean } = {},
+  t?: Words,
 ): PushPayload {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(n.id)) throw new Error("buildPushPayload: id must be a uuid");
   const make = (actor: number, title: number): PushPayload => ({
     n: n.id,
     url: `/inbox?n=${n.id}`,
     title: "Polarein",
-    body: sentence(n.event, { actor: n.actor, title: n.title, count: n.count, outcome: n.outcome, hideTitle: prefs.hideTitles }, { actor, title }),
+    body: sentence(n.event, { actor: n.actor, title: n.title, count: n.count, outcome: n.outcome, hideTitle: prefs.hideTitles }, { actor, title }, t),
   });
   for (let a = ACTOR_MAX, t = TITLE_MAX; ; a = Math.max(1, a - 10), t = Math.max(1, t - 10)) {
     const p = make(a, t);

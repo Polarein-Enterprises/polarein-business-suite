@@ -87,7 +87,29 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.000 22 Dec: 7.5 live, 7.6 merged, 7.7 built (read first)
+### 4.00000 22 Dec, evening: 7.8 built and sent to `main`, not live (read first)
+
+- **7.8 General platform is built** on branch `7.8`, pushed as `origin/7.8-General-Platform`; Aman said on 22 Dec to push and merge it (check `git log origin/main` for the merge). Not live. Status per item: `docs/general/PRD-CHECK.md`; owner steps: `docs/general/ADMIN.md`; where it lives: `docs/general/README.md`; plan and defaults: `docs/spec/7.8-build-plan.md` §9.
+- **All screen text is in `messages/en/*.json`.** Never write text into a component: `pnpm i18n:check` and the tests fail on it. Rules: top of `src/i18n/config.ts`.
+- **Checked 22 Dec:** typecheck and production build clean; all 118 DB test files pass on fresh databases; the isolation suite passes (`pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts`, about a minute); an independent security review, findings fixed (`PBS-SEC:` commits); browser checks at 1440 and 375 px.
+- **CI:** the job `ci` that branch protection requires now waits for `checks` and the four `isolation` jobs.
+- **The local app was stopped** on 22 Dec at Aman's request (`docker compose stop`; the data is kept). Start it with `docker compose up -d --no-build` (still the 7.7 image, not published on the Wi-Fi without `PBS_BIND`).
+- **Deploy order:** follow `docs/general/ADMIN.md` §1. The migrations (`7.8-general.sql`, `7.8-checks.sql`) go to the live DB before the new image starts, after a backup, and only with Aman's yes. Never run `pnpm migrate` on the Mac for this: `.env` points at the stale copy.
+- **Not proven:** the install scripts on a real Ubuntu server and a real Google sign-in in the setup wizard. Try both before a client uses them.
+- **For Aman to confirm:** four choices marked "Claude's default" in `docs/spec/7.8-with-decisions.md`.
+- The 7.6 follow-up below (CHECKs missed on fresh installs) is solved by `7.8-checks.sql`.
+
+### 4.0000 22 Dec, end of day: 7.1 to 7.7 merged and live
+
+- `main` holds 7.1 to 7.7: #40 (7.4), #41 (7.5), #42 (calendar swipe and phone Month view), #43 (7.6, `78cac07`), #44 (7.7, `4e13ca6`).
+- **Live on :3100** since 22 Dec evening: image `pbs-app:b7a21e9` (code identical to `4e13ca6`); `pbs-app:prev` is the earlier 7.5 build.
+- **Live DB migrations applied** after backups in `/Users/aman/.local/share/pbs/backups/` (`pbs-before-7.6-*.dump`, `pbs-before-7.7-*.dump`): `7.6-access`, `7.6-notifications-teamspace`, `7.7-platform`, `7.7-page-origins-api`, `7.7-page-origins-mcp`.
+- **`.env`** now holds `GOOGLE_CLIENT_ID`/`SECRET` (moved from the app) and the VAPID keys for push (`VAPID_SUBJECT` is Aman's Polarein address). Never print them.
+- **Still published on the Wi-Fi** (`PBS_BIND=0.0.0.0`, http://192.168.31.24:3100) with autologin on. Close it with `docker compose up -d --no-build web collab` (no `PBS_BIND`).
+- **Follow-up:** `docs/migrations/7.6-access.sql` has inline CHECKs that a `drizzle-kit push`-first database misses (CI and fresh installs); fix it the way `ba1de87` fixed 7.7. The live DB is fine.
+- **Next:** 7.8, on branch `7.8` cut from `main`.
+
+### 4.000 22 Dec: 7.5 live, 7.6 merged, 7.7 built (earlier)
 
 - **7.5 Google Workspace is merged (PR #41) and live on :3100.** Its four migrations (`7.5-google-connection.sql`, `7.5-drive.sql`, `7.5-drive-rest.sql`, `7.5-drive-link-pages.sql`) are applied to the live DB, after a backup at `/Users/aman/.local/share/pbs/backups/`.
 - **Calendar swipe fixes and the phone Month view and swipe** are in PR #42 and live (commits `3ecd0b5`, `87a4ad9`, `f0e29f2`, `86acf55`).
@@ -402,7 +424,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 ---
 
 ## 5. Plan for the next session (from 22 Dec), in this order
-1. 7.7 PR and merge after the security review; ask Aman before applying the 7.6 and 7.7 migrations live and before making VAPID keys; then the next module (7.8).
+1. 7.8: make sure the PR is merged; then, with Aman's yes, the live update (`docs/general/ADMIN.md` §1). Then the next module (7.9).
 
 2. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
 3. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.

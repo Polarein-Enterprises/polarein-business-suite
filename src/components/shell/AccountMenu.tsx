@@ -8,6 +8,7 @@
 import { DropdownMenu as DM } from "radix-ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useState, useTransition, type ReactNode } from "react";
 import { signOut } from "@/server/auth-actions";
 import { updateSettings } from "@/server/settings-actions";
@@ -128,6 +129,8 @@ function SheetRow({ r, done }: { r: Row; done: () => void }) {
 
 export function AccountMenu({ account, userName, workspaceName }: { account: Account; userName: string; workspaceName: string }) {
   const router = useRouter();
+  const t = useTranslations("shell.account");
+  const themes = useTranslations("settings.choices.ui.theme");
   const [, start] = useTransition();
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -146,34 +149,34 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
 
   const groups: Row[][] = [
     [
-      { label: "Settings", icon: <IconGear size={20} />, hint: mac ? "⌘," : "Ctrl+,", href: "/settings" },
-      { label: "Profile", icon: <IconUser size={20} />, href: "/settings/account" },
+      { label: t("settings"), icon: <IconGear size={20} />, hint: mac ? "⌘," : "Ctrl+,", href: "/settings" },
+      { label: t("profile"), icon: <IconUser size={20} />, href: "/settings/account" },
       {
-        label: "Appearance",
+        label: t("appearance"),
         icon: <IconSun size={20} />,
-        sub: CHOICES["ui.theme"].map(([v, label]) => ({
-          label: label.replace(/\s*\(.*\)$/, ""),
+        sub: CHOICES["ui.theme"].map(([v]) => ({
+          label: themes(v).replace(/\s*\(.*\)$/, ""),
           checked: (theme ?? "system") === v,
           run: () => (document.documentElement.setAttribute("data-theme", v), after(updateSettings({ "ui.theme": v }))),
         })),
       },
-      { label: "Notifications", icon: <IconBell size={20} />, href: "/settings/notifications" },
-      { label: "Customize sidebar", icon: <IconSliders size={20} />, run: () => window.dispatchEvent(new Event(CUSTOMIZE_SIDEBAR_EVENT)) },
+      { label: t("notifications"), icon: <IconBell size={20} />, href: "/settings/notifications" },
+      { label: t("customizeSidebar"), icon: <IconSliders size={20} />, run: () => window.dispatchEvent(new Event(CUSTOMIZE_SIDEBAR_EVENT)) },
       {
-        label: "Help",
+        label: t("help"),
         icon: <IconQuestion size={20} />,
         sub: [
-          { label: "Keyboard shortcuts", hint: isMac() ? "⌘/" : "Ctrl+/", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
-          ...(account.homeId ? [{ label: "What’s new", href: `/p/${account.homeId}` }] : []),
+          { label: t("shortcuts"), hint: isMac() ? "⌘/" : "Ctrl+/", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
+          ...(account.homeId ? [{ label: t("whatsNew"), href: `/p/${account.homeId}` }] : []),
         ],
       },
-      ...(bug ? [{ label: "Send feedback", icon: <IconMessage size={20} />, href: bug, newTab: true }] : []),
+      ...(bug ? [{ label: t("sendFeedback"), icon: <IconMessage size={20} />, href: bug, newTab: true }] : []),
     ],
     [
-      ...(guest ? [] : [{ label: "Templates", icon: <IconTemplate size={20} />, href: "/templates" }]),
-      { label: "Trash", icon: <IconTrash size={20} />, href: "/trash" },
+      ...(guest ? [] : [{ label: t("templates"), icon: <IconTemplate size={20} />, href: "/templates" }]),
+      { label: t("trash"), icon: <IconTrash size={20} />, href: "/trash" },
     ],
-    [{ label: "Log out", icon: <IconLogOut size={20} />, run: () => start(() => signOut()) }],
+    [{ label: t("logOut"), icon: <IconLogOut size={20} />, run: () => start(() => signOut()) }],
   ];
 
   return (
@@ -187,7 +190,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         }}
       >
         <Tooltip content={userName} side="right">
-          <DM.Trigger className="sb-row h-10! w-full rounded-sm! pr-4 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+          <DM.Trigger data-tour="settings" className="sb-row h-10! w-full rounded-sm! pr-4 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
             <span className="sb-ico">
               <Avatar name={userName} size="xs" />
             </span>
@@ -221,7 +224,7 @@ export function AccountMenu({ account, userName, workspaceName }: { account: Acc
         </DM.Portal>
       </DM.Root>
       <Sheet open={sheet} onOpenChange={setSheet} title={userName} description={account.email}>
-        <nav aria-label="Account" className="flex flex-col">
+        <nav aria-label={t("account")} className="flex flex-col">
           {groups.map((g, i) => (
             <div key={i} className={cx("flex flex-col", i && "mt-2 border-t border-line pt-2")}>
               {g.map((r) => (

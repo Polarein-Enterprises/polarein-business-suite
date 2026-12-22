@@ -8,6 +8,9 @@
  * it (page level), not on the PDF's own coordinates. Swap in pdf.js (Apache-2.0, ~1 MB worker) for exact
  * placement when that matters.
  */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDateTime } from "@/lib/format";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -25,10 +28,19 @@ type Spot = { x: number; y: number; timeMs: number | null; page: number | null }
 
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3];
 const selectClass = cx(sharedSelect, "min-[768px]:w-auto");
-const day = (iso: string) => new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
-const where = (p: { timeMs: number | null; page: number | null }) => (p.timeMs !== null ? ` · ${formatTime(p.timeMs)}` : p.page !== null ? ` · page ${p.page}` : "");
+/** These dates show in the browser's own zone. */
+const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** A comment's date and time, the person's way. */
+function useDay() {
+  const loc = useUserLocale();
+  return (iso: string) => formatDateTime(iso, loc, { locale: "en-IN", timeZone: zone() });
+}
+const where = (t: ReturnType<typeof useTranslations<"workspaceTools.proof">>, p: { timeMs: number | null; page: number | null }) => (p.timeMs !== null ? t("atTime", { time: formatTime(p.timeMs) }) : p.page !== null ? t("atPage", { page: p.page }) : "");
 
 export function ProofView({ proof }: { proof: Proof }) {
+  const t = useTranslations("workspaceTools.proof");
+  const day = useDay();
   const router = useRouter();
   const { asset, versions } = proof;
   const latest = versions[versions.length - 1];
@@ -73,19 +85,19 @@ export function ProofView({ proof }: { proof: Proof }) {
       const url = await uploadFile(file, asset.pageId ?? undefined);
       act(() => addProofVersion(asset.id, url), () => router.refresh());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't upload the file. Try again.");
+      setError(e instanceof Error ? e.message : t("uploadFailed"));
     }
   }
 
   const zoomControls = (
-    <div className="flex items-center gap-1" role="group" aria-label="Zoom">
-      <Button size="sm" variant="ghost" aria-label="Zoom out" disabled={zoom === ZOOMS[0]} onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])}>
+    <div className="flex items-center gap-1" role="group" aria-label={t("zoom")}>
+      <Button size="sm" variant="ghost" aria-label={t("zoomOut")} disabled={zoom === ZOOMS[0]} onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])}>
         −
       </Button>
-      <button type="button" className="num w-12 text-center text-sm text-ink-2" onClick={() => setZoom(1)} title="Reset zoom">
+      <button type="button" className="num w-12 text-center text-sm text-ink-2" onClick={() => setZoom(1)} title={t("resetZoom")}>
         {Math.round(zoom * 100)}%
       </button>
-      <Button size="sm" variant="ghost" aria-label="Zoom in" disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)])}>
+      <Button size="sm" variant="ghost" aria-label={t("zoomIn")} disabled={zoom === ZOOMS[ZOOMS.length - 1]} onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)])}>
         +
       </Button>
     </div>
@@ -93,7 +105,7 @@ export function ProofView({ proof }: { proof: Proof }) {
   const pageControls =
     version.kind === "pdf" || (compare && versions.some((v) => compare.includes(v.id) && v.kind === "pdf")) ? (
       <label className="flex items-center gap-1.5 text-sm text-ink-2">
-        Page
+        {t("page")}
         <input type="number" min={1} value={page} onChange={(e) => setPage(Math.max(1, Number(e.target.value) || 1))} className={cx(fieldClass, "border-line-input num h-8 max-w-16 px-2 text-sm")} />
       </label>
     ) : null;
@@ -104,13 +116,13 @@ export function ProofView({ proof }: { proof: Proof }) {
         <div className="flex min-w-0 flex-1 flex-col">
           {asset.pageId ? (
             <Link href={`/p/${asset.pageId}`} className="w-fit rounded-xs text-sm text-ink-3 transition-colors hover:text-ink">
-              ← Back to page
+              {t("back")}
             </Link>
           ) : null}
           <h1 className="truncate text-title font-semibold">{asset.title}</h1>
         </div>
         {!compare ? (
-          <select aria-label="Version" value={version.id} onChange={(e) => pickVersion(e.target.value)} className={selectClass}>
+          <select aria-label={t("version")} value={version.id} onChange={(e) => pickVersion(e.target.value)} className={selectClass}>
             {versions.map((v) => (
               <option key={v.id} value={v.id}>
                 v{v.number} · {day(v.createdAt)}
@@ -119,7 +131,7 @@ export function ProofView({ proof }: { proof: Proof }) {
           </select>
         ) : null}
         <Button size="sm" disabled={pending} onClick={() => upload.current?.click()}>
-          Upload new version
+          {t("upload")}
         </Button>
         <input
           ref={upload}
@@ -139,7 +151,7 @@ export function ProofView({ proof }: { proof: Proof }) {
           aria-pressed={Boolean(compare)}
           onClick={() => setCompare(compare ? null : [versions[versions.length - 2].id, latest.id])}
         >
-          Compare
+          {t("compare")}
         </Button>
       </header>
 
@@ -156,10 +168,10 @@ export function ProofView({ proof }: { proof: Proof }) {
           <section className="flex min-w-0 flex-1 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-3">
               {version.kind === "image" ? (
-                <p className="text-sm text-ink-3">Click the image to pin a comment.</p>
+                <p className="text-sm text-ink-3">{t("clickToPin")}</p>
               ) : (
                 <Button size="sm" variant={placing ? "primary" : "secondary"} aria-pressed={placing} onClick={() => setPlacing(!placing)}>
-                  {placing ? "Click where the comment goes…" : "Add pin"}
+                  {placing ? t("clickWhere") : t("addPin")}
                 </Button>
               )}
               <span className="flex-1" />
@@ -232,6 +244,7 @@ function Stage({
   onPlace?: (s: Spot) => void;
   onPin?: (id: string) => void;
 }) {
+  const t = useTranslations("workspaceTools.proof");
   const box = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [now, setNow] = useState(0);
@@ -269,7 +282,7 @@ function Stage({
         <button
           key={p.id}
           type="button"
-          aria-label={`Pin ${p.number}${p.resolved ? ", resolved" : ""}`}
+          aria-label={t("pin", { number: p.number, suffix: p.resolved ? t("resolvedSuffix") : "" })}
           aria-pressed={p.id === activePin}
           onClick={() => onPin?.(p.id)}
           style={{ left: `${p.x / 100}%`, top: `${p.y / 100}%` }}
@@ -320,31 +333,33 @@ function Threads({
   onReply: (pinId: string, text: string) => void;
   onResolve: (pinId: string, resolved: boolean) => void;
 }) {
+  const t = useTranslations("workspaceTools.proof");
+  const day = useDay();
   const pins = version.pins.filter((p) => showResolved || !p.resolved);
   const open = version.pins.filter((p) => !p.resolved).length;
   return (
-    <aside aria-label="Comments" className="flex w-full flex-col gap-3 min-[1024px]:w-80 min-[1024px]:shrink-0">
+    <aside aria-label={t("comments")} className="flex w-full flex-col gap-3 min-[1024px]:w-80 min-[1024px]:shrink-0">
       <div className="flex items-center justify-between border-b border-line pb-2">
         <h2 className="text-md font-semibold">
-          Comments <span className="num text-sm font-normal text-ink-3">{open} open</span>
+          {t("comments")} <span className="num text-sm font-normal text-ink-3">{t("openCount", { count: open })}</span>
         </h2>
         <label className="flex items-center gap-1.5 text-sm text-ink-2">
           <input type="checkbox" className="accent-accent" checked={showResolved} onChange={(e) => onShowResolved(e.target.checked)} />
-          Show resolved
+          {t("showResolved")}
         </label>
       </div>
       {draft ? (
         <Composer
           key={`${draft.x}:${draft.y}`}
-          label={`New pin${where(draft)}`}
-          placeholder="What should change here?"
+          label={t("newPin", { where: where(t, draft) })}
+          placeholder={t("prompt")}
           pending={pending}
           autoFocus
           onSubmit={onPost}
           onCancel={onCancelDraft}
         />
       ) : null}
-      {!pins.length && !draft ? <p className="text-sm text-ink-3">No comments on v{version.number} yet.</p> : null}
+      {!pins.length && !draft ? <p className="text-sm text-ink-3">{t("noComments", { number: version.number })}</p> : null}
       <ol className="flex flex-col">
         {pins.map((p) => {
           const active = p.id === activePin;
@@ -356,8 +371,8 @@ function Threads({
               </button>
               <p className="num pl-8 text-sm text-ink-3">
                 {p.comments[0]?.author} · {p.comments[0] ? day(p.comments[0].createdAt) : ""}
-                {where(p)}
-                {p.resolved ? " · Resolved" : ""}
+                {where(t, p)}
+                {p.resolved ? t("resolvedTag") : ""}
               </p>
               {active ? (
                 <div className="flex flex-col gap-2 pl-8">
@@ -369,9 +384,9 @@ function Threads({
                       </p>
                     </div>
                   ))}
-                  <Composer key={p.id + p.comments.length} label="Reply" placeholder="Reply…" pending={pending} onSubmit={(t) => onReply(p.id, t)} />
+                  <Composer key={p.id + p.comments.length} label={t("reply")} placeholder={t("replyPlaceholder")} pending={pending} onSubmit={(text) => onReply(p.id, text)} />
                   <Button size="sm" variant="ghost" className="self-start" disabled={pending} onClick={() => onResolve(p.id, !p.resolved)}>
-                    {p.resolved ? "Reopen" : "Resolve"}
+                    {p.resolved ? t("reopen") : t("resolve")}
                   </Button>
                 </div>
               ) : null}
@@ -384,6 +399,7 @@ function Threads({
 }
 
 function Composer({ label, placeholder, pending, autoFocus, onSubmit, onCancel }: { label: string; placeholder: string; pending: boolean; autoFocus?: boolean; onSubmit: (t: string) => void; onCancel?: () => void }) {
+  const t = useTranslations("workspaceTools.proof");
   const [text, setText] = useState("");
   const send = () => text.trim() && onSubmit(text);
   return (
@@ -405,11 +421,11 @@ function Composer({ label, placeholder, pending, autoFocus, onSubmit, onCancel }
         <span className="flex-1 text-xs text-ink-3">{label}</span>
         {onCancel ? (
           <Button size="sm" variant="ghost" onClick={onCancel}>
-            Cancel
+            {t("cancel")}
           </Button>
         ) : null}
         <Button size="sm" variant="primary" disabled={pending || !text.trim()} onClick={send}>
-          Post
+          {t("post")}
         </Button>
       </div>
     </div>
@@ -418,6 +434,7 @@ function Composer({ label, placeholder, pending, autoFocus, onSubmit, onCancel }
 
 /** Two versions side by side: one zoom, scroll kept in step. */
 function Compare({ versions, ids, onChange, zoom, page, toolbar }: { versions: Version[]; ids: [string, string]; onChange: (ids: [string, string]) => void; zoom: number; page: number; toolbar: React.ReactNode }) {
+  const t = useTranslations("workspaceTools.proof");
   const panes = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
   const driven = useRef<number | null>(null);
 
@@ -435,7 +452,7 @@ function Compare({ versions, ids, onChange, zoom, page, toolbar }: { versions: V
   }
 
   return (
-    <section className="flex flex-col gap-2" aria-label="Compare versions">
+    <section className="flex flex-col gap-2" aria-label={t("compareVersions")}>
       <div className="flex flex-wrap items-center justify-end gap-3">{toolbar}</div>
       <div className="grid grid-cols-2 gap-3">
         {ids.map((id, i) => {
@@ -443,14 +460,14 @@ function Compare({ versions, ids, onChange, zoom, page, toolbar }: { versions: V
           return (
             <div key={i} className="flex min-w-0 flex-col gap-2">
               <select
-                aria-label={i ? "Right version" : "Left version"}
+                aria-label={i ? t("rightVersion") : t("leftVersion")}
                 value={v.id}
                 onChange={(e) => onChange(i ? [ids[0], e.target.value] : [e.target.value, ids[1]])}
                 className={selectClass}
               >
                 {versions.map((x) => (
                   <option key={x.id} value={x.id}>
-                    v{x.number} · {x.pins.filter((p) => !p.resolved).length} open
+                    {t("versionOpen", { number: x.number, count: x.pins.filter((p) => !p.resolved).length })}
                   </option>
                 ))}
               </select>

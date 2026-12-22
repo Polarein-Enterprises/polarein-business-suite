@@ -18,13 +18,16 @@ import { mkdir, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { MAX_UPLOAD_BYTES, resolveMime } from "../../lib/files";
+import { resolveMime } from "../../lib/files";
 import { db, schema } from "../db";
+import { uploadLimit } from "../general/upload-limit";
 import { storageKeyFor, uploadDir } from "../upload-paths";
 import { invalidateFolder } from "./drive-list";
 import { driveFailure, driveJson, driveRequest, DriveError, type DriveDeps } from "./drive-client";
 import { attachLinkToPage, linkDriveItem, linkIdsOnPage } from "./drive-links";
 import { DriveUploadMismatch, uploadToDrive } from "./drive-upload";
+import { translator } from "../../i18n/translator";
+import { localesFor } from "../recipient-words";
 
 const { fileMoves: moves, files, driveFileLinks: links, users, pages, notifications } = schema;
 export type FileMove = typeof moves.$inferSelect;
@@ -35,7 +38,7 @@ export const MAX_ATTEMPTS = 3;
 export const RETRY_AFTER_SECONDS = 30;
 const NATIVE = "application/vnd.google-apps.";
 const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
-const tooBig = (n: number) => new DriveError("LIMIT", `This file is ${mb(n)} and the app's limit is ${mb(MAX_UPLOAD_BYTES)}.`);
+const tooBig = (n: number, max: number) => new DriveError("LIMIT", `This file is ${mb(n)} and the app's limit is ${mb(max)}.`);
 
 /** Export choices for Google Docs, Sheets and Slides (GW-13 logic 9). `office` is the Office format of that type. */
 export const EXPORTS: Record<string, { pdf: string; office: { mime: string; ext: string } }> = {
@@ -63,7 +66,8 @@ export async function moveFileToDrive(user: Actor, input: { fileId: string; fold
   const [file] = await db.select().from(files).where(and(eq(files.id, input.fileId), eq(files.workspaceId, user.workspaceId)));
   if (!file) throw new DriveError("NOT_FOUND", "This file doesn't exist or you can't open it.");
   if (file.storage !== "app" || !file.storageKey) throw new DriveError("VALIDATION", "This file is already in Drive.");
-  if (file.size > MAX_UPLOAD_BYTES) throw tooBig(file.size); // before any byte is sent
+  const { bytes: max } = await uploadLimit(user.workspaceId);
+  if (file.size > max) throw tooBig(file.size, max); // before any byte is sent
   const [active] = await db.select({ id: moves.id }).from(moves).where(and(eq(moves.fileId, file.id), sql`${moves.status} in ('queued','running')`));
   if (active) throw new DriveError("CONFLICT", "This file is already moving.");
   const f = await driveJson<{ mimeType?: string; capabilities?: { canAddChildren?: boolean } }>(ctxOf(user), `/files/${encodeURIComponent(input.folder.id)}`, { query: { fields: "id,mimeType,capabilities(canAddChildren)" }, need: "save" }, deps);
@@ -100,7 +104,8 @@ export async function copyFileToApp(user: Actor, input: { fileId?: string; linkI
   const ex = EXPORTS[g.body.mimeType];
   if (g.body.mimeType.startsWith(NATIVE) && !ex) throw new DriveError("VALIDATION", "This kind of Google file can't be copied to the app.");
   const size = ex ? 0 : Number(g.body.size ?? 0);
-  if (size > MAX_UPLOAD_BYTES) throw tooBig(size);
+  const { bytes: max } = await uploadLimit(user.workspaceId);
+  if (size > max) throw tooBig(size, max);
   const outMime = ex ? (input.format === "office" ? ex.office.mime : ex.pdf) : g.body.mimeType;
   const outName = ex ? `${g.body.name}.${input.format === "office" ? ex.office.ext : "pdf"}`.slice(0, 255) : g.body.name;
   if (!file) {
@@ -211,7 +216,10 @@ async function notifyFailure(m: FileMove, file: typeof files.$inferSelect | unde
   let pageId = file?.pageId ?? null;
   if (!pageId) pageId = (await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, m.workspaceId), eq(pages.ownerId, m.requestedBy))).limit(1))[0]?.id ?? null;
   if (!pageId) return;
-  const subject = m.direction === "to_drive" ? `Couldn't move ${file?.name ?? "the file"} to Drive` : `Couldn't copy ${file?.name ?? "the file"} to the app`;
+  const locale = await localesFor(db, [m.requestedBy]);
+  const t = translator(locale(m.requestedBy).language, "server.google");
+  const name = file?.name ?? t("theFile");
+  const subject = m.direction === "to_drive" ? t("moveFailed", { file: name }) : t("copyFailed", { file: name });
   await db.insert(notifications).values({ workspaceId: m.workspaceId, userId: m.requestedBy, actorId: null, pageId, kind: "drive_move_failed", sourceId: `drive-move:${m.id}`, detail: { subject, message, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
 }
 
@@ -279,7 +287,8 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
   const meta = await driveJson<{ mimeType: string; size?: string; md5Checksum?: string; trashed?: boolean }>(ctx, `/files/${encodeURIComponent(driveId)}`, { query: { fields: "id,mimeType,size,md5Checksum,trashed" } }, deps);
   if (meta.status >= 300 || meta.body.trashed) throw new DriveError("NOT_FOUND", "You can't open that file in Google Drive.");
   const native = meta.body.mimeType.startsWith(NATIVE);
-  if (!native && Number(meta.body.size ?? 0) > MAX_UPLOAD_BYTES) throw tooBig(Number(meta.body.size));
+  const { bytes: max } = await uploadLimit(file.workspaceId);
+  if (!native && Number(meta.body.size ?? 0) > max) throw tooBig(Number(meta.body.size), max);
   const res = native
     ? await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}/export`, { query: { mimeType: file.mime } }, deps)
     : await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}`, { query: { alt: "media" } }, deps);
@@ -299,7 +308,7 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
     for await (const c of Readable.fromWeb(res.body as never) as AsyncIterable<Buffer>) {
       if (head.length < 256) head = Buffer.concat([head, c.subarray(0, 256 - head.length)]);
       n += c.length;
-      if (n > MAX_UPLOAD_BYTES) throw tooBig(n);
+      if (n > max) throw tooBig(n, max);
       md5.update(c);
       if (!out.write(c)) await new Promise<void>((r) => out.once("drain", () => r()));
       await tick(n);

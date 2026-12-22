@@ -5,6 +5,7 @@
  * each, plus "My components" (blocks people saved, src/server/component-actions.ts) and "Save selection as
  * component". Components that can't be built yet are listed, dimmed, with what they wait for.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { deleteSavedComponent, listSavedComponents, saveComponent } from "@/server/component-actions";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -78,6 +79,7 @@ const SKETCH: Record<string, ReactNode> = {
 /* Save dialog ------------------------------------------------------------------------------------------------ */
 
 function SaveDialog({ blocks, onClose }: { blocks: AnyBlock[]; onClose: (saved: boolean) => void }) {
+  const t = useTranslations("editor.gallery");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string>();
@@ -92,22 +94,22 @@ function SaveDialog({ blocks, onClose }: { blocks: AnyBlock[]; onClose: (saved: 
     <Dialog
       open
       onOpenChange={(o) => !o && onClose(false)}
-      title="Save as component"
-      description={`${blocks.length} block${blocks.length === 1 ? "" : "s"}: ${describeBlocks(blocks)}. Anyone in the workspace can insert it from + Component, and it's listed on Templates.`}
+      title={t("saveTitle")}
+      description={t("saveNote", { count: blocks.length, summary: describeBlocks(blocks) })}
       footer={
         <>
           <Button variant="ghost" onClick={() => onClose(false)}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button variant="primary" disabled={pending || !name.trim()} onClick={save}>
-            Save
+            {t("save")}
           </Button>
         </>
       }
     >
       <form onSubmit={(e) => (e.preventDefault(), save())} className="flex flex-col gap-2">
-        <Input value={name} onChange={(e) => (setName(e.target.value), setError(undefined))} maxLength={100} placeholder="Name, e.g. Project health" aria-label="Name" autoFocus />
-        <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} placeholder="What it's for, in one line (optional)" aria-label="Description" />
+        <Input value={name} onChange={(e) => (setName(e.target.value), setError(undefined))} maxLength={100} placeholder={t("namePlaceholder")} aria-label={t("name")} autoFocus />
+        <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} placeholder={t("descriptionPlaceholder")} aria-label={t("description")} />
         {error ? (
           <p role="alert" className="text-sm text-danger-ink">
             {error}
@@ -124,6 +126,9 @@ const tab = "h-7 rounded-sm px-2 text-sm font-medium text-ink-3 transition-color
 const card = "flex items-start gap-3 rounded-md border border-line p-2.5 text-left transition-[background-color,border-color]";
 
 export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
+  const t = useTranslations("editor.gallery");
+  const tc = useTranslations("labels.component");
+  const tCategory = useTranslations("labels.componentCategory");
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("All");
@@ -155,7 +160,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
 
   const query = q.trim().toLowerCase();
   const hit = (s: string) => !query || s.toLowerCase().includes(query);
-  const items = CATALOGUE.filter((i) => (cat === "All" || i.category === cat) && hit(`${i.name} ${i.description} ${i.keywords}`)).sort((a, b) => Number(!a.kind) - Number(!b.kind));
+  const items = CATALOGUE.filter((i) => (cat === "All" || i.category === cat) && (hit(`${i.name} ${i.description} ${i.keywords}`) || hit(`${tc(`${i.key}.name`)} ${tc(`${i.key}.description`)}`))).sort((a, b) => Number(!a.kind) - Number(!b.kind));
   const mine = (saved ?? []).filter((s) => hit(`${s.name} ${s.description ?? ""}`));
   const showMine = cat === "All" || cat === "Mine";
 
@@ -172,13 +177,13 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
       place(editor, last.current, stripIds(s.blocks as unknown as AnyBlock[]));
       setOpen(false);
     } catch {
-      setNote(`“${s.name}” has a block this page can't hold.`);
+      setNote(t("cantHold", { name: s.name }));
     }
   };
   const saveSelection = () => {
     const sel = editor.getSelection()?.blocks;
     const blocks = sel?.length ? sel : last.current ? [findBlock(editor.document, last.current)].filter((b): b is AnyBlock => Boolean(b)) : [];
-    if (!blocks.length) return setNote("Select the blocks to save first, or use “Save as component” in a block's ⋮⋮ menu.");
+    if (!blocks.length) return setNote(t("selectFirst"));
     setOpen(false);
     setSaving(blocks);
   };
@@ -192,19 +197,19 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
         className="max-h-(--radix-popover-content-available-height) w-[560px] overflow-y-auto p-3"
         trigger={
           <button type="button" className="rounded-sm px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-ink" aria-haspopup="dialog">
-            + Component
+            {t("open")}
           </button>
         }
       >
         <div className="flex flex-col gap-3">
           <div className="relative">
             <IconSearch size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search components" aria-label="Search components" className="pl-8 min-[768px]:pl-8" autoFocus />
+            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("search")} aria-label={t("search")} className="pl-8 min-[768px]:pl-8" autoFocus />
           </div>
-          <div role="group" aria-label="Category" className="flex flex-wrap gap-0.5">
+          <div role="group" aria-label={t("category")} className="flex flex-wrap gap-0.5">
             {["All", ...CATEGORIES.slice(0, 5), "Mine", ...CATEGORIES.slice(5)].map((c) => (
               <button key={c} type="button" aria-pressed={cat === c} onClick={() => setCat(c)} className={tab}>
-                {c === "Mine" ? "My components" : c === "Coming" ? "Coming later" : c}
+                {c === "All" ? t("all") : c === "Mine" ? t("mine") : c === "Coming" ? t("coming") : tCategory(c)}
               </button>
             ))}
           </div>
@@ -212,7 +217,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
             {showMine
               ? mine.map((s) => (
                   <div key={s.id} className={cx(card, "relative hover:border-line-strong hover:bg-hover")}>
-                    <button type="button" className="absolute inset-0" aria-label={`Insert ${s.name}`} onClick={() => insertSaved(s)} />
+                    <button type="button" className="absolute inset-0" aria-label={t("insert", { name: s.name })} onClick={() => insertSaved(s)} />
                     {SKETCH.saved}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-base font-medium text-ink">{s.name}</span>
@@ -222,11 +227,11 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
                       <IconButton
                         size="sm"
                         noTooltip
-                        label={`Delete ${s.name}`}
+                        label={t("remove", { name: s.name })}
                         icon={<IconClose size={13} />}
                         className="relative -mt-1 -mr-1"
                         onClick={async () => {
-                          if (!confirm(`Delete “${s.name}” for everyone? Pages that use it keep their copy.`)) return;
+                          if (!confirm(t("removeConfirm", { name: s.name }))) return;
                           const r = await deleteSavedComponent(s.id);
                           if (!r.ok) setNote(r.error);
                           void loadSaved();
@@ -241,19 +246,19 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
                   <button key={i.key} type="button" disabled={!i.kind && !i.block} onClick={() => (i.kind ? insertKind(i.kind) : i.block && insertBlock(i.block))} className={cx(card, i.kind || i.block ? "hover:border-line-strong hover:bg-hover" : "cursor-default opacity-55")}>
                     {SKETCH[i.key]}
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-base font-medium text-ink">{i.name}</span>
-                      <span className="line-clamp-2 text-sm text-ink-3">{i.needs ?? i.description}</span>
+                      <span className="truncate text-base font-medium text-ink">{tc(`${i.key}.name`)}</span>
+                      <span className="line-clamp-2 text-sm text-ink-3">{tc(`${i.key}.${i.needs ? "needs" : "description"}`)}</span>
                     </span>
                   </button>
                 ))
               : null}
-            {cat === "Mine" && saved && !mine.length ? <p className="col-span-2 py-2 text-sm text-ink-3">{query ? "No saved components match." : "None saved yet. Select blocks on a page and save them below."}</p> : null}
-            {cat !== "Mine" && !items.length && !(showMine && mine.length) ? <p className="col-span-2 py-2 text-sm text-ink-3">No components match “{q}”.</p> : null}
+            {cat === "Mine" && saved && !mine.length ? <p className="col-span-2 py-2 text-sm text-ink-3">{query ? t("noSaved") : t("noneSaved")}</p> : null}
+            {cat !== "Mine" && !items.length && !(showMine && mine.length) ? <p className="col-span-2 py-2 text-sm text-ink-3">{t("noMatch", { query: q })}</p> : null}
           </div>
           <div className="flex items-center justify-between gap-3 border-t border-line pt-2.5">
-            <span className="text-sm text-ink-3">{note ?? "Settings for each component are on its gear."}</span>
+            <span className="text-sm text-ink-3">{note ?? t("gearHint")}</span>
             <Button size="sm" onClick={saveSelection}>
-              Save selection as component
+              {t("saveSelection")}
             </Button>
           </div>
         </div>
@@ -263,7 +268,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
           blocks={saving}
           onClose={(ok) => {
             setSaving(null);
-            if (ok) setNote("Saved. Find it under My components.");
+            if (ok) setNote(t("saved"));
           }}
         />
       ) : null}

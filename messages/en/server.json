@@ -1,0 +1,107 @@
+{
+  "form": {
+    "opened": "{name} is open",
+    "newAnswerOn": "New answer on ‘{name}’",
+    "newAnswer": "New answer"
+  },
+  "reminder": {
+    "date": "Date",
+    "property": "{name}: {value}",
+    "startsInADay": "Starts in about a day",
+    "startsInMinutes": "Starts in {minutes} minutes"
+  },
+  "access": {
+    "untitled": "Untitled",
+    "madeOwner": "{name} made you the owner of ‘{title}’",
+    "owner": "Owner",
+    "asking": "{name} is asking for access to ‘{title}’",
+    "request": "Access request",
+    "gave": "{name} gave you access to ‘{title}’",
+    "level": "{level, select, view {Viewer access} comment {Commenter access} edit {Editor access} other {Full access}}"
+  },
+  "share": {
+    "untitled": "Untitled",
+    "sharedWithYou": "{name} shared ‘{title}’ with you",
+    "level": "{level, select, view {Viewer access} comment {Commenter access} edit {Editor access} other {Full access access}}",
+    "owner": "Owner",
+    "noAccess": "No access",
+    "everyoneIn": "Everyone in {name}",
+    "theTeamspace": "the teamspace",
+    "roleSummary": "Owners: Full access · Members: Can edit · Viewers: Can view · Guests: only if invited",
+    "parentPage": "a parent page",
+    "someone": "Someone",
+    "aTeam": "A team",
+    "teamPeople": "{count, plural, one {{count} person} other {{count} people}}",
+    "clients": "Clients",
+    "team": "Team",
+    "teamspaceMembers": "{name} members",
+    "aTeamspace": "A teamspace",
+    "memberCount": "{count} people"
+  },
+  "send": {
+    "untitled": "Untitled",
+    "item": "{kind, select, block {a block from ‘{title}’} comment {a comment on ‘{title}’} row {the row ‘{title}’} table {the table ‘{title}’} other {‘{title}’}}",
+    "about": "About: ‘{excerpt}’",
+    "shared": "{name} shared ‘{title}’"
+  },
+  "teamspace": {
+    "asking": "{name} is asking to join the teamspace {teamspace}",
+    "request": "Teamspace request",
+    "added": "{name} added you to the teamspace {teamspace}",
+    "teamspace": "Teamspace"
+  },
+  "client": {
+    "invited": "{name} invited you to {organisation}"
+  },
+  "meeting": {
+    "aMeeting": "a meeting",
+    "yourMeeting": "your meeting",
+    "theMeeting": "the meeting",
+    "untitled": "Untitled",
+    "invitedTo": "invited you to {title}",
+    "sayIfYouCanCome": "Open the meeting to say if you can come.",
+    "replied": "{rsvp, select, accepted {replied Yes to {title}} tentative {replied Maybe to {title}} declined {replied No to {title}} other {replied No reply to {title}}}",
+    "madeOwner": "made you the owner of {title}",
+    "ended": "The meeting ended. Writing the notes now.",
+    "addedYou": "added you to the meeting {title}",
+    "timeChanged": "changed the time of the meeting {title}",
+    "invitedToMeeting": "invited you to the meeting {title}",
+    "cancelled": "cancelled the meeting {title}",
+    "sharedWithYou": "shared the meeting {title} with you",
+    "sharedJoinLink": "shared the join link for {title}",
+    "audioDue": "Audio from {title} is due for deletion",
+    "audioDueHint": "Open the meeting to delete it or keep it longer.",
+    "stopsSoon": "Your meeting will stop in 10 minutes",
+    "stopsAt": "Meetings stop at {minutes} minutes. Stop and start again to keep recording.",
+    "pausedStopped": "Your paused meeting was stopped after 30 minutes",
+    "limitStopped": "Your meeting reached the longest recording time and was stopped",
+    "suggestedTask": "Suggested task from {title}",
+    "suggestedFor": "{task} (for {team})",
+    "newTask": "New task for you from {title}",
+    "taskTeam": "{task} ({team})",
+    "summaryFailed": "The summary for {title} couldn't be written",
+    "summaryReady": "Summary ready for {title}{count, plural, =0 {} one {, {count} action item} other {, {count} action items}}",
+    "notesReady": "Your notes for {title} are ready"
+  },
+  "calendar": {
+    "stopped": "Pushing to \"{calendar}\" stopped",
+    "errors": "Pushing \"{source}\" has errors",
+    "errorsHint": "More than 20 rows could not be pushed. Open Push status to see why.",
+    "sourceBroken": "‘{source}’ stopped showing on the calendar",
+    "meetingLine": "Meeting"
+  },
+  "google": {
+    "renew": "Your Google connection needs to be renewed",
+    "reconnectInSettings": "Reconnect it in Settings",
+    "reconnectInApps": "Reconnect it in Connected apps",
+    "canOpen": "You can now open {name}",
+    "wantsToOpen": "{name} wants to open {file}",
+    "shareItThere": "Open the file in Google and share it there.",
+    "theFile": "the file",
+    "moveFailed": "Couldn't move {file} to Drive",
+    "copyFailed": "Couldn't copy {file} to the app"
+  },
+  "export": {
+    "asked": "{name} asked for a full export of {organisation}"
+  }
+}

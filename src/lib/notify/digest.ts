@@ -3,6 +3,7 @@
  * Lines hold page titles, names and counts, never page text. Pure: the clock is a parameter.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { translator } from "../../i18n/translator";
 import { clean } from "./sentences";
 
 export const DIGEST_MAX_LINES = 40;
@@ -20,25 +21,23 @@ export type DigestEntry = {
 export type DigestGroup = { teamspace: string; lines: string[] };
 export type Digest = { groups: DigestGroup[]; shown: number; more: number };
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-export function digestLine(e: DigestEntry): string | null {
+export function digestLine(e: DigestEntry, t = translator("en", "mail.digest")): string | null {
   const names = [...new Set(e.editors.map((n) => clean(n, 60)).filter(Boolean))];
   const parts: string[] = [];
-  if (names.length === 1) parts.push(`edited by ${names[0]}`);
-  else if (names.length === 2) parts.push(`edited by ${names[0]} and ${names[1]}`);
-  else if (names.length > 2) parts.push(`edited by ${names[0]} and ${plural(names.length - 1, "other", "others")}`);
-  if (e.rowsUpdated > 0) parts.push(plural(e.rowsUpdated, "row updated", "rows updated"));
-  if (e.newComments > 0) parts.push(plural(e.newComments, "new comment", "new comments"));
-  return parts.length ? `${clean(e.title, 120) || "Untitled"}: ${parts.join(", ")}` : null;
+  if (names.length === 1) parts.push(t("editedBy", { name: names[0] }));
+  else if (names.length === 2) parts.push(t("editedByTwo", { first: names[0], second: names[1] }));
+  else if (names.length > 2) parts.push(t("editedByMany", { name: names[0], count: names.length - 1 }));
+  if (e.rowsUpdated > 0) parts.push(t("rows", { count: e.rowsUpdated }));
+  if (e.newComments > 0) parts.push(t("comments", { count: e.newComments }));
+  return parts.length ? t("line", { title: clean(e.title, 120) || t("untitled"), parts: parts.join(", ") }) : null;
 }
 
 /**
  * Lines grouped by teamspace (in order of first appearance), at most 40 in all, then "and N more". Returns null when there is
  * nothing to say: an empty digest is never sent. The caller still advances `last_digest_at`.
  */
-export function buildDigestLines(entries: DigestEntry[], max = DIGEST_MAX_LINES): Digest | null {
-  const lined = entries.map((e) => ({ teamspace: clean(e.teamspace, 80) || "Other", line: digestLine(e) })).filter((x): x is { teamspace: string; line: string } => x.line !== null);
+export function buildDigestLines(entries: DigestEntry[], max = DIGEST_MAX_LINES, t = translator("en", "mail.digest")): Digest | null {
+  const lined = entries.map((e) => ({ teamspace: clean(e.teamspace, 80) || t("other"), line: digestLine(e, t) })).filter((x): x is { teamspace: string; line: string } => x.line !== null);
   if (!lined.length) return null;
   const groups = new Map<string, string[]>();
   for (const { teamspace, line } of lined.slice(0, max)) (groups.get(teamspace) ?? groups.set(teamspace, []).get(teamspace)!).push(line);

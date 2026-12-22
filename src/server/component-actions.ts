@@ -21,6 +21,7 @@ import { notInlineTable } from "./page-filters";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { rowWritten } from "./table-engine";
+import { withoutOutsiders } from "./outsiders";
 
 const { pages, databaseProps, teamspaces, teamspaceMembers, users, savedComponents } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -194,7 +195,7 @@ export async function addComponentRow(tableId: string, input: { title?: string; 
       const prop = props.find((p) => p.id === propId) as Prop | undefined;
       if (!prop || prop.type === "title") continue; // a column removed since the component was set up
       try {
-        const clean = cleanValue(prop, resolveToken(raw, user.id, v.today));
+        const clean = await withoutOutsiders(user.workspaceId, prop.type, cleanValue(prop, resolveToken(raw, user.id, v.today)));
         if (clean !== null) cells[prop.id] = clean;
       } catch (e) {
         throw new AppError("VALIDATION", `${prop.name}: ${(e as Error).message}`);

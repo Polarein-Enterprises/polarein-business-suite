@@ -48,6 +48,8 @@ export const workspaces = pgTable("workspaces", {
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
   /** Set by Delete organisation (an owner): hidden from members at once, cancellable by an owner for 7 days, then purged by scripts/purge-workspaces.ts. */
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  /** 7.8 GP-4: purge due time, set only by a delete made after 7.8. Null is never purged. */
+  purgeAfter: timestamp("purge_after", { withTimezone: true }),
 });
 
 /** Organisation (workspace) roles, Settings ▸ Organisation (src/lib/org.ts). Owners and admins manage the organisation. */
@@ -2271,3 +2273,143 @@ export const apiIdempotency = pgTable(
   (t) => [primaryKey({ columns: [t.tokenId, t.key] })],
 );
 /* end 7.7 */
+
+/* 7.8 General platform. Same names as docs/migrations/7.8-general.sql: drizzle-kit push drops undeclared CHECKs ------- */
+
+/** GP-3: the first-run wizard, one row per installation. A database that already had a workspace holds "complete". */
+export const setupState = pgTable(
+  "setup_state",
+  {
+    id: id(),
+    singleton: boolean("singleton").notNull().default(true),
+    status: text("status").notNull().default("not_started").$type<"not_started" | "in_progress" | "workspace_created" | "complete">(),
+    currentStep: text("current_step").notNull().default("firm"),
+    draft: jsonb("draft").notNull().default({}).$type<Record<string, unknown>>(),
+    setupTokenHash: text("setup_token_hash"),
+    tokenFailures: smallint("token_failures").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "set null" }),
+    firstAdminId: uuid("first_admin_id").references(() => users.id, { onDelete: "set null" }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("setup_state_singleton").on(t.singleton),
+    uniqueIndex("setup_state_workspace").on(t.workspaceId),
+    check("setup_state_singleton_check", sql`${t.singleton} = true`),
+    check("setup_state_status_check", sql`${t.status} in ('not_started','in_progress','workspace_created','complete')`),
+  ],
+);
+
+/** GP-6/7: email is stored lower case; only the link token's SHA-256 is kept. */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    email: text("email").notNull(),
+    name: text("name"),
+    role: workspaceRole("role").notNull().default("member"),
+    status: text("status").notNull().default("pending").$type<"pending" | "accepted" | "revoked" | "expired">(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    tokenHash: text("token_hash").notNull(),
+    message: text("message"),
+    invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    sendCount: smallint("send_count").notNull().default(0),
+    emailStatus: text("email_status").notNull().default("not_sent").$type<"not_sent" | "sent" | "failed" | "disabled">(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("invitations_token_hash").on(t.tokenHash),
+    uniqueIndex("invitations_pending_email").on(t.workspaceId, t.email).where(sql`${t.status} = 'pending'`),
+    index("invitations_ws_status").on(t.workspaceId, t.status, t.createdAt.desc()),
+    check("invitations_email_check", sql`${t.email} = lower(${t.email})`),
+    check("invitations_name_check", sql`char_length(${t.name}) <= 80`),
+    check("invitations_status_check", sql`${t.status} in ('pending','accepted','revoked','expired')`),
+    check("invitations_message_check", sql`char_length(${t.message}) <= 500`),
+    check("invitations_send_count_check", sql`${t.sendCount} between 0 and 5`),
+    check("invitations_email_status_check", sql`${t.emailStatus} in ('not_sent','sent','failed','disabled')`),
+  ],
+);
+
+export const invitationTeamspaces = pgTable(
+  "invitation_teamspaces",
+  {
+    id: id(),
+    invitationId: uuid("invitation_id").notNull().references(() => invitations.id, { onDelete: "cascade" }),
+    teamspaceId: uuid("teamspace_id").notNull().references(() => teamspaces.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("member").$type<"owner" | "member">(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("invitation_teamspaces_pair").on(t.invitationId, t.teamspaceId),
+    check("invitation_teamspaces_role_check", sql`${t.role} in ('owner','member')`),
+  ],
+);
+
+/** GP-8: no row means the welcome flow is done (everyone who existed before 7.8). */
+export const onboardingState = pgTable(
+  "onboarding_state",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    welcomeStatus: text("welcome_status").notNull().default("pending").$type<"pending" | "in_progress" | "completed" | "skipped">(),
+    currentStep: text("current_step").notNull().default("profile"),
+    completedSteps: text("completed_steps").array().notNull().default(sql`'{}'::text[]`),
+    dismissedTips: text("dismissed_tips").array().notNull().default(sql`'{}'::text[]`),
+    firstSignedInAt: timestamp("first_signed_in_at", { withTimezone: true }),
+    welcomeFinishedAt: timestamp("welcome_finished_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("onboarding_state_user").on(t.userId),
+    check("onboarding_state_welcome_status_check", sql`${t.welcomeStatus} in ('pending','in_progress','completed','skipped')`),
+    check("onboarding_state_dismissed_tips_check", sql`cardinality(${t.dismissedTips}) <= 100`),
+  ],
+);
+
+/** GP-4: full workspace exports. fileName is a random name (no path); only the token's SHA-256 is kept. */
+export const workspaceExports = pgTable(
+  "workspace_exports",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("queued").$type<"queued" | "running" | "ready" | "downloaded" | "expired" | "failed">(),
+    fileName: text("file_name"),
+    bytes: bigint("bytes", { mode: "number" }),
+    tokenHash: text("token_hash"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    downloadedAt: timestamp("downloaded_at", { withTimezone: true }),
+    error: text("error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("workspace_exports_token_hash").on(t.tokenHash),
+    uniqueIndex("workspace_exports_one_active").on(t.workspaceId).where(sql`${t.status} in ('queued', 'running')`),
+    check("workspace_exports_status_check", sql`${t.status} in ('queued','running','ready','downloaded','expired','failed')`),
+    check("workspace_exports_file_name_check", sql`${t.fileName} !~ '[/\\\\]'`),
+  ],
+);
+
+/** GP-2/3: "worker" is the collab process, written every minute. */
+export const serviceHeartbeats = pgTable("service_heartbeats", {
+  name: text("name").primaryKey(),
+  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** GP-2: migration files already run; filled by scripts/migrate.ts only. Declared so drizzle-kit push keeps it. */
+export const schemaMigrations = pgTable("schema_migrations", {
+  name: text("name").primaryKey(),
+  appliedAt: timestamp("applied_at", { withTimezone: true }).notNull().defaultNow(),
+});
+/* end 7.8 */

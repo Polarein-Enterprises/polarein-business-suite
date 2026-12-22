@@ -37,6 +37,7 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { animate, motion } from "motion/react";
+import { useTranslations } from "next-intl";
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { motionTokens, springs, useMotionTokens } from "@/lib/motion";
@@ -127,6 +128,7 @@ const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()
 export function DndProvider({ children }: { children: ReactNode }) {
   const [overlay, setOverlay] = useState<ReactNode>(null);
   const [said, setSaid] = useState("");
+  const t = useTranslations("workspace.dnd");
   const landing = useRef<DOMRect | null>(null);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -139,13 +141,14 @@ export function DndProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<Api>(() => ({ announce: setSaid }), []);
 
-  const label = (d: DataRef) => dragOf(d)?.label ?? "Item";
+  const label = (d: DataRef) => dragOf(d)?.label ?? t("item");
+  const target = (d: DataRef) => dropOf(d)?.label ?? t("target");
   const announcements: Announcements = {
-    onDragStart: ({ active }) => `Picked up ${label(active.data)}. Use the arrow keys to move it, Space to drop, Escape to cancel.`,
+    onDragStart: ({ active }) => t("pickedUp", { item: label(active.data) }),
     // Not "over itself": a sortable item starts over its own slot, which would drown out "Picked up".
-    onDragOver: ({ active, over }) => (over && over.id !== active.id ? `${label(active.data)} is over ${dropOf(over.data)?.label ?? "a target"}.` : undefined),
-    onDragEnd: ({ active, over }) => `Dropped ${label(active.data)}${over ? ` on ${dropOf(over.data)?.label ?? "a target"}` : ""}.`,
-    onDragCancel: ({ active }) => `Moving ${label(active.data)} was cancelled.`,
+    onDragOver: ({ active, over }) => (over && over.id !== active.id ? t("over", { item: label(active.data), target: target(over.data) }) : undefined),
+    onDragEnd: ({ active, over }) => t("dropped", { item: label(active.data), where: over ? "on" : "none", target: over ? target(over.data) : "" }),
+    onDragCancel: ({ active }) => t("cancelled", { item: label(active.data) }),
   };
 
   /** The copy settles where the dragged thing now is (its new slot, or home), or shrinks into the target it was dropped on. */
@@ -156,22 +159,22 @@ export function DndProvider({ children }: { children: ReactNode }) {
     const lift = move?.firstElementChild as HTMLElement | null;
     const shadow = lift?.firstElementChild as HTMLElement | null;
     if (!move || !lift || !shadow) return;
-    const t = motionTokens(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    const tokens = motionTokens(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     await nextFrame(); // let an optimistic reorder commit, so "its new slot" is measured, not the old one
     const from = dragOverlay.node.getBoundingClientRect();
     const node = draggableNodes.get(active.id)?.node.current;
     if (into || !node?.isConnected) {
       const to = into ?? from;
-      await animate(move, t.reduced ? { opacity: 0 } : { x: to.left + to.width / 2 - (from.left + from.width / 2), y: to.top + to.height / 2 - (from.top + from.height / 2), scale: 0.4, opacity: 0 }, t.transition.drop);
+      await animate(move, tokens.reduced ? { opacity: 0 } : { x: to.left + to.width / 2 - (from.left + from.width / 2), y: to.top + to.height / 2 - (from.top + from.height / 2), scale: 0.4, opacity: 0 }, tokens.transition.drop);
       return;
     }
     const to = measuringConfiguration.draggable.measure(node);
     const opacity = node.style.opacity;
     node.style.opacity = "0";
     await Promise.all([
-      animate(move, { x: to.left - from.left, y: to.top - from.top }, t.move.drop),
-      animate(lift, { scale: 1 }, t.transition.drop),
-      animate(shadow, { opacity: 0 }, t.fade.drop),
+      animate(move, { x: to.left - from.left, y: to.top - from.top }, tokens.move.drop),
+      animate(lift, { scale: 1 }, tokens.transition.drop),
+      animate(shadow, { opacity: 0 }, tokens.fade.drop),
     ]);
     node.style.opacity = opacity;
   };
@@ -190,7 +193,7 @@ export function DndProvider({ children }: { children: ReactNode }) {
         collisionDetection={collide}
         // Scroll only near the edge (10 %, not dnd-kit's 20 %): the sidebar is short, and the tree reads the pointer.
         autoScroll={{ threshold: { x: 0.1, y: 0.1 } }}
-        accessibility={{ announcements, screenReaderInstructions: { draggable: "To move this, press Space. Use the arrow keys to choose a place, then press Space again to drop it, or Escape to cancel." } }}
+        accessibility={{ announcements, screenReaderInstructions: { draggable: t("instructions") } }}
         onDragStart={({ active }) => {
           dragging = true;
           document.body.style.cursor = "grabbing";

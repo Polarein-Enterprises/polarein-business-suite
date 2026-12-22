@@ -5,6 +5,7 @@
  * this platform. The ones PBS handles itself (EDITABLE) can be changed: click the keys, press the new ones. A combination another
  * shortcut already uses is refused. Changes are kept per person (src/server/shortcut-actions.ts).
  */
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { getShortcuts, saveShortcuts } from "@/server/shortcut-actions";
 import { Dialog } from "@/components/ui/Dialog";
@@ -14,6 +15,7 @@ import { cx } from "@/components/ui/cx";
 import { bindingFrom, conflictWith, EDITABLE, formatKeys, getShortcutOverrides, GROUPS, isMac, isTyping, keysOf, matches, setShortcutOverrides, SHORTCUTS, SHORTCUTS_CHANGED, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
 
 export function ShortcutSheet() {
+  const t = useTranslations("shell.shortcuts");
   const [open, setOpen] = useState(false);
   const [, tick] = useState(0);
   const [rec, setRec] = useState<ShortcutId | null>(null);
@@ -55,7 +57,7 @@ export function ShortcutSheet() {
       const keys = bindingFrom(e, mac);
       if (!keys) return;
       const other = conflictWith(rec, keys, mac);
-      if (other) return setError({ id: rec, text: `${formatKeys(keys, mac)} is already used by “${other.label}”` });
+      if (other) return setError({ id: rec, text: t("alreadyUsed", { keys: formatKeys(keys, mac), label: t(`labels.${other.id}`) }) });
       setRec(null);
       void change(rec, keys);
     };
@@ -64,11 +66,11 @@ export function ShortcutSheet() {
   });
 
   return (
-    <Dialog open={open} onOpenChange={(o) => (setOpen(o), setRec(null), setError(null))} title="Keyboard shortcuts" className="max-w-2xl">
+    <Dialog open={open} onOpenChange={(o) => (setOpen(o), setRec(null), setError(null))} title={t("title")} className="max-w-2xl">
       <div className="gap-8 min-[640px]:columns-2">
         {GROUPS.map((g) => (
           <section key={g} className="mb-5 break-inside-avoid">
-            <h3 className="mb-1 text-xs font-medium text-ink-3">{g}</h3>
+            <h3 className="mb-1 text-xs font-medium text-ink-3">{t(`groups.${g}`)}</h3>
             <ul className="flex flex-col divide-y divide-line-faint">
               {SHORTCUTS.filter((s) => s.group === g).map((s) => {
                 const editable = (EDITABLE as readonly string[]).includes(s.id);
@@ -77,16 +79,16 @@ export function ShortcutSheet() {
                 return (
                   <li key={s.id} className="flex min-h-9 flex-col justify-center py-1 text-base text-ink">
                     <span className="flex items-center justify-between gap-3">
-                      {s.label}
+                      {t(`labels.${s.id}`)}
                       <span className="flex items-center gap-1">
                         {changed ? (
-                          <button type="button" aria-label={`Reset ${s.label}`} title="Reset" onClick={() => void change(s.id, null)} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+                          <button type="button" aria-label={t("resetNamed", { label: t(`labels.${s.id}`) })} title={t("reset")} onClick={() => void change(s.id, null)} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
                             <IconUndo size={13} />
                           </button>
                         ) : null}
                         {editable ? (
-                          <button type="button" aria-label={`Change shortcut for ${s.label}`} onClick={() => (setError(null), setRec(rec === s.id ? null : s.id))} className={cx("flex gap-1 rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-accent", rec === s.id && "ring-2 ring-accent")}>
-                            {rec === s.id ? <Kbd>Press keys…</Kbd> : <Kbd>{formatKeys(keysOf(s.id), mac)}</Kbd>}
+                          <button type="button" aria-label={t("change", { label: t(`labels.${s.id}`) })} onClick={() => (setError(null), setRec(rec === s.id ? null : s.id))} className={cx("flex gap-1 rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-accent", rec === s.id && "ring-2 ring-accent")}>
+                            {rec === s.id ? <Kbd>{t("pressKeys")}</Kbd> : <Kbd>{formatKeys(keysOf(s.id), mac)}</Kbd>}
                             {"alt" in s && !changed && rec !== s.id ? <Kbd>{formatKeys(s.alt, mac)}</Kbd> : null}
                           </button>
                         ) : (

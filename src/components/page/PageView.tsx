@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import type { LinkLevel } from "@/lib/access";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import dynamic from "next/dynamic";
@@ -44,6 +45,7 @@ type Crumb = { id: string; title: string; iconEmoji: string | null };
 const EMOJIS = "📄 📝 📌 📎 📁 🗂️ 📊 📈 📅 ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🖼️ 🧭 🏭 📦 🚚 🗓️ 📣 👋".split(" ");
 
 function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string }; crumbs: Crumb[]; title: string }) {
+  const t = useTranslations("page.view");
   const sep = <span className="shrink-0 text-ink-4">/</span>;
   // Phones: one line that truncates, without the page's own title (the top bar shows it).
   return (
@@ -57,14 +59,14 @@ function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: stri
           {sep}
           <Link href={`/p/${c.id}`} className="inline-flex min-w-0 max-w-48 items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
             {c.iconEmoji ? <span className="shrink-0 leading-none">{c.iconEmoji}</span> : null}
-            <span className="truncate">{c.title || "Untitled"}</span>
+            <span className="truncate">{c.title || t("untitled")}</span>
           </Link>
         </Fragment>
       ))}
       <span className="contents max-[767px]:hidden">
         {sep}
         <span aria-current="page" className="max-w-48 truncate px-1 text-ink-2">
-          {title || "Untitled"}
+          {title || t("untitled")}
         </span>
       </span>
     </nav>
@@ -72,6 +74,7 @@ function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: stri
 }
 
 function IconPicker({ value, onChange, disabled }: { value: string | null; onChange: (v: string | null) => void; disabled?: boolean }) {
+  const t = useTranslations("page.view");
   const [open, setOpen] = useState(false);
   const pick = (v: string | null) => {
     onChange(v);
@@ -81,12 +84,12 @@ function IconPicker({ value, onChange, disabled }: { value: string | null; onCha
     <RP.Root open={open} onOpenChange={(o) => setOpen(o && !disabled)}>
       <RP.Trigger asChild>
         {value ? (
-          <button type="button" aria-label="Change icon" disabled={disabled} className="w-fit rounded-md text-page-icon transition-colors hover:bg-hover disabled:hover:bg-transparent">
+          <button type="button" aria-label={t("changeIcon")} disabled={disabled} className="w-fit rounded-md text-page-icon transition-colors hover:bg-hover disabled:hover:bg-transparent">
             {value}
           </button>
         ) : (
           <Button variant="ghost" size="sm" className="-ml-2.5 w-fit text-ink-3! hover:text-ink!">
-            Add icon
+            {t("addIcon")}
           </Button>
         )}
       </RP.Trigger>
@@ -101,7 +104,7 @@ function IconPicker({ value, onChange, disabled }: { value: string | null; onCha
           </div>
           {value ? (
             <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={() => pick(null)}>
-              Remove icon
+              {t("removeIcon")}
             </Button>
           ) : null}
         </RP.Content>
@@ -112,12 +115,13 @@ function IconPicker({ value, onChange, disabled }: { value: string | null; onCha
 
 /** Pages that link to this one, under the title (Notion's backlinks). */
 function Backlinks({ links }: { links: { id: string; title: string; iconEmoji: string | null }[] }) {
+  const t = useTranslations("page.view");
   const [open, setOpen] = useState(false);
   if (!links.length) return null;
   return (
     <div className="flex flex-col gap-1 text-sm">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="-ml-1.5 w-fit rounded-sm px-1.5 py-0.5 text-ink-3 num transition-colors hover:bg-hover hover:text-ink-2">
-        ↗ {links.length} backlink{links.length === 1 ? "" : "s"}
+        {t("backlinks", { count: links.length })}
       </button>
       {open ? (
         <ul className="flex flex-col gap-0.5 border-l border-line pl-2">
@@ -125,7 +129,7 @@ function Backlinks({ links }: { links: { id: string; title: string; iconEmoji: s
             <li key={l.id} className="min-w-0">
               <Link href={`/p/${l.id}`} className="block truncate rounded-sm px-1.5 py-0.5 text-ink-2 transition-colors hover:bg-hover hover:text-ink">
                 {l.iconEmoji ? `${l.iconEmoji} ` : ""}
-                {l.title || "Untitled"}
+                {l.title || t("untitled")}
               </Link>
             </li>
           ))}
@@ -236,6 +240,7 @@ function PageViewInner({
   /** 7.1: the page turned off download, print and copy for viewers and commenters, and I am one. */
   copyOff?: boolean;
 }) {
+  const t = useTranslations("page.view");
   const router = useRouter();
   const [title, setTitle] = useState(page.title);
   const [icon, setIcon] = useState(page.iconEmoji);
@@ -296,10 +301,10 @@ function PageViewInner({
   if (page.inTrash)
     return (
       <div className="mx-auto flex max-w-[720px] flex-col gap-4">
-        <h1 className="text-page-title font-bold">{page.title || "Untitled"}</h1>
-        <p className="text-base text-ink-2">This page is in Trash.</p>
+        <h1 className="text-page-title font-bold">{page.title || t("untitled")}</h1>
+        <p className="text-base text-ink-2">{t("inTrash")}</p>
         <Button variant="primary" className="w-fit" onClick={() => start(async () => void (await restorePage(page.id), router.refresh()))}>
-          Restore
+          {t("restore")}
         </Button>
       </div>
     );
@@ -311,8 +316,8 @@ function PageViewInner({
   const at = useAtMention({ ref: titleRef, set: saveTitle, off: locked || Boolean(titleLock), onPick: (p, text) => void notifyTextMentions({ pageId: page.id, field: "title", userIds: [p.id], text }).catch(() => {}) });
   const lockedButton =
     opts.locked && canEdit ? (
-      <Button variant="ghost" size="sm" icon={<IconLock size={14} />} onClick={() => setOption("locked", false)} title="Unlock the page to edit it">
-        Locked
+      <Button variant="ghost" size="sm" icon={<IconLock size={14} />} onClick={() => setOption("locked", false)} title={t("unlockHint")}>
+        {t("locked")}
       </Button>
     ) : null;
   const pageMenu = <PageMenu page={{ id: page.id, title }} homeHref={home.href} opts={opts} setOption={setOption} fav={fav} toggleFav={toggleFav} lastEdited={lastEdited} notify={show} exportOff={exportOff} copyOff={copyOff} canEdit={canEdit} overrides={raw} hasProperties={Boolean(properties)} />;
@@ -331,7 +336,7 @@ function PageViewInner({
         {/* Phones (`bar`): only the access note and presence stay here; the rest is in the top bar and the gap row. `max-sm:hidden` keeps them from flashing here before hydration. */}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {bar ? null : <span className="contents max-sm:hidden">{lockedButton}</span>}
-          {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? "Can comment" : "View only"}</span>}
+          {canEdit ? null : <span className="text-sm text-ink-3">{level === "comment" ? t("canComment") : t("viewOnly")}</span>}
           {bar ? null : (
             <span className="contents max-sm:hidden">
               {canEdit ? <PageStats pageId={page.id} /> : null}
@@ -344,11 +349,11 @@ function PageViewInner({
           {/* Phones: Favorites and Send live in the ⋯ menu. */}
           <span className="contents max-sm:hidden">
             <SendHost pageId={page.id} notify={show} />
-            <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={<FavStar on={fav} />} onClick={toggleFav} />
+            <IconButton data-tour="page-star" label={fav ? t("unfavorite") : t("favorite")} icon={<FavStar on={fav} />} onClick={toggleFav} />
             {bar ? null : (
               <>
                 {opts.showComments ? <CommentsButton /> : null}
-                <IconButton label="Keyboard shortcuts" icon={<IconCommand size={16} />} onClick={() => window.dispatchEvent(new Event(SHORTCUTS_EVENT))} />
+                <IconButton label={t("shortcuts")} icon={<IconCommand size={16} />} onClick={() => window.dispatchEvent(new Event(SHORTCUTS_EVENT))} />
                 {pageMenu}
               </>
             )}
@@ -393,7 +398,7 @@ function PageViewInner({
           {locked ? (
             atLeast(level, "comment") && !opts.locked && !opts.showComments ? (
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
-                  Add comment
+                  {t("addComment")}
                 </Button>
             ) : null
           ) : (
@@ -405,13 +410,13 @@ function PageViewInner({
               )}
               {cover.url ? null : (
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={() => changeCover({ coverUrl: randomGalleryCover() })}>
-                  Add cover
+                  {t("addCover")}
                 </Button>
               )}
               {/* The top bar's Comments button is the same action while it shows. */}
               {opts.showComments ? null : (
                 <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={addComment}>
-                  Add comment
+                  {t("addComment")}
                 </Button>
               )}
             </>
@@ -458,7 +463,7 @@ function PageViewInner({
                   document.querySelector<HTMLElement>("[data-page-body] .bn-editor")?.focus();
                 }
               }}
-              placeholder="Untitled"
+              placeholder={t("untitled")}
               autoFocus={!page.title && !locked && !titleLock}
               aria-label="Page title"
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
@@ -468,7 +473,7 @@ function PageViewInner({
             {titleAdornment ? <div className="flex h-[1lh] shrink-0 items-center text-page-title"><span className="text-base">{titleAdornment}</span></div> : null}
             </div>
           </CoverHero>
-          {titleLock ? <p className="text-sm text-ink-3">This title comes from {titleLock.from}. {titleLock.raw ? "Showing the unformatted values. " : ""}Edit it there.</p> : null}
+          {titleLock ? <p className="text-sm text-ink-3">{t("titleFrom", { from: titleLock.from, raw: titleLock.raw ? "yes" : "no" })}</p> : null}
           {opts.showBacklinks ? <Backlinks links={backlinks} /> : null}
         </header>
         {properties && opts.showProperties ? <div inert={!editing || undefined}>{properties}</div> : null}

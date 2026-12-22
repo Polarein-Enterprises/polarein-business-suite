@@ -6,6 +6,7 @@
  * Microsoft and Webex are the per-person connections PBS already has. Logos, not names, with the name as tooltip and label.
  * Server: src/server/google/connection.ts, src/server/integration-actions.ts. Nothing here ever holds a token.
  */
+import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
@@ -22,38 +23,42 @@ type Other = { id: "microsoft" | "webex"; label: string; email: string | null; s
 export type ConnectedAppsProps = { google: GoogleStatus; googleReady: boolean; others: Other[]; connect: string | null };
 
 const BACK = "/settings/connected-apps";
-const FEATURE: Record<string, { logo: ServiceId; label: string; tip: string }> = {
-  gmail: { logo: "gmail", label: "Gmail", tip: "Gmail: send meeting invitations from your own address" },
-  calendar: { logo: "google_calendar", label: "Google Calendar", tip: "Google Calendar: your events beside your table dates" },
-  meet: { logo: "google_meet", label: "Google Meet", tip: "Google Meet: create meeting links as you" },
-  drive: { logo: "google_drive", label: "Google Drive", tip: "Google Drive: link and open your files" },
+const FEATURE: Record<string, { logo: ServiceId; label: string }> = {
+  gmail: { logo: "gmail", label: "Gmail" },
+  calendar: { logo: "google_calendar", label: "Google Calendar" },
+  meet: { logo: "google_meet", label: "Google Meet" },
+  drive: { logo: "google_drive", label: "Google Drive" },
 };
-const NOTE: Record<string, string> = { google: "Google connected.", failed: "Google didn\u2019t connect. Try again.", "no-key": "Google isn\u2019t set up on the server yet." };
+const NOTES = ["google", "failed", "no-key"];
 
-const Chip = ({ state }: { state: Other["state"] }) => (
+const Chip = ({ state }: { state: Other["state"] }) => {
+  const t = useTranslations("settings.apps");
+  return (
   <span className={cx("inline-flex h-5 items-center gap-1.5 rounded-full px-2 text-xs font-medium", state === "connected" ? "bg-active text-ink" : state === "needs_reconnect" ? "bg-danger-soft text-danger-ink" : "text-ink-3")}>
     <span aria-hidden className={cx("size-1.5 rounded-full", state === "connected" ? "bg-(--accent)" : state === "needs_reconnect" ? "bg-danger" : "bg-ink-4")} />
-    {state === "connected" ? "Connected" : state === "needs_reconnect" ? "Needs reconnect" : "Disconnected"}
+    {state === "connected" ? t("connected") : state === "needs_reconnect" ? t("needsReconnect") : t("disconnected")}
   </span>
-);
+  );
+};
 
 /** Disconnect asks in one short line, in place, so the page doesn't jump. */
 function Confirm({ what, onYes, busy }: { what: string; onYes: () => void; busy: boolean }) {
+  const t = useTranslations("settings.apps");
   const [asking, setAsking] = useState(false);
   if (!asking)
     return (
       <Button className="max-[767px]:h-11" size="sm" variant="ghost" onClick={() => setAsking(true)}>
-        Disconnect
+        {t("disconnect")}
       </Button>
     );
   return (
-    <span role="group" aria-label={`Confirm disconnect ${what}`} className="inline-flex flex-wrap items-center gap-2 text-sm text-ink-2">
-      Disconnect {what}?
+    <span role="group" aria-label={t("confirmDisconnect", { what })} className="inline-flex flex-wrap items-center gap-2 text-sm text-ink-2">
+      {t("disconnectWhat", { what })}
       <Button className="max-[767px]:h-11" size="sm" variant="danger" disabled={busy} onClick={onYes} autoFocus>
-        Disconnect
+        {t("disconnect")}
       </Button>
       <Button className="max-[767px]:h-11" size="sm" variant="ghost" onClick={() => setAsking(false)}>
-        Cancel
+        {t("cancel")}
       </Button>
     </span>
   );
@@ -75,14 +80,15 @@ function Connector() {
 }
 
 export function ConnectedApps({ google, googleReady, others, connect }: ConnectedAppsProps) {
+  const t = useTranslations("settings.apps");
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [note, setNote] = useState<string | null>(connect ? (NOTE[connect] ?? null) : null);
+  const [note, setNote] = useState<string | null>(connect && NOTES.includes(connect) ? t(`note.${connect}`) : null);
   const go = (set: "connect" | "drive_view" | "drive_save") => (window.location.href = googleConnectUrl({ set, returnTo: BACK }));
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>, ok: string) =>
     start(async () => {
       const r = await fn();
-      setNote(r.ok ? ok : (r.error ?? "Something went wrong."));
+      setNote(r.ok ? ok : (r.error ?? t("somethingWentWrong")));
       router.refresh();
     });
   const caps = google.caps;
@@ -91,7 +97,7 @@ export function ConnectedApps({ google, googleReady, others, connect }: Connecte
   return (
     <section aria-labelledby="apps-h" className="flex max-w-3xl flex-col gap-4">
       <h2 id="apps-h" className="sr-only">
-        Connected apps
+        {t("connectedApps")}
       </h2>
       <p role="status" aria-live="polite" className="min-h-5 text-sm text-ink-2">
         {note}
@@ -106,17 +112,17 @@ export function ConnectedApps({ google, googleReady, others, connect }: Connecte
             </div>
             <Chip state={google.state} />
           </div>
-          <ul className="flex flex-col" aria-label="What Google is used for">
+          <ul className="flex flex-col" aria-label={t("whatGoogleIsUsed")}>
             {google.features.map((f) => {
               const d = FEATURE[f.id];
               return (
                 <li key={f.id} className="flex min-h-9 items-center gap-3">
-                  <Tooltip content={d.tip}>
+                  <Tooltip content={t(`tip.${f.id}`)}>
                     <span className="inline-flex size-6 items-center justify-center">
                       <ServiceLogo id={d.logo} size={20} />
                     </span>
                   </Tooltip>
-                  <span className={cx("text-sm", f.on ? "text-ink-2" : "text-ink-3")}>{f.on ? "On" : `Off${f.reason ? ` · ${f.reason}` : ""}`}</span>
+                  <span className={cx("text-sm", f.on ? "text-ink-2" : "text-ink-3")}>{f.on ? t("on") : t("off", { detail: f.reason ? ` · ${f.reason}` : "" })}</span>
                 </li>
               );
             })}
@@ -125,33 +131,33 @@ export function ConnectedApps({ google, googleReady, others, connect }: Connecte
             {google.state === "disconnected" ? (
               googleReady ? (
                 <Button className="max-[767px]:h-11" size="md" variant="primary" onClick={() => go("connect")}>
-                  Connect Google
+                  {t("connectGoogle")}
                 </Button>
               ) : (
-                <span className="text-sm text-ink-3">Ask an admin to set up Google in Keys &amp; connections.</span>
+                <span className="text-sm text-ink-3">{t("askAnAdminTo")}</span>
               )
             ) : null}
             {google.state === "needs_reconnect" ? (
               <>
                 <Button className="max-[767px]:h-11" size="md" variant="primary" onClick={() => go("connect")}>
-                  Reconnect Google
+                  {t("reconnectGoogle")}
                 </Button>
                 <Button className="max-[767px]:h-11" size="md" variant="ghost" onClick={() => router.refresh()}>
-                  Check again
+                  {t("checkAgain")}
                 </Button>
               </>
             ) : null}
             {live && !caps?.driveRead ? (
               <Button className="max-[767px]:h-11" size="md" variant="secondary" onClick={() => go("drive_view")}>
-                Allow viewing Drive
+                {t("allowViewingDrive")}
               </Button>
             ) : null}
             {live && !caps?.driveWrite ? (
               <Button className="max-[767px]:h-11" size="md" variant="secondary" onClick={() => go("drive_save")}>
-                Allow saving to Drive
+                {t("allowSavingToDrive")}
               </Button>
             ) : null}
-            {google.state !== "disconnected" ? <Confirm what="Google" busy={pending} onYes={() => run(disconnectGoogle, "Google disconnected.")} /> : null}
+            {google.state !== "disconnected" ? <Confirm what="Google" busy={pending} onYes={() => run(disconnectGoogle, t("googleDisconnected"))} /> : null}
           </div>
         </div>
         {/* Other per-person connections PBS already has */}
@@ -163,13 +169,13 @@ export function ConnectedApps({ google, googleReady, others, connect }: Connecte
             {o.state === "disconnected" || o.state === "needs_reconnect" ? (
               o.ready ? (
                 <Button className="max-[767px]:h-11" size="md" variant={o.state === "needs_reconnect" ? "primary" : "secondary"} onClick={() => (window.location.href = `/api/connections/${o.id}?return=${BACK}`)}>
-                  {o.state === "needs_reconnect" ? `Reconnect ${o.label}` : `Connect ${o.label}`}
+                  {o.state === "needs_reconnect" ? t("reconnectLabel", { label: o.label }) : t("connectLabel", { label: o.label })}
                 </Button>
               ) : (
-                <span className="text-sm text-ink-3">Not set up</span>
+                <span className="text-sm text-ink-3">{t("notSetUp")}</span>
               )
             ) : null}
-            {o.state !== "disconnected" ? <Confirm what={o.label} busy={pending} onYes={() => run(o.id === "microsoft" ? disconnectMicrosoft : disconnectWebex, `${o.label} disconnected.`)} /> : null}
+            {o.state !== "disconnected" ? <Confirm what={o.label} busy={pending} onYes={() => run(o.id === "microsoft" ? disconnectMicrosoft : disconnectWebex, t("disconnectedNotice", { label: o.label }))} /> : null}
           </div>
         ))}
       </div>

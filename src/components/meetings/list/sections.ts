@@ -2,6 +2,8 @@
  * 7.3 Meetings home: which section a meeting belongs in (Live now, Today, Upcoming, Recent), the status chip, when a
  * Join button shows, and the day headers. Pure, in the workspace time zone, so it is unit-tested (sections.test.ts).
  */
+import { formatDate, formatTime, type UserLocale } from "@/lib/format";
+import { ENGLISH, type Words } from "../words";
 import { dayKey } from "./group";
 
 export type Row = {
@@ -23,34 +25,34 @@ const startOf = (m: Row) => Date.parse(m.heldAt);
 const endOf = (m: Row) => (m.scheduledEnd ? Date.parse(m.scheduledEnd) : startOf(m) + DEFAULT_LEN_MS);
 
 /** The one chip a row shows: Scheduled, Live, Paused, Ended, Summary pending, Cancelled ... */
-export function statusChip(m: Row, now = new Date()): { label: string; tone: Tone } {
+export function statusChip(m: Row, now = new Date(), words: Words = ENGLISH): { label: string; tone: Tone } {
   switch (m.status) {
     case "recording":
-      return { label: "Live", tone: "live" };
+      return { label: words.t("live"), tone: "live" };
     case "paused":
-      return { label: "Paused", tone: "warning" };
+      return { label: words.t("paused"), tone: "warning" };
     case "scheduled":
-      return endOf(m) < now.getTime() ? { label: "Not held", tone: "neutral" } : { label: "Scheduled", tone: "info" };
+      return endOf(m) < now.getTime() ? { label: words.t("notHeld"), tone: "neutral" } : { label: words.t("scheduled"), tone: "info" };
     case "cancelled":
-      return { label: "Cancelled", tone: "neutral" };
+      return { label: words.t("cancelled"), tone: "neutral" };
     case "processing":
-      return { label: "Processing", tone: "info" };
+      return { label: words.t("processing"), tone: "info" };
     case "failed":
-      return { label: "Failed", tone: "danger" };
+      return { label: words.t("failed"), tone: "danger" };
     case "not_recorded":
-      return { label: "Not recorded", tone: "neutral" };
+      return { label: words.t("notRecorded"), tone: "neutral" };
     default:
-      if (m.summaryStatus === "queued" || m.summaryStatus === "running") return { label: "Summary pending", tone: "warning" };
-      if (m.summaryStatus === "failed") return { label: "Summary failed", tone: "danger" };
-      return { label: "Ended", tone: "success" };
+      if (m.summaryStatus === "queued" || m.summaryStatus === "running") return { label: words.t("summaryPending"), tone: "warning" };
+      if (m.summaryStatus === "failed") return { label: words.t("summaryFailed"), tone: "danger" };
+      return { label: words.t("ended"), tone: "success" };
   }
 }
 
 /** "Starts in 6 min" for a planned meeting that begins within the hour; null otherwise. */
-export function startsIn(m: Row, now = new Date()): string | null {
+export function startsIn(m: Row, now = new Date(), words: Words = ENGLISH): string | null {
   if (m.status !== "scheduled") return null;
   const min = Math.ceil((startOf(m) - now.getTime()) / 60_000);
-  return min > 0 && min <= 60 ? `Starts in ${min} min` : null;
+  return min > 0 && min <= 60 ? words.t("startsIn", { min }) : null;
 }
 
 /** Join shows for a live meeting, and for a planned one from 15 minutes before it starts until it should be over. */
@@ -62,15 +64,15 @@ export function canJoin(m: Row, now = new Date()): boolean {
 }
 
 /** "Today", "Tomorrow", "Yesterday", else "Mon 14 Dec" (with the year when it isn't this one). */
-export function dayLabel(at: Date, timeZone: string, now = new Date()): string {
+export function dayLabel(at: Date, timeZone: string, now = new Date(), words: Words = ENGLISH): string {
   const today = dayKey(now, timeZone);
   const key = dayKey(at, timeZone);
   const diff = Math.round((Date.parse(key) - Date.parse(today)) / 86_400_000);
-  if (diff === 0) return "Today";
-  if (diff === 1) return "Tomorrow";
-  if (diff === -1) return "Yesterday";
+  if (diff === 0) return words.t("today");
+  if (diff === 1) return words.t("tomorrow");
+  if (diff === -1) return words.t("yesterday");
   const sameYear = today.slice(0, 4) === key.slice(0, 4);
-  const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { ...o, timeZone }).format(at);
+  const f = (o: Intl.DateTimeFormatOptions) => formatDate(at, words.loc, { locale: "en-GB", timeZone }, o);
   return `${f({ weekday: "short" })} ${f({ day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) })}`;
 }
 
@@ -81,7 +83,7 @@ export type Sections<T extends Row> = { live: T[]; today: T[]; upcoming: T[]; pa
  * later go to Today and Upcoming, soonest first; planned ones on an earlier day sit in Recent as "Not held".
  * Recent is newest first, grouped by day.
  */
-export function splitSections<T extends Row>(items: T[], timeZone: string, now = new Date()): Sections<T> {
+export function splitSections<T extends Row>(items: T[], timeZone: string, now = new Date(), words: Words = ENGLISH): Sections<T> {
   const seen = new Set<string>();
   const today = dayKey(now, timeZone);
   const out: Sections<T> = { live: [], today: [], upcoming: [], past: [] };
@@ -101,7 +103,7 @@ export function splitSections<T extends Row>(items: T[], timeZone: string, now =
   out.upcoming.sort(asc);
   past.sort((a, b) => startOf(b) - startOf(a) || b.id.localeCompare(a.id));
   for (const m of past) {
-    const label = dayLabel(new Date(m.heldAt), timeZone, now);
+    const label = dayLabel(new Date(m.heldAt), timeZone, now, words);
     if (out.past.at(-1)?.label === label) out.past.at(-1)!.items.push(m);
     else out.past.push({ label, items: [m] });
   }
@@ -109,10 +111,10 @@ export function splitSections<T extends Row>(items: T[], timeZone: string, now =
 }
 
 /** Groups already-sorted planned meetings by day for the Upcoming section. */
-export function groupByDay<T extends Row>(items: T[], timeZone: string, now = new Date()): { label: string; items: T[] }[] {
+export function groupByDay<T extends Row>(items: T[], timeZone: string, now = new Date(), words: Words = ENGLISH): { label: string; items: T[] }[] {
   const out: { label: string; items: T[] }[] = [];
   for (const m of items) {
-    const label = dayLabel(new Date(m.heldAt), timeZone, now);
+    const label = dayLabel(new Date(m.heldAt), timeZone, now, words);
     if (out.at(-1)?.label === label) out.at(-1)!.items.push(m);
     else out.push({ label, items: [m] });
   }
@@ -120,12 +122,13 @@ export function groupByDay<T extends Row>(items: T[], timeZone: string, now = ne
 }
 
 /** "10:00 – 10:45 · 45 min" for a planned meeting, "10:02 · 42 min" for a held one, "10:02" when nothing was recorded. */
-export function timeText(m: Row, timeZone: string): string {
-  const t = (d: Date) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(d);
+export function timeText(m: Row, timeZone: string, words: Words = ENGLISH): string {
+  const t = (d: Date) => formatTime(d, words.loc, { locale: "en-GB", timeZone }, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const start = new Date(m.heldAt);
   const mins = (ms: number) => {
     const n = Math.round(ms / 60_000);
-    return n < 1 ? null : n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ""}`;
+    const hours = Math.floor(n / 60);
+    return n < 1 ? null : n < 60 ? words.t("minutes", { min: n }) : n % 60 ? words.t("hoursMinutes", { hours, min: n % 60 }) : words.t("hours", { hours });
   };
   if (m.status === "scheduled" || m.status === "cancelled") {
     if (!m.scheduledEnd) return t(start);
@@ -135,6 +138,12 @@ export function timeText(m: Row, timeZone: string): string {
   const len = m.recordedMs > 0 ? mins(m.recordedMs) : null;
   return len ? `${t(start)} · ${len}` : t(start);
 }
+
+/** "6 Dec", the day a meeting's lists and titles show. */
+export const shortDate = (at: Date | string, timeZone: string, loc: UserLocale) => formatDate(at, loc, { locale: "en-GB", timeZone }, { day: "numeric", month: "short" });
+
+/** The meeting's title, or "Untitled meeting, 6 Dec" (displayTitle of lib/meetings/templates, in the person's words). */
+export const meetingTitle = (title: string, heldAt: Date, timeZone: string, words: Words) => title.trim() || words.t("untitledDated", { date: shortDate(heldAt, timeZone, words.loc) });
 
 /** Wall time in a zone to UTC: "2026-12-16", "14:30", "Asia/Kolkata" → the instant. Null for a bad date or time. */
 export function zonedToUtc(date: string, time: string, timeZone: string): Date | null {

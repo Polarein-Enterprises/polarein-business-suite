@@ -9,6 +9,7 @@
  */
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
 import { createPage, trashPage, updatePageMeta } from "@/server/actions";
 import { createDashboard } from "@/server/dashboard-actions";
@@ -28,7 +29,7 @@ type SavedTable = Awaited<ReturnType<typeof listDbTemplates>>[number];
 type SavedPage = Awaited<ReturnType<typeof listPageTemplates>>[number];
 let savedCache: { tables: SavedTable[]; pages: SavedPage[] } | null = null;
 
-/** A view kind, and the columns a blank table needs for that view to show something (a board its columns, a calendar its dates). */
+/** A view kind (with the English name a new view is saved under), and the columns a blank table needs for that view to show something (a board its columns, a calendar its dates). */
 const VIEWS: [ViewType, string, ReactNode, { name: string; type: "status" | "date" | "person" }[]?][] = [
   ["table", "Table", <IconTable key="i" size={18} />],
   ["board", "Board", <IconBoard key="i" size={18} />, [{ name: "Status", type: "status" }]],
@@ -56,6 +57,9 @@ const Tile = ({ icon, label, onPick }: { icon: ReactNode; label: string; onPick:
 export function NewItem() {
   const router = useRouter();
   const q = useSearchParams();
+  const t = useTranslations("workspace.newItem");
+  const tPage = useTranslations("labels.pageTemplate");
+  const tTable = useTranslations("labels.tableTemplate");
   const home = { teamspaceId: q.get("teamspace"), parentId: q.get("parent") };
   const [title, setTitle] = useState("");
   const [error, setError] = useState("");
@@ -85,15 +89,15 @@ export function NewItem() {
       leave.current.done = true;
       const fail = (message: string) => ((leave.current.done = false), setError(message));
       setError("");
-      const r = await create().catch(() => ({ ok: false as const, error: "Couldn't make that. Try again." }));
+      const r = await create().catch(() => ({ ok: false as const, error: t("failed") }));
       if (!r.ok) return fail(r.error);
       const after = await opts.then?.(r.data);
       if (after && !after.ok) {
         await trashPage(r.data); // half-made (a table without its form): don't leave it behind
-        return fail(after.error ?? "Couldn't make that. Try again.");
+        return fail(after.error ?? t("failed"));
       }
-      const t = leave.current.title;
-      if (t && !opts.titled) await updatePageMeta(r.data, { title: t });
+      const typed = leave.current.title;
+      if (typed && !opts.titled) await updatePageMeta(r.data, { title: typed });
       router.replace(`/p/${r.data}${opts.query ?? ""}`);
     });
 
@@ -119,7 +123,7 @@ export function NewItem() {
       else if (home.teamspaceId) body.append("teamspaceId", home.teamspaceId);
       const res = await fetch("/api/pages/import", { method: "POST", body }).catch(() => null);
       const data = (await res?.json().catch(() => null)) as { id?: string; error?: string } | null;
-      return res?.ok && data?.id ? { ok: true, data: data.id } : { ok: false, error: data?.error ?? "Couldn't import the file. Try again." };
+      return res?.ok && data?.id ? { ok: true, data: data.id } : { ok: false, error: data?.error ?? t("importFailed") };
     }, { titled: true });
 
   const cancel = () => {
@@ -160,8 +164,8 @@ export function NewItem() {
           else if (e.key === "ArrowDown") (e.preventDefault(), tiles.current?.querySelector<HTMLElement>("[data-tile]")?.focus());
         }}
         maxLength={500}
-        placeholder="Untitled"
-        aria-label="Title"
+        placeholder={t("untitled")}
+        aria-label={t("title")}
         autoFocus
         autoComplete="off"
         style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
@@ -172,28 +176,28 @@ export function NewItem() {
       </p>
       <div ref={tiles} onKeyDown={onTileKey} aria-busy={pending} inert={pending || undefined} className="flex flex-col aria-busy:opacity-60">
         <div className={grid}>
-          <Tile icon={<IconPage size={18} />} label="Empty page" onPick={emptyPage} />
+          <Tile icon={<IconPage size={18} />} label={t("empty")} onPick={emptyPage} />
           {VIEWS.map((v) => (
-            <Tile key={v[0]} icon={v[2]} label={v[1]} onPick={() => view(v)} />
+            <Tile key={v[0]} icon={v[2]} label={t(`views.${v[0]}`)} onPick={() => view(v)} />
           ))}
-          <Tile icon={<IconDocument size={18} />} label="Form" onPick={form} />
-          <Tile icon={<IconDashboard size={18} />} label="Dashboard" onPick={() => make(() => createDashboard({ ...home, title: title.trim() || undefined }), { titled: true })} />
-          <Tile icon={<IconUpload size={18} />} label="Import CSV or Excel" onPick={() => setImporting(true)} />
-          <Tile icon={<IconUpload size={18} />} label="Import Markdown" onPick={() => file.current?.click()} />
+          <Tile icon={<IconDocument size={18} />} label={t("form")} onPick={form} />
+          <Tile icon={<IconDashboard size={18} />} label={t("dashboard")} onPick={() => make(() => createDashboard({ ...home, title: title.trim() || undefined }), { titled: true })} />
+          <Tile icon={<IconUpload size={18} />} label={t("importSpreadsheet")} onPick={() => setImporting(true)} />
+          <Tile icon={<IconUpload size={18} />} label={t("importMarkdown")} onPick={() => file.current?.click()} />
         </div>
-        <h2 className={heading}>Page templates</h2>
+        <h2 className={heading}>{t("pageTemplates")}</h2>
         <div className={grid}>
-          {BUILTIN_PAGE_TEMPLATES.map((t) => (
-            <Tile key={t.key} icon={<Emoji>{t.icon}</Emoji>} label={t.name} onPick={() => make(() => createPageFromTemplate({ ...home, template: t.key }))} />
+          {BUILTIN_PAGE_TEMPLATES.map((p) => (
+            <Tile key={p.key} icon={<Emoji>{p.icon}</Emoji>} label={tPage(p.key)} onPick={() => make(() => createPageFromTemplate({ ...home, template: p.key }))} />
           ))}
           {saved?.pages.map((t) => (
             <Tile key={t.id} icon={t.icon ? <Emoji>{t.icon}</Emoji> : <IconPage size={18} />} label={t.name} onPick={() => make(() => createPageFromTemplate({ ...home, template: t.id }))} />
           ))}
         </div>
-        <h2 className={heading}>Table templates</h2>
+        <h2 className={heading}>{t("tableTemplates")}</h2>
         <div className={grid}>
           {BUILTIN_TEMPLATES.filter((t) => t.key !== "blank").map((t) => (
-            <Tile key={t.key} icon={t.definition.icon ? <Emoji>{t.definition.icon}</Emoji> : <IconTable size={18} />} label={t.name} onPick={() => make(() => createDatabase({ ...home, template: t.key }))} />
+            <Tile key={t.key} icon={t.definition.icon ? <Emoji>{t.definition.icon}</Emoji> : <IconTable size={18} />} label={tTable(t.key)} onPick={() => make(() => createDatabase({ ...home, template: t.key }))} />
           ))}
           {saved?.tables.map((t) => (
             <Tile key={t.id} icon={<IconTable size={18} />} label={t.name} onPick={() => make(() => createDatabase({ ...home, template: t.id }))} />
@@ -205,7 +209,7 @@ export function NewItem() {
         type="file"
         hidden
         accept=".md,.markdown,.zip,text/markdown,application/zip"
-        aria-label="Markdown file to import"
+        aria-label={t("markdownFile")}
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = "";

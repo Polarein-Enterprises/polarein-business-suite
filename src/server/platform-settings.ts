@@ -6,6 +6,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { MAX_UPLOAD_CEILING_MB } from "@/lib/files";
 import { canManageOrg } from "@/lib/org";
 import { writeAudit } from "./audit";
 import { db, schema } from "./db";
@@ -43,7 +44,7 @@ export const platformPatchSchema = z
     defaultTokenExpiryDays: z.number().int().min(1).max(365),
     defaultEmailDelayMinutes: z.number().int().min(0).max(1440),
     emailEnabled: z.boolean(),
-    maxUploadMb: z.number().int().min(1).max(1024),
+    maxUploadMb: z.number().int().min(1).max(MAX_UPLOAD_CEILING_MB),
   })
   .partial();
 export type PlatformPatch = z.input<typeof platformPatchSchema>;

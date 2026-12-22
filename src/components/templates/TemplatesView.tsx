@@ -6,6 +6,7 @@
  * your own saved ones Rename, Edit description and Delete. Actions reuse page-tools.ts and database-actions.ts.
  */
 import { DropdownMenu as DM } from "radix-ui";
+import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { createDatabase, deleteDbTemplate, renameDbTemplate } from "@/server/database-actions";
@@ -22,23 +23,15 @@ import { IconMore, IconPage, IconSearch, IconTable, IconTemplate } from "@/compo
 import { cx } from "@/components/ui/cx";
 import { SkeletonGroup, SkeletonText } from "@/components/ui/Skeleton";
 import { ItemMenu } from "@/components/ui/MenuAt";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 
 type Kind = TemplateRow["kind"];
 type Open = { what: "use" | "rename" | "describe" | "delete" | "preview"; row: TemplateRow } | null;
 
-const SECTIONS: [Kind, string][] = [
-  ["page", "Page templates"],
-  ["table", "Table templates"],
-  ["component", "Components"],
-];
-const FILTERS: [Kind | "all", string][] = [
-  ["all", "All"],
-  ["page", "Pages"],
-  ["table", "Tables"],
-  ["component", "Components"],
-];
+const SECTIONS: Kind[] = ["page", "table", "component"];
+const FILTERS: (Kind | "all")[] = ["all", "page", "table", "component"];
 const tabClass = "h-8 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink aria-pressed:border-accent aria-pressed:text-ink";
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { dateStyle: "medium" });
 const ErrorText = ({ text }: { text?: string }) =>
   text ? (
     <p role="alert" className="text-sm text-danger-ink">
@@ -47,36 +40,42 @@ const ErrorText = ({ text }: { text?: string }) =>
   ) : null;
 
 export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
+  const t = useTranslations("databaseViews");
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Kind | "all">("all");
   const [mine, setMine] = useState(false);
   const [open, setOpen] = useState<Open>(null);
   const query = q.trim().toLowerCase();
-  const shown = rows.filter((r) => (filter === "all" || r.kind === filter) && (!mine || r.mine) && (!query || `${r.name} ${r.description ?? ""} ${r.preview}`.toLowerCase().includes(query)));
+  const tPage = useTranslations("labels.pageTemplate");
+  const tTable = useTranslations("labels.tableTemplate");
+  // Built-in names are drawn by id (the id is also what creates from one); search finds the English name too.
+  const drawn = rows.map((r) => (r.builtin && r.kind !== "component" ? { ...r, name: (r.kind === "page" ? tPage : tTable)(r.id), english: r.name } : { ...r, english: "" }));
+  const shown = drawn.filter((r) => (filter === "all" || r.kind === filter) && (!mine || r.mine) && (!query || `${r.name} ${r.english} ${r.description ?? ""} ${r.preview}`.toLowerCase().includes(query)));
   const close = () => setOpen(null);
 
   return (
     <div className="flex flex-col gap-6">
-      {rows.some((r) => !r.builtin) ? null : <p className="text-sm text-ink-3">No saved templates yet. Save a page or table as a template from its ⋯ menu.</p>}
+      {rows.some((r) => !r.builtin) ? null : <p className="text-sm text-ink-3">{t("templates.noneSaved")}</p>}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="relative min-w-56 flex-1">
           <IconSearch size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates" aria-label="Search templates" className="pl-8 min-[768px]:pl-8" />
+          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("templates.search")} aria-label={t("templates.search")} className="pl-8 min-[768px]:pl-8" />
         </div>
-        <div role="group" aria-label="Show" className="flex gap-3">
-          {FILTERS.map(([key, label]) => (
+        <div role="group" aria-label={t("templates.show")} className="flex flex-wrap gap-3">
+          {FILTERS.map((key) => (
             <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className={tabClass}>
-              {label}
+              {t(`templates.filter.${key}`)}
             </button>
           ))}
           <span aria-hidden className="w-px self-stretch bg-line" />
           <button type="button" aria-pressed={mine} onClick={() => setMine(!mine)} className={tabClass}>
-            Mine
+            {t("templates.mine")}
           </button>
         </div>
       </div>
 
-      {SECTIONS.filter(([kind]) => filter === "all" || filter === kind).map(([kind, title]) => {
+      {SECTIONS.filter((kind) => filter === "all" || filter === kind).map((kind) => {
+        const title = t(`templates.section.${kind}`);
         const list = shown.filter((r) => r.kind === kind);
         return (
           <section key={kind} aria-label={title} className="flex flex-col gap-3">
@@ -91,13 +90,13 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
               <p className="text-sm text-ink-3">
                 {kind === "component"
                   ? query
-                    ? `No components match “${q}”.`
-                    : "None saved yet. On a page, select blocks and use + Component ▸ Save selection, or a block's ⋮⋮ menu ▸ Save as component."
+                    ? t("templates.noComponentMatch", { query: q })
+                    : t("templates.noComponents")
                   : query
-                    ? `No ${kind} templates match “${q}”.`
+                    ? t("templates.noMatch", { kind: t(`templates.kind.${kind}`), query: q })
                     : mine
-                      ? `You haven't saved a ${kind} template. Save one from its ⋯ menu.`
-                      : "None yet."}
+                      ? t("templates.noneMine", { kind: t(`templates.kind.${kind}`) })
+                      : t("templates.noneYet")}
               </p>
             )}
           </section>
@@ -114,8 +113,11 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
 }
 
 function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpen: (what: NonNullable<Open>["what"]) => void }) {
+  const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
+  const day = (iso: string) => formatDate(iso, loc, { locale: "en-IN", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, { dateStyle: "medium" });
   const Fallback = r.kind === "page" ? IconPage : r.kind === "table" ? IconTable : IconTemplate;
-  const meta = [r.creator ?? (r.builtin ? null : "Someone"), r.createdAt ? day(r.createdAt) : null, r.subpages ? `${r.subpages} subpage${r.subpages === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
+  const meta = [r.creator ?? (r.builtin ? null : t("templates.someone")), r.createdAt ? day(r.createdAt) : null, r.subpages ? t("templates.subpages", { count: r.subpages }) : null].filter(Boolean).join(" · ");
   return (
     <li style={{ "--i": index } as React.CSSProperties} className="enter flex min-w-0 flex-col gap-3 rounded-md border border-line bg-surface-raised p-4 lift">
       <div className="flex min-w-0 items-start gap-3">
@@ -125,7 +127,7 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
             <button type="button" onClick={() => onOpen("preview")} className="truncate rounded-xs text-left text-base font-medium text-ink hover:underline hover:decoration-ink-3 hover:underline-offset-4">
               {r.name}
             </button>
-            {r.builtin ? <span className="shrink-0 rounded-xs bg-hover px-1.5 text-xs leading-5 font-medium text-ink-3">Built-in</span> : null}
+            {r.builtin ? <span className="shrink-0 rounded-xs bg-hover px-1.5 text-xs leading-5 font-medium text-ink-3">{t("templates.builtIn")}</span> : null}
           </div>
           {r.description ? <p className="truncate text-sm text-ink-2">{r.description}</p> : null}
           {r.preview ? <p className="truncate text-sm text-ink-3">{r.preview}</p> : null}
@@ -134,23 +136,23 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
       <div className="mt-auto flex min-w-0 items-center gap-1">
         <p className="num min-w-0 flex-1 truncate text-sm text-ink-3">{meta}</p>
         <Button size="sm" variant="ghost" onClick={() => onOpen("preview")}>
-          Preview
+          {t("templates.preview")}
         </Button>
         {r.kind === "component" ? null : (
           <Button size="sm" onClick={() => onOpen("use")}>
-            Use
+            {t("templates.use")}
           </Button>
         )}
         {r.mine ? (
-          <ItemMenu item="li" modal={false} trigger={<IconButton size="sm" label={`More for ${r.name}`} icon={<IconMore size={16} />} />} className={menuClass}>
+          <ItemMenu item="li" modal={false} trigger={<IconButton size="sm" label={t("templates.moreFor", { name: r.name })} icon={<IconMore size={16} />} />} className={menuClass}>
                 <DM.Item className={itemClass} onSelect={() => onOpen("rename")}>
-                  Rename
+                  {t("templates.rename")}
                 </DM.Item>
                 <DM.Item className={itemClass} onSelect={() => onOpen("describe")}>
-                  Edit description
+                  {t("templates.editDescription")}
                 </DM.Item>
                 <DM.Item className={itemClass} onSelect={() => onOpen("delete")}>
-                  Delete
+                  {t("templates.delete")}
                 </DM.Item>
               </ItemMenu>
         ) : null}
@@ -160,11 +162,12 @@ function Row({ row: r, index, onOpen }: { row: TemplateRow; index: number; onOpe
 }
 
 function UseDialog({ row, onClose }: { row: TemplateRow; onClose: () => void }) {
+  const t = useTranslations("databaseViews");
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Use “${row.name}”`} description={`Choose where the new ${row.kind === "page" ? "page" : "table"} goes. It opens when it's ready.`}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={t("templates.useTitle", { name: row.name })} description={t("templates.useDescription", { kind: t(`templates.kind.${row.kind === "page" ? "page" : "table"}`) })}>
       <div className={cx("flex flex-col gap-2", pending && "pointer-events-none opacity-45")}>
         <Destinations
           onSelect={(d) =>
@@ -177,7 +180,7 @@ function UseDialog({ row, onClose }: { row: TemplateRow; onClose: () => void }) 
             })
           }
         />
-        {pending ? <p className="text-sm text-ink-3">Creating…</p> : null}
+        {pending ? <p className="text-sm text-ink-3">{t("templates.creating")}</p> : null}
         <ErrorText text={error} />
       </div>
     </Dialog>
@@ -185,6 +188,7 @@ function UseDialog({ row, onClose }: { row: TemplateRow; onClose: () => void }) 
 }
 
 function PreviewSheet({ row, onClose, onUse }: { row: TemplateRow; onClose: () => void; onUse: () => void }) {
+  const t = useTranslations("databaseViews");
   const [preview, setPreview] = useState<TemplatePreview | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
@@ -201,21 +205,21 @@ function PreviewSheet({ row, onClose, onUse }: { row: TemplateRow; onClose: () =
           {row.name}
         </span>
       }
-      description={row.description ?? (row.builtin ? "Built-in template" : undefined)}
+      description={row.description ?? (row.builtin ? t("templates.builtInTemplate") : undefined)}
       className="sm:w-[560px]"
       footer={
         row.kind === "component" ? (
-          <p className="text-sm text-ink-3">Insert it on any page from + Component ▸ My components.</p>
+          <p className="text-sm text-ink-3">{t("templates.insertHint")}</p>
         ) : (
           <Button variant="primary" onClick={onUse}>
-            Use template
+            {t("templates.useTemplate")}
           </Button>
         )
       }
     >
       {/* The preview's own shape per kind: the page frame, block rows, or the table with its row count under it. */}
       {preview === undefined ? (
-        <SkeletonGroup label="Loading preview…">
+        <SkeletonGroup label={t("templates.loadingPreview")}>
           {row.kind === "page" ? (
             <div className="h-[min(560px,60dvh)] w-full rounded-md border border-line p-4">
               <SkeletonText lines={6} className="text-base" gap="8px" />
@@ -238,9 +242,9 @@ function PreviewSheet({ row, onClose, onUse }: { row: TemplateRow; onClose: () =
           )}
         </SkeletonGroup>
       ) : null}
-      {preview === null ? <p className="text-sm text-ink-3">This template no longer exists.</p> : null}
+      {preview === null ? <p className="text-sm text-ink-3">{t("templates.gone")}</p> : null}
       {preview && "html" in preview ? (
-        <iframe title={`Preview of ${row.name}`} sandbox="" srcDoc={frame(preview.html || "<p style='color:#888'>This template is empty.</p>")} className="h-[min(560px,60dvh)] w-full rounded-md border border-line" />
+        <iframe title={t("templates.previewOf", { name: row.name })} sandbox="" srcDoc={frame(preview.html || `<p style='color:#888'>${t("templates.emptyTemplate")}</p>`)} className="h-[min(560px,60dvh)] w-full rounded-md border border-line" />
       ) : null}
       {preview && "blocks" in preview ? (
         <ol className="flex flex-col">
@@ -268,7 +272,7 @@ function PreviewSheet({ row, onClose, onUse }: { row: TemplateRow; onClose: () =
               <tbody>
                 {preview.rows.slice(0, 20).map((title, i) => (
                   <tr key={i}>
-                    <td className="border-b border-line px-3 py-1.5 text-ink-2">{title || "Untitled"}</td>
+                    <td className="border-b border-line px-3 py-1.5 text-ink-2">{title || t("untitled")}</td>
                     {preview.columns.slice(1).map((c) => (
                       <td key={c.name} className="border-b border-line" />
                     ))}
@@ -277,7 +281,7 @@ function PreviewSheet({ row, onClose, onUse }: { row: TemplateRow; onClose: () =
               </tbody>
             </table>
           </div>
-          <p className="text-sm text-ink-3">{preview.rows.length ? `${preview.rows.length} row${preview.rows.length === 1 ? "" : "s"} included.` : "Columns only, no rows."}</p>
+          <p className="text-sm text-ink-3">{preview.rows.length ? t("templates.rowsIncluded", { count: preview.rows.length }) : t("templates.columnsOnly")}</p>
         </div>
       ) : null}
     </Sheet>
@@ -286,6 +290,7 @@ function PreviewSheet({ row, onClose, onUse }: { row: TemplateRow; onClose: () =
 
 function TextDialog({ row, field, onClose }: { row: TemplateRow; field: "name" | "description"; onClose: () => void }) {
   const router = useRouter();
+  const t = useTranslations("databaseViews");
   const [value, setValue] = useState((field === "name" ? row.name : row.description) ?? "");
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -307,14 +312,14 @@ function TextDialog({ row, field, onClose }: { row: TemplateRow; field: "name" |
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={field === "name" ? "Rename template" : "Edit description"}
+      title={field === "name" ? t("templates.renameTitle") : t("templates.editDescription")}
       footer={
         <>
           <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
+            <Button variant="ghost">{t("cancel")}</Button>
           </DialogClose>
           <Button variant="primary" disabled={pending || (field === "name" && !value.trim())} onClick={save}>
-            Save
+            {t("templates.save")}
           </Button>
         </>
       }
@@ -324,8 +329,8 @@ function TextDialog({ row, field, onClose }: { row: TemplateRow; field: "name" |
           value={value}
           onChange={(e) => (setValue(e.target.value), setError(undefined))}
           maxLength={field === "name" ? 100 : 200}
-          placeholder={field === "name" ? "Template name" : "What it's for, in one line"}
-          aria-label={field === "name" ? "Template name" : "Description"}
+          placeholder={field === "name" ? t("templates.templateName") : t("templates.descriptionHint")}
+          aria-label={field === "name" ? t("templates.templateName") : t("templates.description")}
           autoFocus
           onFocus={(e) => e.currentTarget.select()}
         />
@@ -336,6 +341,7 @@ function TextDialog({ row, field, onClose }: { row: TemplateRow; field: "name" |
 }
 
 function DeleteDialog({ row, onClose }: { row: TemplateRow; onClose: () => void }) {
+  const t = useTranslations("databaseViews");
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -343,12 +349,12 @@ function DeleteDialog({ row, onClose }: { row: TemplateRow; onClose: () => void 
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Delete template?"
-      description={`“${row.name}” will be deleted for everyone. Pages and tables made from it stay. This can't be undone.`}
+      title={t("templates.deleteTitle")}
+      description={t("templates.deleteDescription", { name: row.name })}
       footer={
         <>
           <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
+            <Button variant="ghost">{t("cancel")}</Button>
           </DialogClose>
           <Button
             variant="danger"
@@ -362,7 +368,7 @@ function DeleteDialog({ row, onClose }: { row: TemplateRow; onClose: () => void 
               })
             }
           >
-            Delete
+            {t("templates.delete")}
           </Button>
         </>
       }

@@ -1,10 +1,13 @@
 import type { Metadata, Viewport } from "next";
+import { NextIntlClientProvider } from "next-intl";
+import { getLocale } from "next-intl/server";
 import { SIDEBAR_SCRIPT } from "@/lib/sidebar";
 import { DEFAULTS, resolveSettings, toDataAttrs } from "@/lib/appearance";
 import { getSignedInUser, getWorkspace } from "@/server/session";
 import { BuildWatcher } from "@/components/shell/BuildWatcher";
 import { buildId } from "@/server/build-id";
 import { TooltipProvider } from "@/components/ui/Tooltip";
+import { areaMessages } from "@/i18n/request";
 import { fontVariables } from "./fonts";
 import "./globals.css";
 
@@ -44,14 +47,16 @@ async function appearanceAttrs() {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const attrs = await appearanceAttrs();
   return (
-    <html lang="en" className={fontVariables} style={{ colorScheme: attrs["data-theme"] === "light" ? "light" : attrs["data-theme"] === "system" ? "light dark" : "dark" }} {...attrs} suppressHydrationWarning>
+    <html lang={await getLocale()} className={fontVariables} style={{ colorScheme: attrs["data-theme"] === "light" ? "light" : attrs["data-theme"] === "system" ? "light dark" : "dark" }} {...attrs} suppressHydrationWarning>
       <head>
         {/* Sidebar collapsed state and width, before the first paint (src/components/shell/SidebarCollapse.tsx). */}
         <script dangerouslySetInnerHTML={{ __html: SIDEBAR_SCRIPT }} />
       </head>
       <body className="min-h-dvh bg-canvas text-ink antialiased">
-        <BuildWatcher id={buildId()} />
-        <TooltipProvider>{children}</TooltipProvider>
+        <NextIntlClientProvider messages={await areaMessages()}>
+          <BuildWatcher id={buildId()} />
+          <TooltipProvider>{children}</TooltipProvider>
+        </NextIntlClientProvider>
       </body>
     </html>
   );

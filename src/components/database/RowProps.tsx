@@ -1,6 +1,7 @@
 "use client";
 
 /* A database row's properties, as a compact editable list above its page body. */
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useOptimistic, useState, useTransition, type ReactNode } from "react";
@@ -46,6 +47,7 @@ export function RowProps({
   const [state, update] = useOptimistic({ props, values }, (s, f: (s: { props: Prop[]; values: Record<string, unknown> }) => typeof s) => f(s));
   const [, start] = useTransition();
   const router = useRouter();
+  const t = useTranslations("database.rowProps");
   // Renames, icons and retypes show at once; the server's answer (a new `props`) replaces them.
   const [local, setLocal] = useState<Record<string, Partial<Prop> | "delete">>({});
   useEffect(() => setLocal({}), [props]);
@@ -60,9 +62,9 @@ export function RowProps({
       }),
     );
   return (
-    <section aria-label="Properties" className="mx-auto mb-6 flex max-w-[720px] flex-col">
+    <section aria-label={t("properties")} className="mx-auto mb-6 flex max-w-[720px] flex-col">
       <Link href={`/p/${database.id}`} className="-ml-1.5 mb-2 flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-        <IconTable size={14} /> {database.title || "Untitled"}
+        <IconTable size={14} /> {database.title || t("untitled")}
       </Link>
       <dl className="flex flex-col gap-px border-b border-line pb-4">
         {shown.map((p) => {
@@ -76,7 +78,7 @@ export function RowProps({
                 {/* A faint "Empty" under a blank value, so an unset property reads as a click target (checkboxes and computed columns show their own state). */}
                 {isBlank(state.values[p.id]) && !NO_PLACEHOLDER.has(p.type) ? (
                   <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm text-ink-4">
-                    Empty
+                    {t("empty")}
                   </span>
                 ) : null}
                 <Cell
@@ -92,10 +94,10 @@ export function RowProps({
             </div>
           );
         })}
-        {!shown.length ? <p className="py-2 text-sm text-ink-3">This table has no columns besides its title.</p> : null}
+        {!shown.length ? <p className="py-2 text-sm text-ink-3">{t("noColumns")}</p> : null}
         {footer !== undefined ? footer : canEditSchema && database.id ? (
           <AddColumn
-            label="Add a property"
+            label={t("addProperty")}
             props={state.props}
             onAdd={async (name, type) => {
               if (type === DEPENDENCY) (await enableDependencies(database.id), router.refresh());

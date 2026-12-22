@@ -3,6 +3,7 @@ import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/server/db";
+import { getTranslations } from "next-intl/server";
 import { after } from "next/server";
 import { maybeSweepOrphans } from "@/server/orphans";
 import { PageView } from "@/components/page/PageView";
@@ -41,6 +42,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const user = await getCurrentUser();
+  const t = await getTranslations("page.route");
   // 7.3: a meeting is a page of kind "meeting"; it opens in Meetings, which checks access (attendees too).
   const [kind] = await db.select({ kind: schema.pages.kind }).from(schema.pages).where(and(eq(schema.pages.id, id), eq(schema.pages.workspaceId, user.workspaceId)));
   if (kind?.kind === "meeting") redirect(`/meetings/${id}`);
@@ -55,7 +57,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const clientNav = isClient(user) ? await listClientNav(user) : null;
   const shared = new Set(clientNav?.pages.map((p) => p.id));
   const { page, isFavorite, level, publicLink } = data;
-  const home = clientNav ? { name: (await getWorkspace(user.workspaceId))?.name ?? "Home", iconEmoji: null, iconUrl: null } : data.home;
+  const home = clientNav ? { name: (await getWorkspace(user.workspaceId))?.name ?? t("home"), iconEmoji: null, iconUrl: null } : data.home;
   const crumbs = clientNav ? data.crumbs.filter((c) => shared.has(c.id)) : data.crumbs;
   const acc = await pageAccess(user, id);
   const copyOff = !acc?.canDownload; // 7.1: the owner turned off download, print and copy for viewers and commenters
@@ -142,7 +144,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       {...extras}
       {...(clientNav ? { backlinks: [] } : {})}
       titleAdornment={row ? <RepeatMenu rowId={page.id} /> : undefined}
-      properties={row ? <div className="flex flex-col gap-2">{origin ? <Link href={`/meetings/${origin.meetingId}`} className="inline-flex h-6 w-fit max-w-full items-center gap-1 truncate rounded-full bg-surface-sunken px-2.5 text-xs text-ink-2 hover:text-ink">From meeting{origin.title ? `: ${origin.title}` : ""}</Link> : null}<div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div>{rowMeetings.items.length ? <section aria-label="Meetings" className="flex flex-col gap-1"><h2 className="text-md font-semibold text-ink">Meetings</h2><div className="-mx-2"><MeetingList initial={rowMeetings} timeZone={rowMeetings.timeZone} load={(c) => listPageMeetings(page.id, c)} empty="" showContext={false} /></div></section> : null}</div> : null}
+      properties={row ? <div className="flex flex-col gap-2">{origin ? <Link href={`/meetings/${origin.meetingId}`} className="inline-flex h-6 w-fit max-w-full items-center gap-1 truncate rounded-full bg-surface-sunken px-2.5 text-xs text-ink-2 hover:text-ink">{origin.title ? t("fromMeetingTitled", { title: origin.title }) : t("fromMeeting")}</Link> : null}<div inert={level === "view" || level === "comment" || undefined}><RowProps key={`${page.id}:props`} rowId={page.id} {...row} canEditSchema={schemaEditable} /></div>{rowMeetings.items.length ? <section aria-label={t("meetings")} className="flex flex-col gap-1"><h2 className="text-md font-semibold text-ink">{t("meetings")}</h2><div className="-mx-2"><MeetingList initial={rowMeetings} timeZone={rowMeetings.timeZone} load={(c) => listPageMeetings(page.id, c)} empty="" showContext={false} /></div></section> : null}</div> : null}
       level={level}
       publicLink={publicLink}
       exportOff={exportOff}
@@ -154,5 +156,6 @@ export default async function Page({ params, searchParams }: { params: Promise<{
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const data = await getPage(await getCurrentUser(), id).catch(() => null);
-  return { title: data ? data.page.title || "Untitled" : "Not found" };
+  const t = await getTranslations("page.route");
+  return { title: data ? data.page.title || t("untitled") : t("notFound") };
 }

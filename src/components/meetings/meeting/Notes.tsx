@@ -12,6 +12,7 @@
 import "@blocknote/mantine/style.css";
 import { BlockNoteView } from "@blocknote/mantine";
 import { useCreateBlockNote } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { keepAiBlocks, removeAiBlocks, saveEnhancedNotes, saveMyNotes } from "@/server/meeting-actions";
 import type { NoteBlock } from "@/lib/meetings/enhance";
@@ -70,6 +71,7 @@ export const MyNotes = forwardRef<NotesHandle, { meetingId: string; version: num
   { meetingId, version, content, sections, live, onSaved, fail },
   ref,
 ) {
+  const t = useTranslations("meetings.notes");
   const ed = useRef<ReturnType<typeof useCreateBlockNote> | null>(null);
   const base = useRef(version);
   const pending = useRef<Blocks | null>(null);
@@ -149,8 +151,8 @@ export const MyNotes = forwardRef<NotesHandle, { meetingId: string; version: num
 
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-xs text-ink-3" aria-live="polite">{{ saved: "Saved", saving: "Saving…", offline: "Offline. Your notes will save when you're back online.", error: "Not saved" }[state]}</p>
-      <Editor initial={initial} editable onChange={onChange} editorRef={(e) => (ed.current = e)} placeholder={live ? "Type your notes. Only you can see them." : "Your notes"} />
+      <p className="text-xs text-ink-3" aria-live="polite">{{ saved: t("saved"), saving: t("saving"), offline: t("offline"), error: t("notSaved") }[state]}</p>
+      <Editor initial={initial} editable onChange={onChange} editorRef={(e) => (ed.current = e)} placeholder={live ? t("typeHere") : t("yours")} />
     </div>
   );
 });
@@ -158,6 +160,7 @@ export const MyNotes = forwardRef<NotesHandle, { meetingId: string; version: num
 /* Enhanced notes ---------------------------------------------------------------------------------------------- */
 
 export function EnhancedNotes({ meetingId, content, onJump, fail }: { meetingId: string; content: NoteBlock[]; onJump?: (segmentId: string) => void; fail: (m: string) => void }) {
+  const t = useTranslations("meetings.notes");
   const ed = useRef<ReturnType<typeof useCreateBlockNote> | null>(null);
   const [marks, setMarks] = useState(() => new Map(content.filter((b) => b.ai).map((b) => [b.id, b.segment_ids ?? []])));
   const [cursor, setCursor] = useState<string | null>(null);
@@ -195,25 +198,25 @@ export function EnhancedNotes({ meetingId, content, onJump, fail }: { meetingId:
   return (
     <div className="flex flex-col gap-2">
       <div className="flex min-h-7 flex-wrap items-center gap-2 text-xs text-ink-3">
-        <span aria-live="polite">{state === "saving" ? "Saving…" : "Saved"}</span>
+        <span aria-live="polite">{state === "saving" ? t("saving") : t("saved")}</span>
         {marks.size ? (
           <>
             <span className="text-ink-4">·</span>
             <span>
-              {marks.size} AI addition{marks.size === 1 ? "" : "s"}
+              {t("additions", { count: marks.size })}
             </span>
-            <Button size="sm" variant="ghost" onClick={() => void keep("all")}>Keep all AI text</Button>
-            <Button size="sm" variant="ghost" onClick={() => void remove("all")}>Remove all AI text</Button>
+            <Button size="sm" variant="ghost" onClick={() => void keep("all")}>{t("keepAll")}</Button>
+            <Button size="sm" variant="ghost" onClick={() => void remove("all")}>{t("removeAll")}</Button>
           </>
         ) : null}
       </div>
       {atAi ? (
-        <div role="toolbar" aria-label="AI text" className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 rounded-sm border border-line bg-overlay px-2 py-1 text-sm shadow-sm pop-in">
+        <div role="toolbar" aria-label={t("aiText")} className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 rounded-sm border border-line bg-overlay px-2 py-1 text-sm shadow-sm pop-in">
           <span className="mr-1 text-xs font-semibold tracking-wide text-accent-text">AI</span>
-          <span className="mr-auto text-ink-3">Added from the transcript. Check it before you rely on it.</span>
-          {segs.length && onJump ? <Button size="sm" variant="ghost" onClick={() => onJump(segs[0])}>Jump to moment</Button> : null}
-          <Button size="sm" variant="secondary" onClick={() => void keep([atAi])}>Keep</Button>
-          <Button size="sm" variant="ghost" onClick={() => void remove([atAi])}>Remove</Button>
+          <span className="mr-auto text-ink-3">{t("fromTranscript")}</span>
+          {segs.length && onJump ? <Button size="sm" variant="ghost" onClick={() => onJump(segs[0])}>{t("jump")}</Button> : null}
+          <Button size="sm" variant="secondary" onClick={() => void keep([atAi])}>{t("keep")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => void remove([atAi])}>{t("remove")}</Button>
         </div>
       ) : null}
       <Editor initial={initial} editable onChange={onChange} editorRef={(e) => (ed.current = e)} aiIds={[...marks.keys()]} onCursor={setCursor} />

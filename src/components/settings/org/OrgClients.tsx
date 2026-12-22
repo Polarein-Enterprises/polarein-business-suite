@@ -4,6 +4,7 @@
  * Settings ▸ Organisation ▸ People ▸ Clients (7.6 AC-8, AC-23): clients grouped by company, Add client (email, name, company),
  * and the companies themselves. Owners and admins only; the server re-checks every action (client-*-actions.ts).
  */
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -18,6 +19,7 @@ type Company = { id: string; name: string; clients: number };
 const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8 min-[768px]:text-sm");
 
 function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClose: () => void; onDone: () => void }) {
+  const t = useTranslations("settings.org_clients");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [companyId, setCompanyId] = useState(companies[0]?.id ?? "none");
@@ -33,33 +35,33 @@ function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClo
       const r = await addClient({ email, ...(name.trim() ? { name } : {}), ...(fresh ? { company: { name: newCompany } } : companyId !== "none" ? { company: { id: companyId } } : {}) });
       if (!r.ok) return setError(r.error);
       const d = r.data;
-      if (d.status === "invalid") return setError("Enter a valid email.");
-      if (d.status === "member") return setError("That email already belongs to someone in this organisation.");
-      if (d.status === "deactivated") return setError("That person is deactivated. An admin can reactivate them in Members.");
+      if (d.status === "invalid") return setError(t("enterValidEmail"));
+      if (d.status === "member") return setError(t("alreadyMember"));
+      if (d.status === "deactivated") return setError(t("deactivatedPerson"));
       if (d.note) return (setNote(d.note), onDone());
       onDone();
       onClose();
     });
   };
   return (
-    <Dialog open onOpenChange={(o) => o || onClose()} className="max-[767px]:[&_[aria-label=Close]]:size-11" title="Add guest">
+    <Dialog open onOpenChange={(o) => o || onClose()} className="max-[767px]:[&_[data-close]]:size-11" title={t("addGuest")}>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <Field label="Email">{(f) => <Input {...f} type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@client.com" />}</Field>
-        <Field label="Name">{(f) => <Input {...f} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
-        <Field label="Company">
+        <Field label={t("email")}>{(f) => <Input {...f} type="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("nameClientCom")} />}</Field>
+        <Field label={t("name")}>{(f) => <Input {...f} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
+        <Field label={t("company")}>
           {(f) => (
             <select {...f} value={companyId} onChange={(e) => setCompanyId(e.target.value)} className={selectClass}>
-              <option value="none">No company</option>
+              <option value="none">{t("noCompany")}</option>
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
-              <option value="new">New company…</option>
+              <option value="new">{t("newCompany")}</option>
             </select>
           )}
         </Field>
-        {fresh ? <Field label="Company name">{(f) => <Input {...f} required maxLength={80} value={newCompany} onChange={(e) => setNewCompany(e.target.value)} />}</Field> : null}
+        {fresh ? <Field label={t("companyName")}>{(f) => <Input {...f} required maxLength={80} value={newCompany} onChange={(e) => setNewCompany(e.target.value)} />}</Field> : null}
         {error ? (
           <p role="alert" className="text-sm text-danger-ink">
             {error}
@@ -68,11 +70,11 @@ function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClo
         {note ? <p role="status" className="text-sm text-warning-ink">{note}</p> : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={onClose}>
-            {note ? "Close" : "Cancel"}
+            {note ? t("close") : t("cancel")}
           </Button>
           {note ? null : (
             <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={pending || !email.trim()}>
-              {pending ? "Inviting…" : "Invite"}
+              {pending ? t("inviting") : t("invite")}
             </Button>
           )}
         </div>
@@ -82,6 +84,7 @@ function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClo
 }
 
 export function OrgClients({ query }: { query: string }) {
+  const t = useTranslations("settings.org_clients");
   const [clients, setClients] = useState<Client[] | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [adding, setAdding] = useState(false);
@@ -108,13 +111,13 @@ export function OrgClients({ query }: { query: string }) {
     <div className={cx("flex flex-col gap-6", pending && "opacity-70")} aria-busy={pending}>
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-medium text-ink-2">Guests</h2>
+          <h2 className="text-sm font-medium text-ink-2">{t("guests")}</h2>
           <Button variant="primary" className="max-[767px]:h-11" icon={<IconPlus size={14} />} onClick={() => (void load(), setAdding(true))}>
-            Add guest
+            {t("addGuest")}
           </Button>
         </div>
-        {clients === null ? <p className="text-sm text-ink-3">{error ?? "Loading…"}</p> : null}
-        {clients && !shown.length ? <p className="text-sm text-ink-3">No guests.</p> : null}
+        {clients === null ? <p className="text-sm text-ink-3">{error ?? t("loading")}</p> : null}
+        {clients && !shown.length ? <p className="text-sm text-ink-3">{t("noGuests")}</p> : null}
         <ul className="flex flex-col divide-y divide-line-faint">
           {shown.map((c) => (
             <li key={c.id} className="flex flex-wrap items-center gap-2 py-2">
@@ -122,8 +125,8 @@ export function OrgClients({ query }: { query: string }) {
                 <span className="truncate text-sm text-ink">{c.name}</span>
                 <span className="truncate text-xs text-ink-3">{c.email}</span>
               </span>
-              <select aria-label={`Company for ${c.name}`} value={c.companyId ?? ""} onChange={(e) => act(() => moveClient(c.id, e.target.value || null))} className={cx(selectClass, "w-auto max-w-48")}>
-                <option value="">No company</option>
+              <select aria-label={t("companyFor", { name: c.name })} value={c.companyId ?? ""} onChange={(e) => act(() => moveClient(c.id, e.target.value || null))} className={cx(selectClass, "w-auto max-w-48")}>
+                <option value="">{t("noCompany")}</option>
                 {companies.map((co) => (
                   <option key={co.id} value={co.id}>
                     {co.name}
@@ -135,14 +138,14 @@ export function OrgClients({ query }: { query: string }) {
         </ul>
       </section>
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-ink-2">Companies</h2>
+        <h2 className="text-sm font-medium text-ink-2">{t("companies")}</h2>
         <ul className="flex flex-col divide-y divide-line-faint">
           {companies.map((c) => (
             <li key={c.id} className="flex items-center gap-2 py-2 text-sm">
               <span className="min-w-0 flex-1 truncate text-ink">{c.name}</span>
               <span className="num text-ink-3">{c.clients}</span>
-              <Button variant="ghost" size="sm" className="max-[767px]:h-11" disabled={c.clients > 0} title={c.clients ? "Move its clients first" : undefined} onClick={() => act(() => deleteClientCompany(c.id))}>
-                Delete
+              <Button variant="ghost" size="sm" className="max-[767px]:h-11" disabled={c.clients > 0} title={c.clients ? t("moveClientsFirst") : undefined} onClick={() => act(() => deleteClientCompany(c.id))}>
+                {t("delete")}
               </Button>
             </li>
           ))}
@@ -158,9 +161,9 @@ export function OrgClients({ query }: { query: string }) {
             });
           }}
         >
-          <Input aria-label="New company" value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} placeholder="New company" className="max-w-64" />
+          <Input aria-label={t("newCompany2")} value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} placeholder={t("newCompany2")} className="max-w-64" />
           <Button type="submit" variant="secondary" className="max-[767px]:h-11" disabled={!newName.trim()}>
-            Add
+            {t("add")}
           </Button>
         </form>
       </section>

@@ -4,6 +4,7 @@
  * 7.7 SN-12 (phase 10c): Settings ▸ the Claude connector. Admins get the two switches, the address, Test connection and the
  * setup steps, then everyone's connections. Members get their own connections only. Server: src/server/mcp-grant-actions.ts.
  */
+import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
@@ -22,28 +23,29 @@ export type ConnectorPanelProps = {
   grants: McpGrantItem[];
 };
 
-const STEPS: { id: string; label: string; steps: (a: string) => string[] }[] = [
-  { id: "web", label: "claude.ai", steps: () => ["Settings ▸ Connectors ▸ Add custom connector.", "Paste the address above.", "Connect, then approve in PBS."] },
-  { id: "desktop", label: "Claude Desktop", steps: () => ["Settings ▸ Connectors ▸ Add custom connector.", "Paste the address above.", "Connect, then approve in PBS."] },
-  { id: "code", label: "Claude Code", steps: (a) => [`claude mcp add --transport http pbs ${a}`, "Run /mcp, pick pbs, then approve in PBS."] },
+const STEPS = [
+  { id: "web", label: "claude.ai" },
+  { id: "desktop", label: "Claude Desktop" },
+  { id: "code", label: "Claude Code" },
 ];
 
 function Copy({ text }: { text: string }) {
+  const t = useTranslations("settings.connector");
   const [done, setDone] = useState(false);
   return (
-    <Tooltip content="Copy address">
+    <Tooltip content={t("copyAddress")}>
       <Button
         className="max-[767px]:h-11"
         size="sm"
         variant="secondary"
-        aria-label="Copy address"
+        aria-label={t("copyAddress")}
         onClick={() => {
           void navigator.clipboard?.writeText(text);
           setDone(true);
           setTimeout(() => setDone(false), 1500);
         }}
       >
-        {done ? "Copied" : "Copy"}
+        {done ? t("copied") : t("copy")}
       </Button>
     </Tooltip>
   );
@@ -61,6 +63,7 @@ function Row({ title, tip, children }: { title: string; tip: string; children: R
 }
 
 export function ConnectorPanel({ isAdmin, state: initial, grants }: ConnectorPanelProps) {
+  const t = useTranslations("settings.connector");
   const [st, setSt] = useState<ConnectorState | undefined>(initial);
   const [note, setNote] = useState<string | null>(null);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
@@ -69,7 +72,7 @@ export function ConnectorPanel({ isAdmin, state: initial, grants }: ConnectorPan
   if (!isAdmin || !st)
     return (
       <section aria-labelledby="mcp-h" className="flex max-w-3xl flex-col gap-3">
-        <h2 id="mcp-h" className="sr-only">Claude connector</h2>
+        <h2 id="mcp-h" className="sr-only">{t("claudeConnector")}</h2>
         <McpGrants grants={grants} />
       </section>
     );
@@ -88,9 +91,9 @@ export function ConnectorPanel({ isAdmin, state: initial, grants }: ConnectorPan
       try {
         const r = await fetch("/.well-known/oauth-authorization-server", { cache: "no-store" });
         const j = r.ok ? ((await r.json()) as { issuer?: string }) : null;
-        setTest(j?.issuer ? { ok: true, text: "Reachable" } : { ok: false, text: `Not reachable (${r.status})` });
+        setTest(j?.issuer ? { ok: true, text: t("reachable") } : { ok: false, text: t("notReachableStatus", { status: r.status }) });
       } catch {
-        setTest({ ok: false, text: "Not reachable" });
+        setTest({ ok: false, text: t("notReachable") });
       }
     });
 
@@ -99,7 +102,7 @@ export function ConnectorPanel({ isAdmin, state: initial, grants }: ConnectorPan
       <div className="flex items-center gap-3">
         <ServiceLogo id="claude" size={28} />
         <h2 id="mcp-h" className="text-base font-semibold text-ink">
-          Claude connector
+          {t("claudeConnector")}
         </h2>
       </div>
       <p role="status" aria-live="polite" className={cx("text-sm text-danger-ink", !note && "sr-only")}>
@@ -107,22 +110,22 @@ export function ConnectorPanel({ isAdmin, state: initial, grants }: ConnectorPan
       </p>
 
       <div className="divide-y divide-line border-y border-line">
-        <Row title="Connector on" tip="When off, every connection stops working and new ones are refused">
+        <Row title={t("connectorOn")} tip={t("connectorOnTip")}>
           <Switch checked={st.mcpEnabled} disabled={busy} onChange={(e) => flip("mcpEnabled", e.target.checked)} />
         </Row>
-        <Row title="Allow changes" tip="When off, Claude can only read, even for connections that asked to make changes">
+        <Row title={t("allowChanges")} tip={t("allowChangesTip")}>
           <Switch checked={st.mcpAllowWrite} disabled={busy} onChange={(e) => flip("mcpAllowWrite", e.target.checked)} />
         </Row>
       </div>
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <code aria-label="Connector address" className="min-w-0 flex-1 basis-64 truncate rounded-md border border-line bg-surface-2 px-3 py-2 font-mono text-sm text-ink select-all">
-            {st.address ?? "Set APP_URL to get an address"}
+          <code aria-label={t("connectorAddress")} className="min-w-0 flex-1 basis-64 truncate rounded-md border border-line bg-surface-2 px-3 py-2 font-mono text-sm text-ink select-all">
+            {st.address ?? t("setAppUrl")}
           </code>
           {st.address && <Copy text={st.address} />}
           <Button className="max-[767px]:h-11" size="sm" variant="secondary" disabled={busy} onClick={runTest}>
-            Test connection
+            {t("testConnection")}
           </Button>
         </div>
         <p role="status" aria-live="polite" className={cx("min-h-5 text-sm", test?.ok ? "text-ink-2" : "text-danger-ink")}>
@@ -130,7 +133,7 @@ export function ConnectorPanel({ isAdmin, state: initial, grants }: ConnectorPan
         </p>
       </div>
 
-      <ol className="flex flex-col gap-4" aria-label="Setup">
+      <ol className="flex flex-col gap-4" aria-label={t("setup")}>
         {STEPS.map((s) => (
           <li key={s.id} className="flex flex-col gap-1.5">
             <span className="flex items-center gap-2 text-sm font-medium text-ink">
@@ -138,9 +141,9 @@ export function ConnectorPanel({ isAdmin, state: initial, grants }: ConnectorPan
               {s.label}
             </span>
             <ol className="flex list-decimal flex-col gap-1 pl-12 text-sm text-ink-2 marker:text-ink-3">
-              {s.steps(st.address ?? "<address>").map((t) => (
-                <li key={t} className="min-w-0 break-words">
-                  {t.startsWith("claude ") ? <code className="font-mono text-xs break-all">{t}</code> : t}
+              {(s.id === "code" ? [`claude mcp add --transport http pbs ${st.address ?? "<address>"}`, t("runMcp")] : [t("addConnector"), t("pasteAddress"), t("connectApprove")]).map((step) => (
+                <li key={step} className="min-w-0 break-words">
+                  {step.startsWith("claude ") ? <code className="font-mono text-xs break-all">{step}</code> : step}
                 </li>
               ))}
             </ol>

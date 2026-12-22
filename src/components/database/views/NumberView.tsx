@@ -4,6 +4,8 @@
  * 7.2 Number view (TB-3, PBS-7.2.3): displays a single count, sum, average, median, min or max figure
  * from the filtered table rows using `BigNumber` and duration/currency formatting.
  */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
 import { Popover as RP } from "radix-ui";
 import { useMemo } from "react";
 import { BigNumber } from "@/components/charts/Number";
@@ -14,7 +16,7 @@ import { formatDuration, formatNumber } from "@/lib/number-format";
 import { numberFormatOf } from "@/lib/props/registry";
 import type { CalcFn } from "@/lib/props/types";
 import { chartCalcPropId, resolveChartConfig, type ChartConfig } from "@/lib/views/charts";
-import { CALC_LABEL, calcsFor } from "@/lib/views/spec";
+import { calcsFor } from "@/lib/views/spec";
 import type { ViewProps } from "../DatabaseView";
 import { popClass, selectClass } from "../toolbar/styles";
 import { ViewBar } from "./cards";
@@ -22,6 +24,8 @@ import { ViewBar } from "./cards";
 const FNS: CalcFn[] = ["count_all", "sum", "average", "median", "min", "max", "count_values", "count_unique", "checked"];
 
 export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
+  const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   const chart = useMemo(() => ({ ...resolveChartConfig(spec, state.props), kind: "number" as const, x: undefined }), [spec, state.props]);
 
   const calcId = chartCalcPropId(chart, state.props);
@@ -35,13 +39,13 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const needProp = chart.y.fn !== "count_all";
 
   const format = useMemo(() => {
-    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique" || chart.y.fn === "checked") return fmt;
+    if (chart.y.fn === "count_all" || chart.y.fn === "count_values" || chart.y.fn === "count_unique" || chart.y.fn === "checked") return (n: number | null) => fmt(n, loc);
     if (yProp?.type === "duration") return (n: number) => formatDuration(Math.round(n));
     const nf = yProp ? numberFormatOf(yProp) : undefined;
-    return nf ? (n: number) => formatNumber(n, nf) : fmt;
-  }, [chart.y.fn, yProp]);
+    return nf ? (n: number) => formatNumber(n, nf) : (n: number | null) => fmt(n, loc);
+  }, [chart.y.fn, yProp, loc]);
 
-  const caption = chart.y.fn === "count_all" ? `Rows (${state.data.total})` : `${CALC_LABEL[chart.y.fn]} of ${yProp?.name ?? "…"}`;
+  const caption = chart.y.fn === "count_all" ? t("number.rows", { count: state.data.total }) : t("chart.calcOf", { calc: t(`calc.${chart.y.fn}`), name: yProp?.name ?? "…" });
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch, kind: "number", x: undefined } });
 
   return (
@@ -50,12 +54,12 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
         <span className="num mr-auto min-w-0 truncate text-sm font-medium text-ink-2">{caption}</span>
         <RP.Root>
           <RP.Trigger asChild>
-            <IconButton label="Number options" icon={<IconSliders size={15} />} size="sm" disabled={specReadOnly} />
+            <IconButton label={t("number.options")} icon={<IconSliders size={15} />} size="sm" disabled={specReadOnly} />
           </RP.Trigger>
           <RP.Portal>
-            <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label="Number view options">
+            <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("number.viewOptions")}>
               <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
-                <label htmlFor="nv-fn">Calculate</label>
+                <label htmlFor="nv-fn">{t("number.calculate")}</label>
                 <select
                   id="nv-fn"
                   value={chart.y.fn}
@@ -68,15 +72,15 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
                 >
                   {FNS.map((fn) => (
                     <option key={fn} value={fn}>
-                      {CALC_LABEL[fn]}
+                      {t(`calc.${fn}`)}
                     </option>
                   ))}
                 </select>
                 {needProp ? (
                   <>
-                    <label htmlFor="nv-prop">Field</label>
+                    <label htmlFor="nv-prop">{t("number.field")}</label>
                     <select id="nv-prop" value={chart.y.propId ?? ""} onChange={(e) => setChart({ y: { fn: chart.y.fn, propId: e.target.value } })} className={selectClass}>
-                      {!fieldProps.some((p) => p.id === chart.y.propId) ? <option value="">Choose a column…</option> : null}
+                      {!fieldProps.some((p) => p.id === chart.y.propId) ? <option value="">{t("number.chooseColumn")}</option> : null}
                       {fieldProps.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}

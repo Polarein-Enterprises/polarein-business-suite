@@ -6,6 +6,7 @@
  * status chip. The title area is the link to the meeting; Join is its own link, so the two never nest.
  */
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import type { CSSProperties } from "react";
 import { AvatarStack } from "@/components/ui/AvatarStack";
 import { Button } from "@/components/ui/Button";
@@ -20,9 +21,10 @@ import {
 } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import type { PlatformId } from "@/lib/integrations";
-import { dateParts, displayTitle } from "@/lib/meetings/templates";
+import { formatTime } from "@/lib/format";
 import type { MeetingListItem } from "@/server/meetings/service";
-import { canJoin, startsIn, statusChip, timeText, type Tone } from "./sections";
+import { useWords, type Tr } from "../words";
+import { canJoin, meetingTitle, shortDate, startsIn, statusChip, timeText, type Tone } from "./sections";
 
 const TONE: Record<Tone, string> = {
   live: "bg-danger-soft text-danger-ink",
@@ -34,7 +36,7 @@ const TONE: Record<Tone, string> = {
 };
 
 export function StatusChip({ m, now, className }: { m: MeetingListItem; now: Date; className?: string }) {
-  const c = statusChip(m, now);
+  const c = statusChip(m, now, useWords());
   return (
     <span
       title={m.status === "failed" ? (m.failureReason ?? undefined) : undefined}
@@ -65,14 +67,15 @@ export function ContextChip({
   name?: string | null;
   className?: string;
 }) {
+  const t = useTranslations("meetings.row");
   const [Icon, fallback] = (
     {
-      teamspace: [IconUsers, "Teamspace"],
-      page: [IconPage, "Page"],
-      client: [IconUser, "Client"],
-      calendar_event: [IconCalendar, "Calendar"],
+      teamspace: [IconUsers, "teamspace"],
+      page: [IconPage, "page"],
+      client: [IconUser, "client"],
+      calendar_event: [IconCalendar, "calendar_event"],
     } as const
-  )[type as "teamspace"] ?? [IconLock, "Personal"];
+  )[type as "teamspace"] ?? [IconLock, "personal"];
   return (
     <span
       className={cx(
@@ -82,7 +85,7 @@ export function ContextChip({
     >
       <Icon size={12} className="shrink-0 text-ink-3" />
       <span className="truncate">
-        {type === "personal" ? "Personal" : (name ?? fallback)}
+        {type === "personal" ? t("context.personal") : (name ?? t(`context.${fallback}`))}
       </span>
     </span>
   );
@@ -102,8 +105,8 @@ const clockMs = (ms: number) => {
 };
 
 /** "3 yes · 1 maybe": the replies, only the non-zero ones. */
-export function rsvpText(r: MeetingListItem["rsvp"]) {
-  return [r.yes ? `${r.yes} yes` : null, r.maybe ? `${r.maybe} maybe` : null, r.no ? `${r.no} no` : null, r.awaiting ? `${r.awaiting} awaiting` : null].filter(Boolean).join(" · ");
+export function rsvpText(r: MeetingListItem["rsvp"], t: Tr) {
+  return [r.yes ? t("yes", { count: r.yes }) : null, r.maybe ? t("maybe", { count: r.maybe }) : null, r.no ? t("no", { count: r.no }) : null, r.awaiting ? t("awaiting", { count: r.awaiting }) : null].filter(Boolean).join(" · ");
 }
 
 /** One meeting card: colour bar, time and length, title, logo, place, one status chip, guests with replies, Join. */
@@ -123,23 +126,26 @@ export function MeetingRow({
   /** Name the place (teamspace, page, client); off inside a place's own list. */
   showContext?: boolean;
 }) {
+  const t = useTranslations("meetings.row");
+  const words = useWords();
   const at = new Date(m.heldAt);
-  const title = displayTitle(m.title, at, timeZone);
+  const title = meetingTitle(m.title, at, timeZone, words);
   const join = canJoin(m, now);
   const cancelled = m.status === "cancelled";
   const live = m.status === "recording" || m.status === "paused";
   const planned = m.status === "scheduled" || cancelled;
-  const { date, time } = dateParts(at, timeZone);
+  const date = shortDate(at, timeZone, words.loc);
+  const time = formatTime(at, words.loc, { locale: "en-GB", timeZone }, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const platform = m.platform !== "none" ? SERVICE_FOR[m.platform as PlatformId] : null;
-  const [range, length] = timeText(m, timeZone).split(" · ");
-  const soon = startsIn(m, now);
-  const replies = planned ? rsvpText(m.rsvp) : m.rsvp.yes ? `${m.rsvp.yes} yes` : "";
-  const tasks = !planned && !live && m.actionItemsTotal > 0 ? `${m.actionItemsSent} of ${m.actionItemsTotal} tasks sent` : null;
+  const [range, length] = timeText(m, timeZone, words).split(" · ");
+  const soon = startsIn(m, now, words);
+  const replies = planned ? rsvpText(m.rsvp, t) : m.rsvp.yes ? t("yes", { count: m.rsvp.yes }) : "";
+  const tasks = !planned && !live && m.actionItemsTotal > 0 ? t("tasksSent", { sent: m.actionItemsSent, total: m.actionItemsTotal }) : null;
   const joinButton = join ? (
     <Button asChild size="md" variant={m.status === "scheduled" && !soon ? "secondary" : "primary"} className="shrink-0 pointer-coarse:h-11">
-      <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={`Join ${title}`}>
+      <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={t("joinNamed", { title })}>
         {platform ? <ServiceLogo id={platform} size={16} decorative /> : <IconVideo size={14} />}
-        Join
+        {t("join")}
       </a>
     </Button>
   ) : null;
@@ -153,14 +159,14 @@ export function MeetingRow({
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-md font-medium text-ink">{title}</span>
               <span className="num truncate text-sm text-ink-2">
-                Started {time}
-                {m.recordedMs > 0 ? ` · recorded ${clockMs(m.recordedMs)}` : ""}
-                {m.attendeeCount ? ` · ${m.attendeeCount} guest${m.attendeeCount === 1 ? "" : "s"}` : ""}
+                {t("started", { time })}
+                {m.recordedMs > 0 ? t("recorded", { time: clockMs(m.recordedMs) }) : ""}
+                {m.attendeeCount ? t("guests", { count: m.attendeeCount }) : ""}
               </span>
             </span>
           </Link>
           <Button asChild variant="primary" className="shrink-0 pointer-coarse:h-11">
-            <Link href={`/meetings/${m.id}`} aria-label={`Open ${title}`}>Open</Link>
+            <Link href={`/meetings/${m.id}`} aria-label={t("openNamed", { title })}>{t("open")}</Link>
           </Button>
         </div>
       </li>
@@ -184,7 +190,7 @@ export function MeetingRow({
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-3">
               <span className="num shrink-0 sm:hidden">
                 {withDate ? `${date}, ` : ""}
-                {timeText(m, timeZone)}
+                {timeText(m, timeZone, words)}
               </span>
               {platform ? (
                 <span className="inline-flex shrink-0 items-center">

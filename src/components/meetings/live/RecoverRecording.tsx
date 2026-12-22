@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
 import { inSendOrder, pieceHoles } from "@/lib/meetings/capture-rules";
 import { recoverInterruptedMeeting, reportGap } from "@/server/meeting-actions";
@@ -13,6 +14,7 @@ import { sendPiece } from "./chunk-upload";
 import { deletePiece, listPieces } from "./safety-store";
 
 export function RecoverRecording({ meetingId, recordingIds }: { meetingId: string; recordingIds: string[] }) {
+  const t = useTranslations("meetings.recover");
   const router = useRouter();
   const [left, setLeft] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -48,17 +50,17 @@ export function RecoverRecording({ meetingId, recordingIds }: { meetingId: strin
     const rest = (await Promise.all(recordingIds.map(listPieces))).flat().length;
     setLeft(rest);
     setBusy(false);
-    if (failed) setMsg({ ok: false, text: `${sent} sent, ${failed} couldn't be sent. Check your connection and try again; the rest is still saved here.` });
-    else if (closed && !closed.ok) setMsg({ ok: false, text: "The audio was sent, but the meeting couldn't be closed. Try again." });
-    else setMsg({ ok: !late, text: `Recovered ${sent} piece${sent === 1 ? "" : "s"} of audio.${late ? ` ${late} arrived after the recording was finished and were not kept.` : ""}` });
+    if (failed) setMsg({ ok: false, text: t("partly", { sent, failed }) });
+    else if (closed && !closed.ok) setMsg({ ok: false, text: t("notClosed") });
+    else setMsg({ ok: !late, text: t("done", { count: sent, late: late ? t("late", { count: late }) : "" }) });
     router.refresh();
   };
 
   if (!left && !msg) return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-ink">
-      <span className="min-w-0 flex-1 basis-60">{msg?.text ?? "Audio from this meeting is still saved on this device. Recover it to add it to the transcript."}</span>
-      {left ? <Button size="sm" variant="primary" disabled={busy} onClick={() => void recover()}>{busy ? "Recovering…" : "Recover recording"}</Button> : null}
+      <span className="min-w-0 flex-1 basis-60">{msg?.text ?? t("saved")}</span>
+      {left ? <Button size="sm" variant="primary" disabled={busy} onClick={() => void recover()}>{busy ? t("recovering") : t("recover")}</Button> : null}
     </div>
   );
 }

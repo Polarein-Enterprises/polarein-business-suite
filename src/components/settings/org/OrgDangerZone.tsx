@@ -4,6 +4,7 @@
  * Transfer ownership and Delete organisation for owners. Above it, Export all content for owners and admins. Server: src/server/org-lifecycle-actions.ts. Leaving and
  * deleting redirect from the server (the next organisation's Home, or /login).
  */
+import { useTranslations } from "next-intl";
 import { useState, useTransition, type ReactNode } from "react";
 import { deleteNameMatches, LAST_OWNER_HINT } from "@/lib/org-lifecycle";
 import { deleteOrganisation, leaveOrganisation } from "@/server/org-lifecycle-actions";
@@ -50,17 +51,18 @@ const Alert = ({ error }: { error: string | null }) =>
   ) : null;
 
 function LeaveDialog({ open, onOpenChange, orgName }: { open: boolean; onOpenChange: (o: boolean) => void; orgName: string }) {
+  const t = useTranslations("settings.org_danger");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => (setError(null), onOpenChange(o))}
-      title={`Leave ${orgName}?`}
-      description="You lose access to its teamspaces and pages. Your private pages stay in the organisation. An admin can invite you back."
+      title={t("leaveName", { name: orgName })}
+      description={t("youLoseAccessTo")}
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
           <Button
             variant="danger"
             disabled={pending}
@@ -71,7 +73,7 @@ function LeaveDialog({ open, onOpenChange, orgName }: { open: boolean; onOpenCha
               })
             }
           >
-            {pending ? "Leaving…" : "Leave"}
+            {pending ? t("leaving") : t("leave")}
           </Button>
         </>
       }
@@ -82,6 +84,7 @@ function LeaveDialog({ open, onOpenChange, orgName }: { open: boolean; onOpenCha
 }
 
 function DeleteDialog({ open, onOpenChange, orgName, counts, onlyOrg }: { open: boolean; onOpenChange: (o: boolean) => void; orgName: string; counts: DangerZoneProps["counts"]; onlyOrg: boolean }) {
+  const t = useTranslations("settings.org_danger");
   const [step, setStep] = useState<1 | 2>(1);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -100,21 +103,21 @@ function DeleteDialog({ open, onOpenChange, orgName, counts, onlyOrg }: { open: 
     <Dialog
       open={open}
       onOpenChange={reset}
-      title={`Delete ${orgName}?`}
-      description="Everyone loses access. Export first if you need a copy."
+      title={t("deleteName", { name: orgName })}
+      description={t("everyoneLosesAccessExport")}
       footer={
         step === 1 ? (
           <>
-            <Button onClick={() => reset(false)}>Cancel</Button>
+            <Button onClick={() => reset(false)}>{t("cancel")}</Button>
             <Button variant="danger" onClick={() => setStep(2)}>
-              Continue
+              {t("continue")}
             </Button>
           </>
         ) : (
           <>
-            <Button onClick={() => reset(false)}>Cancel</Button>
+            <Button onClick={() => reset(false)}>{t("cancel")}</Button>
             <Button variant="danger" disabled={!ok || pending} onClick={submit}>
-              {pending ? "Deleting…" : "Delete organisation"}
+              {pending ? t("deleting") : t("deleteOrganisation")}
             </Button>
           </>
         )
@@ -129,12 +132,12 @@ function DeleteDialog({ open, onOpenChange, orgName, counts, onlyOrg }: { open: 
           </ul>
         ) : null}
         <p>
-          Any owner can cancel within 7 days. After that it's gone.{" "}
+          {t("anyOwnerCanCancel")}{" "}
           <a href={EXPORT_URL} download className="font-medium text-accent-text underline-offset-2 hover:underline">
-            Export all content
+            {t("exportAllContent")}
           </a>
         </p>
-        {onlyOrg ? <p className="font-medium text-ink">This is your only organisation, so you'll be signed out.</p> : null}
+        {onlyOrg ? <p className="font-medium text-ink">{t("thisIsYourOnly")}</p> : null}
         {step === 2 ? (
           <form
             onSubmit={(e) => {
@@ -145,7 +148,7 @@ function DeleteDialog({ open, onOpenChange, orgName, counts, onlyOrg }: { open: 
             <Field
               label={
                 <>
-                  Type <strong className="font-semibold text-ink">{orgName}</strong> to confirm
+                  {t("type")} <strong className="font-semibold text-ink">{orgName}</strong> {t("toConfirm")}
                 </>
               }
             >
@@ -160,6 +163,7 @@ function DeleteDialog({ open, onOpenChange, orgName, counts, onlyOrg }: { open: 
 }
 
 export function OrgDangerZone(p: DangerZoneProps) {
+  const t = useTranslations("settings.org_danger");
   const [open, setOpen] = useState<"leave" | "transfer" | "delete" | null>(null);
   const toggle = (which: NonNullable<typeof open>) => (o: boolean) => setOpen(o ? which : null);
   return (
@@ -167,13 +171,13 @@ export function OrgDangerZone(p: DangerZoneProps) {
     {p.canExport ? (
       <section aria-labelledby="export-all" className="flex flex-col gap-3">
         <h2 id="export-all" className="text-md font-semibold text-ink">
-          Export
+          {t("export")}
         </h2>
         <div className="rounded-md border border-line">
-          <Row title="Export all content" hint="Download the organisation's pages and tables as a .zip.">
+          <Row title={t("exportAllContent")} hint={t("downloadTheOrganisationsPages")}>
             <Button asChild>
               <a href={EXPORT_URL} download>
-                Export
+                {t("export")}
               </a>
             </Button>
           </Row>
@@ -182,22 +186,22 @@ export function OrgDangerZone(p: DangerZoneProps) {
     ) : null}
     <section aria-labelledby="danger-zone" className="flex flex-col gap-3 pt-2">
       <h2 id="danger-zone" className="text-md font-semibold text-danger-ink">
-        Danger zone
+        {t("dangerZone")}
       </h2>
       <div className="flex flex-col divide-y divide-line rounded-md border border-danger/50">
-        <Row title="Leave organisation" hint={p.lastOwner ? LAST_OWNER_HINT : "You lose access to its teamspaces and pages. An admin can invite you back."}>
+        <Row title={t("leaveOrganisation")} hint={p.lastOwner ? t("lastOwnerHint") : t("youLoseAccess")}>
           <Button className="text-danger-ink" disabled={p.lastOwner} onClick={() => setOpen("leave")}>
-            Leave
+            {t("leave")}
           </Button>
         </Row>
         {p.isOwner ? (
           <>
-            <Row title="Transfer ownership" hint="Make a member or admin an owner. You become an admin, unless you keep it.">
-              <Button onClick={() => setOpen("transfer")}>Transfer</Button>
+            <Row title={t("transferOwnership")} hint={t("makeAMemberOr")}>
+              <Button onClick={() => setOpen("transfer")}>{t("transfer")}</Button>
             </Row>
-            <Row title="Delete organisation" hint="Everyone loses access. Any owner can cancel within 7 days.">
+            <Row title={t("deleteOrganisation")} hint={t("everyoneLosesAccessAny")}>
               <Button className="text-danger-ink" onClick={() => setOpen("delete")}>
-                Delete
+                {t("delete")}
               </Button>
             </Row>
           </>

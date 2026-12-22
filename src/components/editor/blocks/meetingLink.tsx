@@ -7,43 +7,70 @@
  */
 import { createReactBlockSpec } from "@blocknote/react";
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
+import { browserToday } from "@/components/drive/app-text";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDateTime } from "@/lib/format";
 import { listMeetings, searchMeetings } from "@/server/meeting-actions";
 import { IconMeetings } from "@/components/ui/icons";
 
 type Pick = { id: string; title: string; heldAt: string };
-const when = (iso: string) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+/** "22 Dec 2026, 3:30 pm" in the browser's locale and zone, unless the person chose otherwise. */
+function useWhen() {
+  const loc = useUserLocale();
+  return (iso: string) => (iso ? formatDateTime(iso, loc, browserToday(), { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+}
 
 function MeetingPicker({ onPick }: { onPick: (m: Pick) => void }) {
+  const t = useTranslations("editor.meetingLink");
+  const when = useWhen();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Pick[] | null>(null);
   useEffect(() => {
     let live = true;
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       const query = q.trim();
       const r = query ? await searchMeetings(query) : await listMeetings({ limit: 8 });
       if (live) setHits(r.ok ? (Array.isArray(r.data) ? r.data.map((h) => ({ id: h.id, title: h.title, heldAt: h.heldAt })) : r.data.items.map((m) => ({ id: m.id, title: m.title, heldAt: m.heldAt }))).slice(0, 8) : []);
     }, q ? 150 : 0);
     return () => {
       live = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [q]);
   return (
     <div className="pbs-page-picker" contentEditable={false}>
-      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search for a meeting to link" aria-label="Meeting to link" />
-      <ul role="listbox" aria-label="Meetings">
+      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("search")} aria-label={t("field")} />
+      <ul role="listbox" aria-label={t("meetings")}>
         {(hits ?? []).map((m) => (
           <li key={m.id}>
             <button type="button" role="option" aria-selected={false} onClick={() => onPick(m)}>
-              🎙️ {m.title || "Untitled meeting"} <span className="text-ink-3">{when(m.heldAt)}</span>
+              🎙️ {m.title || t("untitled")} <span className="text-ink-3">{when(m.heldAt)}</span>
             </button>
           </li>
         ))}
-        {hits && !hits.length ? <li className="text-ink-3">No meetings match</li> : null}
+        {hits && !hits.length ? <li className="text-ink-3">{t("noMatch")}</li> : null}
       </ul>
     </div>
   );
+}
+
+function MeetingChip({ meetingId, title, heldAt }: { meetingId: string; title: string; heldAt: string }) {
+  const t = useTranslations("editor.meetingLink");
+  const when = useWhen();
+  return (
+    <Link href={`/meetings/${meetingId}`} className="pbs-link-to-page" contentEditable={false} draggable={false}>
+      <IconMeetings size={15} aria-hidden />
+      <span>{title || t("untitled")}</span>
+      <span className="text-ink-3">{when(heldAt)}</span>
+    </Link>
+  );
+}
+
+function NoMeeting() {
+  const t = useTranslations("editor.meetingLink");
+  return <span className="pbs-link-to-page text-ink-3">{t("label")}</span>;
 }
 
 export const meetingLinkBlock = createReactBlockSpec(
@@ -51,15 +78,11 @@ export const meetingLinkBlock = createReactBlockSpec(
   {
     render: ({ block, editor }) =>
       block.props.meetingId ? (
-        <Link href={`/meetings/${block.props.meetingId}`} className="pbs-link-to-page" contentEditable={false} draggable={false}>
-          <IconMeetings size={15} aria-hidden />
-          <span>{block.props.title || "Untitled meeting"}</span>
-          <span className="text-ink-3">{when(block.props.heldAt)}</span>
-        </Link>
+        <MeetingChip meetingId={block.props.meetingId} title={block.props.title} heldAt={block.props.heldAt} />
       ) : editor.isEditable ? (
         <MeetingPicker onPick={(m) => editor.updateBlock(block, { props: { meetingId: m.id, title: m.title, heldAt: m.heldAt } })} />
       ) : (
-        <span className="pbs-link-to-page text-ink-3">Link to a meeting</span>
+        <NoMeeting />
       ),
     toExternalHTML: ({ block }) => (
       <p>
