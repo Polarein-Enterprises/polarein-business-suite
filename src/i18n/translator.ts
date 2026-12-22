@@ -17,7 +17,15 @@ export function listLanguages(root = messagesRoot()): Language[] {
     .map((d) => ({ ...(JSON.parse(readFileSync(join(root, d.name, "_meta.json"), "utf8")) as Omit<Language, "code">), code: d.name }));
 }
 
-const read = (file: string): Messages => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Messages) : {});
+const files = new Map<string, Messages>();
+/** Kept in memory in production, where the files only change with a release. */
+function read(file: string): Messages {
+  const kept = files.get(file);
+  if (kept) return kept;
+  const messages = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Messages) : {};
+  if (process.env.NODE_ENV === "production") files.set(file, messages);
+  return messages;
+}
 
 function merge(english: Messages, other: Messages): Messages {
   const out: Messages = { ...english };
@@ -32,7 +40,6 @@ function merge(english: Messages, other: Messages): Messages {
 /** {area: messages} for one language, English filling every gap. No `areas` = all of them (server side only). */
 export function loadMessages(locale: string, areas?: string[], root = messagesRoot()): Messages {
   const names = areas ?? readdirSync(join(root, DEFAULT_LOCALE)).filter((f) => f.endsWith(".json") && f !== "_meta.json").map((f) => f.slice(0, -5));
-  // ponytail: reads the files on every call (a few small ones); cache by locale and area if it ever shows in a profile.
   return Object.fromEntries(
     names.filter((a) => AREA_NAME.test(a)).map((area) => {
       const english = read(join(root, DEFAULT_LOCALE, `${area}.json`));

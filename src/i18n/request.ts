@@ -2,7 +2,8 @@
 import { cache } from "react";
 import { getRequestConfig } from "next-intl/server";
 import { getSignedInUser, getWorkspace } from "@/server/session";
-import { DEFAULT_LOCALE, SHARED_AREAS, pickLocale } from "./config";
+import { resolveUserLocale, type UserLocale } from "@/lib/format";
+import { DEFAULT_LOCALE, SERVER_AREAS, SHARED_AREAS, pickLocale } from "./config";
 import { listLanguages, loadMessages } from "./translator";
 
 const requestLocale = cache(async () => {
@@ -24,6 +25,20 @@ const requestLocale = cache(async () => {
 export async function areaMessages(...areas: string[]) {
   return loadMessages(await requestLocale(), [...SHARED_AREAS, ...areas]);
 }
+
+/**
+ * For the app layout: the merged file for every area a browser may need (PRD: read once on app load).
+ * ponytail: about 35 KB compressed per full page load; split by route with areaMessages if it ever shows in a profile.
+ */
+export async function appMessages() {
+  return Object.fromEntries(Object.entries(loadMessages(await requestLocale())).filter(([area]) => !SERVER_AREAS.includes(area)));
+}
+
+/** What the signed-in person, then the workspace, chose for dates and numbers. Nobody signed in: nothing chosen. */
+export const getUserLocale = cache(async (): Promise<UserLocale> => {
+  const user = await getSignedInUser();
+  return user ? resolveUserLocale(user.settings, (await getWorkspace(user.workspaceId))?.settings) : { language: DEFAULT_LOCALE };
+});
 
 export default getRequestConfig(async () => {
   const locale = await requestLocale();

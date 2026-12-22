@@ -9,11 +9,12 @@
  * USE      client: const t = useTranslations("settings.profile"); server component: await getTranslations(...);
  *          collab process and mail: translator(locale, "mail.digest") from ./translator. Always `const t = …` and t("key"),
  *          so `pnpm i18n:check` can follow it (t(`status.${s}`) is fine).
- * AREAS    Client components only get the areas a screen declares (common always):
+ * AREAS    Everything under src/app/(app) already has every area but SERVER_AREAS, and the person's formats (./AppProviders): declare
+ *          nothing there. Screens outside it (login, setup, welcome, invite, /s, /f, print) name what their client components use:
  *          <NextIntlClientProvider messages={await areaMessages("database", "editor")}>   (areaMessages: ./request)
- *          A nested provider replaces the outer messages, so name every area used inside it. Server components need nothing.
+ *          A nested provider replaces the outer messages. Server components need nothing.
  * VALUES   "Hello {name}". Values are inserted as text, never read as markup or as message syntax. Pass dates, times and
- *          numbers already formatted (src/lib/format.ts); no {d, date} or {n, number}. In HTML mail escapeHtml the result.
+ *          numbers already formatted (src/lib/format.ts, with useUserLocale() from ./user-locale or getUserLocale() from ./request); no {d, date} or {n, number}. In HTML mail escapeHtml the result.
  * PLURALS  "{count, plural, one {{count} row} other {{count} rows}}". Write {count}, not #: # adds grouping ("1,000").
  * RICH     "Read <link>the guide</link>, it is <b>short</b>", then
  *          t.rich("key", { link: (c) => <a href="…">{c}</a>, b: (c) => <b>{c}</b> }). Tags: b i em strong code kbd link
@@ -26,6 +27,8 @@
 export const DEFAULT_LOCALE = "en";
 /** Areas every screen gets. */
 export const SHARED_AREAS = ["common"];
+/** Never sent to a browser: text made on the server. */
+export const SERVER_AREAS = ["server", "mail"];
 export const LOCALE_CODE = /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|\d{3}))?$/;
 export const AREA_NAME = /^[a-z][a-zA-Z0-9-]*$/;
 export const RICH_TAG = /^(b|i|em|strong|code|kbd|link\d*)$/;
