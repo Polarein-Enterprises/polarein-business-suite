@@ -70,3 +70,9 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Moving a whole repeating series to another day** also changes its repeat rule. Where the new rule would be a guess (for example a Monday to Friday series), PBS refuses and points to Google Calendar. Nothing is mailed.
 - **A ticked "Send cancellation" wins** over the meeting's "Email invitations" setting. Create and edit have no such tick, so they follow the setting; not set means no mail.
 - **Single dates of a series that were changed on their own** are not repeated in a later mail about the whole series. Guests keep the mail they got for that date.
+
+## Security review of the whole app (23 Dec 2026)
+
+- **An organisation's own mail server must be on a public address.** One saved with a private-network address stops sending, because that setting could be used to probe the server's own network. The operator's `PBS_SMTP_HOST` in `.env` is not affected.
+- **Photos (HEIC) whose size can't be read** are refused.
+- **A page moved to Trash** becomes read-only for people who still have it open, within about a minute.
