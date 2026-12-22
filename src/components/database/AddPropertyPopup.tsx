@@ -5,6 +5,7 @@
  * "Add a property" in a row peek, and the header menu's type list all share TypeGrid. Pick a type and the property is
  * created with the typed name; types that need setting up open Edit property straight after.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Popover as RP } from "radix-ui";
 import { Dialog } from "@/components/ui/Dialog";
@@ -33,6 +34,7 @@ const GROUPS: { title: string; types: PropType[] }[] = [
   { title: "Advanced", types: ["relation", "rollup", "formula", "button", "subtable", "unique_id", "created_time", "created_by", "edited_time", "edited_by", "duration"] },
   ...Object.entries(MORE_GROUPS).map(([title, types]) => ({ title, types: (title === "Workflow" ? [...types, DEPENDENCY] : [...types]) as PropType[] })),
 ];
+/** The English name: what a search matches and what a new column is saved as. */
 const labelOf = (t: PropType) => (t === DEPENDENCY ? "Dependency" : TYPE_LABEL[t]);
 /** Words that find a type besides its name. */
 const SYNONYMS: Partial<Record<string, string>> = {
@@ -109,17 +111,19 @@ function useGridKeys(list: PropType[], onPick: (t: PropType) => void) {
 /** Grouped two-column type list; `active` is highlighted (keyboard), `current` marks the column's present type. */
 export function TypeGrid({ list, active, onActive, onPick, current }: { list: PropType[]; active?: number; onActive?: (i: number) => void; onPick: (t: PropType) => void; current?: PropType }) {
   const ref = useRef<HTMLDivElement>(null);
+  const tr = useTranslations("database.addProperty");
+  const tt = useTranslations("database.propType");
   useEffect(() => void ref.current?.querySelector("[data-active=true]")?.scrollIntoView({ block: "nearest" }), [active]);
   let n = -1;
-  if (!list.length) return <p className="px-2 py-3 text-sm text-ink-3">No types match.</p>;
+  if (!list.length) return <p className="px-2 py-3 text-sm text-ink-3">{tr("noTypes")}</p>;
   return (
     <div ref={ref} className="flex flex-col gap-2">
       {GROUPS.map((g) => {
         const types = g.types.filter((t) => list.includes(t));
         if (!types.length) return null;
         return (
-          <div key={g.title} role="group" aria-label={g.title}>
-            <p className="px-2 pb-1 text-xs font-medium text-ink-3">{g.title}</p>
+          <div key={g.title} role="group" aria-label={tr(`group.${g.title}`)}>
+            <p className="px-2 pb-1 text-xs font-medium text-ink-3">{tr(`group.${g.title}`)}</p>
             <div className="grid grid-cols-2 gap-x-1">
               {types.map((t) => {
                 const i = ++n;
@@ -138,7 +142,7 @@ export function TypeGrid({ list, active, onActive, onPick, current }: { list: Pr
                     )}
                   >
                     <TI size={16} className="shrink-0 text-ink-3" />
-                    <span className="truncate">{labelOf(t)}</span>
+                    <span className="truncate">{t === DEPENDENCY ? tr("dependency") : tt(t)}</span>
                   </button>
                 );
               })}
@@ -152,14 +156,15 @@ export function TypeGrid({ list, active, onActive, onPick, current }: { list: Pr
 
 /** The popup body: "Select type" with a search field over the grid. `onKeys` lets the header's name input steer it too. */
 function Picker({ list, active, setActive, onPick, q, setQ, onKeyDown, first }: { list: PropType[]; active: number; setActive: (i: number) => void; onPick: (t: PropType) => void; q: string; setQ: (s: string) => void; onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void; first?: ReactNode }) {
+  const tr = useTranslations("database.addProperty");
   return (
     <>
       {first}
       <div className="flex flex-col gap-2">
-        <p className="px-2 text-xs font-medium text-ink-3">Select type</p>
+        <p className="px-2 text-xs font-medium text-ink-3">{tr("selectType")}</p>
         <div className="relative">
           <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-          <Input value={q} onChange={(e) => (setQ(e.target.value), setActive(0))} onKeyDown={onKeyDown} placeholder="Search for a type…" aria-label="Search property types" className="pl-8! min-[768px]:pl-8!" />
+          <Input value={q} onChange={(e) => (setQ(e.target.value), setActive(0))} onKeyDown={onKeyDown} placeholder={tr("searchPlaceholder")} aria-label={tr("searchLabel")} className="pl-8! min-[768px]:pl-8!" />
         </div>
       </div>
       <TypeGrid list={list} active={active} onActive={setActive} onPick={onPick} />
@@ -180,6 +185,7 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
   const [name, setName] = useState("");
   const [q, setQ] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
+  const tr = useTranslations("database.addProperty");
   const anchor = useRef<HTMLDivElement>(null);
   const naming = useRef(false); // the new property's name menu is opening: closing this popup mustn't steal the focus back
   const list = search(flat, q);
@@ -197,14 +203,14 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
   const start = () => (setPhone(window.matchMedia("(max-width: 639px)").matches), setOpen(true));
   const inline = !label && !phone;
   const nameField = (
-    <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="Type property name…" aria-label="New property name" autoFocus onKeyDown={keys.onKeyDown} />
+    <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder={tr("namePlaceholder")} aria-label={tr("nameLabel")} autoFocus onKeyDown={keys.onKeyDown} />
   );
   const picker = <Picker list={list} active={keys.active} setActive={keys.setActive} onPick={pick} q={q} setQ={setQ} onKeyDown={keys.onKeyDown} first={inline ? null : nameField} />;
   const editing = editId ? props.find((p) => p.id === editId) : undefined;
   return (
     <>
       {phone ? (
-        <Dialog open={open} onOpenChange={(o) => !o && close()} title="Add a property">
+        <Dialog open={open} onOpenChange={(o) => !o && close()} title={tr("title")}>
           <div className="flex flex-col gap-3">{picker}</div>
         </Dialog>
       ) : null}
@@ -217,7 +223,7 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
               </button>
             ) : (
               <>
-                <button type="button" aria-label="Add a column" onClick={start} className="grid h-8 w-full place-items-center text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
+                <button type="button" aria-label={tr("addColumn")} onClick={start} className="grid h-8 w-full place-items-center text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
                   <IconPlus size={14} />
                 </button>
                 {open && !phone ? (
@@ -230,8 +236,8 @@ export function AddColumn({ onAdd, label, props }: { onAdd: (name: string, type:
                       onChange={(e) => setName(e.target.value)}
                       onKeyDown={keys.onKeyDown}
                       maxLength={100}
-                      placeholder="Type property name…"
-                      aria-label="New property name"
+                      placeholder={tr("namePlaceholder")}
+                      aria-label={tr("nameLabel")}
                       autoFocus
                       className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
                     />

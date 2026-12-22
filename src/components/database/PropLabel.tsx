@@ -6,6 +6,7 @@
  * that opens the property menu: rename (Enter saves, Esc cancels), icon, type, Edit property, Hide, Duplicate, Delete.
  * Everyone else gets plain text. The server enforces the same rule (src/server/prop-access.ts).
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Popover as RP } from "radix-ui";
 import { Button } from "@/components/ui/Button";
@@ -15,7 +16,6 @@ import { Input } from "@/components/ui/Input";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
 import { IconChevronRight, IconCopy, IconEyeOff, IconPencil, IconTrash } from "@/components/ui/icons";
-import { TYPE_LABEL } from "@/lib/db-props";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { NAME_SUGGESTIONS } from "@/lib/props/names";
 import type { AnyProp } from "@/lib/props/registry";
@@ -60,6 +60,7 @@ export function takeCarry(kind: RenameKind) {
 /** Name field, icon button and name chips: the top of every property menu. */
 export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon, trailing }: { prop: AnyProp; name: string; onName: (s: string) => void; onEnter: () => void; onEscape: () => void; onIcon: (icon: string | null) => void; trailing?: ReactNode }) {
   const ref = useRef<HTMLInputElement>(null);
+  const t = useTranslations("database.propLabel");
   // Untouched name: select it so typing replaces it. A carried, half-typed name: caret at the end.
   useEffect(() => {
     const el = ref.current;
@@ -82,16 +83,16 @@ export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon, t
           onChange={(v) => onIcon(v.emoji)}
           noUpload
           trigger={
-            <button type="button" aria-label="Property icon" title="Change icon" className="grid size-9 shrink-0 place-items-center rounded-sm border border-line-input transition-colors hover:bg-hover">
+            <button type="button" aria-label={t("propertyIcon")} title={t("changeIcon")} className="grid size-9 shrink-0 place-items-center rounded-sm border border-line-input transition-colors hover:bg-hover">
               <PropGlyph prop={prop} size={16} className="text-ink-2" />
             </button>
           }
         />
-        <Input ref={ref} value={name} onChange={(e) => onName(e.target.value)} onKeyDown={onKeyDown} maxLength={100} aria-label="Property name" autoFocus />
+        <Input ref={ref} value={name} onChange={(e) => onName(e.target.value)} onKeyDown={onKeyDown} maxLength={100} aria-label={t("propertyName")} autoFocus />
         {trailing}
       </div>
       {chips.length ? (
-        <div className="flex flex-wrap gap-1" aria-label="Name suggestions">
+        <div className="flex flex-wrap gap-1" aria-label={t("suggestions")}>
           {chips.map((n) => (
             <button key={n} type="button" onClick={() => (onName(n), ref.current?.focus())} className="h-6 rounded-full bg-surface-sunken px-2 text-xs text-ink-2 transition-colors hover:bg-hover hover:text-ink">
               {n}
@@ -103,10 +104,14 @@ export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon, t
   );
 }
 
+const ACTION_KEY: Record<string, string> = { "Rename property": "action.rename", "Change property type": "action.changeType", "Delete property": "action.delete" };
+
 export type ImpactPrompt = { actionLabel: string; description: string; impact: PropImpact; run: () => void };
 export function ImpactDialog({ prompt, onClose }: { prompt: ImpactPrompt | null; onClose: () => void }) {
+  const t = useTranslations("database.propLabel");
+  const action = prompt ? t(ACTION_KEY[prompt.actionLabel]) : null;
   return (
-    <Dialog open={Boolean(prompt)} onOpenChange={(o) => !o && onClose()} title={prompt?.actionLabel ?? "Dependent items affected"} description={prompt?.description}>
+    <Dialog open={Boolean(prompt)} onOpenChange={(o) => !o && onClose()} title={action ?? t("dependents")} description={prompt?.description}>
       {prompt ? (
         <div className="flex flex-col gap-3">
           <ul className="list-disc pl-5 text-sm text-ink-2">
@@ -115,8 +120,8 @@ export function ImpactDialog({ prompt, onClose }: { prompt: ImpactPrompt | null;
             ))}
           </ul>
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button variant={prompt.actionLabel.startsWith("Delete") ? "danger" : "primary"} onClick={() => (prompt.run(), onClose())}>{prompt.actionLabel}</Button>
+            <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>
+            <Button variant={prompt.actionLabel.startsWith("Delete") ? "danger" : "primary"} onClick={() => (prompt.run(), onClose())}>{action}</Button>
           </div>
         </div>
       ) : null}
@@ -138,6 +143,8 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [prompt, setPrompt] = useState<ImpactPrompt | null>(null);
   const cancelled = useRef(false);
+  const t = useTranslations("database.propLabel");
+  const tt = useTranslations("database.propType");
   const live = useRef({ open: false, name: prop.name });
   live.current = { open, name };
   const label = (
@@ -151,7 +158,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
     if (!canEdit) return;
     if (takePendingRename(prop.id, "label")) startOpen();
     const c = isOptimisticId(prop.id) ? null : takeCarry("label");
-    if (c?.commit) check("Rename property", `These show the name "${prop.name}" and will show "${c.name}" instead:`, () => (onLocal({ name: c.name }), void call(updateProp(prop.id, { name: c.name }))), "rename");
+    if (c?.commit) check("Rename property", t("renameShows", { old: prop.name, new: c.name }), () => (onLocal({ name: c.name }), void call(updateProp(prop.id, { name: c.name }))), "rename");
     else if (c) (startOpen(), setName(c.name));
     const h = (e: Event) => {
       const d = (e as CustomEvent<{ propId: string; action: string; kind?: string }>).detail;
@@ -173,24 +180,24 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
         if (r.data.total > 0) setPrompt({ actionLabel, description, impact: r.data, run: () => fn(true) });
         else fn();
       },
-      () => say("Couldn't check what uses this property. Try again."),
+      () => say(t("checkFailed")),
     );
   const call = async (r: Promise<{ ok: boolean; error?: string }>) => {
     const x = await r;
-    if (!x.ok) say(x.error ?? "That didn't save.");
+    if (!x.ok) say(x.error ?? t("saveFailed"));
   };
   const rename = () => {
     const n = name.trim();
     if (!n || n === prop.name) return;
     if (isOptimisticId(prop.id)) return carryRename(n, true, "label"); // not saved yet: the real column applies it
-    check("Rename property", `These show the name "${prop.name}" and will show "${n}" instead:`, () => (onLocal({ name: n }), void call(updateProp(prop.id, { name: n }))), "rename");
+    check("Rename property", t("renameShows", { old: prop.name, new: n }), () => (onLocal({ name: n }), void call(updateProp(prop.id, { name: n }))), "rename");
   };
   const close = (save: boolean) => (save && !cancelled.current && rename(), setOpen(false));
   const isTitle = Boolean(prop.config?.title);
   return (
     <>
       <RP.Root open={open} onOpenChange={(o) => (o ? startOpen() : close(true))}>
-        <RP.Trigger title={prop.description ?? "Edit property"} onContextMenu={(e) => (e.preventDefault(), startOpen())} className="-mx-1.5 flex h-7 min-w-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+        <RP.Trigger title={prop.description ?? t("editProperty")} onContextMenu={(e) => (e.preventDefault(), startOpen())} className="-mx-1.5 flex h-7 min-w-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
           {label}
         </RP.Trigger>
         <RP.Portal>
@@ -207,8 +214,8 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
               {isTitle ? null : (
                 <button type="button" className={typeItem} aria-expanded={types} onClick={() => setTypes((x) => !x)}>
                   <IconChevronRight size={14} className={cx("transition-transform", types && "rotate-90")} />
-                  <span className="text-ink-3">Type:</span> {TYPE_LABEL[prop.type]}
-                  <span className="ml-auto text-xs text-ink-3">Change type</span>
+                  <span className="text-ink-3">{t("type")}</span> {tt(prop.type)}
+                  <span className="ml-auto text-xs text-ink-3">{t("changeType")}</span>
                 </button>
               )}
               {types ? (
@@ -216,31 +223,31 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
                   <TypeGrid
                     list={TYPE_LIST.filter((t) => t !== "relation")} /* TB-13: no conversion to or from a relation; add one with Add column */
                     current={prop.type}
-                    onPick={(t: PropType) => {
+                    onPick={(type: PropType) => {
                       setOpen(false);
-                      if (t === prop.type) return;
-                      check("Change property type", `Changing "${prop.name}" to ${TYPE_LABEL[t]} affects:`, (confirmed) => (onLocal({ type: t }), void call(changePropType(prop.id, t, confirmed))));
+                      if (type === prop.type) return;
+                      check("Change property type", t("changing", { name: prop.name, type: tt(type) }), (confirmed) => (onLocal({ type }), void call(changePropType(prop.id, type, confirmed))));
                     }}
                   />
                 </div>
               ) : null}
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> {prop.type === "relation" ? "Edit relation" : "Edit property"}
+                <IconPencil size={14} /> {prop.type === "relation" ? t("editRelation") : t("editProperty")}
               </button>
               {onHide ? (
                 <button type="button" className={typeItem} onClick={() => (onHide(), setOpen(false))}>
-                  <IconEyeOff size={14} /> Hide in this view
+                  <IconEyeOff size={14} /> {t("hide")}
                 </button>
               ) : null}
               {isTitle ? null : (
                 <>
                   <button type="button" className={typeItem} onClick={() => (setOpen(false), void call(duplicateProp(prop.id)))}>
-                    <IconCopy size={14} /> Duplicate
+                    <IconCopy size={14} /> {t("duplicate")}
                   </button>
                   {confirmDelete ? (
                     <span className="flex items-center gap-2 px-2 pt-1">
-                      <span className="flex-1 text-sm text-ink-2">Delete it and its values?</span>
-                      <Button size="sm" variant="danger" onClick={() => (setOpen(false), onLocal("delete"), void call(deleteProp(prop.id)))}>Delete</Button>
+                      <span className="flex-1 text-sm text-ink-2">{t("deleteValues")}</span>
+                      <Button size="sm" variant="danger" onClick={() => (setOpen(false), onLocal("delete"), void call(deleteProp(prop.id)))}>{t("delete")}</Button>
                     </span>
                   ) : (
                     <button
@@ -249,12 +256,12 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
                       onClick={() =>
                         void inspectPropImpact(prop.id).then((r) => {
                           if (!r.ok) return say(r.error);
-                          if (r.data.total > 0) (setOpen(false), setPrompt({ actionLabel: "Delete property", description: `Deleting "${prop.name}" affects these dependent items:`, impact: r.data, run: () => (onLocal("delete"), void call(deleteProp(prop.id, true))) }));
+                          if (r.data.total > 0) (setOpen(false), setPrompt({ actionLabel: "Delete property", description: t("deleting", { name: prop.name }), impact: r.data, run: () => (onLocal("delete"), void call(deleteProp(prop.id, true))) }));
                           else setConfirmDelete(true);
                         })
                       }
                     >
-                      <IconTrash size={14} /> Delete
+                      <IconTrash size={14} /> {t("delete")}
                     </button>
                   )}
                 </>
