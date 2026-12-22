@@ -1,0 +1,11 @@
+{
+  "login": {
+    "title": "Sign in to {name}"
+  },
+  "settings": {
+    "locked": "Only owners and admins can change this",
+    "failed": "This section didn't load.",
+    "help": "Need help? {contact}",
+    "retry": "Try again"
+  }
+}

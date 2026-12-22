@@ -1,5 +1,6 @@
 import { SettingsShell } from "@/components/settings/SettingsNav";
 import { avatarOf } from "@/lib/avatar";
+import { readGeneralSettings } from "@/lib/general-settings";
 import { orgMark } from "@/lib/org";
 import { hasCapability } from "@/server/capabilities";
 import { getBaseUser, getCurrentUser, getWorkspace, viewAsAllowed } from "@/server/session";
@@ -19,6 +20,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
       role={user.role}
       developer={viewAsAllowed()}
       extraOrg={extraOrg}
+      support={readGeneralSettings(ws?.settings)["support.contact"]}
     >
       {children}
     </SettingsShell>

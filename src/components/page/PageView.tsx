@@ -344,7 +344,7 @@ function PageViewInner({
           {/* Phones: Favorites and Send live in the ⋯ menu. */}
           <span className="contents max-sm:hidden">
             <SendHost pageId={page.id} notify={show} />
-            <IconButton label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={<FavStar on={fav} />} onClick={toggleFav} />
+            <IconButton data-tour="page-star" label={fav ? "Remove from Favorites" : "Add to Favorites"} icon={<FavStar on={fav} />} onClick={toggleFav} />
             {bar ? null : (
               <>
                 {opts.showComments ? <CommentsButton /> : null}

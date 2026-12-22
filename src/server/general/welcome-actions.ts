@@ -98,7 +98,9 @@ export async function saveWelcomeStep(step: WelcomeStep, data: { name?: string; 
       if (!saved.ok) throw new AppError("VALIDATION", saved.error);
     }
     if (v.step === "region") await saveRegion(user.id, state.workspaceSettings, v.data);
-    const next = WELCOME_STEPS[Math.min(WELCOME_STEPS.indexOf(v.step) + 1, WELCOME_STEPS.length - 1)];
+    let next: WelcomeStep = WELCOME_STEPS[Math.min(WELCOME_STEPS.indexOf(v.step) + 1, WELCOME_STEPS.length - 1)]!;
+    // The screen leaves out an empty teamspaces step, so the saved step must too: the tour then runs over the app.
+    if (next === "teamspaces" && !(await getWelcomeTeamspaces()).length) next = "tour";
     await db
       .update(onboarding)
       .set({

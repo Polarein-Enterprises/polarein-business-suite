@@ -28,7 +28,8 @@ test("welcome: own row only, resume, skip, replay, tips, teamspaces as Browse", 
   const { db } = load<typeof import("../db")>("db/index");
   // The signed-in person is read fresh each time, as a new request would.
   const current = async () => (await db.select().from(users).where(eq(users.id, me.id)))[0];
-  stub("./session", { getCurrentUser: current, getSignedInUser: current, getBaseUser: current });
+  const getWorkspace = async (id: string) => (await db.select().from(workspaces).where(eq(workspaces.id, id)))[0];
+  stub("./session", { getCurrentUser: current, getSignedInUser: current, getBaseUser: current, getWorkspace });
   const W = load<typeof import("./welcome-actions")>("general/welcome-actions");
   const S = load<typeof import("./welcome")>("general/welcome");
   const J = load<typeof import("../teamspace-join-actions")>("teamspace-join-actions");

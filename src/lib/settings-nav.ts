@@ -18,12 +18,13 @@ export type AccountSection = (typeof ACCOUNT_SECTIONS)[number][0];
 /** Account pages this role sees: a voice profile and Google and other connected apps are for members of the organisation, not guests. */
 export const accountSections = (role: OrgRole) => ACCOUNT_SECTIONS.filter(([slug]) => (slug !== "voice" && slug !== "connected-apps") || role !== "guest");
 
-/** [slug, label, who sees it]: "member" = every non-guest (read-only for members), "admin" = owners and admins. */
+/** [slug, label, who sees it]: "member" = every non-guest (read-only for members), "admin" = owners and admins, "owner" = owners. */
 export const ORG_SECTIONS = [
   ["general", "General", "member"],
   ["company", "Company details", "member"],
   ["billing", "Billing details", "admin"],
   ["people", "People", "member"],
+  ["invitations", "Invitations", "admin"],
   ["teamspaces", "Teamspaces", "member"],
   ["meetings", "Meetings", "member"],
   ["calendar", "Calendar", "admin"],
@@ -34,6 +35,8 @@ export const ORG_SECTIONS = [
   ["api", "API and connections", "admin"],
   ["audit", "Audit log", "admin"],
   ["roles", "Roles", "admin"],
+  ["data", "Data", "owner"],
+  ["about", "About and health", "admin"],
 ] as const;
 export type OrgSection = (typeof ORG_SECTIONS)[number][0];
 
@@ -41,7 +44,7 @@ export type OrgSection = (typeof ORG_SECTIONS)[number][0];
 export function canSeeOrgSection(role: OrgRole, slug: string): boolean {
   const s = ORG_SECTIONS.find((x) => x[0] === slug);
   if (!s || role === "guest") return false;
-  return s[2] === "member" || canManageOrg(role);
+  return s[2] === "member" || (s[2] === "owner" ? role === "owner" : canManageOrg(role));
 }
 
 /** Old links (`/settings#profile`, the account menu's) and where they live now. */
@@ -56,6 +59,16 @@ export const HASH_REDIRECTS: Record<string, string> = {
 
 export type SettingsHit = { title: string; where: string; href: string };
 
+/** 7.8 GP-10: words settings search also finds a page by, beside its title. */
+const KEYWORDS: Partial<Record<AccountSection | OrgSection, string>> = {
+  preferences: "language time zone tips welcome",
+  general: "google domain invitations trash upload support sign-in message",
+  invitations: "invite resend expiry",
+  data: "export download archive backup",
+  about: "version health checks",
+  api: "tokens webhooks claude connector mcp",
+};
+
 /**
  * Search settings (spec gap 29): the nav labels this role sees, then the setting titles (PERSON_DEFS on
  * Preferences or Notifications; WORKSPACE_DEFS on Organisation ▸ Defaults for owners and admins). Up to 12.
@@ -63,9 +76,10 @@ export type SettingsHit = { title: string; where: string; href: string };
 export function searchSettings(q: string, role: OrgRole): SettingsHit[] {
   const has = (s: string) => s.toLowerCase().includes(q);
   const out: SettingsHit[] = [];
-  for (const [slug, title] of accountSections(role)) if (has(title)) out.push({ title, where: "Account", href: `/settings/${slug}` });
+  for (const [slug, title] of accountSections(role)) if (has(title) || has(KEYWORDS[slug] ?? "")) out.push({ title, where: "Account", href: `/settings/${slug}` });
   for (const [slug, title] of ORG_SECTIONS)
-    if (has(title) && canSeeOrgSection(role, slug))
+    // General's 7.8 words are settings only owners and admins see on it.
+    if ((has(title) || ((slug !== "general" || canManageOrg(role)) && has(KEYWORDS[slug] ?? ""))) && canSeeOrgSection(role, slug))
       out.push({
         title,
         where: "Organisation",

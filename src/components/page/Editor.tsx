@@ -237,7 +237,7 @@ export default function Editor({ pageId, userName, readOnly = false, level = "ed
   return (
     <DirectoryContext.Provider value={dir}>
       <HostPageContext.Provider value={pageId}>
-      <div ref={wrap} className={inline ? "pbs-editor pbs-comments-inline relative flex flex-col gap-2" : "pbs-editor relative flex flex-col gap-2"} onMouseOver={hoverComment ? trackHover : undefined}>
+      <div ref={wrap} data-tour={embedded || description ? undefined : "editor"} className={inline ? "pbs-editor pbs-comments-inline relative flex flex-col gap-2" : "pbs-editor relative flex flex-col gap-2"} onMouseOver={hoverComment ? trackHover : undefined}>
         {conn && dir ? (
           <CollabEditor
             key={conn.doc.guid}

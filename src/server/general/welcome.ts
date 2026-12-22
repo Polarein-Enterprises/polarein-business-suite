@@ -4,9 +4,10 @@
  */
 import "server-only";
 import { eq } from "drizzle-orm";
+import { cache } from "react";
 import { readGeneralSettings } from "@/lib/general-settings";
 import { db, schema } from "../db";
-import type { CurrentUser } from "../session";
+import { getWorkspace, type CurrentUser } from "../session";
 
 export const WELCOME_STEPS = ["profile", "region", "teamspaces", "tour"] as const;
 export type WelcomeStep = (typeof WELCOME_STEPS)[number];
@@ -16,10 +17,10 @@ export const WELCOME_OPEN = ["pending", "in_progress"] as ("pending" | "in_progr
 type Who = Pick<CurrentUser, "id" | "workspaceId" | "role" | "settings">;
 
 /** The person's own row, whether the app should send them to /welcome, and which tips they may see. */
-export async function welcomeState(user: Who) {
-  const [[row], [ws]] = await Promise.all([
+export const welcomeState = cache(async (user: Who) => {
+  const [[row], ws] = await Promise.all([
     db.select().from(schema.onboardingState).where(eq(schema.onboardingState.userId, user.id)),
-    db.select({ settings: schema.workspaces.settings }).from(schema.workspaces).where(eq(schema.workspaces.id, user.workspaceId)),
+    getWorkspace(user.workspaceId), // already read by the layouts
   ]);
   const mine = user.role === "guest" ? undefined : row;
   const open = !!mine && WELCOME_OPEN.includes(mine.welcomeStatus as "pending");
@@ -33,7 +34,14 @@ export async function welcomeState(user: Who) {
     tips: { show: !!mine && !readGeneralSettings(user.settings)["general.hideTips"], dismissed: mine?.dismissedTips ?? [] },
     workspaceSettings: ws?.settings,
   };
-}
+});
 
-/** True when the app should redirect this person to /welcome. */
-export const welcomeDue = async (user: Who) => (await welcomeState(user)).due;
+/**
+ * True when Home should send this person to /welcome. Not at the tour step: the tour runs over the app (WelcomeLayer),
+ * and /welcome sends that step back to Home, so the two never bounce. Guests cost no read.
+ */
+export async function welcomeDue(user: Who) {
+  if (user.role === "guest") return false;
+  const state = await welcomeState(user);
+  return state.due && state.step !== "tour";
+}

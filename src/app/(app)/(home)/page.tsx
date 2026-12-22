@@ -4,7 +4,8 @@ import { isClient } from "@/lib/access";
 import { listClientNav } from "@/server/client-shell";
 import { Home } from "@/components/workspace/Home";
 import { LAYOUT_KEY, readLayout, resolveLayout } from "@/lib/home-layout";
-import { getCurrentUser, getWorkspace } from "@/server/session";
+import { welcomeDue } from "@/server/general/welcome";
+import { getBaseUser, getCurrentUser, getWorkspace } from "@/server/session";
 import { getHomeExtras, getWorkspaceHome } from "@/server/workspace";
 
 /** The tab shows the organisation's name, so a rename (Settings ▸ Organisation ▸ General) or a switch shows at once. */
@@ -17,6 +18,8 @@ export async function generateMetadata() {
 export default async function WorkspacePage() {
   const user = await getCurrentUser();
   const ws = await getWorkspace(user.workspaceId);
+  // 7.8 GP-8: asked only here, where a plain sign-in lands, so a link someone was sent is never interrupted.
+  if (await welcomeDue((await getBaseUser()) ?? user)) redirect("/welcome");
   // 7.6 AC-14: a client's home is only what is shared with them; with exactly one page and no table, that page opens at once.
   if (isClient(user)) {
     const nav = await listClientNav(user);

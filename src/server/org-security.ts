@@ -70,6 +70,8 @@ export async function liveForm(token: string, q: Q = db) {
  * is only a guest (or nowhere) is refused. `error` is the message to show.
  */
 export async function organisationCreation(email: string, q: Q = db): Promise<{ ok: true } | { ok: false; error: string }> {
+  // 7.8 GP-3: a dedicated install holds one firm; the setup wizard made its organisation.
+  if (process.env.DEPLOYMENT === "dedicated") return { ok: false, error: "This server holds one organisation." };
   const rows = await q
     .select({ role: users.role, settings: workspaces.settings })
     .from(users)

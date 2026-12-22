@@ -144,6 +144,7 @@ export function InboxButton({ floating = false }: { floating?: boolean }) {
     <Tooltip content="Inbox" side={floating ? "bottom" : "right"}>
       <Link
         href="/inbox"
+        data-tour="inbox"
         aria-label="Inbox"
         aria-current={active ? "page" : undefined}
         className={

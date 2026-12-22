@@ -190,6 +190,7 @@ function DashboardPageViewInner({
           <ShareButton pageId={page.id} />
           <SendHost pageId={page.id} notify={show} />
           <IconButton
+            data-tour="page-star"
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
             icon={<FavStar on={fav} />}
             onClick={() => {

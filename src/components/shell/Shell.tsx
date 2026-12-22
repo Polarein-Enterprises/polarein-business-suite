@@ -119,7 +119,7 @@ function SidebarLink({ item, pill = true, trailing }: { item: NavItem; pill?: bo
 /** ⌘K as a sidebar row (Notion's "Search"): opens the command palette. */
 function SearchRow() {
   return (
-    <button type="button" onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="sb-row w-full text-left hover:bg-hover hover:text-ink">
+    <button type="button" data-tour="search" onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="sb-row w-full text-left hover:bg-hover hover:text-ink">
       <span className="sb-ico">
         <IconSearch size={18} />
       </span>
@@ -583,6 +583,7 @@ function SidebarPanel({
   return (
     <aside
       id={SIDEBAR_ID}
+      data-tour="sidebar"
       aria-label="Primary"
       className="sticky top-0 flex h-dvh flex-col gap-3 border-r border-line py-2.5"
     >
@@ -660,7 +661,7 @@ function TopBar() {
   const { drawer } = useSidebarState();
   return (
     <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1 border-b border-line-faint bg-canvas pt-[env(safe-area-inset-top)] pr-[max(8px,env(safe-area-inset-right))] pl-[max(8px,env(safe-area-inset-left))] box-content min-[768px]:hidden">
-      <IconButton id={MENU_ID} label="Open menu" noTooltip icon={<IconMenu size={20} />} aria-expanded={drawer} aria-controls={SIDEBAR_ID} onClick={() => setDrawer(true)} className="size-11" />
+      <IconButton id={MENU_ID} data-tour="sidebar" label="Open menu" noTooltip icon={<IconMenu size={20} />} aria-expanded={drawer} aria-controls={SIDEBAR_ID} onClick={() => setDrawer(true)} className="size-11" />
       <p className="min-w-0 flex-1 truncate px-1 text-md font-semibold text-ink">
         {title || (
           <Link href="/" aria-label="PBS, workspace" className="inline-flex">
@@ -668,7 +669,7 @@ function TopBar() {
           </Link>
         )}
       </p>
-      <IconButton label="Search" noTooltip icon={<IconSearch size={20} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="size-11" />
+      <IconButton data-tour="search" label="Search" noTooltip icon={<IconSearch size={20} />} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="size-11" />
       {/* The ••• trigger belongs to PageMenu; the slot sizes it to the bar's 44px. */}
       <div id={PAGE_BAR_ID} className="flex shrink-0 items-center empty:hidden [&>button]:size-11" />
     </header>
@@ -709,6 +710,7 @@ function BottomBar({ guest }: { guest: boolean }) {
       <button
         type="button"
         onClick={() => setMore(true)}
+        data-tour="settings"
         className="press flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-xs font-medium text-ink-3 [--press-scale:0.94]"
       >
         <span className="flex h-7 w-12 items-center justify-center rounded-full">
@@ -724,6 +726,7 @@ function BottomBar({ guest }: { guest: boolean }) {
               <Link
                 key={item.href}
                 href={item.href}
+                data-tour={item === INBOX ? "inbox" : undefined}
                 onClick={() => setMore(false)}
                 className="press flex h-12 items-center gap-3 rounded-sm px-3 text-base text-ink [--press-scale:0.98] active:bg-active"
               >

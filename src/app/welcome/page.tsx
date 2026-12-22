@@ -16,6 +16,8 @@ export default async function WelcomePage() {
   const user = await getCurrentUser();
   const welcome = await getWelcome();
   if (welcome.status !== "pending" && welcome.status !== "in_progress") redirect("/");
+  // The tour runs over the real screens (WelcomeLayer in the app layout). welcomeDue() leaves this step alone, so no loop.
+  if (welcome.step === "tour") redirect("/");
   const [teamspaces, home] = await Promise.all([getWelcomeTeamspaces(), firstTeamspaceHref(user.id)]);
   return (
     <NextIntlClientProvider messages={await areaMessages("welcome")}>

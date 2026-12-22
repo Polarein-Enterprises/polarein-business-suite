@@ -45,9 +45,12 @@ test("general regression (pure): invite parsing, Google claims, settings visibil
   eq_(googleRedirectUri({ clientId: "a", clientSecret: "b", appUrl: "http://zz.example" }), "http://zz.example/api/auth/google/callback", "redirect URI");
   eq_([pickWorkspace([{ workspaceId: "a" }, { workspaceId: "b" }], "b")?.workspaceId, pickWorkspace([{ workspaceId: "a" }], "zz")?.workspaceId, pickWorkspace([], "a")], ["b", "a", null], "workspace cookie");
 
-  const seen = (role: "owner" | "admin" | "member" | "guest") => ORG_SECTIONS.map((s) => s[0]).filter((s) => canSeeOrgSection(role, s));
+  // 7.8 GP-10 added three pages; the ones from before keep their order and who sees them.
+  const added = ["invitations", "data", "about"];
+  const seen = (role: "owner" | "admin" | "member" | "guest") => ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s) && canSeeOrgSection(role, s));
   const all = ["general", "company", "billing", "people", "teamspaces", "meetings", "calendar", "security", "defaults", "email", "keys", "api", "audit", "roles"];
-  eq_(ORG_SECTIONS.map((s) => s[0]), all, "organisation pages, in order");
+  eq_(ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s)), all, "organisation pages, in order");
+  eq_((["owner", "admin", "member", "guest"] as const).map((r) => added.filter((s) => canSeeOrgSection(r, s))), [added, ["invitations", "about"], [], []], "who sees the 7.8 pages");
   eq_(seen("owner"), all, "owner");
   eq_(seen("admin"), all, "admin");
   eq_(seen("member"), ["general", "company", "people", "teamspaces", "meetings"], "member");
@@ -65,11 +68,11 @@ test("general regression (pure): invite parsing, Google claims, settings visibil
   eq_(hits("people", "guest").some((h) => h.startsWith("Organisation")), false, "search: a guest gets no organisation pages");
   eq_(
     hits("time", "owner"),
-    ["Preferences: Tables: Time format /settings/preferences", "Preferences: Time zone /settings/preferences", "Organisation ▸ Defaults: Tables: Time format /settings/organisation/defaults", "Organisation ▸ Defaults: Time zone /settings/organisation/defaults"],
+    ["Account: Preferences /settings/preferences", "Preferences: Tables: Time format /settings/preferences", "Preferences: Time zone /settings/preferences", "Organisation ▸ Defaults: Tables: Time format /settings/organisation/defaults", "Organisation ▸ Defaults: Time zone /settings/organisation/defaults"],
     'PIN: "time" does not list Account details',
   );
-  eq_(hits("zone", "member"), ["Preferences: Time zone /settings/preferences"], 'PIN: "zone" does not list My account');
-  eq_(hits("time zone", "guest"), ["Preferences: Time zone /settings/preferences"], "guest time zone");
+  eq_(hits("zone", "member"), ["Account: Preferences /settings/preferences", "Preferences: Time zone /settings/preferences"], '7.8 GP-10: "zone" lists the Preferences page too');
+  eq_(hits("time zone", "guest"), ["Account: Preferences /settings/preferences", "Preferences: Time zone /settings/preferences"], "guest time zone");
   eq_(searchSettings("e", "owner").length, 12, "at most 12 hits");
   eq_(["/settings", "/settings/organisation/email", "/settings/organisation", "/settings/voice", "/settings/view-as", "/settings/zz"].map(settingsTitle), ["Account details", "Email", "Organisation", "Voice profile", "View as", "Settings"], "page titles");
 

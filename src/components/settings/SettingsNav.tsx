@@ -7,11 +7,13 @@
  */
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
+import { createContext, useEffect, useRef, useState } from "react";
 import { accountSections, HASH_REDIRECTS, ORG_SECTIONS, canSeeOrgSection, searchSettings, settingsTitle } from "@/lib/settings-nav";
-import type { OrgRole } from "@/lib/org";
+import { canManageOrg, type OrgRole } from "@/lib/org";
 import { OrgMark } from "@/components/shell/WorkspaceMenu";
-import { IconChevronLeft } from "@/components/ui/icons";
+import { IconChevronLeft, IconLock } from "@/components/ui/icons";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { SETTINGS_FROM } from "./SettingsShortcut";
@@ -21,7 +23,14 @@ const row =
   "flex h-8 min-w-0 items-center rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-[current=page]:bg-active aria-[current=page]:font-medium aria-[current=page]:text-ink max-[767px]:h-11 max-[767px]:border-b max-[767px]:border-line max-[767px]:rounded-none";
 const label = "flex h-8 min-w-0 items-center gap-2 px-2 text-xs font-medium text-ink-3";
 
+/** 7.8 GP-12: the organisation's support contact, for the settings error screen (error.tsx). "" when unset. */
+export const SupportContact = createContext("");
+
+/** 7.8 GP-10: pages a Member can open where only owners and admins can change things. */
+const LOCKED_FOR_MEMBERS = ["general", "company"];
+
 type Props = {
+  support?: string;
   me: { name: string; email: string; avatarUrl?: string };
   org: { name: string; logoUrl?: string; icon?: string };
   role: OrgRole;
@@ -37,7 +46,9 @@ function useLeave() {
   return () => router.push(sessionStorage.getItem(SETTINGS_FROM) ?? "/");
 }
 
-export function SettingsShell({ me, org, role, developer, extraOrg = [], children }: Props) {
+export function SettingsShell({ me, org, role, developer, extraOrg = [], support = "", children }: Props) {
+  const t = useTranslations("shell.settings");
+  const search = useRef<HTMLInputElement>(null);
   const path = usePathname();
   const router = useRouter();
   const leave = useLeave();
@@ -62,6 +73,19 @@ export function SettingsShell({ me, org, role, developer, extraOrg = [], childre
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  // 7.8 GP-10: "/" jumps to the search box, unless it is being typed somewhere or a dialog is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu], [role=listbox]")) return;
+      if (document.querySelector("[role=dialog], [role=alertdialog]") || !search.current?.offsetParent) return;
+      e.preventDefault();
+      search.current.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const orgItems = ORG_SECTIONS.filter(([slug]) => canSeeOrgSection(role, slug) || extraOrg.includes(slug));
   const q = query.trim().toLowerCase();
@@ -114,6 +138,7 @@ export function SettingsShell({ me, org, role, developer, extraOrg = [], childre
             </span>
           </div>
           <Input
+            ref={search}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -154,6 +179,13 @@ export function SettingsShell({ me, org, role, developer, extraOrg = [], childre
                   return (
                     <Link key={slug} href={href} aria-current={current(href)} className={row}>
                       {text}
+                      {!canManageOrg(role) && LOCKED_FOR_MEMBERS.includes(slug) ? (
+                        <Tooltip content={t("locked")} side="right">
+                          <span role="img" aria-label={t("locked")} className="ml-auto pl-2 text-ink-4">
+                            <IconLock size={14} />
+                          </span>
+                        </Tooltip>
+                      ) : null}
                     </Link>
                   );
                 })}
@@ -169,7 +201,9 @@ export function SettingsShell({ me, org, role, developer, extraOrg = [], childre
             ) : null}
           </div>
         </nav>
-        <div className={cx("flex min-w-0 flex-col gap-6", root && "max-[767px]:hidden")}>{children}</div>
+        <div className={cx("flex min-w-0 flex-col gap-6", root && "max-[767px]:hidden")}>
+          <SupportContact.Provider value={support}>{children}</SupportContact.Provider>
+        </div>
       </div>
     </div>
   );

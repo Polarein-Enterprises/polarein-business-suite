@@ -833,6 +833,7 @@ function Header({
         <span className="ml-auto flex shrink-0 items-center">
           {actions}
           <IconButton
+            data-tour="page-star"
             label={fav ? "Remove from Favorites" : "Add to Favorites"}
             icon={<FavStar on={fav} />}
             onClick={() => {
