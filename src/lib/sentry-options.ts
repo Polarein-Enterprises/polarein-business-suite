@@ -11,7 +11,19 @@ type TransactionEvent = Parameters<NonNullable<NonNullable<Parameters<typeof ini
 
 export type Service = "web" | "collab" | "realtime" | "worker";
 
-const stripQuery = (u: unknown) => (typeof u === "string" ? u.split("?")[0].split("#")[0] : u);
+/** Addresses whose path is itself a secret: public pages and forms, invitations, unsubscribe links. */
+const LINK_TOKEN = /\/(s|f|forms|invite|unsubscribe)\/[\w.~%-]{16,}/g;
+const maskLinks = (s: string) => s.replace(LINK_TOKEN, "/$1/[token]");
+/** For text that may hold an address among other words (span names and data). */
+const maskText = (s: string) => maskLinks(s.replace(/((?:https?:\/\/|(?<=^|\s)\/)[^\s?#"]*)[?#][^\s"]*/g, "$1"));
+const stripQuery = (u: unknown) => (typeof u === "string" ? maskLinks(u.split("?")[0].split("#")[0]) : u);
+
+function scrubData(data: Record<string, unknown> | undefined) {
+  for (const [k, v] of Object.entries(data ?? {})) {
+    if (/(^|[._])query$/.test(k) && !k.startsWith("db")) delete data![k];
+    else if (typeof v === "string") data![k] = maskText(v);
+  }
+}
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 /** Removes request data and user identity from an event; used for errors and transactions. */
@@ -23,6 +35,12 @@ export function scrubEvent<T extends ErrorEvent | TransactionEvent>(event: T): T
     delete event.request.query_string;
     if (event.request.url) event.request.url = stripQuery(event.request.url) as string;
   }
+  if (event.transaction) event.transaction = maskText(event.transaction);
+  scrubData(event.contexts?.trace?.data);
+  for (const s of ("spans" in event ? event.spans : undefined) ?? []) {
+    if (s.description) s.description = maskText(s.description);
+    scrubData(s.data);
+  }
   if (event.user) event.user = event.user.id ? { id: String(event.user.id) } : undefined;
   for (const b of event.breadcrumbs ?? []) {
     if (b.data) {
@@ -31,7 +49,7 @@ export function scrubEvent<T extends ErrorEvent | TransactionEvent>(event: T): T
       if ("from" in b.data) b.data.from = stripQuery(b.data.from);
       delete b.data.query;
     }
-    if (typeof b.message === "string") b.message = b.message.replace(EMAIL, "[email]");
+    if (typeof b.message === "string") b.message = maskLinks(b.message.replace(EMAIL, "[email]"));
   }
   if (typeof event.message === "string") event.message = event.message.replace(EMAIL, "[email]");
   if ("logentry" in event && event.logentry?.message) event.logentry.message = event.logentry.message.replace(EMAIL, "[email]");
