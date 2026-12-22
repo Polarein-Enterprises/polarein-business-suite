@@ -1,0 +1,237 @@
+"use client";
+
+/* Settings ▸ Organisation ▸ API (7.7 SN-10, SN-11): tokens, switches, test connection, reference. The secret exists only in `secret` state. */
+import { useEffect, useState, useTransition } from "react";
+import { OPERATIONS } from "@/lib/api/scopes";
+import { timeAgo } from "@/lib/teamspace";
+import { createApiToken, reassignApiToken, revokeApiToken, updateApiToken, listApiTokens, type ApiTokenView } from "@/server/api/tokens-actions";
+import { Button } from "@/components/ui/Button";
+import { cx } from "@/components/ui/cx";
+import { Dialog } from "@/components/ui/Dialog";
+import { Field, Input, selectClass } from "@/components/ui/Input";
+import { Switch } from "@/components/ui/Switch";
+import { IconCheck, IconCopy } from "@/components/ui/icons";
+import { apiPickerData, apiTokenActivity, saveApiSwitches } from "./api-screen-actions";
+
+type Tok = Omit<ApiTokenView, "expiresAt" | "lastUsedAt" | "revokedAt" | "createdAt"> & { expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null; createdAt: string };
+type Picker = Awaited<ReturnType<typeof apiPickerData>>;
+type Act = Awaited<ReturnType<typeof apiTokenActivity>>;
+const th = "h-8 px-2 text-left text-xs font-medium text-ink-3";
+const msg = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Try again.");
+const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" }) : "Never");
+const daysLeft = (iso: string | null) => (iso ? Math.max(1, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000)) : 90);
+
+export function ApiScreen({ initial, apiEnabled, expiryDays }: { initial: Tok[]; apiEnabled: boolean; expiryDays: number }) {
+  const [tokens, setTokens] = useState(initial);
+  const [on, setOn] = useState(apiEnabled);
+  const [days, setDays] = useState(String(expiryDays));
+  const [error, setError] = useState<string>();
+  const [picker, setPicker] = useState<Picker>();
+  const [form, setForm] = useState<{ edit?: Tok } | null>(null);
+  const [secret, setSecret] = useState<{ name: string; token: string }>();
+  const [dlg, setDlg] = useState<{ kind: "revoke" | "reassign" | "activity"; t: Tok } | null>(null);
+  const [pending, start] = useTransition();
+
+  useEffect(() => { apiPickerData().then(setPicker).catch(() => setError("Couldn't load people and tables.")); }, []);
+  const refresh = async () => setTokens(JSON.parse(JSON.stringify(await listApiTokens())));
+  const run = (fn: () => Promise<void>) => start(async () => { try { await fn(); setError(undefined); } catch (e) { setError(msg(e)); } });
+
+  const setSwitch = (patch: { apiEnabled?: boolean; defaultTokenExpiryDays?: number }) =>
+    run(async () => { const s = await saveApiSwitches(patch); setOn(s.apiEnabled); setDays(String(s.defaultTokenExpiryDays)); });
+
+  return (
+    <div className="flex flex-col gap-6">
+      {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
+
+      <section className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-6">
+        <label className="flex min-h-11 items-center gap-3 text-sm text-ink">
+          <Switch checked={on} disabled={pending} aria-label="API on" onChange={(e) => setSwitch({ apiEnabled: e.target.checked })} />
+          API {on ? "on" : "off"}
+        </label>
+        <label className="flex items-center gap-2 text-sm text-ink-2" title="Used when a new token doesn't set its own expiry">
+          Default expiry
+          <Input type="number" min={1} max={365} value={days} onChange={(e) => setDays(e.target.value)} onBlur={() => { const n = Number(days); if (Number.isInteger(n) && n >= 1 && n <= 365) setSwitch({ defaultTokenExpiryDays: n }); else setDays(String(expiryDays)); }} className="w-20" aria-label="Default expiry in days" />
+          days
+        </label>
+        <Button variant="primary" className="ml-auto max-sm:h-11" onClick={() => setForm({})}>New token</Button>
+      </section>
+
+      {tokens.length ? (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] border-collapse text-sm max-[767px]:block max-[767px]:min-w-0">
+            <thead className="max-[767px]:hidden">
+              <tr className="border-b border-line">{["Name", "Owner", "Mode", "Reaches", "Last used", "Expires", "Status", ""].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr>
+            </thead>
+            <tbody className="max-[767px]:block">
+              {tokens.map((t) => (
+                <tr key={t.id} className={cx("border-b border-line-faint align-top max-[767px]:block max-[767px]:py-2", t.status === "revoked" && "opacity-60")}>
+                  <td className="px-2 py-2 text-ink max-[767px]:block"><span className="font-medium">{t.name}</span> <code className="text-xs text-ink-3">{t.prefix}…</code></td>
+                  <td className="px-2 py-2 text-ink-2 max-[767px]:block">{t.ownerName ?? "–"}</td>
+                  <td className="px-2 py-2 text-ink-2 max-[767px]:inline-block">{t.mode === "write" ? "Read and write" : "Read"}</td>
+                  <td className="px-2 py-2 text-ink-2 max-[767px]:inline-block" title={t.scopes.map((s) => s.label).join(", ")}>{scopeSummary(t)}</td>
+                  <td className="px-2 py-2 whitespace-nowrap text-ink-2 max-[767px]:block">{t.lastUsedAt ? <span suppressHydrationWarning>{timeAgo(new Date(t.lastUsedAt))}</span> : "Never used"}</td>
+                  <td className="px-2 py-2 whitespace-nowrap text-ink-2 max-[767px]:inline-block" suppressHydrationWarning>{day(t.expiresAt)}</td>
+                  <td className="px-2 py-2 max-[767px]:inline-block"><span title={t.pauseReason ?? undefined} className={cx("rounded-sm px-1.5 py-0.5 text-xs", t.status === "active" ? "bg-hover text-ink-2" : "bg-hover text-danger-ink")}>{t.status === "active" && t.expiresAt && new Date(t.expiresAt) < new Date() ? "Expired" : t.status[0].toUpperCase() + t.status.slice(1)}</span></td>
+                  <td className="px-2 py-2 max-[767px]:block">
+                    <div className="flex flex-wrap gap-1">
+                      <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => setDlg({ kind: "activity", t })}>Activity</Button>
+                      {t.status !== "revoked" ? (
+                        <>
+                          <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => setForm({ edit: t })}>Edit</Button>
+                          <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => setDlg({ kind: "reassign", t })}>Reassign</Button>
+                          <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => setDlg({ kind: "revoke", t })}>Revoke</Button>
+                        </>
+                      ) : null}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="py-6 text-center text-sm text-ink-3">No tokens yet.</p>}
+
+      <TestConnection />
+      <Reference />
+
+      {form && picker ? (
+        <TokenForm key={form.edit?.id ?? "new"} edit={form.edit} picker={picker} defaultDays={Number(days) || 90} onClose={() => setForm(null)}
+          onSaved={async (s) => { setForm(null); if (s) setSecret(s); await refresh(); }} />
+      ) : null}
+      {secret ? <SecretDialog {...secret} onClose={() => setSecret(undefined)} /> : null}
+      {dlg?.kind === "revoke" ? (
+        <Dialog open onOpenChange={() => setDlg(null)} title={`Revoke “${dlg.t.name}”?`}
+          footer={<><Button onClick={() => setDlg(null)}>Cancel</Button><Button variant="danger" disabled={pending} onClick={() => run(async () => { await revokeApiToken(dlg.t.id); setDlg(null); await refresh(); })}>Revoke</Button></>}>
+          <p className="text-sm text-ink-2">Anything using it stops working on its next call. This can't be undone.</p>
+        </Dialog>
+      ) : null}
+      {dlg?.kind === "reassign" && picker ? <Reassign t={dlg.t} people={picker.people} onClose={() => setDlg(null)} onDone={async () => { setDlg(null); await refresh(); }} /> : null}
+      {dlg?.kind === "activity" ? <Activity t={dlg.t} onClose={() => setDlg(null)} /> : null}
+    </div>
+  );
+}
+
+const scopeSummary = (t: Tok) => {
+  const tb = t.scopes.filter((s) => s.type === "table").length, ts = t.scopes.length - tb;
+  return [tb && `${tb} table${tb > 1 ? "s" : ""}`, ts && `${ts} teamspace${ts > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "None";
+};
+
+function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok; picker: Picker; defaultDays: number; onClose: () => void; onSaved: (secret?: { name: string; token: string }) => void }) {
+  const [name, setName] = useState(edit?.name ?? "");
+  const [owner, setOwner] = useState(edit?.ownerId ?? picker.me);
+  const [mode, setMode] = useState<"read" | "write">(edit?.mode ?? "read");
+  const [sel, setSel] = useState(new Set(edit?.scopes.map((s) => `${s.type}:${s.id}`) ?? []));
+  const [q, setQ] = useState("");
+  const [exp, setExp] = useState(String(edit ? daysLeft(edit.expiresAt) : defaultDays));
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const items = [...picker.spaces.map((s) => ({ key: `teamspace:${s.id}`, label: s.label, kind: "Teamspace" })), ...picker.tables.map((t) => ({ key: `table:${t.id}`, label: t.label, kind: "Table" }))].filter((i) => i.label.toLowerCase().includes(q.toLowerCase()));
+  const toggle = (k: string) => setSel((s) => { const n = new Set(s); if (!n.delete(k)) n.add(k); return n; });
+
+  async function save() {
+    setBusy(true); setErr(undefined);
+    const scopes = [...sel].map((k) => { const [type, id] = k.split(":"); return { type: type as "table" | "teamspace", id }; });
+    const expiresInDays = Number(exp);
+    try {
+      if (edit) { await updateApiToken(edit.id, { name, mode, scopes, expiresInDays }); onSaved(); }
+      else { const r = await createApiToken({ name, mode, scopes, rateLimitPerMin: 120, expiresInDays, ownerId: owner }); onSaved({ name, token: r.token }); }
+    } catch (e) { setErr(msg(e)); setBusy(false); }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={edit ? "Edit token" : "New token"}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy || !name.trim()} onClick={save}>{edit ? "Save" : "Create"}</Button></>}>
+      {err ? <p role="alert" className="text-sm text-danger-ink">{err}</p> : null}
+      <Field label="Name">{(p) => <Input {...p} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
+      {!edit ? <Field label="Owner">{(p) => <select {...p} value={owner} onChange={(e) => setOwner(e.target.value)} className={selectClass}>{picker.people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}</Field> : null}
+      <Field label="Mode">{(p) => <select {...p} value={mode} onChange={(e) => setMode(e.target.value as "read" | "write")} className={selectClass}><option value="read">Read</option><option value="write">Read and write</option></select>}</Field>
+      <Field label="Expires in (days)">{(p) => <Input {...p} type="number" min={1} max={365} value={exp} onChange={(e) => setExp(e.target.value)} />}</Field>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium text-ink-2">Reaches · {sel.size} picked</span>
+        <Input type="search" aria-label="Search tables and teamspaces" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+        <ul className="max-h-48 overflow-auto rounded-sm border border-line">
+          {items.map((i) => (
+            <li key={i.key}><label className="flex min-h-11 cursor-pointer items-center gap-2 px-2 text-sm text-ink hover:bg-hover md:min-h-8"><input type="checkbox" className="size-4 accent-(--accent)" checked={sel.has(i.key)} onChange={() => toggle(i.key)} /><span className="truncate">{i.label}</span><span className="ml-auto text-xs text-ink-3">{i.kind}</span></label></li>
+          ))}
+          {!items.length ? <li className="p-3 text-sm text-ink-3">Nothing found.</li> : null}
+        </ul>
+      </div>
+    </Dialog>
+  );
+}
+
+function SecretDialog({ name, token, onClose }: { name: string; token: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`“${name}” created`} footer={<Button variant="primary" onClick={onClose}>Done</Button>}>
+      <div className="flex items-center gap-2">
+        <code data-testid="api-secret" className="min-w-0 flex-1 rounded-sm bg-hover p-2 text-xs break-all text-ink">{token}</code>
+        <Button aria-label="Copy token" className="max-sm:h-11" onClick={async () => { await navigator.clipboard?.writeText(token); setCopied(true); }}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</Button>
+      </div>
+      <p className="text-sm font-medium text-ink">Copy it now. It is shown once.</p>
+    </Dialog>
+  );
+}
+
+function Reassign({ t, people, onClose, onDone }: { t: Tok; people: Picker["people"]; onClose: () => void; onDone: () => void }) {
+  const [to, setTo] = useState(t.ownerId);
+  const [err, setErr] = useState<string>();
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Reassign “${t.name}”`}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={to === t.ownerId && t.status === "active"} onClick={async () => { try { await reassignApiToken(t.id, to); onDone(); } catch (e) { setErr(msg(e)); } }}>Reassign</Button></>}>
+      {err ? <p role="alert" className="text-sm text-danger-ink">{err}</p> : null}
+      <select aria-label="New owner" value={to} onChange={(e) => setTo(e.target.value)} className={selectClass}>{people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+    </Dialog>
+  );
+}
+
+function Activity({ t, onClose }: { t: Tok; onClose: () => void }) {
+  const [rows, setRows] = useState<Act>();
+  useEffect(() => { apiTokenActivity(t.id).then(setRows).catch(() => setRows([])); }, [t.id]);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Activity · ${t.name}`} className="max-w-2xl">
+      <p className="text-sm text-ink-3">{t.useCount} calls in total.</p>
+      {rows === undefined ? <p className="text-sm text-ink-3">Loading…</p> : rows.length ? (
+        <ul className="divide-y divide-line-faint text-sm">
+          {rows.map((r, i) => (
+            <li key={i} className="flex flex-wrap gap-x-3 py-1.5"><span className="w-20 text-ink-3" suppressHydrationWarning>{timeAgo(new Date(r.at))}</span><span className="text-ink">{r.operation ?? `${r.method ?? ""} ${r.path ?? ""}`}</span><span className={cx("ml-auto", (r.status ?? 0) >= 400 ? "text-danger-ink" : "text-ink-3")}>{r.status}{r.error ? ` ${r.error}` : ""}</span></li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-ink-3">No calls yet.</p>}
+    </Dialog>
+  );
+}
+
+function TestConnection() {
+  const [tok, setTok] = useState("");
+  const [res, setRes] = useState<{ ok: boolean; text: string }>();
+  async function test() {
+    setRes(undefined);
+    try {
+      const r = await fetch("/api/v1/me", { headers: { Authorization: `Bearer ${tok.trim()}` }, cache: "no-store" });
+      setRes({ ok: r.ok, text: r.ok ? "Connected." : `Refused (${r.status}).` });
+    } catch { setRes({ ok: false, text: "Couldn't reach the API." }); }
+  }
+  return (
+    <section className="flex flex-col gap-2 border-t border-line pt-6">
+      <h2 className="text-md font-semibold text-ink">Test connection</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input type="password" autoComplete="off" spellCheck={false} aria-label="Token to test" placeholder="Paste a token" value={tok} onChange={(e) => setTok(e.target.value)} className="max-w-sm" />
+        <Button disabled={!tok.trim()} className="max-sm:h-11" onClick={test}>Test</Button>
+        {res ? <span role="status" className={cx("text-sm", res.ok ? "text-ink" : "text-danger-ink")}>{res.text}</span> : null}
+      </div>
+    </section>
+  );
+}
+
+function Reference() {
+  return (
+    <section className="flex flex-col gap-2 border-t border-line pt-6">
+      <h2 className="text-md font-semibold text-ink">Reference</h2>
+      <div className="grid gap-x-6 sm:grid-cols-2">
+        {Object.entries(OPERATIONS).map(([name, op]) => (
+          <div key={name} className="flex items-center justify-between border-b border-line-faint py-1.5 text-sm"><code className="text-ink">{name}</code><span className="text-xs text-ink-3">{op.mode === "write" ? "write" : "read"}</span></div>
+        ))}
+      </div>
+    </section>
+  );
+}
