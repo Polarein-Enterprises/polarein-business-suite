@@ -239,11 +239,15 @@ require_root() { [ "$(id -u)" = 0 ] || die "Run this with sudo."; }
 backups_dir() { mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS" && chown root:root "$BACKUPS"; }
 
 require_docker() {
-  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then return 0; fi
-  command -v apt-get >/dev/null 2>&1 || die "Install Docker with the compose plugin, and curl, then run this again."
-  say "Installing Docker and curl from the Ubuntu packages."
+  # bzip2 unpacks one of the speech models; minimal images come without it.
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && command -v bzip2 >/dev/null 2>&1; then return 0; fi
+  command -v apt-get >/dev/null 2>&1 || die "Install Docker with the compose plugin, curl and bzip2, then run this again."
+  local packages=(curl ca-certificates bzip2)
+  # Only when Docker is missing: docker.io would clash with a Docker installed from Docker's own repository.
+  docker compose version >/dev/null 2>&1 || packages+=(docker.io docker-compose-v2)
+  say "Installing from the Ubuntu packages: ${packages[*]}"
   apt-get update
-  apt-get install -y docker.io docker-compose-v2 curl ca-certificates
+  apt-get install -y "${packages[@]}"
 }
 
 cmd_install() {
@@ -466,7 +470,7 @@ main() {
       say ".env looks right."
       speech_present || say "Note: speech model files are missing in $(speech_dir), so meetings cannot be transcribed. Run: sudo deploy/polarein speech-models"
       ;;
-    speech-models) require_root; env_check; fetch_speech_models || die "The speech models are not complete. Run the command again to continue." ;;
+    speech-models) require_root; require_docker; env_check; fetch_speech_models || die "The speech models are not complete. Run the command again to continue." ;;
     setup-token) require_root; env_check; db_up; app_run pnpm exec tsx scripts/setup-token.ts "$@" ;;
     emergency-admin) require_root; env_check; db_up; app_run pnpm exec tsx scripts/emergency-admin.ts "$@" ;;
     backup) cmd_backup ;;

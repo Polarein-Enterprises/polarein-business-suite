@@ -142,6 +142,15 @@ test("install: a bad domain or a failing certificate stops it", () => {
   assert.doesNotMatch(s.log(), /setup-token/);
 });
 
+test("install: a server without bzip2 (one speech model is packed with it) gets it, and an installed Docker is left alone", () => {
+  const s = server();
+  writeFileSync(s.at("bin/apt-get"), '#!/bin/sh\necho "apt-get $*" >> "$S/log"\n', { mode: 0o755 });
+  writeFileSync(s.at("no-bzip2"), 'command() { [ "$2" != bzip2 ] && builtin command "$@"; }\n');
+  const r = s.run("install.sh", [], { BASH_ENV: s.at("no-bzip2") });
+  assert.equal(r.code, 0, r.out);
+  assert.match(s.log(), /^apt-get install -y curl ca-certificates bzip2$/m);
+});
+
 test("update: backup read back before anything, then migrate and restart", () => {
   const s = installed();
   const r = s.run("polarein", ["update"]);
