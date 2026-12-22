@@ -80,7 +80,7 @@ const server = new Server({
     const [page] = await sql`select deleted_at from pages where id = ${documentName}`;
     if (!page) throw new Error("Unknown page");
     if (page.deleted_at) throw new Error("Page is in Trash");
-    return { userId: claims.u, level: claims.l, service: claims.svc ?? null };
+    return { userId: claims.u, level: claims.l, service: claims.svc ?? null, client: claims.c === true };
   },
   async onLoadDocument({ documentName, document }) {
     const [row] = await sql`select state from page_docs where page_id = ${documentName}`;
@@ -145,3 +145,5 @@ if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-ser
 (await import("./calendar-push")).startCalendarPush(); // 7.4: table dates out to shared Google calendars (server/calendar-push.ts)
 (await import("./google-sweep")).startGoogleSweep(); // 7.5 GW-2: daily Google purge (03:00) and connection sweep (03:30), server/google-sweep.ts
 (await import("./drive-moves")).startDriveMoves(); // 7.5 GW-13: Move to Drive / Copy to app jobs (server/drive-moves.ts)
+(await import("./access-recheck")).startAccessRecheck(sql, server.hocuspocus); // 7.6 AC-15: open connections re-checked every 60 s and on removal (server/access-recheck.ts)
+(await import("./access-sweep")).startAccessSweep(sql); // 7.6: nightly sweep of old shares, link redemptions, rate-limit rows (server/access-sweep.ts)

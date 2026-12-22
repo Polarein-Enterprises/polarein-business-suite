@@ -14,8 +14,10 @@ import { issueSignInLink, type SignInLinkResult } from "./sign-in-link";
 import { db, schema } from "./db";
 import { inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
 import { audit, requireAdmin, run } from "./org-run";
+import { writeAudit } from "./audit";
 import { AppError } from "./pages";
 import { getCurrentUser } from "./session";
+import { handleUserRemoved } from "./user-removed";
 
 const { users, workspaces, teams, teamMembers, teamspaces, auditLog } = schema;
 export type { OrgResult } from "./org-run";
@@ -77,7 +79,7 @@ async function changeMember(userId: string, change: Change) {
   const id = z.uuid().parse(userId);
   await db.transaction(async (tx) => {
     const rows = await tx
-      .select({ id: users.id, role: users.role, active: users.active })
+      .select({ id: users.id, role: users.role, active: users.active, name: users.name })
       .from(users)
       .where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt)))
       .for("update");
@@ -100,7 +102,11 @@ async function changeMember(userId: string, change: Change) {
     // Reactivated, or a guest made a member: into every default teamspace (joinDefaultTeamspaces skips guests).
     if (change === "activate" || (target.role === "guest" && change !== "guest")) await joinDefaultTeamspaces(user.workspaceId, [id], tx);
     await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.member", detail: { userId: id, change } });
+    // 7.6 AC-17: the PRD's own line, with names copied so it still reads after the person is gone.
+    if (change === "remove" || change === "deactivate") await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: change === "remove" ? "user.removed" : "user.deactivated", targetType: "user", targetId: id, targetLabel: target.name });
   });
+  // 7.6 AC-15: after the commit, so the collab recheck sees it: revoke their Google connection and close their open sockets.
+  if (change === "remove" || change === "deactivate") await handleUserRemoved(user.workspaceId, id);
 }
 
 export async function setMemberRole(userId: string, next: OrgRole) {

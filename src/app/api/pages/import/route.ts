@@ -17,6 +17,7 @@ import { db } from "@/server/db";
 import { importIntoNewTables, previewSheets } from "@/server/import-actions";
 import { insertPages, resolveHome, type NewPage } from "@/server/page-data";
 import { AppError } from "@/server/pages";
+import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 import { parseSpreadsheetBuffer } from "@/server/spreadsheet";
 import { MAX_IMPORT_SHEETS } from "@/lib/import-types";
@@ -29,6 +30,8 @@ const MAX_ZIP_RATIO = 100; // unpacked size over zip size: text compresses well,
 const text = (d: Uint8Array) => new TextDecoder().decode(d);
 
 export async function POST(request: Request) {
+  const crossSite = assertSameOrigin(request);
+  if (crossSite) return crossSite;
   const user = await getCurrentUser(); // signed in before any body is read
   if (Number(request.headers.get("content-length")) > MAX_BODY) return fail(413, TOO_BIG);
   let form: FormData | null = null;

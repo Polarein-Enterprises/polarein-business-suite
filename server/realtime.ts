@@ -52,6 +52,8 @@ type ChannelState = {
 type Room = { workspaceId: string; meetingId: string; recordingId: string; mode: string; language: "en" | "hi" | "hinglish"; provider: ProviderId; watchers: Set<WebSocket>; capture: WebSocket | null; channels: Partial<Record<Channel, ChannelState>> };
 const rooms = new Map<string, Room>();
 const usedTokens = new Map<string, number>();
+/** 7.6 AC-15: who is behind each open socket, for the 60 s recheck. */
+const who = new Map<WebSocket, { userId: string; meetingId: string }>();
 
 const send = (ws: WebSocket, msg: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
 const broadcast = (room: Room, msg: unknown) => room.watchers.forEach((w) => send(w, msg));
@@ -195,6 +197,25 @@ function reopen(room: Room) {
   for (const st of Object.values(room.channels)) if (st) (st.closing = false, (st.lastWall = null), (st.silent = false));
 }
 
+/** 7.6 AC-15: every 60 s a socket whose person was removed, deactivated or lost the meeting is closed (the stream token is checked only at connect). A database error keeps it. */
+export async function recheckSockets() {
+  const seen = new Map<string, boolean>();
+  for (const [ws, w] of [...who]) {
+    const key = `${w.userId}:${w.meetingId}`;
+    if (!seen.has(key)) {
+      seen.set(key, true);
+      try {
+        const [user] = await db.select().from(schema.users).where(eq(schema.users.id, w.userId));
+        const access = user && user.active && !user.removedAt ? await meetingAccess(user, w.meetingId) : null;
+        seen.set(key, !!access && access.scope.transcript);
+      } catch {
+        seen.set(key, true);
+      }
+    }
+    if (!seen.get(key)) ws.close(4403, "Your access was removed.");
+  }
+}
+
 /** Spec Recording logic 4: no frames for 5 s on a channel that was sending is a gap (the safety copy fills it after Stop). */
 function checkSilence() {
   const now = Date.now();
@@ -217,7 +238,7 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
   const claims = meetingId ? verifyStreamToken(token, meetingId) : null;
   if (!meetingId || !claims || !token) return ws.close(4401, "Not allowed");
   const [user] = await db.select().from(schema.users).where(eq(schema.users.id, claims.userId));
-  const access = user ? await meetingAccess(user, meetingId) : null;
+  const access = user && user.active && !user.removedAt ? await meetingAccess(user, meetingId) : null;
   if (!access || !access.scope.transcript) return ws.close(4404, "Not found");
   const room = await loadRoom(meetingId);
   if (!room) return ws.close(4404, "This meeting has no live transcript");
@@ -233,6 +254,7 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
     reopen(room);
   }
   room.watchers.add(ws);
+  who.set(ws, { userId: claims.userId, meetingId });
   send(ws, { type: "hello", role: capture ? "capture" : "watch" });
   ws.on("message", (data, isBinary) => {
     if (!capture) return;
@@ -263,6 +285,7 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
     else if (msg.type === "resume") reopen(room);
   });
   ws.on("close", () => {
+    who.delete(ws);
     room.watchers.delete(ws);
     if (capture && room.capture === ws) {
       room.capture = null;
@@ -278,6 +301,7 @@ export function startRealtime(port = Number(process.env.REALTIME_PORT ?? 1235), 
   const wss = new WebSocketServer({ server, maxPayload: 1 << 20 });
   wss.on("connection", (ws, req) => void onConnection(ws, req).catch((e) => (Sentry.captureException(e, { tags: { service: "realtime" } }), ws.close(1011, "Server error"))));
   setInterval(checkSilence, 1000).unref();
+  setInterval(() => void recheckSockets().catch(() => undefined), 60_000).unref();
   setInterval(() => {
     const now = Date.now();
     for (const [t, exp] of usedTokens) if (exp < now) usedTokens.delete(t);

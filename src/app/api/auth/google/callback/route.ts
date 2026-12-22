@@ -3,12 +3,16 @@
  * cookie from /api/auth/google, swaps the code (with the PKCE verifier) for an ID token, has Google's tokeninfo
  * verify it, checks aud, iss, email_verified and exp, and signs in only an email that already has a workspace.
  */
+import { and, eq, isNotNull } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { checkGoogleClaims, googleConfig, googleRedirectUri, safeEqual } from "@/lib/auth";
 import { memberships, startSession } from "@/server/auth";
+import { db, schema } from "@/server/db";
 
-async function verifiedEmail(url: URL): Promise<string | "no-workspace" | null> {
+const { users } = schema;
+
+async function verifiedEmail(url: URL): Promise<string | "no-workspace" | "removed" | null> {
   const c = googleConfig();
   const jar = await cookies();
   const [state, verifier] = (jar.get("pbs_oauth")?.value ?? "").split(".");
@@ -26,7 +30,10 @@ async function verifiedEmail(url: URL): Promise<string | "no-workspace" | null> 
   const info = await fetch(`https://oauth2.googleapis.com/tokeninfo?${new URLSearchParams({ id_token: idToken })}`, { signal: AbortSignal.timeout(10_000) });
   const email = info.ok ? checkGoogleClaims(await info.json(), c.clientId) : null;
   if (!email) return null;
-  return (await memberships(email)).length ? email : "no-workspace";
+  if ((await memberships(email)).length) return email;
+  // Google has just proved this email is theirs, so it is fine to say why they are out (7.6 AC-15).
+  const [gone] = await db.select({ id: users.id }).from(users).where(and(eq(users.email, email), isNotNull(users.removedAt))).limit(1);
+  return gone ? "removed" : "no-workspace";
 }
 
 export async function GET(request: Request) {
@@ -39,6 +46,7 @@ export async function GET(request: Request) {
       console.error("[pbs auth] Google sign-in failed:", e instanceof Error ? e.message : e);
     }
   }
+  if (email === "removed") redirect("/login?e=removed");
   if (email === "no-workspace") redirect("/login?e=no-workspace");
   if (!email) redirect("/login?e=google");
   await startSession(email);
