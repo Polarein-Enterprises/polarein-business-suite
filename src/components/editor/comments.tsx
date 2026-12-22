@@ -154,7 +154,7 @@ export function AttachButton({ editor, pageId }: { editor: BlockNoteEditor<any, 
           if (!file) return;
           setState({ busy: true });
           try {
-            const url = await uploadFile(file, pageId);
+            const url = await uploadFile(file, pageId, { ask: true });
             const block = file.type.startsWith("image/") ? { type: "image", props: { url, name: file.name, previewWidth: 240 } } : { type: "file", props: { url, name: file.name } };
             const doc = editor.document;
             editor.insertBlocks([block as never, { type: "paragraph" } as never], doc[doc.length - 1], "after");
@@ -175,7 +175,7 @@ function useCommentEditor(pageId: string, placeholder: string, onSubmit: (editor
   return useCreateBlockNote({
     schema: commentSchema,
     trailingBlock: false,
-    uploadFile: (file: File) => uploadFile(file, pageId),
+    uploadFile: (file: File) => uploadFile(file, pageId, { ask: true }),
     placeholders: { emptyDocument: placeholder, default: placeholder },
     extensions: [CommentEditorSubmitExtension({ submitOnEnter: true, onSubmit: (ed) => submit.current(ed) })],
   });

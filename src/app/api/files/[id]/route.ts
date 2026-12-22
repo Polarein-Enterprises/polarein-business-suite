@@ -7,6 +7,8 @@
 import { z } from "zod";
 import { contentDisposition, isInline, parseRange } from "@/lib/files";
 import { openFile, orgLogoFile, requireFile } from "@/server/files";
+import { resolveDriveLinks } from "@/server/google/drive-links";
+import { serveDriveContent } from "@/server/google/drive-preview";
 import { AppError } from "@/server/pages";
 import { getCurrentUser, getSignedInEmail } from "@/server/session";
 
@@ -16,13 +18,22 @@ export async function GET(request: Request, ctx: RouteContext<"/api/files/[id]">
   const { id } = await ctx.params;
   if (!z.uuid().safeParse(id).success) return notFound();
   let file;
+  const user = await getCurrentUser();
   try {
-    file = await requireFile(await getCurrentUser(), id);
+    file = await requireFile(user, id);
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
     // The workspace switcher shows the logos of my other organisations too.
     file = await orgLogoFile(await getSignedInEmail(), id);
     if (!file) return notFound();
+  }
+  if (file.storage === "drive") {
+    // Saved to Drive (7.5 GW-3): no bytes here. Google decides, with this viewer's own token, and says nothing it did not confirm.
+    if (!file.driveLinkId) return notFound();
+    if (file.mime.startsWith("image/")) return serveDriveContent(user, file.driveLinkId, "full");
+    const [card] = await resolveDriveLinks(user, [file.driveLinkId]);
+    const to = card?.state === "open" ? card.open?.openUrl : null;
+    return to ? Response.redirect(to, 302) : Response.json({ state: card?.state ?? "not_found" }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
   }
   const stored = await openFile(file.storageKey);
   if (!stored) return notFound();

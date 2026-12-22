@@ -333,7 +333,7 @@ export function CollabEditor({
   const editor = useCreateBlockNote(
     collabEditorOptions(doc, provider.awareness ?? undefined, userName, {
       schema: pageSchema,
-      uploadFile: (file: File) => uploadFile(file, pageId),
+      uploadFile: (file: File) => uploadFile(file, pageId, { ask: true }),
       extensions: [CommentsExtension({ threadStore, resolveUsers: resolveUsersFrom(() => dirRef.current), schema: commentSchema }), pbsShortcuts()],
       // Paste a bare link: it lands as a link as usual, then we offer to turn it into an embed or bookmark.
       pasteHandler: ({ event, editor, defaultPasteHandler }) => {

@@ -527,7 +527,7 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
     setError(null);
     try {
       const added: FileValue[] = [];
-      for (const f of [...list].slice(0, Math.max(0, max - files.length))) added.push({ name: f.name.slice(0, 255), url: await uploadFile(f, rowId) });
+      for (const f of [...list].slice(0, Math.max(0, max - files.length))) added.push({ name: f.name.slice(0, 255), url: await uploadFile(f, rowId, { ask: true }) });
       onChange(max === 1 ? added.slice(-1) : [...files, ...added]);
     } catch (e) {
       setError((e as Error).message);

@@ -17,6 +17,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/s/[token]/f/[id
   const link = await liveLink(null, token);
   if (!link) return notFound();
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.pageId, link.pageId)));
+  if (file?.storage === "drive") return notFound(); // a public link has no signed-in Google token: never Drive bytes (7.5)
   const stored = file ? await openFile(file.storageKey) : null;
   if (!file || !stored) return notFound();
   return new Response(stored.stream(), {

@@ -16,12 +16,82 @@ function notice(text: string) {
   setTimeout(() => el.remove(), 5000);
 }
 
-export async function uploadFile(file: File, pageId?: string): Promise<string> {
+/** Files just saved to Drive, by file id, so the file block that shows one can turn into a Drive card (7.5 GW-3). */
+export const driveSaved = new Map<string, { linkId: string; name: string }>();
+
+type Dest = { kind: "app" } | { kind: "drive"; folderId: string; folderName: string };
+class Cancelled extends Error {}
+/** One answer per drop: every file of the batch joins the same pending question, and the answer is reused for 3 s after the last upload. */
+const asked = new Map<string, { answer: Promise<Dest>; until: number }>();
+
+async function chooseDestination(pageId: string): Promise<Dest> {
+  const known = asked.get(pageId);
+  if (known && known.until > Date.now()) return known.answer;
+  const answer = (async (): Promise<Dest> => {
+    const { uploadDestinationOptions } = await import("@/server/drive-upload-actions");
+    const r = await uploadDestinationOptions(pageId).catch(() => null);
+    if (!r?.ok || !r.data.canDrive) return { kind: "app" }; // clients, or no Google: nothing to ask
+    const { askUploadDestination } = await import("@/components/drive/UploadDestinationDialog"); // lazy: no import cycle with the table cells
+    const d = await askUploadDestination(r.data);
+    if (!d) throw new Cancelled("Upload cancelled.");
+    return d;
+  })();
+  const entry = { answer, until: Date.now() + 60_000 };
+  asked.set(pageId, entry);
+  answer.catch(() => asked.delete(pageId)); // a cancelled drop asks again next time
+  return answer;
+}
+
+let saving = 0;
+function status(text: string, ms: number) {
+  if (typeof document === "undefined") return;
+  document.getElementById("pbs-upload-status")?.remove();
+  const el = document.createElement("div");
+  el.id = "pbs-upload-status";
+  el.setAttribute("role", "status");
+  el.textContent = text;
+  el.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100;max-width:90vw;padding:10px 16px;border-radius:10px;background:var(--surface-overlay,#222);color:var(--ink,#fff);box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:14px";
+  document.body.append(el);
+  if (ms) setTimeout(() => el.remove(), ms);
+}
+
+/** `ask`: offer Save to app or Save to Drive first (editor, comments, table files). Avatars, covers and the like never ask. */
+export async function uploadFile(file: File, pageId?: string, o: { ask?: boolean } = {}): Promise<string> {
   try {
-    return await send(file, pageId);
+    const dest: Dest = o.ask && pageId ? await chooseDestination(pageId) : { kind: "app" };
+    if (dest.kind === "app") return await send(file, pageId);
+    try {
+      return await sendToDrive(file, pageId!, dest);
+    } finally {
+      const e = asked.get(pageId!);
+      if (e) e.until = Date.now() + 3000;
+    }
   } catch (e) {
-    notice(e instanceof Error ? e.message : "Couldn't upload the file.");
+    if (!(e instanceof Cancelled)) notice(e instanceof Error ? e.message : "Couldn't upload the file.");
     throw e;
+  }
+}
+
+async function sendToDrive(file: File, pageId: string, dest: Extract<Dest, { kind: "drive" }>): Promise<string> {
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error(`Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`); // before any byte is sent
+  saving++;
+  status(`Saving ${saving > 1 ? `${saving} files ` : ""}to Drive...`, 0);
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`/api/drive/upload?${new URLSearchParams({ pageId, folderId: dest.folderId })}`, { method: "POST", headers: { "x-pbs-name": encodeURIComponent(file.name), "x-pbs-size": String(file.size), "content-type": file.type || "application/octet-stream" }, body: file });
+    } catch {
+      throw new Error("Couldn't upload the file. Check your connection and try again.");
+    }
+    const data = (await res.json().catch(() => null)) as { id?: string; url?: string; linkId?: string; name?: string; folderName?: string; error?: string } | null;
+    if (!res.ok || !data?.url || !data.id || !data.linkId) throw new Error(data?.error ?? "Couldn't save the file to Drive. Try again.");
+    driveSaved.set(data.id, { linkId: data.linkId, name: data.name ?? file.name });
+    status(`Saved to Drive: ${data.folderName ?? dest.folderName}`, 3000);
+    return data.url;
+  } finally {
+    saving--;
+    if (saving > 0) status(`Saving ${saving > 1 ? `${saving} files ` : ""}to Drive...`, 0);
+    else if (document.getElementById("pbs-upload-status")?.textContent?.startsWith("Saving")) document.getElementById("pbs-upload-status")?.remove();
   }
 }
 
