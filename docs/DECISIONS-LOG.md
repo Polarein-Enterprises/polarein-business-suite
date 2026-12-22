@@ -191,3 +191,10 @@ A button went only where the other way to do the same thing is on screen at the 
 - An approval is decided by the person asked, signed in; if they have left or are a client, by an Owner or Admin, who are told once. A row changed since they looked must be looked at again.
 - A webhook step sends only the columns a Member may see.
 - There are no AI steps: the PRD lists none.
+
+## 7.9: phone and WhatsApp (23 Dec 2026)
+
+- **WhatsApp only receives.** The PRD asks for no sending, so there is none. Messages from clients who agreed to it appear under "WhatsApp" on the client's page.
+- **A phone call becomes a meeting** of the admin who connected the phone service, linked to the client when exactly one client has that number.
+- **Exotel and Knowlarity sign nothing,** so each organisation gets a long secret address, and with Exotel the facts of a call are read again from Exotel itself.
+- **Knowlarity's current documentation couldn't be read** (only a guide from 2013), so that part is built on assumptions and must be tried with a real account first.

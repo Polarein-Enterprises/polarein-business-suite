@@ -14,6 +14,7 @@ The whole path was rehearsed on 22 Dec with made-up data (20,000 pages) on Postg
 - **Mail:** an organisation's own mail server on a private address (such as `192.168.…`) stops sending. If sign-in links go through it, set `PBS_SMTP_HOST` in `.env` first, or people can't get a link.
 - **Guests in an ordinary team** no longer see what was shared with that team. Move them to a clients group.
 - **Meetings shared with guests** are closed to them until someone shares the meeting again.
+- **Meeting attendees** can open the meeting's notes page from search and links, with the right they already had in the notes editor on the meeting screen (attendees edit, viewers read).
 - **Public links to tables and rows** stop working. Links to pages stay.
 - **Meetings stuck since 17 Dec:** those without audio become "failed" or "Not recorded". Those that still have audio are transcribed, and their notes are written with the organisation's Claude key, which costs money.
 
