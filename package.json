@@ -44,6 +44,7 @@
     "katex": "^0.19.1",
     "motion": "^15.0.2",
     "next": "16.5.1",
+    "next-intl": "^4.17.4",
     "nodemailer": "^10.6.7",
     "postgres": "^4.3.0",
     "radix-ui": "^1.8.4",
