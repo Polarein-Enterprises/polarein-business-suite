@@ -9,7 +9,7 @@ export async function assertRowSecurity(sql: Sql) {
   const fail = (why: string) => {
     throw new Error(`PBS_RLS=1 but ${why}. Apply docs/migrations/7.8-rls.sql (scripts/migrate.ts) as the database owner, or unset PBS_RLS.`);
   };
-  const [role] = await sql`select pg_has_role(current_user, oid, 'member') as member from pg_roles where rolname = 'pbs_app'`;
+  const [role] = await sql`select pg_has_role(current_user, oid, 'usage') as member from pg_roles where rolname = 'pbs_app'`;
   if (!role?.member) fail("the role pbs_app is missing or this login may not switch to it");
   const rows = await sql`select c.relname as name from pg_class c join pg_policy p on p.polrelid = c.oid where c.relnamespace = 'public'::regnamespace and c.relrowsecurity and p.polname = 'pbs_org'`;
   const done = new Set(rows.map((r) => r.name));

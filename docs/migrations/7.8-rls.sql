@@ -11,9 +11,9 @@ do $$ begin
 exception when duplicate_object or unique_violation then null;
 end $$;
 do $$ begin
-  if not pg_has_role(current_user, 'pbs_app', 'member') then execute format('grant pbs_app to %I', current_user); end if;
+  if not pg_has_role(current_user, 'pbs_app', 'usage') then execute format('grant pbs_app to %I', current_user); end if;
 exception when others then
-  if not pg_has_role(current_user, 'pbs_app', 'member') then raise; end if;
+  if not pg_has_role(current_user, 'pbs_app', 'usage') then raise; end if;
 end $$;
 
 grant usage on schema public to pbs_app;
