@@ -49,7 +49,7 @@ function DriveFileView({ linkId, editable, display, height, onCopied, onLink, on
               {display === "card" ? (isImage ? t("showImage") : t("showPreview")) : t("card")}
             </Button>
           ) : null}
-          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} exportKind={exportKind} className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onDone={(v) => onCopied(v.fileId, card?.name ?? "", !!exportKind)} /> : null}
+          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} size={card?.open?.sizeBytes} exportKind={exportKind} className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onDone={(v) => onCopied(v.fileId, card?.name ?? "", !!exportKind)} /> : null}
           {picker ? (
             <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => setPicking(true)}>
               {t("change")}

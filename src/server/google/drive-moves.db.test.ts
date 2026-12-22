@@ -269,3 +269,73 @@ test("Copy to app stores the sniffed type: a file declared PDF that holds HTML i
     await w.cleanup();
   }
 });
+
+test("a move from a page clients can see needs the confirmation, counted on the server; a row counts its table's shares", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { getMoveAudience, requireClientsConfirmed } = await import("../access-summary");
+    const ana = (await w.db.select().from(w.schema.users).where(eq(w.schema.users.id, w.U.id)))[0] as never;
+    await requireClientsConfirmed(ana, w.page.id); // nobody outside: no box needed
+    const [client] = await w.db.insert(w.schema.users).values({ workspaceId: w.U.workspaceId, email: `zz-client-${w.page.id}@example.com`, name: "ZZ client", role: "guest" }).returning();
+    await w.db.insert(w.schema.pageShares).values({ pageId: w.page.id, userId: client.id, level: "view", createdBy: w.U.id });
+    assert.deepEqual(await getMoveAudience(ana, w.page.id), { clients: 1, publicLink: false });
+    await assert.rejects(requireClientsConfirmed(ana, w.page.id), /Confirm/);
+    await assert.rejects(requireClientsConfirmed(ana, w.page.id, false), /Confirm/);
+    await requireClientsConfirmed(ana, w.page.id, true);
+    await w.db.update(w.schema.pages).set({ kind: "database" }).where(eq(w.schema.pages.id, w.page.id));
+    const [rowPage] = await w.db.insert(w.schema.pages).values({ workspaceId: w.U.workspaceId, ownerId: w.U.id, createdBy: w.U.id, parentId: w.page.id, position: "a1", title: "ZZ row" }).returning();
+    await assert.rejects(requireClientsConfirmed(ana, rowPage.id), /Confirm/);
+    await w.db.delete(w.schema.pageShares).where(eq(w.schema.pageShares.pageId, w.page.id));
+    await w.db.delete(w.schema.pages).where(eq(w.schema.pages.id, rowPage.id));
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("a file under the organisation's raised limit moves in 8 MiB pieces, each request with its own time limit, and comes back streamed", { skip, timeout: 120_000 }, async () => {
+  const w = await world();
+  try {
+    const { moveFileToDrive, copyFileToApp } = await import("./drive-moves");
+    await w.db.insert(w.schema.platformSettings).values({ workspaceId: w.U.workspaceId, maxUploadMb: 40 });
+    const big = randomBytes(30 * 1024 * 1024);
+    const f = await w.makeFile(big.length, false);
+    await mkdir(path.dirname(path.join(w.dir, f.storageKey!)), { recursive: true });
+    await writeFile(path.join(w.dir, f.storageKey!), big);
+    const puts: number[] = [];
+    const signals = new Set<unknown>();
+    let downloadSignal = false;
+    const spy = (async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") (puts.push((init.body as Uint8Array).length), signals.add(init.signal));
+      if (String(url).includes("alt=media")) downloadSignal = !!init?.signal;
+      return w.d.fetch(url, init);
+    }) as typeof fetch;
+    w.deps.fetch = spy;
+    const m = await w.run((await moveFileToDrive(w.U, { fileId: f.id, folder: FOLDER }, w.deps)).moveId);
+    assert.equal(m.status, "done");
+    assert.deepEqual(puts, [8, 8, 8, 6].map((n) => n * 1024 * 1024));
+    assert.equal(signals.size, puts.length, "one time limit per request, not one for the whole file");
+    const back = await w.run((await copyFileToApp(w.U, { fileId: f.id }, w.deps)).moveId);
+    assert.equal(back.status, "done");
+    assert.ok(downloadSignal, "the download sets its own (long) time limit, not the 20 s default");
+    assert.ok((await readFile(path.join(w.dir, (await w.row(f.id)).storageKey!))).equals(big));
+  } finally {
+    await w.db.delete(w.schema.platformSettings).where(eq(w.schema.platformSettings.workspaceId, w.U.workspaceId));
+    await w.cleanup();
+  }
+});
+
+test("a person who lost edit access ends the job with NO_ACCESS and the file stays", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { moveFileToDrive } = await import("./drive-moves");
+    const f = await w.makeFile();
+    const { moveId } = await moveFileToDrive(w.U, { fileId: f.id, folder: FOLDER }, w.deps);
+    await w.db.update(w.schema.users).set({ active: false }).where(eq(w.schema.users.id, w.U.id));
+    const m = await w.run(moveId);
+    assert.deepEqual([m.status, m.errorCode], ["failed", "NO_ACCESS"]);
+    assert.equal(w.d.uploads(), 0);
+    assert.equal((await w.row(f.id)).storage, "app");
+  } finally {
+    await w.cleanup();
+  }
+});

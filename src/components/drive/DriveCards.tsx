@@ -112,7 +112,7 @@ export function primeDriveCard(api: DriveApi, card: DriveCard) {
   emit(s);
 }
 
-const bytes = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+export const bytes = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const here = () => (typeof window === "undefined" ? "/" : window.location.pathname + window.location.search);
 const connectHref = (set: "connect" | "drive_view") => googleConnectUrl({ set, returnTo: here() });
 const shell = "flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-canvas px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3";

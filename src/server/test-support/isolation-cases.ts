@@ -282,7 +282,7 @@ export const ACTION_CASES: Record<string, Case> = {
     getPageCrumbs: id("child"),
   }),
   ...server("file-move-actions", {
-    startMoveToDrive: c((o) => [{ fileId: o.image2, folder: { id: o.driveFolder, name: "f" } }]),
+    startMoveToDrive: c((o) => [{ fileId: o.image2, folder: { id: o.driveFolder, name: "f" }, clientsConfirmed: true }]),
     startCopyToApp: c((o) => [{ linkId: o.driveLink, pageId: o.page }]),
     pollFileMove: id("move"),
     stopFileMove: id("move"),

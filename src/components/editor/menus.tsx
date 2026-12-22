@@ -38,6 +38,9 @@ import { Kbd } from "@/components/ui/Kbd";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { driveSaveOn, KIND_LABEL, openNewGoogleFile, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { openSend } from "@/components/share/SendDialog";
+import { openMoveToDrive } from "@/components/drive/FileMoveMenu";
+import { useGoogleConnected } from "@/components/drive/google-connected";
+import { ownFileId } from "./blocks/fileBlock";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
 import { OPEN_GALLERY_EVENT, SAVE_COMPONENT_EVENT } from "./components/Gallery";
@@ -657,6 +660,23 @@ function CommentItem() {
   );
 }
 
+/** "Move to Drive" for an uploaded image (GW-13). The block doesn't change: the file route serves it from Drive afterwards. */
+function MoveImageItem() {
+  const t = useTranslations("drive.move");
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  const pageId = useContext(HostPageContext);
+  const connected = useGoogleConnected();
+  const fileId = block?.type === "image" ? ownFileId((block.props as { url?: string }).url ?? "") : null;
+  if (!fileId || !connected || !editor.isEditable) return null;
+  return (
+    <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => openMoveToDrive({ fileId, pageId })}>
+      {t("moveToDrive")}
+    </Components.Generic.Menu.Item>
+  );
+}
+
 /** Save as component: the selected blocks when this one is among them, else just this block (the gallery opens the dialog). */
 function SaveComponentItem() {
   const t = useTranslations("editor.blockMenu");
@@ -780,6 +800,7 @@ export function PbsDragHandleMenu() {
       <DuplicateItem />
       <MoveItems />
       <SendBlockItems />
+      <MoveImageItem />
       <SaveComponentItem />
       <ComponentsContext.Provider value={colors}>
         <BlockColorsItem>{t("colors")}</BlockColorsItem>

@@ -9,18 +9,21 @@ import { cancelFileMove, copyFileToApp, getFileMove, moveFileToDrive, type FileM
 import { driveAction, type DriveResult, type DriveUser } from "./google/drive-action";
 import { AppError, requirePage } from "./pages";
 import { requireFile } from "./files";
+import { requireClientsConfirmed } from "./access-summary";
 
 const uuid = z.string().uuid();
 async function mayEdit(user: DriveUser, fileId: string) {
   const f = await requireFile(user, fileId);
   if (f.pageId) await requirePage(user, f.pageId, "edit");
   else if (f.createdBy !== user.id) throw new AppError("FORBIDDEN", "You can't change this file.");
+  return f;
 }
 
-export async function startMoveToDrive(input: { fileId: string; folder: { id: string; name: string } }): Promise<DriveResult<{ moveId: string }>> {
+export async function startMoveToDrive(input: { fileId: string; folder: { id: string; name: string }; clientsConfirmed?: boolean }): Promise<DriveResult<{ moveId: string }>> {
   return driveAction(async (u) => {
-    const i = z.object({ fileId: uuid, folder: z.object({ id: z.string().refine(isDriveId), name: z.string().max(300) }) }).parse(input);
-    await mayEdit(u, i.fileId);
+    const i = z.object({ fileId: uuid, folder: z.object({ id: z.string().refine(isDriveId), name: z.string().max(300) }), clientsConfirmed: z.boolean().optional() }).parse(input);
+    const f = await mayEdit(u, i.fileId);
+    if (f.pageId) await requireClientsConfirmed(u, f.pageId, i.clientsConfirmed);
     return moveFileToDrive(u, i);
   });
 }

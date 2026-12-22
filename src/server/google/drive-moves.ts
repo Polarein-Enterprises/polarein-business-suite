@@ -12,13 +12,16 @@
  * ponytail: no sha256 de-duplication and no thumbnails column exist on `files` yet, so neither is touched (the PRD's 7.1 helpers).
  */
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { and, eq, ne, sql } from "drizzle-orm";
+import type { Sql } from "postgres";
+import { atLeast } from "../../lib/access";
 import { resolveMime } from "../../lib/files";
+import { accessNow } from "../access-sql";
 import { db, schema } from "../db";
 import { uploadLimit } from "../general/upload-limit";
 import { storageKeyFor, uploadDir } from "../upload-paths";
@@ -37,8 +40,10 @@ const ctxOf = (u: Actor) => ({ workspaceId: u.workspaceId, userId: u.id, email: 
 export const MAX_ATTEMPTS = 3;
 export const RETRY_AFTER_SECONDS = 30;
 const NATIVE = "application/vnd.google-apps.";
-const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+const mb = (n: number) => `${Math.ceil(n / 1024 / 1024)} MB`; // up, so an over-limit file never reads as equal to the limit
 const tooBig = (n: number, max: number) => new DriveError("LIMIT", `This file is ${mb(n)} and the app's limit is ${mb(max)}.`);
+
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000; // covers the whole body, not just the first byte
 
 /** Export choices for Google Docs, Sheets and Slides (GW-13 logic 9). `office` is the Office format of that type. */
 export const EXPORTS: Record<string, { pdf: string; office: { mime: string; ext: string } }> = {
@@ -179,6 +184,7 @@ export async function runFileMove(moveId: string, deps: DriveDeps = {}): Promise
       const r = await db.update(moves).set({ bytesDone: done, updatedAt: new Date() }).where(and(eq(moves.id, m.id), eq(moves.status, "running"))).returning({ id: moves.id });
       if (!r.length) throw new Cancelled();
     };
+    await mustStillEdit(who.id, file);
     if (m.direction === "to_drive") await toDrive(m, file, who, tick, deps);
     else await toApp(m, file, who, tick, deps);
   } catch (e) {
@@ -223,6 +229,13 @@ async function notifyFailure(m: FileMove, file: typeof files.$inferSelect | unde
   await db.insert(notifications).values({ workspaceId: m.workspaceId, userId: m.requestedBy, actorId: null, pageId, kind: "drive_move_failed", sourceId: `drive-move:${m.id}`, detail: { subject, message, label: "Google Drive", href: `/p/${pageId}` } as never }).onConflictDoNothing();
 }
 
+/** A person removed, or without edit access to the page any more, ends the job (GW-13 logic 13). A trashed page doesn't. */
+async function mustStillEdit(userId: string, file: typeof files.$inferSelect) {
+  const a = await accessNow((db as unknown as { $client: Sql }).$client, userId, file.pageId ?? "");
+  const ok = a.personOk && (file.pageId ? !!a.level && atLeast(a.level, "edit") : file.createdBy === userId);
+  if (!ok) throw new Permanent("NO_ACCESS", "You can't change this file any more.");
+}
+
 /* To Drive ------------------------------------------------------------------------------------------------------- */
 
 async function md5OfFile(full: string) {
@@ -263,6 +276,7 @@ async function toDrive(m: FileMove, file: typeof files.$inferSelect, who: Actor,
   }
   const { linkId } = await linkDriveItem(who, driveId, deps);
   if (file.pageId) await attachLinkToPage(linkId, file.pageId, who.workspaceId);
+  await mustStillEdit(who.id, file);
   await db.transaction(async (tx) => {
     const done = await tx.update(moves).set({ status: "done", bytesDone: st.size, finishedAt: new Date(), updatedAt: new Date() }).where(and(eq(moves.id, m.id), eq(moves.status, "running"))).returning({ id: moves.id });
     if (!done.length) throw new Cancelled(); // cancelled while we finished: roll back, cleanup trashes the Drive copy
@@ -290,8 +304,8 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
   const { bytes: max } = await uploadLimit(file.workspaceId);
   if (!native && Number(meta.body.size ?? 0) > max) throw tooBig(Number(meta.body.size), max);
   const res = native
-    ? await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}/export`, { query: { mimeType: file.mime } }, deps)
-    : await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}`, { query: { alt: "media" } }, deps);
+    ? await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}/export`, { query: { mimeType: file.mime }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }, deps)
+    : await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}`, { query: { alt: "media" }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }, deps);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: { errors?: { reason?: string }[] } };
     if (res.status === 403 && body.error?.errors?.some((x) => x.reason === "exportSizeLimitExceeded")) throw new Permanent("LIMIT", "Google can export up to 10 MB. Open it in Google and download it from there.");
@@ -300,22 +314,26 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
   const key = keyFor(m, file);
   const part = partialPath(m, file);
   await mkdir(path.dirname(part), { recursive: true });
-  const out = createWriteStream(part, { flags: "w" });
   const md5 = createHash("md5");
   let n = 0;
   let head = Buffer.alloc(0); // first bytes, to sniff the real type (the 7.1 rule: a disguised file is never shown inline)
   try {
-    for await (const c of Readable.fromWeb(res.body as never) as AsyncIterable<Buffer>) {
-      if (head.length < 256) head = Buffer.concat([head, c.subarray(0, 256 - head.length)]);
-      n += c.length;
-      if (n > max) throw tooBig(n, max);
-      md5.update(c);
-      if (!out.write(c)) await new Promise<void>((r) => out.once("drain", () => r()));
-      await tick(n);
-    }
-    await new Promise<void>((ok, bad) => (out.once("error", bad), out.end(() => ok())));
+    // pipeline: one chunk in memory at a time, and a disk error fails the job instead of crashing the process
+    await pipeline(
+      Readable.fromWeb(res.body as never),
+      async function* (source: AsyncIterable<Buffer>) {
+        for await (const c of source) {
+          if (head.length < 256) head = Buffer.concat([head, c.subarray(0, 256 - head.length)]);
+          n += c.length;
+          if (n > max) throw tooBig(n, max);
+          md5.update(c);
+          await tick(n);
+          yield c;
+        }
+      },
+      createWriteStream(part, { flags: "w" }),
+    );
   } catch (e) {
-    out.destroy();
     await unlink(part).catch(() => {});
     throw e;
   }
@@ -323,7 +341,7 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
     await unlink(part).catch(() => {});
     throw new Permanent("CHECKSUM", "The copy doesn't match the Drive file. Nothing was changed.");
   }
-  await mkdir(path.dirname(part), { recursive: true });
+  await mustStillEdit(who.id, file);
   await rename(part, path.join(uploadDir(), key));
   try {
     await db.transaction(async (tx) => {

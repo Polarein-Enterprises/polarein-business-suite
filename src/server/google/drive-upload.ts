@@ -56,7 +56,8 @@ const confirmedFrom = (res: Response) => {
 export async function uploadToDrive(ctx: PlatformCtx, input: UploadInput, deps: DriveDeps = {}): Promise<Uploaded> {
   const { size } = input;
   const chunkSize = input.chunk ?? UPLOAD_CHUNK;
-  const slow = { signal: AbortSignal.timeout(120_000), redirect: "manual" as const }; // 308 is Google's "send more", not a redirect
+  // One time limit per request (a big file takes longer than any one of them). 308 is Google's "send more", not a redirect.
+  const slow = () => ({ signal: AbortSignal.timeout(120_000), redirect: "manual" as const });
   let uri = input.resumeUri;
   if (!uri) {
     const init = await driveRequest(ctx, UPLOAD_URL, { method: "POST", need: "save", query: { uploadType: "resumable", fields: "id,md5Checksum,size" }, headers: { "x-upload-content-type": input.mime, "x-upload-content-length": String(size) }, json: { name: input.name, mimeType: input.mime, parents: [input.folderId] } }, deps);
@@ -65,7 +66,7 @@ export async function uploadToDrive(ctx: PlatformCtx, input: UploadInput, deps: 
     if (!uri) throw new DriveError("GOOGLE_UNAVAILABLE", "Google didn't start the upload. Try again.");
     await input.onSession?.(uri);
   }
-  const put = (headers: Record<string, string>, body?: Uint8Array) => driveRequest(ctx, uri!, { method: "PUT", need: "save", headers, body: body as BodyInit | undefined, ...slow }, deps);
+  const put = (headers: Record<string, string>, body?: Uint8Array) => driveRequest(ctx, uri!, { method: "PUT", need: "save", headers, body: body as BodyInit | undefined, ...slow() }, deps);
   const status = async () => {
     const r = await put({ "content-range": `bytes */${size}` });
     if (r.status === 308) return { confirmed: confirmedFrom(r) };
