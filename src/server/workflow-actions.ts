@@ -61,7 +61,7 @@ const id = (v: unknown) => {
   return got.data;
 };
 
-async function manager(): Promise<CurrentUser> {
+async function requireManager(): Promise<CurrentUser> {
   const me = await getCurrentUser();
   if (!canManageOrg(me.role)) throw new AppError("FORBIDDEN", "Only owners and admins can manage workflows.");
   return me;
@@ -97,7 +97,7 @@ const summary = async (wf: Workflow) => ({
 
 export async function listWorkflows() {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const list = await db.select().from(workflows).where(eq(workflows.workspaceId, me.workspaceId)).orderBy(desc(workflows.createdAt));
     return Promise.all(list.map(summary));
   });
@@ -105,7 +105,7 @@ export async function listWorkflows() {
 
 export async function getWorkflow(workflowId: string) {
   return run(async () => {
-    const wf = await mine(await manager(), workflowId);
+    const wf = await mine(await requireManager(), workflowId);
     return { ...(await summary(wf)), draft: wf.draft as unknown as DraftGraph };
   });
 }
@@ -114,7 +114,7 @@ export async function getWorkflow(workflowId: string) {
 
 export async function createWorkflow(name: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const clean = z.string().trim().min(1).max(120).safeParse(name);
     if (!clean.success) throw new AppError("VALIDATION", "Name the workflow.");
     const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(workflows).where(eq(workflows.workspaceId, me.workspaceId));
@@ -139,7 +139,7 @@ async function ownTable(me: CurrentUser, tableId: string, nodeId = ""): Promise<
 /** Saves what is being edited; it may be unfinished. Published runs are not touched. */
 export async function saveWorkflow(workflowId: string, input: { name?: string; graph?: unknown }) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const wf = await mine(me, workflowId);
     const set: { name?: string; draft?: Record<string, unknown> } = {};
     if (input.name !== undefined) {
@@ -280,7 +280,7 @@ async function startsAt(workspaceId: string, trigger: WorkflowTrigger) {
 /** Makes the draft the version new runs follow, acting as the person publishing. Runs already open keep theirs. */
 export async function publishWorkflow(workflowId: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const wf = await mine(me, workflowId);
     const { graph, trigger } = await complete(me, wf);
     const nextRunAt = await startsAt(me.workspaceId, trigger);
@@ -300,7 +300,7 @@ export async function publishWorkflow(workflowId: string) {
 
 export async function setWorkflowStatus(workflowId: string, status: "active" | "paused") {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const wf = await mine(me, workflowId);
     const to = z.enum(["active", "paused"]).parse(status);
     if (wf.status === to) return;
@@ -320,7 +320,7 @@ export async function setWorkflowStatus(workflowId: string, status: "active" | "
 
 export async function deleteWorkflow(workflowId: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const wf = await mine(me, workflowId);
     await db.transaction(async (tx) => {
       await tx.delete(workflows).where(eq(workflows.id, wf.id));
@@ -336,7 +336,7 @@ const titleFor = async (me: CurrentUser, rowId: string | null, context: Record<s
 
 export async function listRuns(workflowId: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const wf = await mine(me, workflowId);
     const list = await db.select().from(workflowRuns).where(eq(workflowRuns.workflowId, wf.id)).orderBy(desc(workflowRuns.startedAt)).limit(100);
     return Promise.all(list.map(async (r) => ({ id: r.id, status: r.status, startedAt: r.startedAt.toISOString(), finishedAt: r.finishedAt?.toISOString() ?? null, error: r.error, rowId: r.rowId, rowTitle: await titleFor(me, r.rowId, r.context) })));
@@ -352,7 +352,7 @@ async function myRun(me: CurrentUser, runId: unknown) {
 
 export async function getRun(runId: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const r = await myRun(me, runId);
     const [version] = await db.select().from(workflowVersions).where(eq(workflowVersions.id, r.versionId));
     const steps = await db.select().from(workflowSteps).where(eq(workflowSteps.runId, r.id)).orderBy(asc(workflowSteps.createdAt), asc(workflowSteps.id));
@@ -366,7 +366,7 @@ export async function getRun(runId: string) {
 
 export async function cancelRun(runId: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const r = await myRun(me, runId);
     const wf = await mine(me, r.workflowId);
     await db.transaction(async (tx) => {
@@ -382,7 +382,7 @@ export async function cancelRun(runId: string) {
 /** "Retry from here": the failed step runs again, and what follows it. */
 export async function retryStep(stepId: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const got = z.uuid().safeParse(stepId);
     const [step] = got.success ? await db.select().from(workflowSteps).where(and(eq(workflowSteps.id, got.data), eq(workflowSteps.workspaceId, me.workspaceId))) : [];
     if (!step) throw RUN_GONE();
@@ -406,7 +406,7 @@ export async function retryStep(stepId: string) {
 /** "Test with a row": walks the draft and says what each step would do. Nothing is written or sent. */
 export async function testWorkflow(workflowId: string, rowId: string) {
   return run(async () => {
-    const me = await manager();
+    const me = await requireManager();
     const wf = await mine(me, workflowId);
     const { graph, table } = await complete(me, wf);
     const row = table && z.uuid().safeParse(rowId).success ? await currentRow(me.workspaceId, table.id, rowId) : null;

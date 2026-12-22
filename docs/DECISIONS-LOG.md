@@ -180,3 +180,14 @@ A button went only where the other way to do the same thing is on screen at the 
 - **A paid bill gets the amount 0** instead of disappearing. An empty answer from Tally changes nothing.
 - **The small Tally program doesn't update itself.** It only says when a newer one exists.
 - **TallyPrime has no public documentation for the exact fields,** so this part must be tried with a real Tally before anyone relies on the amounts.
+
+## 7.9 workflow engine (AU-13), server only, 22 Dec
+
+- A run acts as the person who published its version, not whoever first made the workflow, so publishing never lends one Admin another's access. `workflows.created_by` is set to the publisher.
+- Nothing a workflow writes starts a workflow. A loop through an outside service is held by 60 run starts a minute per workflow.
+- A workflow that can't go on (publisher no longer Owner or Admin, row closed to them, column or view gone, condition no longer applies) is paused and its publisher or the Admins told. The reason is in the admin log; there is no column for it.
+- Publishing or resuming counts from that moment: nothing that came due while it was off is replayed. After downtime a schedule runs once.
+- A Slack message that may already have gone out is never sent again on its own.
+- An approval is decided by the person asked, signed in; if they have left or are a client, by an Owner or Admin, who are told once. A row changed since they looked must be looked at again.
+- A webhook step sends only the columns a Member may see.
+- There are no AI steps: the PRD lists none.
