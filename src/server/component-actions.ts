@@ -5,6 +5,7 @@
  * viewer only the tables they can open, and charts never count rows they couldn't. Writes need "edit" and
  * the same cleanValue check as the table itself.
  */
+import { hiddenPropIds, stripValues } from "./hidden-props";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { z } from "zod";
@@ -94,11 +95,12 @@ export async function loadMyTasks(today: string) {
       // ponytail: loads every row of every table with a person field; filter in SQL (props->person ? me) past a few thousand rows.
       db.select({ db: pages.parentId, id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(inArray(pages.parentId, ids), isNull(pages.deletedAt))),
     ]);
+    const hidden = await hiddenPropIds(user); // 7.6 AC-25: columns hidden from this person don't decide what shows as theirs
     const list: TaskTable[] = tables.map((t) => ({
       id: t.id,
       title: t.title || "Untitled",
-      props: propRows.filter((p) => p.db === t.id).map(({ db: _d, ...p }) => p as Prop),
-      rows: rowRows.filter((r) => r.db === t.id).map((r): Row => ({ id: r.id, title: r.title, props: r.props ?? {} })),
+      props: propRows.filter((p) => p.db === t.id && !hidden.has(p.id)).map(({ db: _d, ...p }) => p as Prop),
+      rows: rowRows.filter((r) => r.db === t.id).map((r): Row => ({ id: r.id, title: r.title, props: stripValues(r.props ?? {}, hidden) })),
     }));
     return myTasks(list, user.id, day);
   });
@@ -186,7 +188,7 @@ export async function addComponentRow(tableId: string, input: { title?: string; 
     const v = z.object({ title: z.string().trim().max(2000).optional(), values: z.record(z.string().max(64), z.unknown()).optional(), today: isoDay }).parse(input);
     const table = await requirePage(user, uuid.parse(tableId), "edit");
     if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "That table no longer exists.");
-    const props = await db.select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, options: databaseProps.options }).from(databaseProps).where(eq(databaseProps.databasePageId, table.id));
+    const props = await db.select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, options: databaseProps.options }).from(databaseProps).where(eq(databaseProps.databasePageId, table.id)).then(async (all) => { const hidden = await hiddenPropIds(user, table.id); return all.filter((p) => !hidden.has(p.id)); });
     const cells: Record<string, unknown> = {};
     for (const [propId, raw] of Object.entries(v.values ?? {})) {
       const prop = props.find((p) => p.id === propId) as Prop | undefined;

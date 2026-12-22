@@ -17,7 +17,7 @@ import type { Prop } from "@/lib/props/types";
 import { defaultSpec, kindOf, LOAD_LIMITS, readViewSpec, validateViewSpec, VIEW_TYPES, type Condition, type ViewSpec } from "@/lib/views/spec";
 import { ME, parseConfig, TODAY, type Config } from "@/lib/components";
 import { db, schema } from "./db";
-import { getProps, workspacePeople } from "./databases";
+import { getProps, getVisibleProps, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, pageAccess, pageLevels, requireDownload, requirePage, requireUnlockedSchema } from "./pages";
 import { copyPageTree } from "./duplicate";
 import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
@@ -334,7 +334,7 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
       return { status: "denied" as const };
     }
     const hostLevel = view.hostPageId ? (await pageAccess(user, view.hostPageId))?.level ?? null : null;
-    const [props, people] = await Promise.all([getProps(view.databasePageId) as Promise<Prop[]>, workspacePeople(user)]);
+    const [props, people] = await Promise.all([getVisibleProps(user, view.databasePageId) as Promise<Prop[]>, workspacePeople(user)]);
     const savedSpec = readViewSpec(view.spec, props);
     const effectiveSpec = v.specOverride ? validateViewSpec({ ...savedSpec, ...v.specOverride }, props) : savedSpec;
     const data = await runView(user, view.databasePageId, effectiveSpec, v.opts ?? {}, { props, people });

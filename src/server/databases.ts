@@ -8,6 +8,7 @@ import { threadsOf } from "@/lib/threads";
 import { db, schema } from "./db";
 import { deriveTitle, isDerived, primaryOf } from "@/lib/title";
 import { attachLinks, withReadValues } from "./relations";
+import { hiddenPropIds, stripHidden, stripValues, withoutHidden } from "./hidden-props";
 import type { CurrentUser } from "./session";
 
 const { pages, databaseProps, dbTemplates, users } = schema;
@@ -30,12 +31,18 @@ export async function getProps(databasePageId: string): Promise<Prop[]> {
   return rows.map((p) => (!p.options?.length && hasStates(p.type) ? { ...p, options: defaultOptions(p.type as Prop["type"]) } : p)) as Prop[];
 }
 
+/** A table's columns as `user` sees them: without the ones hidden from their role (AC-25). */
+export async function getVisibleProps(user: CurrentUser, databasePageId: string): Promise<Prop[]> {
+  const [props, hidden] = await Promise.all([getProps(databasePageId), hiddenPropIds(user, databasePageId)]);
+  return withoutHidden(props, hidden);
+}
+
 /**
  * Everything the table view needs. `page` must come from requirePage, so access is already checked.
  * ponytail: loads every row at once; page through rows (keyset on position) past a few thousand.
  */
 export async function getDatabase(user: CurrentUser, page: { id: string; props?: Record<string, unknown> | null }) {
-  const [props, rows, people] = await Promise.all([
+  const [allProps, rows, people, hidden] = await Promise.all([
     getProps(page.id),
     db
       .select({
@@ -54,10 +61,12 @@ export async function getDatabase(user: CurrentUser, page: { id: string; props?:
       .where(and(eq(pages.parentId, page.id), isNull(pages.deletedAt)))
       .orderBy(sql`${pages.position} collate "C"`),
     workspacePeople(user),
+    hiddenPropIds(user, page.id),
   ]);
+  const props = withoutHidden(allProps, hidden);
   // `note`: a template's callout shown above the table (the salary template's privacy line), kept in the table page's props.
   const note = typeof page.props?.note === "string" ? page.props.note : null;
-  const out = rows.map(({ createdAt, createdBy, editedAt, editedBy, number, ...r }): Row & { iconEmoji: string | null } => ({
+  const out = stripHidden(rows.map((r) => ({ ...r, props: r.props ?? {}, computed: r.computed ?? {} })), hidden).map(({ createdAt, createdBy, editedAt, editedBy, number, ...r }): Row & { iconEmoji: string | null } => ({
     ...r,
     props: r.props ?? {},
     computed: r.computed ?? {},
@@ -90,7 +99,7 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
   if (!page.parentId) return null;
   const [parent] = await db.select({ id: pages.id, kind: pages.kind, title: pages.title }).from(pages).where(eq(pages.id, page.parentId));
   if (parent?.kind !== "database") return null;
-  const [props, people, [row]] = await Promise.all([
+  const [allProps, people, [row], hidden] = await Promise.all([
     getProps(parent.id),
     workspacePeople(user),
     // Formula results and the auto properties (created/edited, unique ID) for the row's own page.
@@ -98,16 +107,18 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
       .select({ computed: pages.computed, createdAt: pages.createdAt, createdBy: pages.createdBy, editedAt: pages.lastEditedAt, editedBy: pages.lastEditedBy, number: pages.rowNumber })
       .from(pages)
       .where(eq(pages.id, page.id)),
+    hiddenPropIds(user, parent.id),
   ]);
-  const values: Record<string, unknown> = { ...(page.props ?? {}) };
+  const props = withoutHidden(allProps, hidden);
+  const values: Record<string, unknown> = stripValues({ ...(page.props ?? {}) }, hidden);
   await attachLinks(user, props, [{ id: page.id, props: values }]);
   const meta = row && { createdAt: row.createdAt.toISOString(), createdBy: row.createdBy, editedAt: row.editedAt?.toISOString() ?? null, editedBy: row.editedBy, number: row.number };
-  const [fresh] = await withReadValues(user, parent.id, [{ id: page.id, title: "", props: values, computed: row?.computed ?? {}, meta: meta! }], props, people);
+  const [fresh] = await withReadValues(user, parent.id, [{ id: page.id, title: "", props: values, computed: stripValues(row?.computed ?? {}, hidden), meta: meta! }], props, people);
   // A derived title (a non-text title column or a template) is read-only on the row page; its heading can show the raw values.
   const primary = primaryOf(props);
   const ctx = { people: new Map(people.map((p) => [p.id, { name: p.name }])) };
-  const titleLock = isDerived(primary) ? { from: primary!.config?.title?.template ? "the table's title template" : `the ${primary!.name} column`, raw: primary!.config?.title?.heading === "raw" ? deriveTitle({ id: page.id, title: "", props: values, computed: fresh?.computed ?? row?.computed ?? {}, meta }, props, ctx, { raw: true }) : null } : null;
-  return { database: { id: parent.id, title: parent.title }, props, values, computed: fresh?.computed ?? row?.computed ?? {}, meta, people, titleLock };
+  const titleLock = isDerived(primary) ? { from: primary!.config?.title?.template ? "the table's title template" : `the ${primary!.name} column`, raw: primary!.config?.title?.heading === "raw" ? deriveTitle({ id: page.id, title: "", props: values, computed: fresh?.computed ?? stripValues(row?.computed ?? {}, hidden), meta }, props, ctx, { raw: true }) : null } : null;
+  return { database: { id: parent.id, title: parent.title }, props, values, computed: fresh?.computed ?? stripValues(row?.computed ?? {}, hidden), meta, people, titleLock };
 }
 
 /** Saved table templates in my workspace, newest first. */

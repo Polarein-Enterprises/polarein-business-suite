@@ -7,6 +7,7 @@
  * row, so a retry after a crash or timeout can never double-insert (a 409 becomes a patch). Failures back off 30 s, 2 min,
  * 10 min, then every 30 min, six tries, then "error". Nothing is ever written to a personal calendar; bodies carry no guests.
  */
+import { audienceOf, hiddenForAudience } from "../hidden-props";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { applyView, type ViewCtx } from "../../lib/views/apply";
 import { readViewSpec } from "../../lib/views/spec";
@@ -86,6 +87,10 @@ export async function readSource(s: PushSource, rowId?: string): Promise<SourceD
   if (!table || table.deletedAt) return { tableName: s.name, props: [], rows: [], broken: "The table is gone or in Trash." };
   const props = (await db.select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, options: databaseProps.options, config: databaseProps.config, description: databaseProps.description }).from(databaseProps).where(eq(databaseProps.databasePageId, s.tableId))) as Prop[];
   if (!props.some((p) => p.id === s.dateFieldId)) return { tableName: table.title, props, rows: [], broken: "The date field was deleted." };
+  // 7.6 AC-25: events go to the creator's own Google Calendar, so a date column hidden from their role is not pushed.
+  const [creator] = await db.select({ role: users.role }).from(users).where(eq(users.id, s.createdBy));
+  const hidden = await hiddenForAudience(audienceOf(creator?.role), s.workspaceId, s.tableId);
+  if (hidden.has(s.dateFieldId) || (s.endDateFieldId && hidden.has(s.endDateFieldId))) return { tableName: table.title, props, rows: [], broken: "The date field is hidden from you." };
   const stored = await db
     .select({ id: pages.id, title: pages.title, props: pages.props, computed: pages.computed, createdAt: pages.createdAt, createdBy: pages.createdBy })
     .from(pages)

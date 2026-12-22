@@ -68,6 +68,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "google.connection_revoked": "Disconnected Google",
   "settings.access_changed": "Changed access settings",
   "log.exported": "Downloaded the admin log",
+  "field.visibility_changed": "Changed who can see a field",
 };
 export function auditLabel(action: string): string {
   const known = AUDIT_LABELS[action];

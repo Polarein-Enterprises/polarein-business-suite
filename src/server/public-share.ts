@@ -9,6 +9,7 @@ import { readPageOptions } from "@/lib/page-options";
 import { threadsOf, visitorName } from "@/lib/threads";
 import { stateToBlocksHTML } from "./blocknote";
 import { getProps } from "./databases";
+import { hiddenForAudience, withoutHidden } from "./hidden-props";
 import { headers } from "next/headers";
 import { clientIp } from "@/lib/forms";
 import { db, schema } from "./db";
@@ -80,11 +81,14 @@ export async function loadPublicPage(token: string) {
   let blocks: { id: string; type: string; html: string }[] = [];
   if (page.kind === "database") {
     // A row's person cells hold user ids; show names.
-    const [props, rows, people] = await Promise.all([
+    // 7.6 AC-25: a public link is read by someone signed out: columns hidden from guests never reach it.
+    const hidden = await hiddenForAudience("guest", link.workspaceId, page.id);
+    const [allProps, rows, people] = await Promise.all([
       getProps(page.id),
       db.select({ title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, page.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`),
       db.select({ id: users.id, name: users.name }).from(users).where(eq(users.workspaceId, link.workspaceId)),
     ]);
+    const props = withoutHidden(allProps, hidden);
     const person = new Map(people.map((p) => [p.id, p.name]));
     table = {
       columns: props.map((p) => p.name),

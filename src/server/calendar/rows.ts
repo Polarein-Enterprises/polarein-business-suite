@@ -17,6 +17,7 @@ import { defaultSpec, readViewSpec } from "@/lib/views/spec";
 import type { OptionColor } from "@/lib/props/types";
 import { db, schema } from "../db";
 import { getProps } from "../databases";
+import { hiddenPropIds, withoutHidden } from "../hidden-props";
 import { workspaceMeta } from "../meetings/core";
 import { pageAccess, pageLevels } from "../pages";
 import { runView, type TableRow } from "../views";
@@ -116,8 +117,15 @@ const WIDE = { start: "1970-01-01", end: "2100-12-31" };
  * Throws when the source is broken (the caller has checked with diagnose).
  */
 export async function readSourceRows(user: CalendarUser, s: SourceRow, days?: { start: string; end: string }): Promise<SourceRead> {
-  const props = (await getProps(s.tableId)) as Prop[];
-  const date = props.find((p) => p.id === s.dateFieldId)!;
+  const allProps = (await getProps(s.tableId)) as Prop[];
+  const hidden = await hiddenPropIds(user, s.tableId);
+  const props = withoutHidden(allProps, hidden);
+  const date = allProps.find((p) => p.id === s.dateFieldId)!;
+  // 7.6 AC-25: when the source's date is hidden from this person, the table gives them no dated rows.
+  if (hidden.has(date.id) || (s.endDateFieldId && hidden.has(s.endDateFieldId))) {
+    const a = await pageAccess(user, s.tableId);
+    return { rows: [], undated: 0, undatedRows: [], tableName: a?.page.title || "Untitled", props, date, end: null, tableLevel: null };
+  }
   const end = props.find((p) => p.id === s.endDateFieldId) ?? null;
   let spec = readViewSpec(defaultSpec(), props);
   if (s.viewId) {

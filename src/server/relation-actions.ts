@@ -13,7 +13,7 @@ import { z } from "zod";
 import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { nextRowNumbers, recompute } from "./table-engine";
-import { getProps } from "./databases";
+import { getVisibleProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
 import { OBJECT_KINDS } from "@/lib/object-links";
 import { kindsOf, searchObjects, setObjectLinks } from "./object-links";
@@ -204,7 +204,7 @@ export async function getTargetDatabaseProps(targetDatabaseId: string) {
   const user = await getCurrentUser();
   const id = uuid.parse(targetDatabaseId);
   await requirePage(user, id, "view");
-  return getProps(id);
+  return getVisibleProps(user, id); // 7.6 AC-25: a column hidden from this person isn't offered as a rollup target
 }
 
 /**

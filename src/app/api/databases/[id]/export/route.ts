@@ -5,6 +5,7 @@
  * Excel wants. formatted: as the table shows them ("₹1,23,456"). UTF-8 with a BOM. Every export writes an
  * audit_log row "table.export" (§2.3). No view: the table's first tab.
  */
+import { hiddenPropIds, stripHidden, withoutHidden } from "@/server/hidden-props";
 import { z } from "zod";
 import { toCsv } from "@/lib/csv";
 import { REGISTRY, textOf, valueOf, type PropCtx } from "@/lib/props/registry";
@@ -54,7 +55,10 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
     const table = await requireDownload(user, id);
     if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Not found");
     if (!(await exportAllowed(user))) throw new AppError("FORBIDDEN", EXPORT_OFF);
-    const [props, people] = await Promise.all([getProps(table.id) as Promise<Prop[]>, workspacePeople(user)]);
+    // 7.6 AC-25: columns hidden from this person are neither exported nor readable through the view's filters and sorts.
+    const hidden = await hiddenPropIds(user, table.id);
+    const [allProps, people] = await Promise.all([getProps(table.id) as Promise<Prop[]>, workspacePeople(user)]);
+    const props = withoutHidden(allProps, hidden);
     let name = table.title || "Untitled";
     let spec;
     if (viewId) {
@@ -66,7 +70,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/databases/[i
 
     const now = new Date();
     const peopleMap = new Map(people.map((p) => [p.id, { name: p.name, email: "" }]));
-    const stored = await loadRows(table.id);
+    const stored = stripHidden(await loadRows(table.id), hidden);
     // 7.2.12: relation cells as linked rows (titles only for rows this user can open), as the table view loads them.
     const rowTitles = await attachLinks(user, props, stored);
     const rows = await withReadValues(user, table.id, stored, props, people, now);

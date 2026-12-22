@@ -14,7 +14,7 @@ import { IMPORTABLE_TYPES, MAX_IMPORT_SHEETS, MAX_NEW_OPTIONS, type CellError, t
 import type { Prop, PropType } from "@/lib/props/types";
 import { defaultSpec, validateViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
-import { getProps } from "./databases";
+import { getVisibleProps } from "./databases";
 import { AppError, lastSiblingPosition, requireUnlockedSchema } from "./pages";
 import { setRowLinks, viewableRowIds } from "./relations";
 import type { CurrentUser } from "./session";
@@ -165,7 +165,7 @@ const errorReport = (errors: CellError[]) => ({ cellErrors: errors.slice(0, MAX_
 async function planExisting(user: CurrentUser, table: Table, sheets: ParsedSheet[], v: z.infer<typeof existingConfigSchema>) {
   const sheet = sheets[v.sheetIndex];
   if (!sheet) throw new AppError("VALIDATION", "That sheet isn't in the file any more. Choose the file again.");
-  const existingProps = await getProps(table.id);
+  const existingProps = await getVisibleProps(user, table.id); // 7.6 AC-25: an import can only read and fill the columns this person sees
   const props = existingProps.map((p) => ({ ...p, options: [...p.options] }));
   const titleProp = props.find((p) => p.type === "title");
   const cols: [string, Prop][] = [];

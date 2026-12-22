@@ -18,6 +18,7 @@ import { defaultSpec, isGroup, kindOf, NO_VALUE, opsFor, readViewSpec, validateV
 import { writeAudit } from "./audit";
 import { db, schema } from "./db";
 import { getProps } from "./databases";
+import { hiddenPropIds } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
 import { recompute } from "./table-engine";
 import type { CurrentUser } from "./session";
@@ -237,7 +238,9 @@ const cellOut = (p: Prop, v: unknown) => (p.type === "approval" ? { state: appro
  */
 async function scopedRows(user: CurrentUser, r: Resolved) {
   const props = await getProps(r.database.id);
-  const fields = props.filter((p) => r.scope.fieldIds.includes(p.id) && ALLOWED_TYPES.has(p.type));
+  // 7.6 AC-25: a field hidden from clients never shows, even when the scope ticked it (filters may still read it on the server).
+  const hidden = await hiddenPropIds(user, r.database.id);
+  const fields = props.filter((p) => r.scope.fieldIds.includes(p.id) && ALLOWED_TYPES.has(p.type) && !hidden.has(p.id));
   const none = { props, fields, rows: [] as { id: string; cells: Record<string, unknown> }[], total: 0 };
   // A broken scope (a deleted column, a condition the engine would skip) shows nothing instead of everything.
   const extra = r.scope.extraFilter as FilterGroup;

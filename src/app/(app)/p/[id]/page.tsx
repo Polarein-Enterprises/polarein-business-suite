@@ -10,7 +10,7 @@ import { DashboardPageView, DatabaseView } from "@/components/page/LazyViews";
 import { RowProps } from "@/components/database/RowProps";
 import { RepeatMenu } from "@/components/database/RepeatMenu";
 import { maskDeniedWidgets, parseDashboardWidgets, widgetSource, type DashboardWidget } from "@/lib/dashboards";
-import { getProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
+import { getVisibleProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
 import { listViews, runView } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { AppError, getPage, pageAccess } from "@/server/pages";
@@ -83,7 +83,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     // Saved views (src/server/views.ts): ?v= picks the tab, ?q= searches, ?more=<n>:<group> is "Load more".
     const sp = await searchParams;
     const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
-    const [props, people] = await Promise.all([getProps(page.id) as Promise<Prop[]>, workspacePeople(user)]);
+    const [props, people] = await Promise.all([getVisibleProps(user, page.id) as Promise<Prop[]>, workspacePeople(user)]);
     const views = await listViews(user, page.id, props);
     const active = views.find((v) => v.id === one(sp.v)) ?? views[0];
     const search = one(sp.q).slice(0, 200);
