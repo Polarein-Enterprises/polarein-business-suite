@@ -125,12 +125,15 @@ A button went only where the other way to do the same thing is on screen at the 
 ## Imports and the API after the security review (23 Dec 2026)
 
 - **Excel files and iPhone photos are read in a separate process** with 512 MB of memory and 30 seconds, two at a time. A bad file stops only itself.
-- **A CSV with more than 1.5 million separators** is refused.
+- **A CSV** follows the PRD limits: 10 MB, 50,000 rows, 100 columns.
 - **A locked page** can't be changed through the API or a Claude connection either. Its properties, rows and comments stay open, as they are on screen.
 - **Reading rows through the API** uses a new kind of page marker. A marker saved from before the update is refused once; start the list again.
 
 ## Views shared with clients (23 Dec 2026)
 
 - **A client sees no rows when any part of the view's filter can't be applied as saved** (a column was deleted or changed type, an option or person is gone). Before, that part was dropped and the client could see every row. People with full access to the table see on the view that clients see nothing, and why.
+- **Meetings shared with a client group before this update stay closed to its clients** until someone shares them again. Such shares never worked before; opening them all at once would have shown clients old transcripts nobody meant to share.
+- **A client whose share of a meeting has ended, or leaves parts out,** can't open the meeting's page either.
+- **A meeting owner who becomes a guest** loses it; an admin can take it over.
 - **Someone else saved the view first:** Save says so and keeps the changes on screen. Pressing Save again replaces the other person's version.
 - **Created and edited times** follow the person's own time zone, if they set one; everything else follows the organisation's.
