@@ -62,7 +62,7 @@ export function sevenSevenImports(root: string, file: string, src: string) {
 function walk(dir: string, out: string[] = []) {
   if (!existsSync(dir)) return out;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+    if (e.name === "node_modules" || e.name === "test-support" || e.name.startsWith(".")) continue;
     const p = join(dir, e.name);
     if (e.isDirectory()) walk(p, out);
     else if (/\.(tsx?|mjs)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) out.push(p);
