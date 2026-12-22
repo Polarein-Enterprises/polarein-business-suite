@@ -48,8 +48,9 @@ jobs:
         run: |
           psql "$DATABASE_URL" -c "create extension if not exists pg_trgm"
           pnpm exec drizzle-kit push --force
+          # Objects drizzle-kit does not create (triggers, raw CHECKs); the files are idempotent.
           for f in 7.6-access 7.6-notifications-teamspace 7.7-platform 7.7-page-origins-api 7.7-page-origins-mcp; do
-            psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f "docs/migrations/$f.sql"
+            psql -v ON_ERROR_STOP=1 -q "$DATABASE_URL" -f "docs/migrations/$f.sql"
           done
           pnpm exec tsx scripts/seed.ts
       - run: pnpm test
