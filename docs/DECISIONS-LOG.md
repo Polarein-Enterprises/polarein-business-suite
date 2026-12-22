@@ -198,3 +198,9 @@ A button went only where the other way to do the same thing is on screen at the 
 - **A phone call becomes a meeting** of the admin who connected the phone service, linked to the client when exactly one client has that number.
 - **Exotel and Knowlarity sign nothing,** so each organisation gets a long secret address, and with Exotel the facts of a call are read again from Exotel itself.
 - **Knowlarity's current documentation couldn't be read** (only a guide from 2013), so that part is built on assumptions and must be tried with a real account first.
+
+## 7.9: row changes and large tables (23 Dec 2026)
+
+- **Row changes made by an automation** show who or what made them: "Created by" names the source, and the row's history has a "Changed automatically" list.
+- **A large column change that keeps failing** is set aside after 5 tries. The table's editors are told and get Retry. The way out is restoring the table to the version from before the change. Until then, alerts, workflows and clients see nothing from the affected columns.
+- **Organisations take turns.** One with a long queue of changes can't hold up another's alerts.
