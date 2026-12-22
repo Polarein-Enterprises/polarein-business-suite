@@ -110,7 +110,7 @@ function Row({ c, onToggle, onColour, onDefault }: { c: CalendarListItem; onTogg
           ))}
         </div>
         <div className="mt-3 flex flex-col gap-1">
-          <Button size="sm" variant="ghost" disabled={c.colourOverride === null} onClick={() => onColour(null)}>Google&apos;s colour</Button>
+          <Button size="sm" variant="ghost" disabled={c.colourOverride === null} onClick={() => onColour(null)}>{t("googleColour")}</Button>
           {c.writable ? (
             <Button size="sm" variant="ghost" disabled={c.isDefault} onClick={onDefault}>{c.isDefault ? t("isDefault") : t("useForNew")}</Button>
           ) : null}

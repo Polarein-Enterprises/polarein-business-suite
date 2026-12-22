@@ -153,7 +153,7 @@ function DeleteForm({ ev, onCancel, onDone }: { ev: EventView; onCancel: () => v
           ) : (
             <label className={radio}><input type="radio" name="send" checked={send} onChange={() => setSend(true)} disabled={canMail === null} className={checkClass} />{t("send")}</label>
           )}
-          <label className={radio}><input type="radio" name="send" checked={!send} onChange={() => setSend(false)} className={checkClass} />Don&apos;t send</label>
+          <label className={radio}><input type="radio" name="send" checked={!send} onChange={() => setSend(false)} className={checkClass} />{t("dontSend")}</label>
         </fieldset>
       ) : null}
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}

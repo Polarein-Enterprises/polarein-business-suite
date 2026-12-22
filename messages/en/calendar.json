@@ -144,7 +144,8 @@
     "holdTitle": "Press and hold to delete",
     "deleting": "Deleting…",
     "hold": "Hold to delete",
-    "changeRepeating": "Change repeating event"
+    "changeRepeating": "Change repeating event",
+    "dontSend": "Don't send"
   },
   "google": {
     "mine": "My calendars",
@@ -154,7 +155,8 @@
     "options": "Colour and options for {name}",
     "colour": "Colour",
     "isDefault": "Default for new events",
-    "useForNew": "Use for new events"
+    "useForNew": "Use for new events",
+    "googleColour": "Google's colour"
   },
   "guests": {
     "busy": "Busy at this time",
