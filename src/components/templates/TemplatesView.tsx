@@ -61,7 +61,7 @@ export function TemplatesView({ rows }: { rows: TemplateRow[] }) {
           <IconSearch size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
           <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("templates.search")} aria-label={t("templates.search")} className="pl-8 min-[768px]:pl-8" />
         </div>
-        <div role="group" aria-label={t("templates.show")} className="flex gap-3">
+        <div role="group" aria-label={t("templates.show")} className="flex flex-wrap gap-3">
           {FILTERS.map((key) => (
             <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className={tabClass}>
               {t(`templates.filter.${key}`)}
