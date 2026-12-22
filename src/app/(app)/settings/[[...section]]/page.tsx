@@ -78,7 +78,7 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
         ) : (
           <>
             <RegionSettings
-              key={me.id}
+              key={`region-${me.id}`}
               language={String(g.mine["general.language"] ?? "")}
               firmLanguage={String(g.firm["workspace.language"] || "en")}
               languages={listLanguages().filter((l) => !off.includes(l.code))}
