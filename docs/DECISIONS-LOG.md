@@ -17,3 +17,5 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - "don't put it live. Just test and give me the report." Nothing is deployed: no server, no live migration, no merge. Read as the answer to the go-live question, so building 7.9, fixing what the tests find, and the pushes to the branch go on.
 - A senior software engineer agent reviews all work and reports; each finding goes back to the agent that owns the feature, and the fix is checked again.
 - Never mail from the Double Click Design account. The overview goes from Aman's Polarein address to his second address, or not at all.
+
+- Order (later the same evening): "fix everything and then start 7.9". The faults found in 7.1 to 7.8 are fixed, reviewed and committed before the seven 7.9 server agents start. The 7.9 tables were already finished by then and stay.
