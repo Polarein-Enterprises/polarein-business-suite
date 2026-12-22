@@ -49,6 +49,9 @@ import { parseSyncedRef } from "@/lib/synced-blocks";
 import { uploadFile } from "@/lib/upload-client";
 import { getEditorDirectory, type EditorDirectory } from "@/server/editor-actions";
 import { collabToken } from "@/server/share-actions";
+import { clientCollabToken, clientCommentOp, type ClientCommentOp } from "@/server/client-comments";
+import { ClientShellContext } from "@/components/shell/ClientContext";
+import { clientDocName } from "@/lib/client-doc";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 
 type Status = "connecting" | "saved" | "saving" | "offline" | "offlineTab" | "denied" | "retrying";
@@ -62,13 +65,14 @@ type Status = "connecting" | "saved" | "saving" | "offline" | "offlineTab" | "de
  */
 function useProvider(pageId: string) {
   const userId = useContext(OfflineUserContext) ?? "anon";
+  const isClient = useContext(ClientShellContext); // 7.6: a client opens their own derived copy, kept in no offline store (an older copy would merge with a newer one)
   const [conn, setConn] = useState<{ doc: Y.Doc; provider: HocuspocusProvider } | null>(null);
   const [status, setStatus] = useState<Status>("connecting");
   useEffect(() => {
     const doc = new Y.Doc();
     // H2: one copy per person, so View as never opens (or deletes) someone else's. doc.destroy() closes it.
-    const local = new IndexeddbPersistence(offlineDocName(userId, pageId), doc);
-    const loaded = local.whenSynced.then(() =>
+    const local = isClient ? null : new IndexeddbPersistence(offlineDocName(userId, pageId), doc);
+    const loaded = (local ? local.whenSynced : Promise.resolve()).then(() =>
       migrateLegacyOfflineDoc(pageId, {
         list: async () => (typeof indexedDB.databases === "function" ? (await indexedDB.databases()).map((d) => d.name ?? "") : []),
         load: async (name) => {
@@ -89,10 +93,10 @@ function useProvider(pageId: string) {
         let retries = 0;
         const provider: HocuspocusProvider = new HocuspocusProvider({
           url: collabUrl(),
-          name: pageId,
+          name: isClient ? clientDocName(pageId, userId) : pageId,
           document: doc,
           token: async () => {
-            const got = await fetchCollabToken(() => collabToken(pageId));
+            const got = await fetchCollabToken(() => (isClient ? clientCollabToken(pageId) : collabToken(pageId)));
             failure = got.kind === "token" ? null : got.kind;
             if (got.kind === "token") return got.token;
             throw got.kind === "denied" ? new Error("denied") : got.error; // the provider reports it as authenticationFailed
@@ -110,7 +114,7 @@ function useProvider(pageId: string) {
             setStatus("denied");
             const denied = failure === "denied";
             failure ??= "rejected"; // collab refused a token we got: not an explicit denial, so the copy stays
-            if (denied && shouldClearOfflineCopy({ denied: true, unsynced: provider.hasUnsyncedChanges })) void local.clearData();
+            if (denied && shouldClearOfflineCopy({ denied: true, unsynced: provider.hasUnsyncedChanges })) void local?.clearData();
           },
         });
         let synced = false; // provider.isSynced drops on every disconnect; once synced, losing the socket is "offline"
@@ -131,7 +135,7 @@ function useProvider(pageId: string) {
       close();
       doc.destroy();
     };
-  }, [pageId, userId]);
+  }, [pageId, userId, isClient]);
   return { conn, status };
 }
 
@@ -323,13 +327,14 @@ export function CollabEditor({
 }) {
   const dirRef = useRef(dir);
   dirRef.current = dir;
+  const isClient = useContext(ClientShellContext);
   const [pasted, setPasted] = useState<Pasted | null>(null);
   const threadStore = useMemo(() => {
     const threads = doc.getMap<any>("threads");
     if (atLeast(level, "edit")) return new YjsThreadStore(dir.me.id, threads, new DefaultThreadStoreAuth(dir.me.id, "editor"));
-    if (level === "comment") return new ServerThreadStore(pageId, threads, new DefaultThreadStoreAuth(dir.me.id, "comment"));
+    if (level === "comment") return new ServerThreadStore(pageId, threads, new DefaultThreadStoreAuth(dir.me.id, "comment"), isClient ? (id, o) => clientCommentOp(id, o as ClientCommentOp) : undefined);
     return new YjsThreadStore(dir.me.id, threads, new ReadOnlyAuth());
-  }, [doc, dir.me.id, level, pageId]);
+  }, [doc, dir.me.id, level, pageId, isClient]);
   const editor = useCreateBlockNote(
     collabEditorOptions(doc, provider.awareness ?? undefined, userName, {
       schema: pageSchema,

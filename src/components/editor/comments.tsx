@@ -35,6 +35,8 @@ import { uploadFile } from "@/lib/upload-client";
 import { visitorName } from "@/lib/threads";
 import type { EditorDirectory } from "@/server/editor-actions";
 import { commentOp, type CommentOp } from "@/server/share-actions";
+import { setThreadVisibility } from "@/server/client-comments";
+import { ClientShellContext } from "@/components/shell/ClientContext";
 import { commentSchema, DirectoryContext } from "./blocks";
 import { mentionItems } from "./menus";
 import { openSend } from "@/components/share/SendDialog";
@@ -72,11 +74,11 @@ export class ReadOnlyAuth extends ThreadStoreAuth {
  * A comment on selected text anchors to its block (addThreadToDocument) instead of adding a text mark.
  */
 export class ServerThreadStore extends YjsThreadStoreBase {
-  constructor(private readonly pageId: string, threads: Y.Map<any>, auth: ThreadStoreAuth) {
+  constructor(private readonly pageId: string, threads: Y.Map<any>, auth: ThreadStoreAuth, private readonly send: (pageId: string, op: CommentOp) => Promise<{ ok: true; data: unknown } | { ok: false; error: string }> = commentOp) {
     super(threads, auth);
   }
   private async call(op: CommentOp): Promise<any> {
-    const r = await commentOp(this.pageId, op);
+    const r = await this.send(this.pageId, op);
     if (!r.ok) throw new Error(r.error);
     return r.data;
   }
@@ -187,6 +189,7 @@ const isEmptyBody = (ed: BlockNoteEditor<any, any, any>) =>
 /** New page-level comment, or one on a target block: composer at the top of the panel. */
 function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadStore: ThreadStore; pageId: string; target: BlockTarget | null; onClearTarget: () => void }) {
   const dir = useContext(DirectoryContext)!;
+  const isClient = useContext(ClientShellContext); // 7.6: clients can't @ people
   const editor = useCommentEditor(pageId, target ? "Comment on this block… (@ to mention)" : "Comment on this page… (@ to mention)", async (ed) => {
     if (isEmptyBody(ed)) return;
     await threadStore.createThread({ initialComment: { body: ed.document }, metadata: target ? { blockId: target.blockId, quote: target.label.slice(0, 200) } : { page: true } });
@@ -204,7 +207,7 @@ function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadSt
         </p>
       ) : null}
       <BlockNoteView editor={editor} theme="dark" sideMenu={false} slashMenu={false} formattingToolbar={false} tableHandles={false} className="pbs-comment-editor">
-        <SuggestionMenuController triggerCharacter="@" getItems={async (q) => mentionItems(editor, dir, q)} />
+        <SuggestionMenuController triggerCharacter="@" getItems={async (q) => (isClient ? [] : mentionItems(editor, dir, q))} />
       </BlockNoteView>
       <div className="pbs-comment-new-bar">
         <AttachButton editor={editor} pageId={pageId} />
@@ -217,7 +220,44 @@ function PageComposer({ threadStore, pageId, target, onClearTarget }: { threadSt
 }
 
 /** One thread in the panel; its reply box is our own editor so replies can carry attachments too. */
+/** 7.6 AC-11 (members): the "For client" tag, and the toggle with its confirmation. Clients see neither. */
+function ClientVisibility({ thread, pageId, selected }: { thread: ThreadData; pageId: string; selected: boolean }) {
+  const [confirm, setConfirm] = useState(false);
+  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const on = thread.metadata?.client === true;
+  if (!selected && !on) return null;
+  const apply = async (visible: boolean) => {
+    setState({ busy: true });
+    const r = await setThreadVisibility(pageId, thread.id, visible);
+    setConfirm(false);
+    setState(r.ok ? { busy: false } : { busy: false, error: r.error });
+  };
+  return (
+    <div className="pbs-comment-attach flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+      {on ? <span className="rounded-xs bg-hover px-1.5 py-0.5 text-xs text-ink-2">For client</span> : null}
+      {selected && !confirm ? (
+        <button type="button" className="max-sm:min-h-11" disabled={state.busy} onClick={() => (on ? void apply(false) : setConfirm(true))}>
+          {on ? "Hide from client" : "Show to client"}
+        </button>
+      ) : null}
+      {selected && confirm ? (
+        <>
+          <span className="text-xs text-ink-2">Clients with access to this page will see this thread</span>
+          <button type="button" className="max-sm:min-h-11" disabled={state.busy} onClick={() => void apply(true)}>
+            Show
+          </button>
+          <button type="button" className="max-sm:min-h-11" onClick={() => setConfirm(false)}>
+            Cancel
+          </button>
+        </>
+      ) : null}
+      {state.error ? <span role="alert">{state.error}</span> : null}
+    </div>
+  );
+}
+
 function PanelThread({ thread, threadStore, pageId, referenceText, selected, onSelect }: { thread: ThreadData; threadStore: ThreadStore; pageId: string; referenceText: string; selected: boolean; onSelect: () => void }) {
+  const isClient = useContext(ClientShellContext);
   const reply = useCommentEditor(pageId, "Reply…", async (ed) => {
     if (isEmptyBody(ed)) return;
     await threadStore.addComment({ comment: { body: ed.document }, threadId: thread.id });
@@ -234,15 +274,18 @@ function PanelThread({ thread, threadStore, pageId, referenceText, selected, onS
       }}
     >
       <Thread thread={thread} selected={selected} referenceText={referenceText} newCommentEditor={reply} tabIndex={0} />
+      {!isClient && threadStore.auth.canCreateThread() ? <ClientVisibility thread={thread} pageId={pageId} selected={selected} /> : null}
       {selected ? (
         <div className="flex items-center">
           <AttachButton editor={reply} pageId={pageId} />
           {/* Same look as the attach button; opens the Send dialog for this thread. */}
-          <div className="pbs-comment-attach ml-auto">
-            <button type="button" className="max-sm:min-h-11" onClick={(e) => (e.stopPropagation(), openSend({ threadId: thread.id }))}>
-              Send this comment…
-            </button>
-          </div>
+          {isClient ? null : (
+            <div className="pbs-comment-attach ml-auto">
+              <button type="button" className="max-sm:min-h-11" onClick={(e) => (e.stopPropagation(), openSend({ threadId: thread.id }))}>
+                Send this comment…
+              </button>
+            </div>
+          )}
         </div>
       ) : null}
     </div>

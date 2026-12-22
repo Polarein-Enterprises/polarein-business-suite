@@ -8,7 +8,7 @@ export type ThreadSummary = {
   id: string;
   resolved: boolean;
   createdAt: number;
-  metadata: { page?: boolean; blockId?: string; quote?: string } | undefined;
+  metadata: { page?: boolean; blockId?: string; quote?: string; /** 7.6 AC-11: shown to clients ("For client"); absent = internal */ client?: boolean } | undefined;
   comments: { id: string; userId: string; createdAt: number; text: string }[];
 };
 
@@ -53,3 +53,17 @@ export function threadsOf(state: Uint8Array | null | undefined): ThreadSummary[]
 
 /** Comment authors from public links are stored as "visitor:<name>". */
 export const visitorName = (userId: string) => (userId.startsWith("visitor:") ? userId.slice(8) : null);
+
+/**
+ * 7.6 AC-11: what one viewer may read of a thread. Members and plain guests read everything (unchanged). A client reads a
+ * thread only when it is marked for clients and was started by a member or by that client, and inside it only the comments of
+ * members and of themselves, so two clients on one page never read each other. `clientIds` = the people who are clients.
+ */
+export function commentVisibilityFilter<T extends { metadata?: { client?: boolean } | null; comments: { userId: string }[] }>(threads: T[], viewer: { id: string; isClient: boolean }, clientIds: ReadonlySet<string>): T[] {
+  if (!viewer.isClient) return threads;
+  const mine = (u: string) => u === viewer.id || !clientIds.has(u);
+  return threads
+    .filter((t) => t.metadata?.client === true && t.comments.length > 0 && mine(t.comments[0].userId))
+    .map((t) => ({ ...t, comments: t.comments.filter((c) => mine(c.userId)) }))
+    .filter((t) => t.comments.length > 0);
+}

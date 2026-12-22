@@ -7,7 +7,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { atLeast, LEVELS, type Level } from "@/lib/access";
+import { atLeast, isClient, LEVELS, type Level } from "@/lib/access";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
 import { AppError, chainOf, pageAccess, requireSharer } from "./pages";
@@ -109,6 +109,7 @@ async function approvers(pageId: string, ownerId: string | null, teamspaceId: st
 export async function requestAccess(pageId: string, message: string) {
   return run(async () => {
     const user = await getCurrentUser();
+    if (isClient(user)) throw new AppError("NOT_FOUND", "This page doesn't exist."); // 7.6 AC-6/14: clients can't ask, and learn nothing about pages not shared with them
     const id = uuid.parse(pageId);
     const text = z.string().trim().max(1000, "Keep the message under 1,000 characters.").parse(message ?? "");
     const a = await pageAccess(user, id);

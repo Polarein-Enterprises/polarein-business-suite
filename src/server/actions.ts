@@ -14,6 +14,7 @@ import { checkIconFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
 import { grantableUsers } from "./share-policy";
+import { isClient } from "@/lib/access";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace, requireTeamspaceManager } from "./pages";
 import { createTeamspaceError, teamJoiners } from "./teamspace-access";
 import { canManageOrg } from "@/lib/org";
@@ -422,6 +423,7 @@ export async function duplicatePage(pageId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const root = await requirePage(user, uuid.parse(pageId));
+    if (isClient(user)) throw new AppError("FORBIDDEN", "Clients can't copy pages."); // 7.6 AC-11: a copy would carry the internal comments
     if (root.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
     // A row is a new row in its table: Can edit on the table is needed too.
     if (root.parentId && (await db.select({ k: pages.kind }).from(pages).where(eq(pages.id, root.parentId)))[0]?.k === "database") await requirePage(user, root.parentId, "edit");

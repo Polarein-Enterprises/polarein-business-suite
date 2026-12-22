@@ -8,6 +8,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import * as Y from "yjs";
 import { z } from "zod";
+import { isClient } from "@/lib/access";
 import { isCoverValue, patchPageOptions, pageOptionsSchema, type PageOptionKey, type PageOptions } from "@/lib/page-options";
 import { BUILTIN_PAGE_TEMPLATES, instantiatePages, type TemplatePage } from "@/lib/page-templates";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
@@ -176,6 +177,7 @@ export async function createPageFromTemplate(input: { teamspaceId?: string | nul
 export async function listPageVersions(pageId: string) {
   const user = await getCurrentUser();
   const page = await requirePage(user, uuid.parse(pageId));
+  if (isClient(user)) throw new AppError("NOT_FOUND", "That version no longer exists."); // 7.6 AC-14: page history doesn't exist for clients (old versions hold the internal comments)
   const rows = await db.select({ id: pageVersions.id, createdAt: pageVersions.createdAt, editorIds: pageVersions.editorIds }).from(pageVersions).where(eq(pageVersions.pageId, page.id)).orderBy(desc(pageVersions.createdAt)).limit(200);
   const ids = [...new Set(rows.flatMap((r) => r.editorIds))];
   const names = new Map(ids.length ? (await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, u.name]) : []);
@@ -187,6 +189,7 @@ async function requireVersion(versionId: string) {
   const [v] = await db.select().from(pageVersions).where(eq(pageVersions.id, uuid.parse(versionId)));
   if (!v) throw new AppError("NOT_FOUND", "That version no longer exists.");
   const page = await requirePage(user, v.pageId);
+  if (isClient(user)) throw new AppError("NOT_FOUND", "That version no longer exists."); // 7.6 AC-14: page history doesn't exist for clients
   return { user, page, version: v };
 }
 

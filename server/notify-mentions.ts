@@ -9,11 +9,11 @@
  * ponytail: no check that the person can open the page; add requirePage-style filtering with 7.6 sharing.
  */
 import type postgres from "postgres";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { personMentions } from "../src/lib/mentions";
 
 export async function notifyMentions(sql: postgres.Sql, pageId: string, doc: Y.Doc) {
-  const found = personMentions(doc);
+  const found = await clientSafe(sql, pageId, doc, personMentions(doc));
   if (!found.length) return 0;
   // detail: the block to open at and the line around the mention (the Inbox snippet).
   const rows = found.map((m) => ({ uid: m.userId, mid: m.mentionId, by: m.by, kind: m.inComment ? "comment_mention" : "mention", detail: { ...(m.blockId ? { blockId: m.blockId } : {}), ...(m.text ? { message: m.text } : {}) } }));
@@ -27,4 +27,51 @@ export async function notifyMentions(sql: postgres.Sql, pageId: string, doc: Y.D
     where u.id::text <> coalesce(m.by, '')
     on conflict (user_id, source_id) do nothing`;
   return res.count;
+}
+
+/** The mention ids written in a comment body (BlockNote JSON). */
+function mentionIds(v: unknown, out: Set<string>) {
+  if (Array.isArray(v)) return v.forEach((x) => mentionIds(x, out));
+  if (!v || typeof v !== "object") return;
+  const o = v as { type?: unknown; props?: { mid?: unknown }; content?: unknown; children?: unknown };
+  if (o.type === "mention" && typeof o.props?.mid === "string") out.add(o.props.mid);
+  mentionIds(o.content, out);
+  mentionIds(o.children, out);
+}
+
+/**
+ * 7.6 AC-11: a client is notified only about what they may read. The page must be shared with them on exactly that page, and a
+ * mention inside a comment only when its thread is marked for clients and was started by a member or by that same client. Members
+ * and plain guests are never filtered (unchanged).
+ */
+async function clientSafe(sql: postgres.Sql, pageId: string, doc: Y.Doc, found: ReturnType<typeof personMentions>) {
+  if (!found.length) return found;
+  const threads = doc.getMap<unknown>("threads");
+  const starters = new Map<string, string>(); // thread id -> its starter
+  const shownIn = new Map<string, Set<string>>(); // mention id -> thread ids that hold it
+  threads.forEach((t, id) => {
+    if (!(t instanceof Y.Map) || (t.get("metadata") as { client?: unknown } | undefined)?.client !== true) return;
+    const comments = (t.get("comments") as Y.Array<Y.Map<unknown>> | undefined)?.toArray() ?? [];
+    if (comments[0]) starters.set(id, String(comments[0].get("userId")));
+    for (const c of comments) {
+      const ids = new Set<string>();
+      mentionIds(c.get("body"), ids);
+      for (const m of ids) shownIn.set(m, (shownIn.get(m) ?? new Set()).add(id));
+    }
+  });
+  const who = [...new Set([...found.map((m) => m.userId), ...starters.values()])].filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  const clients = new Set((await sql<{ id: string }[]>`select id::text as id from users where id::text = any(${who}) and role = 'guest' and client_company_id is not null`).map((r) => r.id));
+  if (![...found.map((m) => m.userId)].some((u) => clients.has(u))) return found;
+  const shared = new Set(
+    (await sql<{ id: string }[]>`
+      select u.id::text as id from users u where u.id::text = any(${who}) and exists (
+        select 1 from page_shares s where s.page_id = ${pageId} and (s.expires_at is null or s.expires_at > now())
+          and (s.user_id = u.id or s.team_id in (select tm.team_id from team_members tm where tm.user_id = u.id)))`).map((r) => r.id),
+  );
+  return found.filter((m) => {
+    if (!clients.has(m.userId)) return true;
+    if (!shared.has(m.userId)) return false;
+    if (!m.inComment) return true;
+    return [...(shownIn.get(m.mentionId) ?? [])].some((t) => !clients.has(starters.get(t) ?? "") || starters.get(t) === m.userId);
+  });
 }

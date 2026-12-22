@@ -19,7 +19,12 @@ import type { RecentItem } from "@/server/workspace";
 import { CUSTOMIZE_SIDEBAR_EVENT, openedId, RECENT_SHOWN, SECTIONS, type SectionId, type SectionPrefs } from "@/lib/sidebar-prefs";
 import { Switch } from "@/components/ui/Switch";
 import { sortDrop } from "@/lib/dnd";
-import type { Sidebar } from "@/server/pages";
+import type { Sidebar as MemberSidebar } from "@/server/pages";
+import type { ClientNav } from "@/server/client-shell";
+import { ClientNavList } from "./ClientNavList";
+import { ClientShellContext } from "./ClientContext";
+/** 7.6 AC-14: a client's sidebar carries `client` (their shares); every other person's does not. */
+type Sidebar = MemberSidebar & { client?: ClientNav };
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
@@ -591,8 +596,9 @@ function SidebarPanel({
         {/* Phones: the drawer's own close button (the collapse toggle is a desktop control). */}
         <IconButton id={`${SIDEBAR_ID}-close`} label="Close menu" noTooltip icon={<IconClose size={16} />} onClick={() => setDrawer(false)} className="text-ink-3 min-[768px]:hidden" />
       </div>
-      <AppTabs guest={sidebar.guest} />
-      <nav aria-label="Main" className="flex flex-col gap-px">
+      {sidebar.client ? <ClientNavList nav={sidebar.client} /> : null}
+      {sidebar.client ? null : <AppTabs guest={sidebar.guest} />}
+      {sidebar.client ? null : <nav aria-label="Main" className="flex flex-col gap-px">
         {/* Rail (768–1179): no room for a row, so the apps stack as icons. */}
         {appsFor(sidebar.guest).map((item) => (
           <span key={item.href} className="sb-full:hidden">
@@ -601,18 +607,20 @@ function SidebarPanel({
         ))}
         <SearchRow />
         {sidebar.guest ? null : <SidebarLink item={MY_DAY} />}
-      </nav>
+      </nav>}
       {/* layoutScroll: the gliding current-page fill measures rows correctly while the tree is scrolled. */}
-      <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-(--sb-x) sb-full:block">
+      {sidebar.client ? null : <motion.div layoutScroll className="-mx-(--sb-x) hidden min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-(--sb-x) sb-full:block">
         <WorkspaceTree sidebar={sidebar} workspaceId={account.currentId} recent={recent} sections={sections} />
-      </motion.div>
+      </motion.div>}
       <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
         <div aria-hidden className="sb-rule mb-2 hidden sb-full:block" />
         {/* Templates, Trash and Settings live in the account menu; Trash shows here only as a drop zone while a page is dragged. */}
-        {googleConnect ? <ConnectGoogle mode={googleConnect} /> : null}
-        <TrashDrop whileDragging>
-          <SidebarLink item={TRASH} />
-        </TrashDrop>
+        {googleConnect && !sidebar.client ? <ConnectGoogle mode={googleConnect} /> : null}
+        {sidebar.client ? null : (
+          <TrashDrop whileDragging>
+            <SidebarLink item={TRASH} />
+          </TrashDrop>
+        )}
         <AccountMenu account={account} userName={userName} workspaceName={workspaceName} />
       </div>
     </aside>
@@ -756,6 +764,7 @@ export function Shell({
     void saveSidebarSections(next).catch(() => alert("Your sidebar couldn't be saved. Try again."));
   };
   return (
+    <ClientShellContext.Provider value={Boolean(sidebar.client)}>
     <TreeProvider sidebar={sidebar}>
       <DndProvider>
       <a
@@ -784,13 +793,16 @@ export function Shell({
           </main>
         </div>
       </div>
-      <div inert={drawer || undefined}>
-        <BottomBar guest={sidebar.guest} />
-      </div>
+      {sidebar.client ? null : (
+        <div inert={drawer || undefined}>
+          <BottomBar guest={sidebar.guest} />
+        </div>
+      )}
       <SidebarControls />
       <CustomizeSidebar sections={sections} onChange={changeSections} />
       <CommandPalette />
       </DndProvider>
     </TreeProvider>
+    </ClientShellContext.Provider>
   );
 }

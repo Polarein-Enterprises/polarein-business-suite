@@ -4,12 +4,14 @@ import "server-only";
  * exists in their workspace, who owns it, and whether they've already asked.
  */
 import { and, eq } from "drizzle-orm";
+import { isClient } from "@/lib/access";
 import { db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
 const { pages, users, pageAccessRequests } = schema;
 
 export async function accessGate(user: CurrentUser, pageId: string) {
+  if (isClient(user)) return null; // 7.6 AC-6/14: a client is told nothing about pages not shared with them: it answers as a missing page
   const [page] = await db.select({ id: pages.id, ownerId: pages.ownerId, createdBy: pages.createdBy, pageOwnerId: pages.pageOwnerId, teamspaceId: pages.teamspaceId, deletedAt: pages.deletedAt, kind: pages.kind }).from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId)));
   if (!page || page.deletedAt) return null;
   const ownerId = page.teamspaceId ? (page.pageOwnerId ?? page.createdBy) : page.ownerId;

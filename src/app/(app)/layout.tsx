@@ -1,5 +1,7 @@
 import { Shell } from "@/components/shell/Shell";
 import { getSidebar } from "@/server/pages";
+import { isClient } from "@/lib/access";
+import { clientPeople, listClientNav } from "@/server/client-shell";
 import { recentItems } from "@/server/workspace";
 import { readSections, SECTIONS_KEY } from "@/lib/sidebar-prefs";
 import { connection } from "next/server";
@@ -51,7 +53,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   await connection();
   const user = await getCurrentUser();
   const email = (await getSignedInEmail()) ?? user.email;
-  const [sidebar, recent, ws, workspaces, me, links, mayCreateOrg] = await Promise.all([getSidebar(user), recentItems(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email)]);
+  const [memberSidebar, recent, ws, workspaces, me, links, mayCreateOrg] = await Promise.all([getSidebar(user), recentItems(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email)]);
+  // 7.6 AC-14: a client's shell lists only what is shared with them: no teamspaces, favourites or colleagues' emails.
+  const sidebar = isClient(user) ? { ...memberSidebar, teamspaces: [], pages: [], favorites: [], shared: [], people: (await clientPeople(user)).map((p) => ({ ...p, jobTitle: null, email: "" })), client: await listClientNav(user) } : memberSidebar;
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
   // role and canInvite are the effective person's (View as included), so the menus hide what they can't do.
   const role = user.role as OrgRole;

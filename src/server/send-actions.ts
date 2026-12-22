@@ -12,7 +12,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { z } from "zod";
-import { atLeast, rank, type Level } from "@/lib/access";
+import { atLeast, isClient, rank, type Level } from "@/lib/access";
 import { readSettings } from "@/lib/appearance";
 import {
   accessNote,
@@ -80,7 +80,7 @@ type Item = {
 
 async function describe(user: CurrentUser, t: z.infer<typeof target>): Promise<{ item: Item; level: Level; page: typeof pages.$inferSelect }> {
   const a = await pageAccess(user, t.pageId);
-  if (!a?.level || a.page.deletedAt) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
+  if (!a?.level || a.page.deletedAt || isClient(user)) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it."); // 7.6 AC-11: a client sends nothing (a comment snapshot would carry an internal thread)
   // Sending a page's content (snapshot, link) is like exporting it: the owner's download switch and the organisation's export rule apply.
   if (!a.canDownload) throw new AppError("FORBIDDEN", NOT_ALLOWED_DOWNLOAD);
   if (!(await exportAllowed(user))) throw new AppError("FORBIDDEN", EXPORT_OFF);
