@@ -27,7 +27,7 @@ before(async () => {
   for (const [n, o] of both.entries()) {
     await db.insert(workspaces).values({ id: o.id, name: `ZZ rls ${n}` });
     await db.insert(users).values({ id: o.user, workspaceId: o.id, email: `zz-rls-${o.user}@example.com`, name: "ZZ", role: "owner" });
-    await db.insert(pages).values({ id: o.page, workspaceId: o.id, title: `ZZ ${n}`, ownerId: o.user, createdBy: o.user, position: "a0" });
+    await db.insert(pages).values({ id: o.page, workspaceId: o.id, title: `ZZ rls ${n}`, ownerId: o.user, createdBy: o.user, position: "a0" });
     await db.insert(pageDocs).values({ pageId: o.page, state: Buffer.from([0, 0]) });
   }
 });
@@ -53,8 +53,8 @@ test("the server check accepts this database", { skip }, async () => {
 
 test("unfiltered reads return the current organisation only", { skip }, () =>
   withWorkspace(a.id, async () => {
-    assert.deepEqual(await titles(), ["ZZ 0"]);
-    assert.deepEqual(await rawTitles(), ["ZZ 0"]);
+    assert.deepEqual(await titles(), ["ZZ rls 0"]);
+    assert.deepEqual(await rawTitles(), ["ZZ rls 0"]);
     assert.deepEqual((await db.query.pages.findMany()).map((p) => p.id), [a.page]);
     assert.deepEqual((await db.select({ id: pageDocs.pageId }).from(pageDocs)).map((r) => r.id), [a.page]);
     assert.deepEqual((await db.select({ id: workspaces.id }).from(workspaces)).map((r) => r.id), [a.id]);
@@ -84,7 +84,7 @@ test("writes can't touch or point at another organisation", { skip }, async () =
     await db.delete(pages).where(eq(pages.parentId, parent));
     await db.delete(pages).where(eq(pages.id, parent));
   });
-  assert.equal((await db.select().from(pages).where(eq(pages.id, b.page)))[0].title, "ZZ 1");
+  assert.equal((await db.select().from(pages).where(eq(pages.id, b.page)))[0].title, "ZZ rls 1");
 });
 
 test("a request has nothing until it is for an organisation; asSystem and crossOrg see all", { skip }, () =>
@@ -92,15 +92,15 @@ test("a request has nothing until it is for an organisation; asSystem and crossO
     assert.deepEqual(await titles(), []);
     assert.deepEqual(await rawTitles(), []);
     await violates(db.insert(pages).values({ workspaceId: a.id, title: "x", ownerId: a.user, createdBy: a.user, position: "a1" }));
-    const ours = (t: string[]) => t.filter((x) => x.startsWith("ZZ "));
-    assert.deepEqual(ours(await asSystem(titles)), ["ZZ 0", "ZZ 1"]);
+    const ours = (t: string[]) => t.filter((x) => x.startsWith("ZZ rls "));
+    assert.deepEqual(ours(await asSystem(titles)), ["ZZ rls 0", "ZZ rls 1"]);
     assert.equal((await crossOrg(db, (q) => q.select().from(pages).where(eq(pages.id, b.page)))).length, 1);
     setWorkspace(a.id);
-    assert.deepEqual(await titles(), ["ZZ 0"]);
-    await withWorkspace(b.id, async () => assert.deepEqual(await titles(), ["ZZ 1"]));
-    assert.deepEqual(await titles(), ["ZZ 0"]);
+    assert.deepEqual(await titles(), ["ZZ rls 0"]);
+    await withWorkspace(b.id, async () => assert.deepEqual(await titles(), ["ZZ rls 1"]));
+    assert.deepEqual(await titles(), ["ZZ rls 0"]);
     await asSystem(async () => setWorkspace(b.id)); // set inside a system block still lands on the request
-    assert.deepEqual(await titles(), ["ZZ 1"]);
+    assert.deepEqual(await titles(), ["ZZ rls 1"]);
     assert.throws(() => setWorkspace("x' or 1=1"), /organisation id/);
   }),
 );
@@ -113,9 +113,9 @@ test("interleaved requests of two organisations never mix", { skip }, async () =
         await new Promise((r) => setTimeout(r, i % 7));
         setWorkspace(mine.id);
         for (let n = 0; n < 4; n++) {
-          assert.deepEqual(await titles(), [`ZZ ${i % 2}`]);
+          assert.deepEqual(await titles(), [`ZZ rls ${i % 2}`]);
           await new Promise((r) => setImmediate(r));
-          assert.deepEqual(await rawTitles(), [`ZZ ${i % 2}`]);
+          assert.deepEqual(await rawTitles(), [`ZZ rls ${i % 2}`]);
         }
         await db.transaction(async (tx) => assert.deepEqual((await tx.select({ id: pages.id }).from(pages)).map((r) => r.id), [mine.page]));
       }),
@@ -144,7 +144,7 @@ test("each HTTP request gets its own holder, and work without one gets nothing",
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as { port: number };
   const got = await Promise.all([0, 1, 0, 1].map(async (i) => (await fetch(`http://127.0.0.1:${port}/${i}`)).json()));
-  assert.deepEqual(got, [0, 1, 0, 1].map((i) => [[], [`ZZ ${i}`]]));
+  assert.deepEqual(got, [0, 1, 0, 1].map((i) => [[], [`ZZ rls ${i}`]]));
   server.close();
   assert.deepEqual(await titles(), []);
   assert.equal((await asSystem(() => db.select().from(pages).where(eq(pages.id, a.page)))).length, 1);
