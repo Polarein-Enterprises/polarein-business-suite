@@ -38,6 +38,9 @@ const nextConfig: NextConfig = {
       { source: "/s/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Content-Type-Options", value: "nosniff" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] },
       // 7.7: API, MCP and OAuth answers are per person and per token; the digest unsubscribe page is public but never cached or indexed.
       ...["/api/v1/:path*", "/mcp", "/oauth/:path*"].map((source) => ({ source, headers: [{ key: "Cache-Control", value: "no-store" }] })),
+      // 7.8: setup and invitation pages are public and carry one-time codes; exports are a person's own.
+      ...["/setup", "/invite/:path*"].map((source) => ({ source, headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] })),
+      { source: "/api/organisation/exports/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
       { source: "/unsubscribe/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }] },
     ];
   },
