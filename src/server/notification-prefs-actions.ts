@@ -20,6 +20,7 @@ import { getCurrentUser } from "./session";
 import { translator } from "@/i18n/translator";
 import { escapeHtml } from "@/lib/html-export";
 import { localesFor } from "./recipient-words";
+import { asSystem } from "./db/tenant";
 
 const prefs = schema.notificationPreferences;
 
@@ -139,7 +140,7 @@ export async function unsubscribeDigest(token: string): Promise<{ ok: boolean }>
   // gate: public (signed token)
   const v = verifyDigestToken(String(token ?? ""), process.env.APP_SECRET ?? "");
   if (!v) return { ok: false };
-  const done = await db.update(prefs).set({ digestEnabled: false, digestUnsubEpoch: sql`${prefs.digestUnsubEpoch} + 1`, updatedAt: new Date() }).where(sql`${prefs.userId} = ${v.userId} and ${prefs.digestUnsubEpoch} = ${v.epoch}`).returning({ id: prefs.id });
+  const done = await asSystem(() => db.update(prefs).set({ digestEnabled: false, digestUnsubEpoch: sql`${prefs.digestUnsubEpoch} + 1`, updatedAt: new Date() }).where(sql`${prefs.userId} = ${v.userId} and ${prefs.digestUnsubEpoch} = ${v.epoch}`).returning({ id: prefs.id }));
   return { ok: done.length > 0 };
 }
 

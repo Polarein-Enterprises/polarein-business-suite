@@ -15,7 +15,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { fileIdOf, ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
-import { db, schema } from "./db";
+import { crossOrg, db, schema } from "./db";
 import { isClient } from "@/lib/access";
 import { AppError, myTeamspaceIds, pageAccess, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
@@ -125,13 +125,13 @@ export async function openFile(storageKey: string | null) {
 export async function orgLogoFile(email: string | null, id: string) {
   if (!email) return null;
   const { files: f, workspaces: w, users: u } = schema;
-  const [file] = await db
+  const [file] = await crossOrg(db, (q) => q // the switcher shows my other organisations' logos
     .select({ file: f })
     .from(f)
     .innerJoin(w, eq(w.id, f.workspaceId))
     .innerJoin(u, and(eq(u.workspaceId, w.id), eq(u.email, email), eq(u.active, true)))
     .where(and(eq(f.id, id), sql`${w.settings} -> 'org' ->> 'logoUrl' = ${`/api/files/${id}`}`))
-    .limit(1);
+    .limit(1));
   return file?.file ?? null;
 }
 

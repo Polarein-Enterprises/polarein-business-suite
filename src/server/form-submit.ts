@@ -36,6 +36,7 @@ import {
 import type { Prop } from "@/lib/props/types";
 import { resolveDefaults } from "@/lib/row-templates";
 import { db, schema } from "./db";
+import { asSystem, setWorkspace } from "./db/tenant";
 import { getProps } from "./databases";
 import { deleteFiles, saveFileBytes, sweepFormUploads } from "./files";
 import { normalizeImage } from "./heic";
@@ -80,6 +81,7 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return fail(404, "This form link isn't valid.");
   const row = await findForm(token); // null too while Settings ▸ Security "Allow public forms" is off
   if (!row) return fail(404, "This form link isn't valid.");
+  setWorkspace(row.table.workspaceId); // 7.8 GP-1: the answer goes into the form's organisation
   const limit = formUploadLimit(row.form.access, await uploadLimit(row.table.workspaceId)); // known before any of the body is read
   const MAX_BODY = limit.bytes + 256 * 1024;
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${limit.mb} MB.`);
@@ -112,7 +114,7 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
       const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(formSubmissions).where(and(eq(formSubmissions.ipHash, ipHash), gte(formSubmissions.createdAt, dayStart)));
       if (n >= FORM_DAILY_PER_IP) return fail(429, "Too many submissions today. Please try again tomorrow.");
     }
-    void sweepFormUploads().catch(() => {});
+    void asSystem(() => sweepFormUploads()).catch(() => {}); // leftovers of every organisation's forms
   }
 
   if (!req.body) return fail(400, "Invalid form payload.");

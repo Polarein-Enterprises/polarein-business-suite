@@ -18,6 +18,7 @@ import { hit } from "../rate-limit";
 import { getPlatformSettings } from "../platform-settings";
 type CurrentUser = typeof schema.users.$inferSelect; // the session type, without importing the session (platform-gate rule 3)
 import { revokeGrant } from "./grants";
+import { asSystem, setWorkspace } from "../db/tenant";
 
 export const CODE_TTL_MS = 60_000;
 export const ACCESS_TTL_S = 3600;
@@ -192,8 +193,9 @@ async function exchange(form: URLSearchParams, clientId: string | null): Promise
   if (type === "authorization_code") {
     const code = str(form.get("code"), 200), verifier = str(form.get("code_verifier"), 200), redirectUri = str(form.get("redirect_uri"));
     if (!code || !verifier || !redirectUri) return fail("invalid_request");
-    const [g] = await db.select().from(t).where(eq(t.codeHash, hashToken(code))).limit(1);
+    const [g] = await asSystem(() => db.select().from(t).where(eq(t.codeHash, hashToken(code))).limit(1)); // whose code is it?
     if (!g || !safeEqual(g.clientId, clientId)) return fail("invalid_grant");
+    setWorkspace(g.workspaceId);
     // Prove the caller holds the verifier first: a replayed code with a wrong one is only refused, it never revokes the grant it made.
     if (!g.redirectUri || !safeEqual(g.redirectUri, redirectUri) || !verifyPkce(verifier, g.codeChallenge, "S256")) return fail("invalid_grant");
     if (g.status !== "pending") {
@@ -210,12 +212,16 @@ async function exchange(form: URLSearchParams, clientId: string | null): Promise
     const rt = str(form.get("refresh_token"), 200);
     if (!rt) return fail("invalid_request");
     const h = hashToken(rt);
-    const [g] = await db.select().from(t).where(eq(t.refreshHash, h)).limit(1);
+    const [g] = await asSystem(() => db.select().from(t).where(eq(t.refreshHash, h)).limit(1));
     if (!g) {
-      const [old] = await db.select().from(t).where(eq(t.prevRefreshHash, h)).limit(1);
-      if (old && safeEqual(old.clientId, clientId)) await revokeFor(old, "token_reuse"); // an already-rotated token came back
+      const [old] = await asSystem(() => db.select().from(t).where(eq(t.prevRefreshHash, h)).limit(1));
+      if (old && safeEqual(old.clientId, clientId)) {
+        setWorkspace(old.workspaceId);
+        await revokeFor(old, "token_reuse"); // an already-rotated token came back
+      }
       return fail("invalid_grant");
     }
+    setWorkspace(g.workspaceId);
     if (!safeEqual(g.clientId, clientId) || g.status !== "active" || !g.refreshExpiresAt || g.refreshExpiresAt.getTime() < Date.now()) return fail("invalid_grant");
     return (await stillAllowed(g)) ?? (await issue(g, { status: "active", refreshHash: h }));
   }
@@ -227,8 +233,9 @@ export async function revokeToken(token: string | null, clientId: string | null)
   if (!token || token.length > 200 || !clientId) return;
   const h = hashToken(token);
   const t = schema.mcpGrants;
-  const [g] = (await db.select().from(t).where(eq(t.accessHash, h)).limit(1)).concat(await db.select().from(t).where(eq(t.refreshHash, h)).limit(1));
+  const [g] = await asSystem(async () => (await db.select().from(t).where(eq(t.accessHash, h)).limit(1)).concat(await db.select().from(t).where(eq(t.refreshHash, h)).limit(1)));
   if (!g || !safeEqual(g.clientId, clientId)) return;
+  setWorkspace(g.workspaceId);
   const [c] = await db.select({ name: schema.mcpOauthClients.clientName }).from(schema.mcpOauthClients).where(eq(schema.mcpOauthClients.clientId, g.clientId)).limit(1);
   await db.transaction((tx) => revokeGrant(tx, { ...g, clientName: c?.name }, { id: null }, "client"));
 }

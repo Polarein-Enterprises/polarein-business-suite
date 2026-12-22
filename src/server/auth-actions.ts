@@ -15,6 +15,7 @@ import { escapeHtml } from "@/lib/html-export";
 import { hashToken, isToken, MAGIC_LINK_MINUTES, newToken, normalizeEmail, WORKSPACE_COOKIE } from "@/lib/auth";
 import { cookieOptions, endSession, memberships, startSession } from "./auth";
 import { db, schema } from "./db";
+import { asSystem } from "./db/tenant";
 import { organisationCreation } from "./org-security";
 import { issueSignInLink } from "./sign-in-link";
 import { getSignedInEmail, VIEW_AS_COOKIE } from "./session";
@@ -41,7 +42,7 @@ export async function requestEmailLink(input: string): Promise<AuthReply> {
 /** Uses an email link (the button on /login?t=…, never a GET, so mail scanners can't spend it). */
 export async function signInWithLink(token: string): Promise<AuthReply> {
   if (!isToken(token)) return { ok: false, error: "This sign-in link isn't valid." };
-  const [row] = await db.delete(loginTokens).where(and(eq(loginTokens.id, hashToken(token)), gt(loginTokens.expiresAt, new Date()))).returning();
+  const [row] = await asSystem(() => db.delete(loginTokens).where(and(eq(loginTokens.id, hashToken(token)), gt(loginTokens.expiresAt, new Date()))).returning());
   if (!row) return { ok: false, error: "This sign-in link has expired or was already used. Ask for a new one." };
   if (!(await memberships(row.email)).length) return { ok: false, error: NO_WORKSPACE };
   await startSession(row.email);
@@ -77,10 +78,10 @@ export async function createWorkspace(input: string): Promise<AuthReply> {
   if (mine.length >= 20) return { ok: false, error: "You can be in up to 20 organisations. Leave one first." };
   const may = await organisationCreation(email); // Security ▸ Who can create new organisations, strictest wins
   if (!may.ok) return may;
-  const id = await db.transaction(async (tx) => {
+  const id = await asSystem(() => db.transaction(async (tx) => {
     const [ws] = await tx.insert(workspaces).values({ name: name.data }).returning({ id: workspaces.id });
     await tx.insert(users).values({ workspaceId: ws.id, email, name: mine[0].name, role: "owner" });
     return ws.id;
-  });
+  }));
   return switchWorkspace(id);
 }

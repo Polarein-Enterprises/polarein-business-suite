@@ -8,7 +8,7 @@ import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { compactWidget, dashboardWidgetSchema } from "@/lib/dashboards";
-import { db, schema } from "./db";
+import { crossOrg, db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
 import { touch } from "./page-data";
 import { getCurrentUser } from "./session";
@@ -96,8 +96,8 @@ async function refuseForeignSources(w: { viewId?: string | null; databaseId?: st
   const tables = [w.databaseId, tableId].filter((x): x is string => uuid.safeParse(x).success);
   if (!tables.length && !w.viewId) return;
   const { workspaceId } = await getCurrentUser();
-  const table = tables.length ? await db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, tables), ne(pages.workspaceId, workspaceId))) : [];
-  const view = w.viewId ? await db.select({ id: databaseViews.id }).from(databaseViews).innerJoin(pages, eq(pages.id, databaseViews.databasePageId)).where(and(eq(databaseViews.id, w.viewId), ne(pages.workspaceId, workspaceId))) : [];
+  const table = tables.length ? await crossOrg(db, (q) => q.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, tables), ne(pages.workspaceId, workspaceId)))) : [];
+  const view = w.viewId ? await crossOrg(db, (q) => q.select({ id: databaseViews.id }).from(databaseViews).innerJoin(pages, eq(pages.id, databaseViews.databasePageId)).where(and(eq(databaseViews.id, w.viewId!), ne(pages.workspaceId, workspaceId)))) : [];
   if (table.length || view.length) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
 }
 

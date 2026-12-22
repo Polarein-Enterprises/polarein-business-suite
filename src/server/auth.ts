@@ -15,6 +15,7 @@ import { hashToken, isToken, newToken, SESSION_COOKIE, SESSION_DAYS } from "@/li
 import { orgMark } from "@/lib/org";
 import { deletesOn } from "@/lib/org-lifecycle";
 import { db, schema } from "./db";
+import { asSystem } from "./db/tenant";
 import { acceptInvitations } from "./general/invitations";
 import { membershipRows } from "./org-lifecycle";
 
@@ -36,14 +37,15 @@ export async function startSession(email: string) {
   const allowed = await acceptInvitations(email); // 7.8 GP-6/7: first, while earlier sessions still show they've been here
   const jar = await cookies();
   const old = jar.get(SESSION_COOKIE)?.value;
-  if (isToken(old)) await db.delete(sessions).where(eq(sessions.id, hashToken(old)));
+  // 7.8 GP-1: sessions belong to an email, not to an organisation.
+  if (isToken(old)) await asSystem(() => db.delete(sessions).where(eq(sessions.id, hashToken(old))));
   if (allowed === "retry") redirect(`/login?m=${encodeURIComponent("Sign-in didn't finish. Try again.")}`); // for every caller
   if (!allowed) return; // their only invitation had expired unused
-  await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
+  await asSystem(() => db.delete(sessions).where(lt(sessions.expiresAt, new Date())));
   const token = newToken();
   const h = await headers();
   const ip = maskIp(clientIp(h)); // X-Forwarded-For counts only behind our own proxy (TRUST_PROXY)
-  await db.insert(sessions).values({ id: hashToken(token), email, userAgent: h.get("user-agent")?.slice(0, 400) ?? null, ip, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) });
+  await asSystem(() => db.insert(sessions).values({ id: hashToken(token), email, userAgent: h.get("user-agent")?.slice(0, 400) ?? null, ip, expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000) }));
   jar.set(SESSION_COOKIE, token, cookieOptions(SESSION_DAYS * 86400));
 }
 
@@ -51,7 +53,7 @@ export async function startSession(email: string) {
 export async function endSession() {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
-  if (isToken(token)) await db.delete(sessions).where(eq(sessions.id, hashToken(token)));
+  if (isToken(token)) await asSystem(() => db.delete(sessions).where(eq(sessions.id, hashToken(token))));
   jar.delete(SESSION_COOKIE);
 }
 
@@ -60,9 +62,9 @@ export const sessionEmail = cache(async (): Promise<string | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!isToken(token)) return null;
   const id = hashToken(token);
-  const [s] = await db.select().from(sessions).where(and(eq(sessions.id, id), gt(sessions.expiresAt, new Date())));
+  const [s] = await asSystem(() => db.select().from(sessions).where(and(eq(sessions.id, id), gt(sessions.expiresAt, new Date()))));
   if (!s) return null;
-  if (Date.now() - s.lastSeen.getTime() > 300_000) await db.update(sessions).set({ lastSeen: new Date() }).where(eq(sessions.id, id));
+  if (Date.now() - s.lastSeen.getTime() > 300_000) await asSystem(() => db.update(sessions).set({ lastSeen: new Date() }).where(eq(sessions.id, id)));
   return s.email;
 });
 
@@ -78,10 +80,10 @@ export async function workspaceList(email: string) {
   const rows = await memberships(email);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.workspaceId);
-  const [names, counts] = await Promise.all([
+  const [names, counts] = await asSystem(() => Promise.all([
     db.select({ id: workspaces.id, name: workspaces.name, settings: workspaces.settings, deletedAt: workspaces.deletedAt }).from(workspaces).where(inArray(workspaces.id, ids)),
     db.select({ id: users.workspaceId, n: count() }).from(users).where(and(inArray(users.workspaceId, ids), eq(users.active, true))).groupBy(users.workspaceId),
-  ]);
+  ]));
   return rows.map((r) => {
     const w = names.find((x) => x.id === r.workspaceId);
     const name = w?.name ?? "Workspace";

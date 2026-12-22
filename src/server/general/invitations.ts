@@ -11,7 +11,8 @@ import { expiresAt } from "@/lib/invitations/expiry";
 import { effectiveStatus } from "@/lib/invitations/state";
 import { inviteDomainAllows } from "@/lib/setup/domain";
 import type { OrgRole } from "@/lib/org";
-import { db, schema } from "../db";
+import { crossOrg, db, schema } from "../db";
+import { asSystem } from "../db/tenant";
 import { membershipRows } from "../org-lifecycle";
 
 const { invitations, invitationTeamspaces, onboardingState, users, workspaces, auditLog } = schema;
@@ -66,10 +67,11 @@ export async function recordInvitations(by: { id: string; workspaceId: string },
  * invitation was made, or an active membership elsewhere that isn't itself an unused invitation.
  */
 export async function hasSignedIn(q: Pick<typeof db, "execute">, inv: Invitation): Promise<boolean> {
-  const r = await q.execute<{ yes: boolean }>(sql`select (
+  // Sessions and memberships elsewhere: across organisations by nature.
+  const r = await crossOrg(q, (q) => q.execute<{ yes: boolean }>(sql`select (
     exists (select 1 from sessions s where s.email = ${inv.email} and s.expires_at > ${inv.createdAt.toISOString()}::timestamptz)
     or exists (select 1 from users u where u.email = ${inv.email} and u.active and u.id is distinct from ${inv.userId}
-      and not exists (select 1 from invitations i where i.user_id = u.id and i.status <> 'accepted'))) as yes`);
+      and not exists (select 1 from invitations i where i.user_id = u.id and i.status <> 'accepted'))) as yes`));
   return [...r][0].yes;
 }
 
@@ -149,7 +151,9 @@ export async function expireInvitations(only?: string): Promise<number> {
  * False = that left this email with no organisation, so no session. A fault while looking for one never blocks a
  * sign-in; once one is found, failing twice to settle it answers "retry" (no session: it may have expired).
  */
-export async function acceptInvitations(email: string): Promise<boolean | "retry"> {
+export const acceptInvitations = (email: string): Promise<boolean | "retry"> => asSystem(() => acceptAll(email)); // one email, every organisation
+
+async function acceptAll(email: string): Promise<boolean | "retry"> {
   const mine = and(eq(invitations.email, email), eq(invitations.status, "pending"));
   const log = (e: unknown) => console.error("[invitations] accept", e instanceof Error ? e.message : e);
   try {

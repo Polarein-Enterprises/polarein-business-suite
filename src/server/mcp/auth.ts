@@ -13,6 +13,7 @@ import { authFailRate } from "../api/rate";
 import { hit } from "../rate-limit";
 import { getPlatformSettings } from "../platform-settings";
 import { oauthOrigin } from "./oauth";
+import { asSystem, setWorkspace } from "../db/tenant";
 
 type Person = typeof schema.users.$inferSelect;
 export const CALLS_PER_MINUTE = 60;
@@ -40,8 +41,9 @@ export async function authenticateMcpRequest(request: Request): Promise<McpAuth>
   const secret = parseBearer(request.headers.get("authorization"), MCP_TOKEN_PREFIX);
   if (!secret) return refuse("Sign in to connect.", "UNAUTHENTICATED");
   const hash = hashToken(secret);
-  const [g] = await db.select().from(schema.mcpGrants).where(eq(schema.mcpGrants.accessHash, hash)).limit(1);
+  const [g] = await asSystem(() => db.select().from(schema.mcpGrants).where(eq(schema.mcpGrants.accessHash, hash)).limit(1)); // whose token is it?
   if (!g || !g.accessHash || !safeEqual(g.accessHash, hash)) return refuse("Sign in to connect.", "UNAUTHENTICATED");
+  setWorkspace(g.workspaceId);
   const ref = { id: g.id, workspaceId: g.workspaceId, userId: g.userId };
   if (g.status !== "active") return refuse("This connection was removed. Connect again.", "REVOKED", ref);
   if (!g.accessExpiresAt || g.accessExpiresAt.getTime() <= Date.now()) return refuse("The access token expired.", "EXPIRED", ref);

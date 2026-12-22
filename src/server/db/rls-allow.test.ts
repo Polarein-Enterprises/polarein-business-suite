@@ -1,0 +1,48 @@
+/*
+ * 7.8 GP-1: every place that reaches across organisations is listed here with why. A new asSystem() or crossOrg() call
+ * fails this test until it is added: keep it to the lookup, not the whole handler.
+ */
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+
+const ALLOWED: Record<string, [calls: number, why: string]> = {
+  "src/app/api/auth/google/callback/route.ts": [1, "sign-in: was this email removed somewhere?"],
+  "src/app/invite/[token]/mine.ts": [1, "an invitation link for an organisation not joined yet"],
+  "src/server/api/auth.ts": [1, "whose API token is this"],
+  "src/server/auth-actions.ts": [2, "using a sign-in link; creating an organisation"],
+  "src/server/auth.ts": [7, "sessions (they belong to an email); the switcher's names and member counts"],
+  "src/server/dashboard-actions.ts": [2, "refuses another organisation's table or view, so it must see them"],
+  "src/server/files.ts": [1, "the switcher shows the logos of my other organisations"],
+  "src/server/form-submit.ts": [1, "hourly cleanup of dead form uploads, every organisation's"],
+  "src/server/general/invitation-actions.ts": [1, "whose invitation link is this"],
+  "src/server/general/invitations.ts": [2, "signing in accepts invitations everywhere; has this person signed in or joined elsewhere"],
+  "src/server/general/public-branding.ts": [1, "signed-out pages: does this server hold exactly one organisation"],
+  "src/server/general/setup.ts": [5, "first-run setup belongs to the installation"],
+  "src/server/mailer.ts": [1, "sign-in links go through the oldest organisation's mail setup"],
+  "src/server/mcp/auth.ts": [1, "whose connector token is this"],
+  "src/server/mcp/oauth.ts": [4, "whose code, refresh or access token is this"],
+  "src/server/notification-prefs-actions.ts": [1, "digest unsubscribe: a signed link, no session"],
+  "src/server/org-lifecycle.ts": [1, "an email's memberships"],
+  "src/server/org-security.ts": [3, "whose public link or form token is this; may this email create an organisation"],
+  "src/server/outsiders.ts": [4, "finds other organisations' ids in what someone sends, so it must see them"],
+  "src/server/push-actions.ts": [2, "one browser's push address moves between organisations with its sign-in"],
+  "src/server/sessions.ts": [3, "my signed-in browsers"],
+  "src/server/settings-actions.ts": [1, "log out everywhere"],
+  "src/server/sign-in-link.ts": [1, "one-time sign-in tokens"],
+};
+
+function files(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : /\.(tsx?|mjs)$/.test(e.name) && !/\.test\.ts$/.test(e.name) ? [path.join(dir, e.name)] : []));
+}
+
+test("only the listed files reach across organisations", () => {
+  const found: Record<string, number> = {};
+  for (const file of ["src", "server", "scripts"].flatMap(files)) {
+    if (file.startsWith(path.join("src", "server", "db") + path.sep)) continue;
+    const n = readFileSync(file, "utf8").match(/\b(asSystem|crossOrg)(<[^>]*>)?\(/g)?.length;
+    if (n) found[file.split(path.sep).join("/")] = n;
+  }
+  assert.deepEqual(found, Object.fromEntries(Object.entries(ALLOWED).map(([f, [n]]) => [f, n])));
+});

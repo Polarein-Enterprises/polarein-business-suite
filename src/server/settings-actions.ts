@@ -20,6 +20,7 @@ import { fileIdOf, isFileUrl } from "@/lib/teamspace-icon";
 import { AVATAR_KEY } from "@/lib/avatar";
 import { SHORTCUTS_KEY } from "@/lib/shortcuts";
 import { RECENT_KEY, SECTIONS_KEY } from "@/lib/sidebar-prefs";
+import { asSystem } from "./db/tenant";
 
 const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const AVATAR_MAX = 2 * 1024 * 1024;
@@ -175,7 +176,7 @@ export async function setAvatar(url: string | null): Promise<Saved> {
 /** My account ▸ Log out of all devices: every session for this email, this browser's too; then the sign-in page. */
 export async function logOutEverywhere(): Promise<void> {
   const email = await sessionEmail();
-  if (email) await db.delete(schema.sessions).where(eq(schema.sessions.email, email));
+  if (email) await asSystem(() => db.delete(schema.sessions).where(eq(schema.sessions.email, email)));
   await endSession();
   redirect("/login");
 }

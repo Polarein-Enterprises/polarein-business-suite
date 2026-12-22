@@ -7,7 +7,7 @@
 import { and, asc, eq, getTableColumns, isNull, or, sql } from "drizzle-orm";
 import { DELETE_GRACE_DAYS, leaveError, transferError } from "@/lib/org-lifecycle";
 import type { OrgRole } from "@/lib/org";
-import { db, schema } from "./db";
+import { crossOrg, db, schema } from "./db";
 
 const { users, workspaces, teamMembers, auditLog } = schema;
 type Q = Pick<typeof db, "select" | "insert" | "update" | "delete" | "execute">;
@@ -18,12 +18,12 @@ type Me = { id: string; workspaceId: string };
  * but its owners, and comes last, so the default pick (no pbs_ws cookie) is a live one. Then oldest first.
  */
 export const membershipRows = (email: string, q: Pick<typeof db, "select"> = db) =>
-  q
+  crossOrg(q, (q) => q
     .select(getTableColumns(users))
     .from(users)
     .innerJoin(workspaces, eq(workspaces.id, users.workspaceId))
     .where(and(eq(users.email, email), eq(users.active, true), or(isNull(workspaces.deletedAt), eq(users.role, "owner"))))
-    .orderBy(sql`${workspaces.deletedAt} is not null`, asc(users.createdAt));
+    .orderBy(sql`${workspaces.deletedAt} is not null`, asc(users.createdAt)));
 
 /** The organisation's people (not removed), locked, so two owners leaving or transferring at once can't both win. */
 const lockPeople = (workspaceId: string, q: Q) =>

@@ -22,6 +22,7 @@ import { readSecurity } from "@/lib/org-security";
 import { inviteDomainAllows, UNSAFE_CHARS } from "@/lib/setup/domain";
 import { appOrigin } from "../app-url";
 import { db, schema } from "../db";
+import { asSystem } from "../db/tenant";
 import { deliver, emailConfig, emailReady, type EmailConfig } from "../mailer";
 import { inviteInto, OrgRefusal } from "../org";
 import { requireAdmin } from "../org-run";
@@ -414,12 +415,12 @@ export type InvitationLanding =
 
 const findByToken = async (token: unknown) => {
   if (!isToken(token)) return null;
-  const [row] = await db
+  const [row] = await asSystem(() => db
     .select({ inv: invitations, organisation: workspaces.name, inviter: users.name })
     .from(invitations)
     .innerJoin(workspaces, and(eq(workspaces.id, invitations.workspaceId), isNull(workspaces.deletedAt)))
     .leftJoin(users, eq(users.id, invitations.invitedBy))
-    .where(eq(invitations.tokenHash, hashToken(token)));
+    .where(eq(invitations.tokenHash, hashToken(token))));
   return row && effectiveStatus(row.inv, new Date()) === "pending" ? row : null;
 };
 

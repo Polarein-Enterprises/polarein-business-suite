@@ -12,6 +12,7 @@ import { orgMark } from "@/lib/org";
 import { ttlCache } from "@/lib/ttl-cache";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
 import { db, schema } from "@/server/db";
+import { asSystem } from "@/server/db/tenant";
 import { openFile } from "@/server/files";
 
 const LOGO_MAX = 2 * 1024 * 1024;
@@ -32,7 +33,7 @@ export const dropPublicBranding = () => cache.drop("");
 
 /** `q` is for tests: a transaction that leaves one organisation, rolled back. It is never cached. */
 export async function getPublicBranding(q: Pick<typeof db, "select"> = db): Promise<PublicBranding | null> {
-  return q === db ? cache.get("", () => load(db)) : load(q);
+  return q === db ? cache.get("", () => asSystem(() => load(db))) : load(q); // "does this server hold one organisation?"
 }
 
 async function load(q: Pick<typeof db, "select">): Promise<PublicBranding | null> {

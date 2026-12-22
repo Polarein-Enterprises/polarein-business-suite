@@ -6,7 +6,7 @@
  */
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { CREATE_ORG_WHO, canCreateOrganisation, canExport, readSecurity, securitySchema, type CreateOrgRule, type Security } from "@/lib/org-security";
-import { db, schema } from "./db";
+import { crossOrg, db, schema } from "./db";
 import type { CurrentUser } from "./session";
 
 type Tx = Pick<typeof db, "select" | "update" | "insert">;
@@ -33,13 +33,14 @@ export const live = () => and(isNull(shareLinks.revokedAt), or(isNull(shareLinks
  * it also needs "Allow public share links" on.
  */
 export async function liveLink(pageId: string | null, token?: string, q: Q = db) {
-  const [row] = await q
+  // A token says nothing about its organisation until it is looked up.
+  const [row] = await crossOrg(q, (q) => q
     .select({ id: shareLinks.id, token: shareLinks.token, pageId: shareLinks.pageId, level: shareLinks.level, expiresAt: shareLinks.expiresAt, workspaceId: pages.workspaceId, settings: workspaces.settings })
     .from(shareLinks)
     .innerJoin(pages, eq(pages.id, shareLinks.pageId))
     .innerJoin(workspaces, eq(workspaces.id, pages.workspaceId))
     .where(and(pageId ? eq(shareLinks.pageId, pageId) : eq(shareLinks.token, token ?? ""), live(), isNull(pages.deletedAt)))
-    .limit(1);
+    .limit(1));
   if (!row || (!pageId && !readSecurity(row.settings).publicLinks)) return null;
   const { settings, ...link } = row;
   void settings;
@@ -48,12 +49,12 @@ export async function liveLink(pageId: string | null, token?: string, q: Q = db)
 
 /** The form with this token (any status, table in Trash or not), while "Allow public forms" is on and the form isn't deleted; else null. */
 export async function findForm(token: string, q: Q = db) {
-  const [row] = await q
+  const [row] = await crossOrg(q, (q) => q
     .select({ form: databaseForms, table: pages, settings: workspaces.settings })
     .from(databaseForms)
     .innerJoin(pages, eq(pages.id, databaseForms.databasePageId))
     .innerJoin(workspaces, eq(workspaces.id, pages.workspaceId))
-    .where(and(eq(databaseForms.token, token), isNull(databaseForms.deletedAt)));
+    .where(and(eq(databaseForms.token, token), isNull(databaseForms.deletedAt))));
   if (!row || row.table.kind !== "database" || !readSecurity(row.settings).publicForms) return null;
   return { form: row.form, table: row.table };
 }
@@ -72,11 +73,11 @@ export async function liveForm(token: string, q: Q = db) {
 export async function organisationCreation(email: string, q: Q = db): Promise<{ ok: true } | { ok: false; error: string }> {
   // 7.8 GP-3: a dedicated install holds one firm; the setup wizard made its organisation.
   if (process.env.DEPLOYMENT === "dedicated") return { ok: false, error: "This server holds one organisation." };
-  const rows = await q
+  const rows = await crossOrg(q, (q) => q
     .select({ role: users.role, settings: workspaces.settings })
     .from(users)
     .innerJoin(workspaces, eq(workspaces.id, users.workspaceId))
-    .where(and(eq(users.email, email), eq(users.active, true), isNull(users.removedAt), isNull(workspaces.deletedAt)));
+    .where(and(eq(users.email, email), eq(users.active, true), isNull(users.removedAt), isNull(workspaces.deletedAt))));
   const real = rows.filter((r) => r.role !== "guest");
   if (!real.length) return { ok: false, error: "Guests can't create new organisations. Ask an owner." };
   const blocking = real.filter((r) => !canCreateOrganisation(readSecurity(r.settings), r.role)).map((r) => readSecurity(r.settings).createOrganisations);

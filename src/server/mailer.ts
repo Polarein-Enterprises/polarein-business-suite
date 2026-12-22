@@ -11,6 +11,7 @@ import { and, asc, count, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { platformEmailConfig } from "@/lib/platform-mail";
 import { db, schema } from "./db";
+import { asSystem, withWorkspace } from "./db/tenant";
 import { open } from "./secret-box";
 
 export const EMAIL_MODES = ["off", "smtp", "log"] as const;
@@ -46,8 +47,8 @@ export async function emailConfig(workspaceId: string): Promise<EmailConfig> {
 export async function signInMailConfig(): Promise<EmailConfig> {
   const platform = platformEmailConfig();
   if (platform) return platform;
-  const [oldest] = await db.select({ id: schema.workspaces.id }).from(schema.workspaces).where(isNull(schema.workspaces.deletedAt)).orderBy(asc(schema.workspaces.createdAt), asc(schema.workspaces.id)).limit(1);
-  return oldest ? emailConfig(oldest.id) : { mode: "off" };
+  const [oldest] = await asSystem(() => db.select({ id: schema.workspaces.id }).from(schema.workspaces).where(isNull(schema.workspaces.deletedAt)).orderBy(asc(schema.workspaces.createdAt), asc(schema.workspaces.id)).limit(1));
+  return oldest ? withWorkspace(oldest.id, () => emailConfig(oldest.id)) : { mode: "off" };
 }
 
 /** Whether PBS can send email at all right now. */
