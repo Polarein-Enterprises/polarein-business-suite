@@ -93,6 +93,12 @@
     "nothing": "Nothing scheduled"
   },
   "grid": {
+    "allDay": "All-day",
+    "timed": "Timed",
+    "close": "Close",
+    "goTo": "Go to {date}",
+    "more": "+{count} more",
+    "moreHint": "Show {count, plural, one {# more event} other {# more events}}",
     "addOn": "Add on {date}"
   },
   "eventDialog": {

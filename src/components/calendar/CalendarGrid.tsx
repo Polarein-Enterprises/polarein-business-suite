@@ -301,6 +301,13 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
         </>
       )}
       noEventsContent={noItemsText}
+      // FullCalendar's own words (it is given no locale).
+      allDayText={t("allDay")}
+      timedText={t("timed")}
+      closeHint={t("close")}
+      navLinkHint={t("goTo", { date: "$0" })}
+      moreLinkText={(count: number) => t("more", { count })}
+      moreLinkHint={(count: number) => t("moreHint", { count })}
       dayHeaderContent={({ weekdayText, dayNumberText, isToday, view: v }) => (
         <>
           <span className={v.type === "dayGridMonth" ? "pbs-cal-wd is-plain" : "pbs-cal-wd"}>{weekdayText}</span>
