@@ -59,7 +59,7 @@ function server() {
       const r = spawnSync("bash", [at(`deploy/${script}`), ...args], {
         encoding: "utf8",
         input: "",
-        env: { PATH: `${bin}:${process.env.PATH}`, S: root, PBS_DOMAIN: "zz.example.test", PBS_HEALTH_TRIES: "2", NODE_ENV: "test", ...env },
+        env: { PATH: `${bin}:${process.env.PATH}`, S: root, PBS_BACKUP_DIR: at("backups"), PBS_DOMAIN: "zz.example.test", PBS_HEALTH_TRIES: "2", NODE_ENV: "test", ...env },
       });
       return { code: r.status, out: r.stdout + r.stderr };
     },
@@ -77,6 +77,12 @@ const order = (log: string, ...parts: string[]) => {
   const at = parts.map((p) => log.indexOf(p));
   assert.ok(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1])), `expected in order: ${parts.join(" < ")}\n${log}`);
 };
+
+test("backups live outside everything a container mounts", () => {
+  const script = readFileSync("deploy/polarein", "utf8");
+  assert.match(script, /^BACKUPS="\$\{PBS_BACKUP_DIR:-\/var\/lib\/pbs-backups\}"$/m);
+  assert.doesNotMatch(readFileSync("deploy/compose.dedicated.yaml", "utf8"), /pbs-backups/);
+});
 
 test("the scripts parse", () => {
   for (const f of ["deploy/polarein", "deploy/install.sh"]) execFileSync("bash", ["-n", f]);
@@ -128,8 +134,9 @@ test("update: backup read back before anything, then migrate and restart", () =>
   assert.equal(r.code, 0, r.out);
   order(s.log(), "pg_dump", "pg_restore -f /dev/null", "build web", "scripts/migrate.ts", "up -d --no-build --force-recreate");
   assert.match(r.out, /database WAS changed \(1 migrations applied\)/);
-  assert.equal(readdirSync(s.at("data/backups")).filter((f) => f.endsWith(".dump")).length, 1);
-  assert.equal(statSync(s.at(`data/backups/${readdirSync(s.at("data/backups"))[0]}`)).mode & 0o777, 0o600);
+  assert.equal(readdirSync(s.at("backups")).filter((f) => f.endsWith(".dump")).length, 1);
+  assert.equal(statSync(s.at("backups")).mode & 0o777, 0o700, "only root can look in or swap files");
+  assert.equal(statSync(s.at(`backups/${readdirSync(s.at("backups"))[0]}`)).mode & 0o777, 0o600);
 });
 
 test("update: an unhealthy new version goes back to the previous image and says where the backup is", () => {
@@ -161,15 +168,15 @@ test("update: a failing migration says whether the database changed; a failing d
 
 test("backup keeps BACKUP_KEEP dumps; restore only goes into an empty install", () => {
   const s = installed();
-  mkdirSync(s.at("data/backups"), { recursive: true });
-  for (const n of ["20200101-000000", "20200102-000000"]) writeFileSync(s.at(`data/backups/pbs-${n}.dump`), "x");
+  mkdirSync(s.at("backups"), { recursive: true });
+  for (const n of ["20200101-000000", "20200102-000000"]) writeFileSync(s.at(`backups/pbs-${n}.dump`), "x");
   const b = s.run("polarein", ["backup"], { BACKUP_KEEP: "2" });
   assert.equal(b.code, 0, b.out);
-  const left = readdirSync(s.at("data/backups")).filter((f) => f.endsWith(".dump")).sort();
+  const left = readdirSync(s.at("backups")).filter((f) => f.endsWith(".dump")).sort();
   assert.equal(left.length, 2);
   assert.equal(left[0], "pbs-20200102-000000.dump");
 
-  const dump = s.at(`data/backups/${left[1]}`);
+  const dump = s.at(`backups/${left[1]}`);
   s.clear();
   const refused = s.run("polarein", ["restore", dump, "--yes"]);
   assert.match(refused.out, /already has a workspace/);

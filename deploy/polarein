@@ -5,7 +5,8 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ENV_FILE="$ROOT/.env"
-BACKUPS="$ROOT/data/backups"
+# Outside the repository and everything a container mounts, so the app can never swap or edit what root restores from.
+BACKUPS="${PBS_BACKUP_DIR:-/var/lib/pbs-backups}"
 IMAGE=pbs-dedicated
 
 say() { printf '%s\n' "$*"; }
@@ -141,6 +142,8 @@ prepare_database() {
 
 require_root() { [ "$(id -u)" = 0 ] || die "Run this with sudo."; }
 
+backups_dir() { mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS" && chown root:root "$BACKUPS"; }
+
 require_docker() {
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then return 0; fi
   command -v apt-get >/dev/null 2>&1 || die "Install Docker with the compose plugin, and curl, then run this again."
@@ -157,9 +160,9 @@ cmd_install() {
   db_up
   [ "$(workspace_count)" = 0 ] || die "Already installed. Use: sudo deploy/polarein update"
 
-  mkdir -p "$ROOT/uploads" "$ROOT/data" "$BACKUPS"
+  mkdir -p "$ROOT/uploads" "$ROOT/data"
   chown -R 1000:1000 "$ROOT/uploads" "$ROOT/data" # the app runs as uid 1000
-  chown root:root "$BACKUPS"
+  backups_dir
 
   say "Building PBS (several minutes the first time)."
   dc build web
@@ -184,7 +187,7 @@ cmd_install() {
 
 # Writes a dump, reads all of it back, and only then gives it its name. Sets DUMP.
 dump_database() {
-  mkdir -p "$BACKUPS"
+  backups_dir || return 1
   DUMP="$BACKUPS/pbs-$(date -u +%Y%m%d-%H%M%S).dump"
   (umask 077 && dc exec -T db pg_dump -U pbs -d pbs -Fc </dev/null > "$DUMP.partial") || return 1
   [ -s "$DUMP.partial" ] || return 1
@@ -199,7 +202,7 @@ cmd_backup() {
   dump_database || die "The backup failed; no usable dump was written. Check the free disk space."
   say "Database: $DUMP"
   local files="${DUMP%.dump}.files.tar.gz"
-  (umask 077 && tar -czf "$files" -C "$ROOT" --exclude=data/backups uploads data) || die "The database is saved, but the files archive failed: $files"
+  (umask 077 && tar -czf "$files" -C "$ROOT" uploads data) || die "The database is saved, but the files archive failed: $files"
   say "Files:    $files"
   say "Keep a private copy of .env with them, away from this server."
   local keep="${BACKUP_KEEP:-$(env_get BACKUP_KEEP)}" old
@@ -232,7 +235,6 @@ cmd_restore() {
   if [ -f "$files" ]; then
     tar -xzf "$files" -C "$ROOT" uploads data
     chown -R 1000:1000 "$ROOT/uploads" "$ROOT/data"
-    [ ! -d "$BACKUPS" ] || chown -R root:root "$BACKUPS"
   else
     say "No files archive beside the dump, so only the database was restored."
   fi
@@ -322,7 +324,7 @@ usage() {
   say "  env-check               check .env without showing any value"
   say "  setup-token             a new setup link while setup is not finished"
   say "  emergency-admin <email> a one-time sign-in link for an owner or admin"
-  say "  backup                  database dump and files into data/backups"
+  say "  backup                  database dump and files into $BACKUPS"
   say "  restore <file.dump>     put a backup into an empty install"
 }
 
