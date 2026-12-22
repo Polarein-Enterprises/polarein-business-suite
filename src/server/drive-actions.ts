@@ -7,7 +7,7 @@ import { z } from "zod";
 import { isDriveId, type DriveCard, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
 import { driveAction, ctxOf, type DriveResult } from "./google/drive-action";
 import { requirePage } from "./pages";
-import { attachLinkToPage, linkDriveItem, requestDriveAccess, resolveDriveLinks, type AccessRequestResult } from "./google/drive-links";
+import { attachDriveLinkHere, attachLinkToPage, linkDriveItem, requestDriveAccess, resolveDriveLinks, type AccessRequestResult } from "./google/drive-links";
 import { listFolderBlockItems, type FolderBlockResult } from "./google/drive-folder-block";
 import { createDriveFolder, getDriveAncestors, listDriveFolder, listDriveRoots, rememberRecentFolder, searchDrive } from "./google/drive-list";
 
@@ -55,6 +55,14 @@ export async function linkDriveFile(input: { pageId: string; driveFileId: string
     const l = await linkDriveItem(u, i.driveFileId);
     await attachLinkToPage(l.linkId, i.pageId, u.workspaceId);
     return l;
+  });
+}
+/** An editor's pasted or copied Drive block re-links on this page, only when they can open the file in Google themselves. */
+export async function attachLinkHere(input: { pageId: string; linkId: string }): Promise<DriveResult<null>> {
+  return driveAction(async (u) => {
+    const i = z.object({ pageId: uuid, linkId: uuid }).parse(input);
+    await attachDriveLinkHere(u, i.pageId, i.linkId);
+    return null;
   });
 }
 /** What this viewer is shown for each link id (names only unless Google lets them open it). `fresh` is "Check again". */

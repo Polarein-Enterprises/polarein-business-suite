@@ -43,6 +43,21 @@ export async function attachLinkToPage(linkId: string, pageId: string, workspace
 }
 
 /**
+ * A pasted or copied Drive block has no row for its new page. An editor of that page may attach the link only if THEIR OWN Google
+ * check says open, so nothing is shown to anyone who couldn't already open the file. Otherwise NOT_FOUND, with no name.
+ */
+export async function attachDriveLinkHere(user: LinkUser, pageId: string, linkId: string, deps: DriveDeps = {}, now = new Date()): Promise<void> {
+  if (user.role === "guest") throw new DriveError("FORBIDDEN", "Google Drive isn't available to guests.");
+  const { requirePage } = await import("../pages");
+  await requirePage(user as never, pageId, "edit");
+  const [link] = await db.select().from(links).where(and(eq(links.id, linkId), eq(links.workspaceId, user.workspaceId)));
+  const conn = link ? await myConnection(user.id) : null;
+  const ok = !!conn && conn.status === "connected" && googleCaps(conn.scopes).driveRead && (await checkDriveAccess(ctxOf(user), conn.id, link!.driveFileId, {}, deps, now)).state === "open";
+  if (!link || !ok) throw new DriveError("NOT_FOUND", "That file isn't available.");
+  await attachLinkToPage(linkId, pageId, user.workspaceId);
+}
+
+/**
  * The ids among `linkIds` this viewer may be shown on `pageId`: none unless they can open the page, then only links recorded for it.
  */
 export async function linkIdsOnPage(user: LinkUser, pageId: string, linkIds: string[]): Promise<string[]> {

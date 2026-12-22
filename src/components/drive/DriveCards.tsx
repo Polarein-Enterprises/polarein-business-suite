@@ -16,7 +16,7 @@ import { IconArrowUpRight, IconLink } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { clampPreviewHeight, googleConnectUrl, defaultPreviewHeight, PREVIEW_HEIGHT, PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
 import { previewUrl } from "@/server/drive-preview-actions";
-import { linkDriveFile, requestAccess, resolveLinks } from "@/server/drive-actions";
+import { attachLinkHere, linkDriveFile, requestAccess, resolveLinks } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
 import type { PreviewAnswer } from "@/server/google/drive-preview";
 import type { AccessRequestResult } from "@/server/google/drive-links";
@@ -26,23 +26,25 @@ const DrivePicker = lazy(() => import("./DrivePicker").then((m) => ({ default: m
 export type DriveApi = {
   resolve: (pageId: string, linkIds: string[], fresh?: boolean) => Promise<DriveResult<DriveCard[]>>;
   request: (pageId: string, linkId: string, message: string | null) => Promise<DriveResult<AccessRequestResult>>;
+  attach: (pageId: string, linkId: string) => Promise<DriveResult<null>>;
   link: (pageId: string, driveFileId: string) => Promise<DriveResult<{ linkId: string; card: DriveCard }>>;
   preview: (pageId: string, linkId: string, fresh?: boolean) => Promise<DriveResult<PreviewAnswer | null>>;
 };
 const REAL: DriveApi = {
   resolve: (pageId, linkIds, fresh) => resolveLinks({ pageId, linkIds, fresh }),
   request: (pageId, linkId, message) => requestAccess({ pageId, linkId, message }),
+  attach: (pageId, linkId) => attachLinkHere({ pageId, linkId }),
   link: (pageId, driveFileId) => linkDriveFile({ pageId, driveFileId }),
   preview: (pageId, linkId, fresh) => previewUrl({ pageId, linkId, fresh }),
 };
 export const DriveApiContext = createContext<DriveApi>(REAL);
 
 /* One store for the page: cards by link id, loaded in batches (a page with 200 links asks for the first 50 at once). ---------- */
-type Store = { cards: Map<string, DriveCard>; failed: Set<string>; listeners: Set<() => void>; queue: Map<string, string>; /* link id -> the page that shows it */ timer: ReturnType<typeof setTimeout> | null; version: number };
+type Store = { cards: Map<string, DriveCard>; failed: Set<string>; tried: Set<string>; listeners: Set<() => void>; queue: Map<string, string>; /* link id -> the page that shows it */ timer: ReturnType<typeof setTimeout> | null; version: number };
 const stores = new WeakMap<DriveApi, Store>();
 const storeOf = (api: DriveApi): Store => {
   let s = stores.get(api);
-  if (!s) stores.set(api, (s = { cards: new Map(), failed: new Set(), listeners: new Set(), queue: new Map(), timer: null, version: 0 }));
+  if (!s) stores.set(api, (s = { cards: new Map(), failed: new Set(), tried: new Set(), listeners: new Set(), queue: new Map(), timer: null, version: 0 }));
   return s;
 };
 const emit = (s: Store) => (s.version++, s.listeners.forEach((l) => l()));
@@ -68,8 +70,19 @@ function load(api: DriveApi, ids: string[], pageId: string | null, fresh = false
     if (s.queue.size) load(api, [], page);
   }, 20);
 }
-/** The card for a link id, or "loading" until the first answer. */
-export function useDriveCard(linkId: string, pageId: string | null): { card: DriveCard | null; missing: boolean; again: () => void } {
+/**
+ * A pasted or copied Drive block has no row for its new page. An editor asks the server once per link per page per load to attach it
+ * (the server checks their own Google access); true when it was attached and the card should be asked for again.
+ */
+export async function attachOnce(api: DriveApi, pageId: string, linkId: string): Promise<boolean> {
+  const s = storeOf(api);
+  const key = `${pageId}:${linkId}`;
+  if (s.tried.has(key)) return false;
+  s.tried.add(key);
+  return (await api.attach(pageId, linkId)).ok;
+}
+/** The card for a link id, or "loading" until the first answer. `canEdit` lets an editor re-link a block pasted from another page. */
+export function useDriveCard(linkId: string, pageId: string | null, canEdit = false): { card: DriveCard | null; missing: boolean; again: () => void } {
   const api = useContext(DriveApiContext);
   const s = storeOf(api);
   const snap = useSyncExternalStore((l) => (s.listeners.add(l), () => void s.listeners.delete(l)), () => s.version, () => 0);
@@ -82,7 +95,11 @@ export function useDriveCard(linkId: string, pageId: string | null): { card: Dri
     emit(s);
     load(api, [linkId], pageId, true);
   }, [api, s, linkId, pageId]);
-  return { card: s.cards.get(linkId) ?? null, missing: s.failed.has(linkId), again };
+  const missing = s.failed.has(linkId);
+  useEffect(() => {
+    if (missing && canEdit && pageId) void attachOnce(api, pageId, linkId).then((ok) => ok && (s.failed.delete(linkId), again()));
+  }, [missing, canEdit, api, pageId, linkId, s, again]);
+  return { card: s.cards.get(linkId) ?? null, missing, again };
 }
 /** Puts a card the server just returned (after linking) into the store so the block draws at once. */
 export function primeDriveCard(api: DriveApi, card: DriveCard) {
@@ -98,9 +115,9 @@ const connectHref = (set: "connect" | "drive_view") => googleConnectUrl({ set, r
 const shell = "flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-canvas px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3";
 const act = "max-[767px]:h-11";
 
-export function DriveCardView({ linkId, pageId, className }: { linkId: string; pageId: string | null; className?: string }) {
+export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: string; pageId: string | null; className?: string; canEdit?: boolean }) {
   const api = useContext(DriveApiContext);
-  const { card, missing, again } = useDriveCard(linkId, pageId);
+  const { card, missing, again } = useDriveCard(linkId, pageId, canEdit);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);

@@ -7,7 +7,7 @@
  */
 import { createReactBlockSpec } from "@blocknote/react";
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { DriveApiContext, DriveCardView, primeDriveCard } from "@/components/drive/DriveCards";
+import { attachOnce, DriveApiContext, DriveCardView, primeDriveCard } from "@/components/drive/DriveCards";
 import { FileIcon, FolderIcon } from "@/components/drive/drive-icons";
 import { KIND_LABEL, NewGoogleFileDialog, SAVE_OFF_HINT, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { Button } from "@/components/ui/Button";
@@ -90,6 +90,7 @@ function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view
 }
 
 export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort, onAdd, onPlace, api = REAL }: { linkId: string; view: View; sort: Sort; pageId: string | null; canAdd: boolean; onView: (v: View) => void; onSort: (s: Sort) => void; onAdd: (file: DriveItem) => Promise<string | null>; /** puts the new file on the page (GW-11) */ onPlace?: (c: Created) => void; api?: FolderApi }) {
+  const driveApi = useContext(DriveApiContext);
   const [trail, setTrail] = useState<FolderCrumb[]>([]);
   const [data, setData] = useState<FolderBlockResult | null>(null);
   const [items, setItems] = useState<DriveItem[]>([]);
@@ -112,14 +113,18 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
     const r = await api({ pageId, linkId, subfolderId: sub, cursor: o.cursor, sort, fresh: o.fresh });
     if (n !== seq.current) return; // a newer request replaced this one
     setBusy(false);
-    if (!r.ok) return setError(r.error);
+    if (!r.ok) {
+      // a folder block pasted from another page: an editor re-links it once, then asks again
+      if (r.code === "NOT_FOUND" && canAdd && (await attachOnce(driveApi, pageId, linkId))) return void load(o);
+      return setError(r.error);
+    }
     setError(null);
     setData(r.data);
     at.current = Date.now();
     const l: DriveListing | null = r.data.listing;
     setItems((cur) => (o.cursor ? [...cur, ...(l?.items ?? [])] : (l?.items ?? [])));
     setNext(l?.next ?? null);
-  }, [api, pageId, linkId, sub, sort]);
+  }, [api, driveApi, canAdd, pageId, linkId, sub, sort]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {

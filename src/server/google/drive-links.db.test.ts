@@ -314,3 +314,40 @@ test("access requests: 20 a day per person, and a linker who can't open the page
     await w.cleanup();
   }
 });
+
+test("a pasted link re-links on a new page only for an editor who can open the file in Google", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { attachDriveLinkHere, resolveDriveLinks } = await import("./drive-links");
+    await w.conn(w.ana, w.ws.id);
+    await w.conn(w.bo, w.ws.id);
+    await w.conn(w.dee, w.ws.id);
+    w.d.add({ id: "PASTEFILE01", name: "Plan", acl: "*" });
+    w.d.add({ id: "PASTEFILE02", name: "Secret", acl: ["tok-dee"] });
+    const { linkId } = await w.link("PASTEFILE01");
+    const mk = async (ownerId: string) => (await w.db.insert(w.schema.pages).values({ workspaceId: w.ws.id, ownerId, createdBy: ownerId, position: "a3", title: "ZZ paste" }).returning())[0];
+    const np = await mk(w.dee.id);
+    await w.db.insert(w.schema.pageShares).values([{ pageId: np.id, userId: w.ana.id, level: "edit", createdBy: w.dee.id }, { pageId: np.id, userId: w.bo.id, level: "view", createdBy: w.dee.id }, { pageId: np.id, userId: w.cy.id, level: "view", createdBy: w.dee.id }]);
+    const rows = () => w.db.select().from(w.schema.driveLinkPages).where(eq(w.schema.driveLinkPages.pageId, np.id));
+    const code = (e: { code?: string }) => e.code;
+    // viewer who can't edit, guest, other workspace: refused, no row
+    await assert.rejects(attachDriveLinkHere(w.U(w.bo), np.id, linkId, w.deps));
+    await assert.rejects(attachDriveLinkHere(w.U(w.cy), np.id, linkId, w.deps), (e: { code?: string }) => e.code === "FORBIDDEN");
+    await assert.rejects(attachDriveLinkHere(w.U(w.other), np.id, linkId, w.deps));
+    assert.equal((await rows()).length, 0);
+    // an editor whose own Google check is no_access: NOT_FOUND, no row
+    const { linkDriveItem } = await import("./drive-links");
+    const sec = await linkDriveItem(w.U(w.dee), "PASTEFILE02", w.deps);
+    await assert.rejects(attachDriveLinkHere(w.U(w.ana), np.id, sec.linkId, w.deps), (e: { code?: string }) => code(e) === "NOT_FOUND");
+    // a link from another workspace: NOT_FOUND
+    const [foreign] = await w.db.insert(w.schema.driveFileLinks).values({ workspaceId: w.ws2.id, driveFileId: "FOREIGNFILE1", kind: "file", name: "x", mimeType: "text/plain", previewKind: "other", webViewLink: "https://drive.google.com/file/d/FOREIGNFILE1/view", firstLinkedBy: w.other.id } as never).returning();
+    await assert.rejects(attachDriveLinkHere(w.U(w.ana), np.id, foreign.id, w.deps), (e: { code?: string }) => code(e) === "NOT_FOUND");
+    assert.equal((await rows()).length, 0);
+    // the editor who can open it attaches it, and it then resolves
+    await attachDriveLinkHere(w.U(w.ana), np.id, linkId, w.deps);
+    assert.equal((await rows()).length, 1);
+    assert.equal((await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: np.id }, w.deps))[0]?.state, "open");
+  } finally {
+    await w.cleanup();
+  }
+});

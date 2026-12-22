@@ -17,14 +17,14 @@ import { HostPageContext } from "../components/ComponentBlock";
 type Props = { linkId: string; editable: boolean; display: DriveDisplay; height: number; onCopied: (fileId: string, name: string, exported: boolean) => void; onLink: (l: { linkId: string; card: { name: string } }) => void; onDisplay: (d: DriveDisplay) => void; onHeight: (h: number) => void };
 
 /** The card, or (when asked, and only for a viewer whose card is open) a live preview or the image itself. */
-function Shown({ linkId, pageId, display, height, onHeight }: Pick<Props, "linkId" | "display" | "height" | "onHeight"> & { pageId: string | null }) {
-  const { card } = useDriveCard(linkId, pageId);
+function Shown({ linkId, pageId, editable, display, height, onHeight }: Pick<Props, "linkId" | "editable" | "display" | "height" | "onHeight"> & { pageId: string | null }) {
+  const { card } = useDriveCard(linkId, pageId, editable);
   const o = card?.state === "open" ? card.open : undefined;
   if (card && o && display !== "card") {
     if (o.previewKind === "image") return <DriveImage linkId={linkId} pageId={pageId} name={card.name} />;
     if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} />;
   }
-  return <DriveCardView linkId={linkId} pageId={pageId} className="flex-1" />;
+  return <DriveCardView linkId={linkId} pageId={pageId} canEdit={editable} className="flex-1" />;
 }
 
 function DriveFileView({ linkId, editable, display, height, onCopied, onLink, onDisplay, onHeight }: Props) {
@@ -41,7 +41,7 @@ function DriveFileView({ linkId, editable, display, height, onCopied, onLink, on
     <div className="group/drive w-full" contentEditable={false}>
       {linkId ? (
         <div className="flex items-center gap-1.5 max-sm:flex-col max-sm:items-stretch">
-          <Shown linkId={linkId} pageId={pageId} display={display} height={height} onHeight={onHeight} />
+          <Shown linkId={linkId} pageId={pageId} editable={editable} display={display} height={height} onHeight={onHeight} />
           {editable && canShow ? (
             <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => onDisplay(display === "card" ? (isImage ? "inline" : "preview") : "card")}>
               {display === "card" ? (isImage ? "Show image" : "Show preview") : "Card"}
