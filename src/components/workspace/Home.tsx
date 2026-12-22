@@ -10,6 +10,7 @@ import { useDndMonitor } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { saveHomeLayout, saveWorkspaceHomeLayout } from "@/server/home-actions";
@@ -20,7 +21,7 @@ import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconEye, IconEyeOff, IconGear, IconGrip, IconPlus, IconSliders } from "@/components/ui/icons";
 import { CATALOGUE } from "@/lib/components";
-import { BUILTIN, DEFAULT_LAYOUT, HOME_KINDS, MAX_WIDGETS, SIZE_LABEL, SIZES, newWidget, type Layout, type Size, type Widget, type WidgetType } from "@/lib/home-layout";
+import { BUILTIN, DEFAULT_LAYOUT, HOME_KINDS, MAX_WIDGETS, SIZES, newWidget, type Layout, type Size, type Widget, type WidgetType } from "@/lib/home-layout";
 import { useMotionPref } from "@/lib/motion";
 import type { Kind } from "@/lib/components";
 import { FrameCtx, Section, type HomeData } from "./widgets";
@@ -46,6 +47,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
   const [wsLayout, setWsLayout] = useState(workspaceLayout);
   const [editing, setEditing] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const t = useTranslations("workspace.home");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<Layout | null>(null);
 
@@ -62,9 +64,9 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
     const next = pending.current;
     if (!next) return;
     pending.current = null;
-    setStatus("Saving…");
+    setStatus(t("saving"));
     void saveHomeLayout(next).then((r) => {
-      setStatus(r.ok ? "Saved" : r.error);
+      setStatus(r.ok ? t("saved") : r.error);
       if (r.ok) refreshIfMissing(next);
     });
   };
@@ -111,29 +113,29 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
   };
 
   const reset = () => {
-    if (!confirm(`Reset the home to the ${wsLayout ? "workspace default" : "default layout"}? Your own layout is removed.`)) return;
+    if (!confirm(t("resetConfirm", { to: wsLayout ? "workspace" : "default" }))) return;
     if (timer.current) clearTimeout(timer.current);
     pending.current = null;
     morph(() => {
       setLayout(wsLayout ?? DEFAULT_LAYOUT);
       setFrom(wsLayout ? "workspace" : "default");
     });
-    setStatus("Saving…");
+    setStatus(t("saving"));
     void saveHomeLayout(null).then((r) => {
-      setStatus(r.ok ? "Reset" : r.error);
+      setStatus(r.ok ? t("wasReset") : r.error);
       if (r.ok) refreshIfMissing(wsLayout ?? DEFAULT_LAYOUT);
     });
   };
   const saveAsDefault = () => {
-    setStatus("Saving…");
+    setStatus(t("saving"));
     void saveWorkspaceHomeLayout(layout).then((r) => {
       if (r.ok) setWsLayout(layout);
-      setStatus(r.ok ? "Saved as the workspace default" : r.error);
+      setStatus(r.ok ? t("savedAsDefault") : r.error);
     });
   };
   const clearDefault = () => {
-    if (!confirm("Clear the workspace default? People without their own layout get the built-in one.")) return;
-    setStatus("Saving…");
+    if (!confirm(t("clearConfirm"))) return;
+    setStatus(t("saving"));
     void saveWorkspaceHomeLayout(null).then((r) => {
       if (!r.ok) return setStatus(r.error);
       setWsLayout(null);
@@ -141,7 +143,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
         morph(() => (setLayout(DEFAULT_LAYOUT), setFrom("default")));
         refreshIfMissing(DEFAULT_LAYOUT);
       }
-      setStatus("Workspace default cleared");
+      setStatus(t("defaultCleared"));
     });
   };
   const done = () => {
@@ -152,7 +154,7 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
   const shown = editing ? layout.widgets : layout.widgets.filter((w) => !w.hidden);
   const customize = (
     <Button size="sm" variant="ghost" icon={<IconSliders size={14} />} onClick={() => (setStatus(null), setEditing(true))} className="-mr-2.5">
-      Customize
+      {t("customize")}
     </Button>
   );
   const greetingFirst = shown[0]?.type === "greeting";
@@ -164,25 +166,25 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
       {editing ? (
         <div className="sticky top-0 z-20 -mx-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-canvas frost px-2 py-2">
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="text-md font-semibold text-ink">Customize home</span>
+            <span className="text-md font-semibold text-ink">{t("customizeHome")}</span>
             <span role="status" className="truncate text-sm text-ink-3">
-              {status ?? (from === "person" ? "Your own layout" : from === "workspace" ? "The workspace default; changes make it yours" : "The default layout; changes make it yours")}
+              {status ?? t(`from.${from}`)}
             </span>
           </span>
           <AddWidget onAdd={add} full={layout.widgets.length >= MAX_WIDGETS} />
           <Button size="sm" variant="ghost" onClick={reset} disabled={from !== "person"}>
-            Reset to default
+            {t("resetToDefault")}
           </Button>
           <Button size="sm" variant="ghost" onClick={saveAsDefault}>
-            Save as workspace default
+            {t("saveAsDefault")}
           </Button>
           {wsLayout ? (
             <Button size="sm" variant="ghost" onClick={clearDefault}>
-              Clear workspace default
+              {t("clearDefault")}
             </Button>
           ) : null}
           <Button size="sm" variant="primary" onClick={done}>
-            Done
+            {t("done")}
           </Button>
         </div>
       ) : greetingFirst || !shown.length ? null : ( /* empty home: its own "Customize home" button below is the only one */
@@ -201,10 +203,10 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
         </SortableContext>
         {!shown.length ? (
           <div className="flex flex-col items-start gap-3 border-t border-line py-6">
-            <p className="text-sm text-ink-3">Nothing on your home. {editing ? "Add a widget above." : null}</p>
+            <p className="text-sm text-ink-3">{t("empty")} {editing ? t("addAbove") : null}</p>
             {editing ? null : (
               <Button size="sm" variant="primary" icon={<IconSliders size={14} />} onClick={() => (setStatus(null), setEditing(true))}>
-                Customize home
+                {t("customizeHome")}
               </Button>
             )}
           </div>
@@ -216,7 +218,8 @@ export function Home({ initial, from: initialFrom, workspaceLayout, data }: { in
 
 /** One widget on the grid. In edit mode: a dashed hairline, the drag handle and the widget's controls. */
 function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; editing: boolean; data: HomeData; onChange: (patch: Partial<Widget>, animate?: boolean) => void; onRemove: () => void; children: ReactNode }) {
-  const title = widgetTitle(w);
+  const t = useTranslations("workspace.home");
+  const title = widgetTitle(w, t);
   const s = useSortable({
     id: `widget:${w.id}`,
     disabled: !editing,
@@ -239,8 +242,8 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
             ref={s.setActivatorNodeRef}
             {...s.attributes}
             {...s.listeners}
-            aria-label={`Move ${title}`}
-            aria-roledescription="draggable widget"
+            aria-label={t("move", { title })}
+            aria-roledescription={t("dragRole")}
             className="-ml-1 grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink active:cursor-grabbing"
           >
             <IconGrip size={14} />
@@ -249,16 +252,16 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
         controls: (
           <span className="flex shrink-0 items-center gap-1">
             <span className="hidden @min-[320px]:block">
-              <Segmented label={`Width of ${title}`} value={String(w.size)} onChange={(v) => onChange({ size: Number(v) as Size })} options={SIZES.map((n) => [String(n), SIZE_LABEL[n]])} />
+              <Segmented label={t("widthOf", { title })} value={String(w.size)} onChange={(v) => onChange({ size: Number(v) as Size })} options={SIZES.map((n) => [String(n), t(`size.${n}`)])} />
             </span>
-            <IconButton size="sm" label={w.hidden ? `Show ${title}` : `Hide ${title}`} icon={w.hidden ? <IconEyeOff size={15} /> : <IconEye size={15} />} onClick={() => onChange({ hidden: !w.hidden })} aria-pressed={w.hidden} />
+            <IconButton size="sm" label={w.hidden ? t("show", { title }) : t("hide", { title })} icon={w.hidden ? <IconEyeOff size={15} /> : <IconEye size={15} />} onClick={() => onChange({ hidden: !w.hidden })} aria-pressed={w.hidden} />
             {settings && "own" in settings ? settings.own : null}
             {settings && "form" in settings ? (
-              <Popover align="end" className="flex max-h-(--radix-popover-content-available-height) w-80 flex-col gap-3 overflow-y-auto overscroll-contain p-3" trigger={<IconButton size="sm" label={`${title} settings`} icon={<IconGear size={15} />} />}>
+              <Popover align="end" className="flex max-h-(--radix-popover-content-available-height) w-80 flex-col gap-3 overflow-y-auto overscroll-contain p-3" trigger={<IconButton size="sm" label={t("settingsOf", { title })} icon={<IconGear size={15} />} />}>
                 {settings.form}
               </Popover>
             ) : null}
-            <IconButton size="sm" label={`Remove ${title}`} icon={<IconClose size={15} />} onClick={onRemove} />
+            <IconButton size="sm" label={t("remove", { title })} icon={<IconClose size={15} />} onClick={onRemove} />
           </span>
         ),
       }
@@ -279,7 +282,7 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
         {editing && w.hidden ? (
           <div className="h-full opacity-60">
             <Section title={title}>
-              <p className="py-3 text-sm text-ink-3">Hidden. Only you see it here, while customizing.</p>
+              <p className="py-3 text-sm text-ink-3">{t("hidden")}</p>
             </Section>
           </div>
         ) : (
@@ -292,6 +295,7 @@ function Frame({ w, editing, data, onChange, onRemove, children }: { w: Widget; 
 
 function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => void; full: boolean }) {
   const [open, setOpen] = useState(false);
+  const t = useTranslations("workspace.home");
   const pick = (type: WidgetType, kind?: Kind) => (onAdd(type, kind), setOpen(false));
   const item = (key: string, name: string, description: string, onClick: () => void) => (
     <li key={key}>
@@ -310,15 +314,15 @@ function AddWidget({ onAdd, full }: { onAdd: (type: WidgetType, kind?: Kind) => 
       className="max-h-(--radix-popover-content-available-height) w-80 overflow-y-auto overscroll-contain p-2"
       trigger={
         <Button size="sm" variant="secondary" icon={<IconPlus size={14} />} disabled={full}>
-          Add widget
+          {t("addWidget")}
         </Button>
       }
     >
-      <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">Home</p>
+      <p className="px-2 pt-1 pb-1 text-xs font-medium text-ink-3">{t("home")}</p>
       <ul className="flex flex-col">
-        {BUILTIN.map((b) => item(b.type, b.name, b.description, () => pick(b.type)))}
+        {BUILTIN.map((b) => item(b.type, t(`builtin.${b.type}.name`), t(`builtin.${b.type}.description`), () => pick(b.type)))}
       </ul>
-      <p className="px-2 pt-3 pb-1 text-xs font-medium text-ink-3">Page components</p>
+      <p className="px-2 pt-3 pb-1 text-xs font-medium text-ink-3">{t("pageComponents")}</p>
       <ul className="flex flex-col">{components.map((c) => item(c.key, c.name, c.description, () => pick("component", c.kind!)))}</ul>
     </Popover>
   );

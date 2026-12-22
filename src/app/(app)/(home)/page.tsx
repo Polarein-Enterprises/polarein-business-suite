@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { ClientHome } from "@/components/workspace/ClientHome";
 import { isClient } from "@/lib/access";
 import { listClientNav } from "@/server/client-shell";
@@ -11,7 +12,8 @@ import { getHomeExtras, getWorkspaceHome } from "@/server/workspace";
 /** The tab shows the organisation's name, so a rename (Settings ▸ Organisation ▸ General) or a switch shows at once. */
 export async function generateMetadata() {
   const ws = await getWorkspace((await getCurrentUser()).workspaceId);
-  return { title: ws?.name || "Workspace" };
+  const t = await getTranslations("workspace.home");
+  return { title: ws?.name || t("title") };
 }
 
 /** The Workspace home: widgets laid out per person (or the workspace default), src/components/workspace/Home.tsx. */
@@ -24,7 +26,8 @@ export default async function WorkspacePage() {
   if (isClient(user)) {
     const nav = await listClientNav(user);
     if (nav.pages.length === 1 && !nav.views.length) redirect(`/p/${nav.pages[0].id}`);
-    return <ClientHome name={ws?.name ?? "Workspace"} nav={nav} />;
+    const t = await getTranslations("workspace.home");
+    return <ClientHome name={ws?.name ?? t("title")} nav={nav} />;
   }
   const { layout, from } = resolveLayout(user.settings?.[LAYOUT_KEY], ws?.settings?.[LAYOUT_KEY]);
   const shows = (t: string) => layout.widgets.some((w) => w.type === t && !w.hidden);

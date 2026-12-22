@@ -6,6 +6,7 @@
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useContext, useEffect, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import { createPage } from "@/server/actions";
 import { capture } from "@/server/capture-actions";
@@ -19,8 +20,10 @@ import { IconMeetings, IconPage, IconPencil, IconPlus, IconTable } from "@/compo
 import { fieldClass } from "@/components/ui/Input";
 import type { Widget } from "@/lib/home-layout";
 import { localToday, type Task } from "@/lib/components";
-import { dateLabel, groupTasks } from "@/lib/home-hub";
-import { Check, Empty, FrameCtx, Glyph, HEADER_LINK, ROW_HOVER, Section, Title, ago, control, plural, tsOptions, useMounted, type HomeData, type Props } from "./widgets";
+import { groupTasks } from "@/lib/home-hub";
+import { formatDate, formatTime } from "@/lib/format";
+import { useUserLocale } from "@/i18n/user-locale";
+import { Check, Empty, FrameCtx, Glyph, HEADER_LINK, ROW_HOVER, Section, Title, control, tsOptions, useAgo, useMounted, type HomeData, type Props } from "./widgets";
 import { PageLink } from "./PageLink";
 
 const pageGlyph = (emoji: string | null, kind?: string) => <Glyph emoji={emoji} fallback={kind === "database" ? <IconTable size={16} className="text-ink-3" /> : <IconPage size={16} className="text-ink-3" />} />;
@@ -33,9 +36,13 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
   const mounted = useMounted();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
+  const t = useTranslations("workspace.home");
+  const loc = useUserLocale();
+  const browser = new Intl.DateTimeFormat().resolvedOptions();
   const now = new Date();
-  const h = now.getHours();
-  const hello = !mounted ? "Hello" : h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : "Good evening"; // 17:00 to 04:59 is evening, so a late night is never "morning"
+  // The hour in the chosen time zone, else the browser's, so the greeting agrees with the date below.
+  const h = loc.timeZone ? Number(formatTime(now, { language: "en", timeZone: loc.timeZone }, { locale: "en-GB", timeZone: loc.timeZone }, { hour: "2-digit", hourCycle: "h23" })) : now.getHours();
+  const time = !mounted ? "none" : h >= 5 && h < 12 ? "morning" : h >= 12 && h < 17 ? "afternoon" : "evening"; // 17:00 to 04:59 is evening, so a late night is never "morning"
   const first = data.meName.split(/\s+/)[0];
   const { counts } = data;
   const make = (fn: () => ReturnType<typeof createPage>) =>
@@ -45,7 +52,7 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
       if (!r.ok) return setError(r.error);
       router.push(`/p/${r.data}`);
     });
-  const title = w.settings.title || `${hello}${first ? `, ${first}` : ""}`;
+  const title = w.settings.title || t("greeting", { time, named: first ? "yes" : "no", name: first });
   return (
     <header className="flex flex-col gap-3 pb-1">
       <div className="flex min-h-9 items-start justify-between gap-3">
@@ -57,11 +64,11 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
             </span>
           </h1>
           <p className="num text-sm text-ink-3" suppressHydrationWarning>
-            {mounted ? now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) : " "}
+            {mounted ? formatDate(now, loc, browser, { weekday: "long", day: "numeric", month: "long" }) : " "}
             {w.settings.showStats ? (
               <>
                 {" · "}
-                <span className="text-ink-2">{data.workspaceName}</span> · {plural(counts.teamspaces, "teamspace")} · {plural(counts.pages, "page")} · {counts.people} {counts.people === 1 ? "person" : "people"}
+                <span className="text-ink-2">{data.workspaceName}</span> · {t("teamspaces", { count: counts.teamspaces })} · {t("pages", { count: counts.pages })} · {t("people", { count: counts.people })}
               </>
             ) : null}
           </p>
@@ -71,21 +78,21 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
       {w.settings.actions ? (
         <div className="flex flex-wrap items-center gap-2" aria-busy={pending}>
           <Button size="md" variant="primary" icon={<IconPlus size={14} />} disabled={pending} onClick={() => make(() => createPage({ teamspaceId: null }))}>
-            New page
+            {t("newPage")}
           </Button>
           <Button size="md" variant="secondary" icon={<IconTable size={14} />} disabled={pending} onClick={() => make(() => createDatabase({ teamspaceId: null, template: "blank" }))}>
-            New table
+            {t("newTable")}
           </Button>
           <Button size="md" variant="secondary" asChild>
             <Link href="/meetings">
               <IconMeetings size={14} />
-              Start meeting
+              {t("startMeeting")}
             </Link>
           </Button>
           <Button size="md" variant="secondary" asChild>
             <Link href="/capture">
               <IconPencil size={14} />
-              Capture
+              {t("capture")}
             </Link>
           </Button>
           {error ? (
@@ -103,6 +110,9 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
 
 export function Tasks({ w }: Omit<Props<"tasks">, "set" | "data">) {
   const s = w.settings;
+  const th = useTranslations("workspace.home");
+  const tt = useTranslations("workspace.home.tasks");
+  const loc = useUserLocale();
   const [state, setState] = useState<{ tasks: Task[] } | { error: string } | null>(null);
   const today = useMounted() ? localToday() : null;
   useEffect(() => {
@@ -116,39 +126,49 @@ export function Tasks({ w }: Omit<Props<"tasks">, "set" | "data">) {
   const all = state && "tasks" in state ? state.tasks : null;
   const groups = all && today ? groupTasks(all.filter((t) => s.undated || t.due), today, s.count) : [];
   const total = all?.filter((t) => s.undated || t.due).length ?? 0;
+  /** "Today", "Tomorrow", "Yesterday", else "Mon, 21 Dec" (as src/lib/home-hub.ts dateLabel, in the person's words). */
+  const dueLabel = (iso: string) => {
+    const at = new Date(`${iso}T00:00:00Z`);
+    const from = new Date(`${today}T00:00:00Z`);
+    const diff = Math.round((at.getTime() - from.getTime()) / 86_400_000);
+    if (diff === 0) return tt("day.today");
+    if (diff === 1) return tt("day.tomorrow");
+    if (diff === -1) return tt("day.yesterday");
+    return formatDate(iso, loc, { locale: "en-GB", timeZone: "UTC" }, { weekday: "short", day: "numeric", month: "short", year: at.getUTCFullYear() === from.getUTCFullYear() ? undefined : "numeric" });
+  };
   return (
-    <Section title="My tasks" count={total}>
+    <Section title={th("builtin.tasks.name")} count={total}>
       {state && "error" in state ? (
         <Empty>{state.error}</Empty>
       ) : !all ? (
         <SkeletonText lines={4} className="py-2 text-base" gap="10px" />
       ) : !groups.length ? (
-        <Empty>Nothing open is assigned to you. Tasks show here when a table has a Person and a Status column and you are the Person.</Empty>
+        <Empty>{tt("empty")}</Empty>
       ) : (
         <div className="flex flex-col gap-2 pb-2">
           {groups.map((g) => (
             <div key={g.key} className="flex flex-col">
               <h3 className={cx("pt-2 pb-0.5 text-xs font-medium", g.key === "overdue" ? "text-danger-ink" : "text-ink-3")}>
-                {g.label} <span className="num font-normal">{g.tasks.length}</span>
+                {tt(`group.${g.key}`)} <span className="num font-normal">{g.tasks.length}</span>
               </h3>
               <ul>
                 {g.tasks.map((t) => (
                   <li key={t.id} className="border-b border-line">
                     <Link href={`/p/${t.id}`} className={cx("group flex min-h-(--row-list) items-center gap-3 py-1.5", ROW_HOVER)}>
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <Title>{t.title || "Untitled"}</Title>
+                        <Title>{t.title || th("untitled")}</Title>
                         <span className="truncate text-sm text-ink-3 @min-[560px]:hidden">{[t.status, t.tableTitle].filter(Boolean).join(" · ")}</span>
                       </span>
                       {t.status ? <span className="hidden shrink-0 text-sm text-ink-2 @min-[560px]:block">{t.status}</span> : null}
                       <span className="hidden w-32 shrink-0 truncate text-sm text-ink-3 @min-[560px]:block">{t.tableTitle}</span>
-                      <span className={cx("num w-20 shrink-0 text-right text-sm", t.overdue ? "text-danger-ink" : "text-ink-2")}>{t.due ? dateLabel(t.due, today!) : ""}</span>
+                      <span className={cx("num w-20 shrink-0 text-right text-sm", t.overdue ? "text-danger-ink" : "text-ink-2")}>{t.due ? dueLabel(t.due) : ""}</span>
                     </Link>
                   </li>
                 ))}
               </ul>
             </div>
           ))}
-          {total > s.count ? <p className="num text-sm text-ink-3">{total - s.count} more</p> : null}
+          {total > s.count ? <p className="num text-sm text-ink-3">{tt("more", { count: total - s.count })}</p> : null}
         </div>
       )}
     </Section>
@@ -156,12 +176,13 @@ export function Tasks({ w }: Omit<Props<"tasks">, "set" | "data">) {
 }
 
 export function TasksForm({ w, set }: Omit<Props<"tasks">, "data">) {
+  const t = useTranslations("workspace.home.tasks");
   return (
     <>
-      <Row label={`Show ${w.settings.count} tasks`}>
+      <Row label={t("count", { count: w.settings.count })}>
         <input type="range" min={3} max={20} value={w.settings.count} onChange={(e) => set({ count: Number(e.target.value) })} />
       </Row>
-      <Check label="Include tasks with no due date" checked={w.settings.undated} onChange={(undated) => set({ undated })} />
+      <Check label={t("undated")} checked={w.settings.undated} onChange={(undated) => set({ undated })} />
     </>
   );
 }
@@ -173,13 +194,16 @@ const LIVE = new Set(["recording", "paused"]);
 export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
   const mounted = useMounted();
   const list = data.meetings;
+  const th = useTranslations("workspace.home");
+  const tm = useTranslations("workspace.home.meetings");
+  const loc = useUserLocale();
   return (
     <Section
-      title="Today's meetings"
+      title={th("builtin.meetings.name")}
       count={list?.length}
       action={
         <Link href="/meetings" className={HEADER_LINK}>
-          All meetings
+          {tm("all")}
         </Link>
       }
     >
@@ -187,9 +211,9 @@ export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
         <SkeletonText lines={3} className="py-2 text-base" gap="10px" />
       ) : !list.length ? (
         <div className="flex flex-col items-start gap-2 py-3">
-          <p className="text-sm text-ink-3">Nothing on today. Record or schedule one and it shows here with its join link.</p>
+          <p className="text-sm text-ink-3">{tm("empty")}</p>
           <Link href="/meetings" className="text-sm font-medium text-accent-text hover:underline hover:underline-offset-4">
-            Open Meetings
+            {tm("open")}
           </Link>
         </div>
       ) : (
@@ -198,13 +222,13 @@ export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
             <li key={m.id} className="border-b border-line">
               <Link href={`/meetings/${m.id}`} className={cx("group flex min-h-(--row-list) items-center gap-3 py-1.5", ROW_HOVER)}>
                 <span className="num w-12 shrink-0 text-sm text-ink-3" suppressHydrationWarning>
-                  {mounted ? new Date(m.heldAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : ""}
+                  {mounted ? formatTime(m.heldAt, loc, new Intl.DateTimeFormat().resolvedOptions()) : ""}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <Title>{m.title || "Untitled meeting"}</Title>
-                  <span className="truncate text-sm text-ink-3">{[m.contextName, m.attendeeCount ? plural(m.attendeeCount, "person") : null].filter(Boolean).join(" · ") || m.typeName || ""}</span>
+                  <Title>{m.title || tm("untitled")}</Title>
+                  <span className="truncate text-sm text-ink-3">{[m.contextName, m.attendeeCount ? th("people", { count: m.attendeeCount }) : null].filter(Boolean).join(" · ") || m.typeName || ""}</span>
                 </span>
-                {LIVE.has(m.status) ? <span className="shrink-0 text-sm font-medium text-accent-text">Live</span> : m.status === "scheduled" ? <span className="shrink-0 text-sm text-ink-2">Upcoming</span> : null}
+                {LIVE.has(m.status) ? <span className="shrink-0 text-sm font-medium text-accent-text">{tm("live")}</span> : m.status === "scheduled" ? <span className="shrink-0 text-sm text-ink-2">{tm("upcoming")}</span> : null}
               </Link>
             </li>
           ))}
@@ -215,8 +239,9 @@ export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
 }
 
 export function MeetingsForm({ w, set }: Omit<Props<"meetings">, "data">) {
+  const t = useTranslations("workspace.home.meetings");
   return (
-    <Row label={`Show ${w.settings.count} meetings`}>
+    <Row label={t("count", { count: w.settings.count })}>
       <input type="range" min={3} max={15} value={w.settings.count} onChange={(e) => set({ count: Number(e.target.value) })} />
     </Row>
   );
@@ -227,6 +252,8 @@ export function MeetingsForm({ w, set }: Omit<Props<"meetings">, "data">) {
 type PageRow = { id: string; title: string; iconEmoji: string | null; kind?: string; teamspace: string | null; at: Date | null; who?: string | null };
 
 function PageRows({ rows, empty }: { rows: PageRow[]; empty: string }) {
+  const th = useTranslations("workspace.home");
+  const ago = useAgo();
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
     <ul>
@@ -237,8 +264,8 @@ function PageRows({ rows, empty }: { rows: PageRow[]; empty: string }) {
             <PageLink id={p.id} title={p.title} glyph={glyph} className={cx("group flex min-h-(--row-list) items-center gap-3 py-1.5", ROW_HOVER)}>
               {glyph}
               <span className="flex min-w-0 flex-1 flex-col">
-                <Title>{p.title || "Untitled"}</Title>
-                <span className="truncate text-sm text-ink-3">{[p.who, p.teamspace ?? "My pages"].filter(Boolean).join(" · ")}</span>
+                <Title>{p.title || th("untitled")}</Title>
+                <span className="truncate text-sm text-ink-3">{[p.who, p.teamspace ?? th("myPages")].filter(Boolean).join(" · ")}</span>
               </span>
               <span className="num shrink-0 text-sm text-ink-3" suppressHydrationWarning>
                 {p.at ? ago(p.at) : ""}
@@ -256,9 +283,10 @@ const inTeamspace = (filter: string | null, id: string | null) => !filter || (fi
 export function Visited({ w, data }: Omit<Props<"visited">, "set">) {
   const s = w.settings;
   const rows = data.visited.filter((p) => inTeamspace(s.teamspace, p.teamspaceId)).slice(0, s.count);
+  const t = useTranslations("workspace.home");
   return (
-    <Section title="Recently visited">
-      <PageRows rows={rows.map((p) => ({ ...p, at: p.visitedAt }))} empty="Pages you open show up here, newest first." />
+    <Section title={t("builtin.visited.name")}>
+      <PageRows rows={rows.map((p) => ({ ...p, at: p.visitedAt }))} empty={t("visitedEmpty")} />
     </Section>
   );
 }
@@ -266,23 +294,25 @@ export function Visited({ w, data }: Omit<Props<"visited">, "set">) {
 export function Activity({ w, data }: Omit<Props<"activity">, "set">) {
   const s = w.settings;
   const rows = data.recent.filter((p) => p.editorId && p.editorId !== data.meId && inTeamspace(s.teamspace, p.teamspaceId)).slice(0, s.count);
+  const t = useTranslations("workspace.home");
   return (
-    <Section title="Activity">
-      <PageRows rows={rows.map((p) => ({ ...p, at: p.lastEditedAt, who: p.editorName }))} empty="When others edit pages you can see, it shows here." />
+    <Section title={t("builtin.activity.name")}>
+      <PageRows rows={rows.map((p) => ({ ...p, at: p.lastEditedAt, who: p.editorName }))} empty={t("activityEmpty")} />
     </Section>
   );
 }
 
 export function CountTeamspaceForm({ w, data, set }: { w: Extract<Widget, { type: "visited" | "activity" }>; data: HomeData; set: (patch: Record<string, unknown>) => void }) {
   const s = w.settings;
+  const t = useTranslations("workspace.home");
   return (
     <>
-      <Row label={`Show ${s.count} pages`}>
+      <Row label={t("showPages", { count: s.count })}>
         <input type="range" min={3} max={15} value={s.count} onChange={(e) => set({ count: Number(e.target.value) })} />
       </Row>
-      <Row label="Teamspace">
-        <select aria-label="Teamspace" value={s.teamspace ?? ""} onChange={(e) => set({ teamspace: e.target.value || null })} className={control}>
-          {tsOptions(data, "My pages").map(([v, l]) => (
+      <Row label={t("teamspace")}>
+        <select aria-label={t("teamspace")} value={s.teamspace ?? ""} onChange={(e) => set({ teamspace: e.target.value || null })} className={control}>
+          {tsOptions(data, t("everywhere"), t("myPages")).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>
@@ -300,6 +330,8 @@ export function QuickNote() {
   const [text, setText] = useState("");
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ error?: string; id?: string }>({});
+  const th = useTranslations("workspace.home");
+  const t = useTranslations("workspace.home.note");
   const save = () =>
     start(async () => {
       const [first, ...rest] = text.trim().split("\n");
@@ -308,13 +340,13 @@ export function QuickNote() {
       const body = rest.join("\n").trim();
       if (body) {
         const r = await capture({ destId: made.data, text: body });
-        if (!r.ok) return setMsg({ error: `Page made, but the text didn't save: ${r.error}`, id: made.data });
+        if (!r.ok) return setMsg({ error: t("failed", { error: r.error }), id: made.data });
       }
       setText("");
       setMsg({ id: made.data });
     });
   return (
-    <Section title="Quick note">
+    <Section title={th("builtin.capture.name")}>
       <div className="flex flex-col gap-2 py-3">
         <textarea
           value={text}
@@ -322,16 +354,16 @@ export function QuickNote() {
           onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && text.trim() && !pending && save()}
           rows={4}
           maxLength={20_000}
-          aria-label="Quick note"
-          placeholder="Jot something down. The first line becomes the title."
+          aria-label={th("builtin.capture.name")}
+          placeholder={t("placeholder")}
           className={cx(fieldClass, "border-line-input min-h-24 resize-y px-2 py-1.5 text-base")}
         />
         <div className="flex items-center justify-between gap-3">
           <span role="status" className={cx("min-w-0 truncate text-sm", msg.error ? "text-danger-ink" : "text-ink-3")}>
-            {msg.error ?? (msg.id ? <>Saved to My pages. <Link href={`/p/${msg.id}`} className="text-ink-2 underline underline-offset-4">Open</Link></> : "Saves as a page in My pages.")}
+            {msg.error ?? (msg.id ? t.rich("saved", { link: (c) => <Link href={`/p/${msg.id}`} className="text-ink-2 underline underline-offset-4">{c}</Link> }) : t("hint"))}
           </span>
           <Button size="sm" variant="primary" disabled={!text.trim() || pending} onClick={save}>
-            {pending ? "Saving…" : "Save"}
+            {pending ? th("saving") : th("save")}
           </Button>
         </div>
       </div>
