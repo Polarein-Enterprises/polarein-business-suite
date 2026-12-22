@@ -5,13 +5,14 @@
  * refused before the body is read. Returns { id, url, linkId, name, mime, size, folderName } or { error, code }.
  */
 import { z } from "zod";
-import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
+import { cleanName, resolveMime } from "@/lib/files";
 import { isDriveId } from "@/lib/drive";
 import { capStream } from "@/lib/forms";
 import { isTooLarge } from "@/lib/capped-body";
+import { uploadLimit } from "@/server/general/upload-limit";
 import { AppError } from "@/server/pages";
 import { DriveError, type DriveErrorCode } from "@/server/google/drive-client";
-import { UPLOAD_TOO_BIG, uploadFileToDrive } from "@/server/google/drive-upload-dest";
+import { uploadTooBig, uploadFileToDrive } from "@/server/google/drive-upload-dest";
 import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 
@@ -29,7 +30,8 @@ export async function POST(request: Request) {
   const folderId = z.string().refine(isDriveId).safeParse(q.get("folderId"));
   const size = Number(request.headers.get("x-pbs-size"));
   if (!pageId.success || !folderId.success || !Number.isInteger(size)) return fail(400, "Choose a file and a folder.", "VALIDATION");
-  if (size > MAX_UPLOAD_BYTES) return fail(413, UPLOAD_TOO_BIG, "LIMIT");
+  const limit = await uploadLimit(user.workspaceId);
+  if (size > limit.bytes) return fail(413, uploadTooBig(limit.mb), "LIMIT");
   if (size <= 0 || !request.body) return fail(400, "This file is empty.", "VALIDATION");
   let name = "file";
   try {
@@ -61,7 +63,7 @@ export async function POST(request: Request) {
   } catch (e) {
     if (e instanceof DriveError) return fail(STATUS[e.code], e.message, e.code);
     if (e instanceof AppError) return fail(APP_STATUS[e.code], e.message, e.code);
-    if (isTooLarge(e)) return fail(413, UPLOAD_TOO_BIG, "LIMIT");
+    if (isTooLarge(e)) return fail(413, uploadTooBig(limit.mb), "LIMIT");
     console.error("[drive-upload]", e instanceof Error ? e.message : e);
     return fail(500, "Couldn't save the file to Drive. Try again.");
   }

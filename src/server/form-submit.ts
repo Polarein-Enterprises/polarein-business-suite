@@ -12,7 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { atLeast } from "@/lib/access";
-import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
+import { cleanName, resolveMime } from "@/lib/files";
 import {
   buildFormRowPayload,
   capStream,
@@ -35,6 +35,7 @@ import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { deleteFiles, saveFileBytes, sweepFormUploads } from "./files";
 import { normalizeImage } from "./heic";
+import { uploadLimit } from "./general/upload-limit";
 import { findForm } from "./org-security";
 import { pageAccess } from "./pages";
 import { hit } from "./rate-limit";
@@ -44,7 +45,6 @@ import { rowWritten } from "./table-engine";
 const { auditLog, files, formRateLimits, formSubmissions, databaseForms, notifications, pageDocs, pageOrigins, pageShares, pages, rowTemplates, teamspaceMembers, users } = schema;
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
-const MAX_BODY = MAX_UPLOAD_BYTES + 256 * 1024;
 const PLACEHOLDER_URL = "/api/files/00000000-0000-4000-8000-000000000000";
 const TZ = "Asia/Kolkata";
 
@@ -59,10 +59,11 @@ class ClosedError extends Error {}
 export async function submitForm(req: Request, token: string, user: CurrentUser | null, opts: { now?: Date } = {}): Promise<Response> {
   const now = opts.now ?? new Date();
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return fail(404, "This form link isn't valid.");
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
-
   const row = await findForm(token); // null too while Settings ▸ Security "Allow public forms" is off
   if (!row) return fail(404, "This form link isn't valid.");
+  const limit = await uploadLimit(row.table.workspaceId); // the organisation's limit, known before any of the body is read
+  const MAX_BODY = limit.bytes + 256 * 1024;
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${limit.mb} MB.`);
   const isMembers = row.form.access !== "public";
   if (!formIsOpen(row.form, { now, tableDeleted: Boolean(row.table.deletedAt) })) return fail(403, FORM_CLOSED);
 
@@ -100,7 +101,7 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
   try {
     formData = await new Response(capStream(req.body, MAX_BODY), { headers: { "content-type": req.headers.get("content-type") ?? "" } }).formData();
   } catch (e) {
-    if (e instanceof TooLargeError || (e as { cause?: unknown })?.cause instanceof TooLargeError) return fail(413, `Submission exceeds ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+    if (e instanceof TooLargeError || (e as { cause?: unknown })?.cause instanceof TooLargeError) return fail(413, `Submission exceeds ${limit.mb} MB.`);
     return fail(400, "Invalid form payload.");
   }
 
@@ -142,7 +143,7 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
     if (entries.length > cap) return fail(400, `${f.label || p.name}: attach up to ${cap} files.`);
     for (const file of entries) {
       totalBytes += file.size;
-      if (totalBytes > MAX_UPLOAD_BYTES) return fail(413, `Uploaded files exceed ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+      if (totalBytes > limit.bytes) return fail(413, `Uploaded files exceed ${limit.mb} MB.`);
       const bytes = new Uint8Array(await file.arrayBuffer());
       const name = cleanName(file.name);
       const mime = resolveMime(bytes, file.type);

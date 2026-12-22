@@ -13,6 +13,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
 export const TOUCHPOINTS: Record<string, string> = {
+  "src/server/general/general-settings-actions.ts": "7.8 GP-12: saves the upload limit where 7.7 stores it (updatePlatformSettings), the one stored value",
   "src/server/session.ts": "phase 9a: one branch for the API actor override (getSignedInUser reads withActor first)",
   "src/components/shell/CommandPalette.tsx": "phase 4: body matches (searchQuick) below the unchanged title results, and Show all results to /search",
   "src/lib/inbox.ts": "phase 6: inboxSentence words a 7.7 row from its stored event (sentence), and inTab adds the category tabs (categoryOf, inCategoryTab); old rows take the old paths",

@@ -9,9 +9,8 @@
  * which converts it to JPEG. Both come back as a stored file that is then cropped like any other.
  */
 import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent as RPointerEvent } from "react";
-import { MAX_UPLOAD_BYTES } from "@/lib/files";
 import { ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
-import { uploadFile } from "@/lib/upload-client";
+import { checkUploadSize, uploadFile, uploadLimitMb } from "@/lib/upload-client";
 import { coverFromLink } from "@/server/covers";
 import { Button } from "./Button";
 import { Input } from "./Input";
@@ -139,7 +138,7 @@ function Cropper({ src, shape, onCrop, busy }: { src: string; shape: ImageShape;
   );
 }
 
-export function ImageUpload({ shape, onDone, current, maxBytes = MAX_UPLOAD_BYTES, pageId }: { shape: ImageShape; onDone: (url: string) => void; current?: string | null; maxBytes?: number; pageId?: string }) {
+export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shape: ImageShape; onDone: (url: string) => void; current?: string | null; maxBytes?: number; pageId?: string }) {
   const inputId = useId();
   const [src, setSrc] = useState<string | null>(null); // what the crop step shows
   const [link, setLink] = useState("");
@@ -147,7 +146,11 @@ export function ImageUpload({ shape, onDone, current, maxBytes = MAX_UPLOAD_BYTE
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
   const objectUrl = useRef<string>(undefined);
-  const mb = maxBytes / 1024 / 1024;
+  const [limitMb, setLimitMb] = useState(25);
+  useEffect(() => {
+    if (maxBytes === undefined) void uploadLimitMb().then(setLimitMb);
+  }, [maxBytes]);
+  const mb = maxBytes === undefined ? limitMb : maxBytes / 1024 / 1024;
 
   const show = (url: string) => {
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
@@ -164,7 +167,15 @@ export function ImageUpload({ shape, onDone, current, maxBytes = MAX_UPLOAD_BYTE
     if (!f) return;
     const heic = isHeic(f);
     if (!ICON_IMAGE_TYPES.includes(f.type) && !heic) return setError("Use a PNG, JPEG, WebP, GIF or HEIC image. SVG can't be used.");
-    if (f.size > maxBytes) return setError(`Images can be up to ${mb} MB.`);
+    // A picker with its own cap (icons, photos) keeps it; otherwise the organisation's upload limit applies.
+    if (maxBytes !== undefined && f.size > maxBytes) return setError(`Images can be up to ${maxBytes / 1024 / 1024} MB.`);
+    if (maxBytes === undefined) {
+      try {
+        await checkUploadSize(f.size, true);
+      } catch (e) {
+        return setError((e as Error).message);
+      }
+    }
     if (!heic) return show(URL.createObjectURL(f));
     setBusy(true); // the browser can't decode HEIC: the upload route converts it to JPEG
     try {

@@ -14,6 +14,7 @@ import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type For
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps, getVisibleProps } from "./databases";
+import { uploadLimit } from "./general/upload-limit";
 import { findForm, FORMS_OFF, orgSecurity } from "./org-security";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, getSignedInUser, type CurrentUser } from "./session";
@@ -232,6 +233,8 @@ export type PublicFormResult =
   | { state: "signin" }
   | {
       state: "open";
+      /** The most one answer may upload (7.8 GP-12). */
+      maxUploadMb: number;
       token: string;
       title: string;
       description: string | null;
@@ -279,6 +282,7 @@ export async function loadPublicForm(token: string): Promise<PublicFormResult> {
 
   return {
     state: "open",
+    maxUploadMb: (await uploadLimit(row.table.workspaceId)).mb,
     token: row.form.token,
     title: row.form.title,
     description: row.form.description,

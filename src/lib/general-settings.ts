@@ -1,9 +1,24 @@
 /*
  * 7.8 GP-11, GP-12: the settings keys 7.8 adds, as flat keys beside the others in workspaces.settings and users.settings.
- * Absent means today's behaviour. Older keys (time zone, date and time format) stay in appearance.ts. Pure.
+ * Absent means today's behaviour. The upload limit is not here: it is platform_settings.max_upload_mb (7.7). Older keys (time zone, date and time format) stay in appearance.ts. Pure.
  */
 import { z } from "zod";
+import { DEFAULTS, type SettingKey } from "./appearance";
 import { canManageOrg, type OrgRole } from "./org";
+
+/**
+ * Date, time and number choices (appearance.ts) where picking the built-in value is a real choice: format.ts prints it,
+ * while nothing stored keeps each screen's own output. The older screens drop such a value, so their saves keep it.
+ */
+export const FORMAT_KEYS = ["tables.dateFormat", "tables.timeFormat", "tables.weekStart", "tables.numberLocale", "tables.currency", "workspace.timezone"] as const satisfies readonly SettingKey[];
+
+/**
+ * The stored built-in choices an older screen's save must not lose: those it sent nothing (or the built-in) for, where
+ * it couldn't have meant "go back to the inherited value" because that is the built-in too.
+ */
+export function builtinChoicesToKeep(sent: Record<string, unknown>, inherited: Record<string, unknown>, cleared: readonly string[] = []) {
+  return FORMAT_KEYS.filter((k) => !cleared.includes(k) && inherited[k] === DEFAULTS[k] && (sent[k] === undefined || sent[k] === DEFAULTS[k])).map((k) => [k, DEFAULTS[k] as string] as const);
+}
 
 /** "" = follow the level above. "en", "hi", "en-XA". */
 const language = z.string().regex(/^([a-z]{2,3}(-[A-Z]{2})?)?$/, "Use a language code like en or hi.");
@@ -23,7 +38,6 @@ const workspaceShape = {
   "workspace.googleDomain": domain,
   /** 0 = never empty the Trash. */
   "workspace.trashDays": z.literal([0, 7, 30, 90, 365]),
-  "workspace.maxUploadMb": z.number().int().min(1).max(100),
   "invites.expiryDays": z.literal([7, 14, 30]),
   "invites.teamspaceIds": z.array(z.guid()).max(20),
   "welcome.enabled": z.boolean(),
@@ -46,7 +60,6 @@ export const GENERAL_DEFAULTS: Readonly<GeneralSettings> = {
   "workspace.languagesOff": [],
   "workspace.googleDomain": "",
   "workspace.trashDays": 0,
-  "workspace.maxUploadMb": 25,
   "invites.expiryDays": 14,
   "invites.teamspaceIds": [],
   "welcome.enabled": true,

@@ -23,6 +23,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "org.restore": "Restored the organisation",
   "email.settings": "Changed email settings",
   "workspace.settings": "Changed organisation defaults",
+  "workspace.domain_changed": "Changed the Google domain",
+  "workspace.trash_purged": "Emptied old pages from Trash",
   "share.add": "Shared a page",
   "share.change": "Changed someone's access",
   "share.remove": "Removed someone's access",

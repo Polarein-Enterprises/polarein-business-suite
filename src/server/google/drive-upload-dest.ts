@@ -6,7 +6,7 @@
  * "server-only": tests load it (they stub that module for pages.ts).
  */
 import { and, eq } from "drizzle-orm";
-import { MAX_UPLOAD_BYTES } from "../../lib/files";
+import { uploadLimit } from "../general/upload-limit";
 import { db, schema } from "../db";
 import { requirePage } from "../pages";
 import { connectedDriveCaps, driveJson, driveRequest, DriveError, type DriveDeps } from "./drive-client";
@@ -26,8 +26,7 @@ export type UploadOptions = {
   recent: Folder[];
 };
 const APP_ONLY: UploadOptions = { canDrive: false, saveOn: false, default: "app", folder: null, recent: [] };
-const mb = MAX_UPLOAD_BYTES / 1024 / 1024;
-export const UPLOAD_TOO_BIG = `Files can be up to ${mb} MB.`;
+export const uploadTooBig = (mb: number) => `Files can be up to ${mb} MB.`;
 
 export async function getUploadDestinationOptions(user: LinkUser, pageId: string, deps: DriveDeps = {}): Promise<UploadOptions> {
   if (user.role === "guest") return APP_ONLY; // clients: the app only, whatever the page (E4)
@@ -51,7 +50,8 @@ export type DriveUploaded = { fileId: string; url: string; linkId: string; name:
 
 export async function uploadFileToDrive(user: LinkUser, input: DriveUploadInput, deps: DriveDeps = {}): Promise<DriveUploaded> {
   if (user.role === "guest") throw new DriveError("FORBIDDEN", "Google Drive isn't available to guests.");
-  if (input.size > MAX_UPLOAD_BYTES) throw new DriveError("LIMIT", UPLOAD_TOO_BIG); // before any byte is read or sent
+  const limit = await uploadLimit(user.workspaceId);
+  if (input.size > limit.bytes) throw new DriveError("LIMIT", uploadTooBig(limit.mb)); // before any byte is read or sent
   if (input.size <= 0) throw new DriveError("VALIDATION", "This file is empty.");
   const page = await requirePage(user as never, input.pageId, "edit");
   if (page.deletedAt) throw new DriveError("VALIDATION", "This page is in Trash. Restore it to add files.");

@@ -84,8 +84,21 @@ export async function uploadToDriveFolder(file: File, pageId: string, folder: { 
   }
 }
 
+/** This organisation's upload limit; the built-in 25 MB when it can't be asked. */
+export async function uploadLimitMb(): Promise<number> {
+  const r = await fetch("/api/files").then((x) => (x.ok ? (x.json() as Promise<{ maxMb?: number }>) : null)).catch(() => null);
+  return r?.maxMb ?? MAX_UPLOAD_BYTES / 1024 / 1024;
+}
+
+/** Refuses before any byte is sent. Under the built-in 25 MB the server decides; above it, ask what this organisation allows. */
+export async function checkUploadSize(size: number, images = false): Promise<void> {
+  if (size <= MAX_UPLOAD_BYTES) return;
+  const mb = await uploadLimitMb();
+  if (size > mb * 1024 * 1024) throw new Error(images ? `Images can be up to ${mb} MB.` : `Files can be up to ${mb} MB.`);
+}
+
 async function sendToDrive(file: File, pageId: string, dest: Extract<Dest, { kind: "drive" }>): Promise<string> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error(`Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`); // before any byte is sent
+  await checkUploadSize(file.size); // before any byte is sent
   saving++;
   status(`Saving ${saving > 1 ? `${saving} files ` : ""}to Drive...`, 0);
   try {
@@ -108,7 +121,7 @@ async function sendToDrive(file: File, pageId: string, dest: Extract<Dest, { kin
 }
 
 async function send(file: File, pageId?: string): Promise<string> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error(`Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`);
+  await checkUploadSize(file.size);
   const body = new FormData();
   body.append("file", file);
   if (pageId) body.append("pageId", pageId);

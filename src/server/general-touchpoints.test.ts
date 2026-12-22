@@ -15,6 +15,16 @@ import { missingStrings } from "../../scripts/i18n-inventory";
 import { isGeneral } from "./test-support/general-paths";
 
 export const TOUCHPOINTS: Record<string, string> = {
+  "src/app/api/files/route.ts": "GP-12: the organisation's upload limit, and GET answers it",
+  "src/app/api/pages/import/route.ts": "GP-12: the upload limit",
+  "src/app/api/drive/upload/route.ts": "GP-12: the upload limit",
+  "src/server/google/drive-upload-dest.ts": "GP-12: the upload limit",
+  "src/server/google/drive-moves.ts": "GP-12: the upload limit",
+  "src/server/form-submit.ts": "GP-12: the upload limit",
+  "src/server/form-actions.ts": "GP-12: the public form says its organisation's upload limit",
+  "src/server/covers.ts": "GP-12: the upload limit for covers from a link",
+  "src/server/api/services.ts": "GP-12: the upload limit",
+  "src/server/settings-actions.ts": "GP-11/12: older saves keep the 7.8 keys and built-in date and number choices",
   "src/server/org.ts": "GP-6: inviteInto records an invitation beside each new invite",
   "src/server/client-invite-actions.ts": "GP-6: the client invite records one too",
   "src/server/auth.ts": "GP-6/7: startSession accepts, or expires, the email's pending invitations",
