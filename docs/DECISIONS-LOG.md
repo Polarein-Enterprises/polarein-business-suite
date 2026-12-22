@@ -128,3 +128,9 @@ A button went only where the other way to do the same thing is on screen at the 
 - **A CSV with more than 1.5 million separators** is refused.
 - **A locked page** can't be changed through the API or a Claude connection either. Its properties, rows and comments stay open, as they are on screen.
 - **Reading rows through the API** uses a new kind of page marker. A marker saved from before the update is refused once; start the list again.
+
+## Views shared with clients (23 Dec 2026)
+
+- **A client sees no rows when any part of the view's filter can't be applied as saved** (a column was deleted or changed type, an option or person is gone). Before, that part was dropped and the client could see every row. People with full access to the table see on the view that clients see nothing, and why.
+- **Someone else saved the view first:** Save says so and keeps the changes on screen. Pressing Save again replaces the other person's version.
+- **Created and edited times** follow the person's own time zone, if they set one; everything else follows the organisation's.
