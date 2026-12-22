@@ -7,6 +7,7 @@
  * Only Full access can change anything; others see the list read-only. Server side: src/server/share-actions.ts.
  */
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { ViewAsClient } from "./ViewAsClient";
 import { ClientShellContext } from "@/components/shell/ClientContext";
@@ -17,7 +18,9 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { IconShare, IconSliders } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { fieldClass, selectAutoClass } from "@/components/ui/Input";
-import { canExpire, LEVELS, LINK_LEVELS, ROLE_LABEL, type Level, type LinkLevel } from "@/lib/access";
+import { canExpire, LEVELS, LINK_LEVELS, type Level, type LinkLevel } from "@/lib/access";
+import { formatDate } from "@/lib/format";
+import { useUserLocale } from "@/i18n/user-locale";
 import { setShareSettings, transferOwnership, resolveRequest } from "@/server/access-actions";
 import { rankPeople } from "@/lib/people-search";
 import { explainAccess } from "@/server/access-summary-actions";
@@ -30,19 +33,19 @@ export const OPEN_SHARE_EVENT = "pbs:open-share";
 
 // fieldClass without its w-full, so selects size to their text.
 const selectClass = selectAutoClass;
-const DESC: Record<Level, string> = { full: "Edit, comment and share", edit: "Edit and comment", comment: "Comment, not edit", view: "Read only" };
 /** Roles in the picker, highest first; Full access only for people who have it themselves (or already hold it). */
 const rolesFor = (state: ShareState, current?: Level): Level[] => (LEVELS.filter((l) => l !== "full" || state.isFull || current === "full") as Level[]).reverse();
-const shortDay = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-
-function fromLabel(e: ShareEntry) {
-  if (e.from.kind === "inherited") return `From “${e.from.title}”`;
-  return e.from.kind === "teamspace" ? "Teamspace" : e.from.kind === "owner" ? "Owner" : "";
+/** `t` is useTranslations("share.popover"). */
+function fromLabel(e: ShareEntry, t: (key: "from" | "teamspace" | "owner", values?: { title: string }) => string) {
+  if (e.from.kind === "inherited") return t("from", { title: e.from.title });
+  return e.from.kind === "teamspace" ? t("teamspace") : e.from.kind === "owner" ? t("owner") : "";
 }
 
 type Opt = { kind: "user" | "teamspace" | "team"; id: string; name: string; sub: string; guest?: boolean; client?: boolean };
 
 function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok: boolean; error?: string }>) => void }) {
+  const t = useTranslations("share.invite");
+  const ts = useTranslations("share");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState<Selection>({ ids: new Set(), anchor: null });
@@ -58,13 +61,13 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
   const opts = useMemo<Opt[]>(
     () => [
       ...state.people.map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: [p.company, p.email].filter(Boolean).join(" · "), guest: p.guest, client: p.guest })),
-      ...state.teams.map((t) => ({ kind: "team" as const, id: t.id, name: t.name, sub: `${t.members} ${t.members === 1 ? "person" : "people"}`, client: t.clients })),
+      ...state.teams.map((team) => ({ kind: "team" as const, id: team.id, name: team.name, sub: t("teamSize", { count: team.members }), client: team.clients })),
     ],
-    [state.people, state.teams],
+    [state.people, state.teams, t],
   );
   const byId = useMemo(() => new Map(opts.map((o) => [o.id, o])), [opts]);
   // Who already has access, and how: shown in the list but not selectable.
-  const has = useMemo(() => new Map(state.entries.filter((e) => e.kind === "user" || e.kind === "teamspace" || e.kind === "team" || e.kind === "owner").map((e) => [e.id, e.kind === "owner" ? "Owner" : ROLE_LABEL[e.level]])), [state.entries]);
+  const has = useMemo(() => new Map(state.entries.filter((e) => e.kind === "user" || e.kind === "teamspace" || e.kind === "team" || e.kind === "owner").map((e) => [e.id, e.kind === "owner" ? ts("popover.owner") : ts(`role.${e.level}`)])), [state.entries, ts]);
   const shown = useMemo(() => {
     return rankPeople(opts, q, (o) => [o.name, o.sub]);
   }, [opts, q]);
@@ -106,7 +109,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
             {chips.map((p) => (
               <span key={p.id} className="flex h-5 max-w-full items-center gap-1 rounded-xs bg-active px-1.5 text-sm font-medium text-ink">
                 <span className="truncate">{p.name}</span>
-                <button type="button" aria-label={`Remove ${p.name}`} className="rounded-xs text-ink-3 hover:text-ink" onClick={(e) => (e.stopPropagation(), setSel((c) => ({ ...c, ids: new Set([...c.ids].filter((x) => x !== p.id)) })))}>
+                <button type="button" aria-label={t("remove", { name: p.name })} className="rounded-xs text-ink-3 hover:text-ink" onClick={(e) => (e.stopPropagation(), setSel((c) => ({ ...c, ids: new Set([...c.ids].filter((x) => x !== p.id)) })))}>
                   ×
                 </button>
               </span>
@@ -122,8 +125,8 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
               onChange={(e) => (setQ(e.target.value), setOpen(true), setFocus(null))}
               onFocus={() => setOpen(true)}
               onKeyDown={onKey}
-              placeholder={invited ? "" : "Add people"}
-              aria-label="Add people"
+              placeholder={invited ? "" : t("addPeople")}
+              aria-label={t("addPeople")}
               className="w-16 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-3"
             />
           </div>
@@ -132,7 +135,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
               id={`${uid}-list`}
               role="listbox"
               aria-multiselectable="true"
-              aria-label="Workspace members"
+              aria-label={t("members")}
               onMouseDown={(e) => e.preventDefault()}
               className="absolute inset-x-0 top-full z-10 mt-1 flex max-h-60 flex-col overflow-y-auto rounded-md border border-line bg-overlay p-1 shadow-md"
             >
@@ -140,7 +143,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
                 const rows = shown.filter((o) => o.kind === kind);
                 return rows.length ? (
                   <li key={kind} role="presentation" className="flex flex-col">
-                    <span className="px-2 pt-1 pb-0.5 text-xs font-medium text-ink-3">{kind === "user" ? "People" : kind === "team" ? "Teams" : "Teamspaces"}</span>
+                    <span className="px-2 pt-1 pb-0.5 text-xs font-medium text-ink-3">{t(`group.${kind}`)}</span>
                     <ul role="group" className="flex flex-col">
                       {rows.map((o) => {
                         const access = has.get(o.id);
@@ -160,8 +163,8 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
                               <span className="truncate text-ink">{o.name}</span>
                               <span className="truncate text-xs text-ink-3">{o.sub}</span>
                             </span>
-                            {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Guest</span> : o.client ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Clients</span> : null}
-                            {access ? <span className="shrink-0 text-xs text-ink-3">Has access · {access}</span> : on ? <span aria-hidden className="shrink-0 text-xs text-accent-text">✓</span> : null}
+                            {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">{t("guest")}</span> : o.client ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">{t("clients")}</span> : null}
+                            {access ? <span className="shrink-0 text-xs text-ink-3">{t("hasAccess", { access })}</span> : on ? <span aria-hidden className="shrink-0 text-xs text-accent-text">✓</span> : null}
                           </li>
                         );
                       })}
@@ -169,14 +172,14 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
                   </li>
                 ) : null;
               })}
-              {!shown.length ? <li className="px-2 py-1.5 text-sm text-ink-3">No one by that name.</li> : null}
+              {!shown.length ? <li className="px-2 py-1.5 text-sm text-ink-3">{t("noMatch")}</li> : null}
             </ul>
           ) : null}
         </div>
-        <select aria-label="Role for new people" className={cx(selectClass, "h-8 w-auto")} value={lv} onChange={(e) => (setLevel(e.target.value as Level), canExpire(e.target.value as Level) || setEndsOn(""))}>
+        <select aria-label={t("role")} className={cx(selectClass, "h-8 w-auto")} value={lv} onChange={(e) => (setLevel(e.target.value as Level), canExpire(e.target.value as Level) || setEndsOn(""))}>
           {roles.map((l) => (
             <option key={l} value={l}>
-              {ROLE_LABEL[l]}
+              {ts(`role.${l}`)}
             </option>
           ))}
         </select>
@@ -185,34 +188,34 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
         <div className="flex flex-col gap-2 rounded-sm bg-surface-sunken p-2">
           {canExpire(lv) ? (
             <label className="flex items-center gap-2 text-sm text-ink-2">
-              Access ends (optional)
-              <input type="date" aria-label="Access ends on" min={new Date().toISOString().slice(0, 10)} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
+              {t("ends")}
+              <input type="date" aria-label={t("endsOn")} min={new Date().toISOString().slice(0, 10)} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
             </label>
           ) : null}
           {hasClient ? (
-            <div role="group" aria-label="What clients can do" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
+            <div role="group" aria-label={t("clientActions")} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
               {(["comment", "approve", "forms"] as const).map((a) => (
                 <label key={a} className="flex min-h-6 items-center gap-1.5 pointer-coarse:min-h-11">
                   <input type="checkbox" className="accent-accent" checked={actions.includes(a)} onChange={(e) => setActions((c) => (e.target.checked ? [...c, a] : c.filter((x) => x !== a)))} />
-                  {a === "comment" ? "Comment" : a === "approve" ? "Approve" : "Forms"}
+                  {ts(`clientAction.${a}`)}
                 </label>
               ))}
               {state.subpages > 0 ? (
                 <label className="flex min-h-6 items-center gap-1.5 pointer-coarse:min-h-11">
                   <input type="checkbox" className="accent-accent" checked={subpages} onChange={(e) => setSubpages(e.target.checked)} />
-                  Include {state.subpages} {state.subpages === 1 ? "subpage" : "subpages"}
+                  {t("subpages", { count: state.subpages })}
                 </label>
               ) : null}
             </div>
           ) : null}
           <label className="flex items-center gap-2 text-sm text-ink-2">
             <input type="checkbox" className="accent-accent" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
-            Notify people
+            {t("notify")}
           </label>
-          {notify ? <textarea aria-label="Message" rows={2} maxLength={2000} placeholder="Message (optional)" value={message} onChange={(e) => setMessage(e.target.value)} className={cx(fieldClass, "border-line-input h-auto min-h-14 px-2 py-1.5 text-sm")} /> : null}
+          {notify ? <textarea aria-label={t("message")} rows={2} maxLength={2000} placeholder={t("messagePlaceholder")} value={message} onChange={(e) => setMessage(e.target.value)} className={cx(fieldClass, "border-line-input h-auto min-h-14 px-2 py-1.5 text-sm")} /> : null}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => setSel({ ids: new Set(), anchor: null })}>
-              Cancel
+              {ts("popover.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -225,7 +228,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
                 })
               }
             >
-              {notify ? "Send" : "Share"}
+              {notify ? t("send") : t("share")}
             </Button>
           </div>
         </div>
@@ -238,6 +241,8 @@ type Run = (f: () => Promise<{ ok: boolean; error?: string }>) => void;
 
 /** Restricted / Anyone in the workspace / Anyone with the link, each with its own role. They are one choice. */
 function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
+  const t = useTranslations("share.general");
+  const ts = useTranslations("share");
   const link = state.link;
   const ws = state.workspace;
   const mode = link ? "link" : ws ? "workspace" : "restricted";
@@ -249,35 +254,30 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
   const pick = (m: string, lv: LinkLevel, expiresOn: string | null = null) =>
     run(() => setGeneral(state.pageId, m === "restricted" ? { mode: "restricted" } : m === "workspace" ? { mode: "workspace", level: lv } : { mode: "link", level: lv, expiresOn }));
   const disabled = !state.canManage || inheritedWs;
-  const WHO: Record<string, string> = {
-    restricted: "Only people added can open this page with the link.",
-    workspace: "Anyone signed in to this workspace can open this page with the link.",
-    link: "Anyone with the link can open this page, signed in or not. Signed-out visitors can view or comment; only signed-in members edit. Search engines are told not to index it.",
-  };
   return (
     <section className="flex flex-col gap-2 border-t border-line pt-3">
-      <h3 className="text-xs font-medium text-ink-3">General access</h3>
+      <h3 className="text-xs font-medium text-ink-3">{t("title")}</h3>
       <div className="flex items-center gap-2">
-        <select aria-label="General access" disabled={disabled} className={cx(selectClass, "min-w-0 flex-1")} value={mode} onChange={(e) => pick(e.target.value, level, null)}>
-          <option value="restricted">Restricted</option>
-          <option value="workspace">Anyone in the workspace</option>
-          <option value="link">Anyone with the link</option>
+        <select aria-label={t("title")} disabled={disabled} className={cx(selectClass, "min-w-0 flex-1")} value={mode} onChange={(e) => pick(e.target.value, level, null)}>
+          <option value="restricted">{t("restricted")}</option>
+          <option value="workspace">{t("workspace")}</option>
+          <option value="link">{t("link")}</option>
         </select>
         {mode !== "restricted" ? (
-          <select aria-label="Role for general access" disabled={disabled} className={cx(selectClass, "w-auto")} value={level} onChange={(e) => pick(mode, e.target.value as LinkLevel, link?.expiresAt?.slice(0, 10) ?? null)}>
+          <select aria-label={t("role")} disabled={disabled} className={cx(selectClass, "w-auto")} value={level} onChange={(e) => pick(mode, e.target.value as LinkLevel, link?.expiresAt?.slice(0, 10) ?? null)}>
             {[...LINK_LEVELS].reverse().map((l) => (
               <option key={l} value={l}>
-                {ROLE_LABEL[l]}
+                {ts(`role.${l}`)}
               </option>
             ))}
           </select>
         ) : null}
       </div>
-      <p className="text-xs text-ink-3">{inheritedWs ? `Anyone in the workspace can open this page through “${ws!.from}”. Change it there, or stop inheriting here.` : WHO[mode]}</p>
+      <p className="text-xs text-ink-3">{inheritedWs ? t("inherited", { title: ws!.from! }) : t(`who.${mode}`)}</p>
       {link ? (
         <>
           <div className="flex items-center gap-2">
-            <input readOnly aria-label="Public link" value={url} className={cx(fieldClass, "border-line-input h-7 flex-1 px-2 text-xs text-ink-2")} onFocus={(e) => e.target.select()} />
+            <input readOnly aria-label={t("publicLink")} value={url} className={cx(fieldClass, "border-line-input h-7 flex-1 px-2 text-xs text-ink-2")} onFocus={(e) => e.target.select()} />
             <Button
               variant="secondary"
               size="sm"
@@ -287,21 +287,21 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
                 setTimeout(() => setCopied(false), 1500);
               }}
             >
-              {copied ? "Copied" : "Copy public link"}
+              {copied ? t("copied") : t("copyPublic")}
             </Button>
           </div>
           {state.canManage ? (
             <div className="flex items-center gap-2 text-sm">
               <label className="flex items-center gap-2 text-ink-2">
-                Link ends
+                {t("linkEnds")}
                 <input type="date" min={today} value={link.expiresAt?.slice(0, 10) ?? ""} onChange={(e) => pick("link", link.level, e.target.value || null)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
               </label>
               {link.expiresAt ? (
                 <button type="button" className="rounded-xs px-1 text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => pick("link", link.level, null)}>
-                  Never
+                  {t("never")}
                 </button>
               ) : (
-                <span className="text-ink-3">Never</span>
+                <span className="text-ink-3">{t("never")}</span>
               )}
             </div>
           ) : null}
@@ -313,6 +313,8 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
 
 /** Owner row: Transfer ownership (confirm first). */
 function TransferOwner({ state, run }: { state: ShareState; run: Run }) {
+  const t = useTranslations("share.transfer");
+  const tp = useTranslations("share.popover");
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState("");
   const owner = state.entries.find((e) => e.kind === "owner");
@@ -321,26 +323,26 @@ function TransferOwner({ state, run }: { state: ShareState; run: Run }) {
   if (!open)
     return (
       <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink max-[767px]:min-h-11" onClick={() => setOpen(true)}>
-        Transfer ownership
+        {t("title")}
       </button>
     );
   return (
-    <div role="group" aria-label="Transfer ownership" className="mt-1 flex basis-full flex-col gap-2 rounded-sm border border-line p-2">
-      <select aria-label="New owner" className={cx(selectClass, "w-full")} value={to} onChange={(e) => setTo(e.target.value)}>
-        <option value="">Pick the new owner</option>
+    <div role="group" aria-label={t("title")} className="mt-1 flex basis-full flex-col gap-2 rounded-sm border border-line p-2">
+      <select aria-label={t("newOwner")} className={cx(selectClass, "w-full")} value={to} onChange={(e) => setTo(e.target.value)}>
+        <option value="">{t("pick")}</option>
         {state.people.filter((p) => !p.guest && p.id !== owner?.id).map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>
         ))}
       </select>
-      {target ? <p className="text-xs text-ink-2">{target.name} will own “{state.title}” with full control. {owner?.name ?? "The current owner"} stays on as an Editor. Only the new owner can undo this.</p> : null}
+      {target ? <p className="text-xs text-ink-2">{t("warning", { name: target.name, title: state.title, owner: owner?.name ?? t("currentOwner") })}</p> : null}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-          Cancel
+          {tp("cancel")}
         </Button>
         <Button variant="danger" size="sm" disabled={!target} onClick={() => run(() => transferOwnership(state.pageId, to))}>
-          Transfer ownership
+          {t("title")}
         </Button>
       </div>
     </div>
@@ -349,26 +351,27 @@ function TransferOwner({ state, run }: { state: ShareState; run: Run }) {
 
 function Settings({ state, run, back }: { state: ShareState; run: Run; back: () => void }) {
   const s = state.settings;
+  const t = useTranslations("share.settings");
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <button type="button" aria-label="Back to sharing" className="rounded-xs px-1 text-ink-3 hover:bg-hover hover:text-ink" onClick={back}>
+        <button type="button" aria-label={t("back")} className="rounded-xs px-1 text-ink-3 hover:bg-hover hover:text-ink" onClick={back}>
           ←
         </button>
-        <h2 className="text-base font-semibold">Share settings</h2>
+        <h2 className="text-base font-semibold">{t("title")}</h2>
       </div>
       <label className="flex items-start gap-2 text-sm text-ink-2">
         <input type="checkbox" className="mt-0.5 accent-accent" disabled={!state.isFull} checked={s.editorsCanShare} onChange={(e) => run(() => setShareSettings(state.pageId, { editorsCanShare: e.target.checked }))} />
         <span>
-          Editors can change permissions and share
-          <span className="block text-xs text-ink-3">{state.isFull ? "Off: only people with Full access and the owner can." : "Only people with Full access can change this."}</span>
+          {t("editorsCanShare")}
+          <span className="block text-xs text-ink-3">{state.isFull ? t("editorsOff") : t("fullOnly")}</span>
         </span>
       </label>
       <label className="flex items-start gap-2 text-sm text-ink-2">
         <input type="checkbox" className="mt-0.5 accent-accent" checked={s.viewersCanDownload} onChange={(e) => run(() => setShareSettings(state.pageId, { viewersCanDownload: e.target.checked }))} />
         <span>
-          Viewers and commenters can see the option to download, print, and copy
-          <span className="block text-xs text-ink-3">Off: export, print, Make a copy and copying text are blocked for them.</span>
+          {t("viewersDownload")}
+          <span className="block text-xs text-ink-3">{t("viewersDownloadOff")}</span>
         </span>
       </label>
     </div>
@@ -376,10 +379,12 @@ function Settings({ state, run, back }: { state: ShareState; run: Run; back: () 
 }
 
 function Requests({ state, run }: { state: ShareState; run: Run }) {
+  const t = useTranslations("share.requests");
+  const ts = useTranslations("share");
   if (!state.requests.length) return null;
   return (
     <section className="flex flex-col gap-1">
-      <h3 className="text-xs font-medium text-ink-3">Requests to open this page</h3>
+      <h3 className="text-xs font-medium text-ink-3">{t("title")}</h3>
       <ul className="flex flex-col gap-1">
         {state.requests.map((r) => (
           <li key={r.id} className="flex flex-col gap-1 rounded-sm bg-surface-sunken px-2 py-1.5">
@@ -390,11 +395,11 @@ function Requests({ state, run }: { state: ShareState; run: Run }) {
             <span className="flex flex-wrap gap-1.5">
               {(["view", "comment", "edit"] as const).map((l) => (
                 <Button key={l} variant="secondary" size="sm" onClick={() => run(() => resolveRequest(r.id, l))}>
-                  {ROLE_LABEL[l]}
+                  {ts(`role.${l}`)}
                 </Button>
               ))}
               <Button variant="ghost" size="sm" onClick={() => run(() => resolveRequest(r.id, null))}>
-                Deny
+                {t("deny")}
               </Button>
             </span>
           </li>
@@ -406,6 +411,10 @@ function Requests({ state, run }: { state: ShareState; run: Run }) {
 
 function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run }) {
   const [ending, setEnding] = useState(false);
+  const t = useTranslations("share.person");
+  const ts = useTranslations("share");
+  const tp = useTranslations("share.popover");
+  const loc = useUserLocale();
   const editable = state.canManage && (e.kind === "user" || e.kind === "teamspace" || e.kind === "team") && !(e.level === "full" && !state.isFull);
   const today = new Date().toISOString().slice(0, 10);
   // A guest (or a clients team) never gets more than Commenter, as in the invite form.
@@ -423,33 +432,33 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
     <li className="flex flex-wrap items-center gap-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-hover">
       <div className="flex min-w-0 flex-1 flex-col max-[767px]:basis-full">
         <span className="truncate text-sm text-ink">{e.name}</span>
-        <span className="truncate text-xs text-ink-3 max-[767px]:whitespace-normal">{[fromLabel(e), e.sub, e.expiresAt ? `Ends ${shortDay(e.expiresAt)}` : ""].filter(Boolean).join(" · ")}</span>
+        <span className="truncate text-xs text-ink-3 max-[767px]:whitespace-normal">{[fromLabel(e, tp), e.sub, e.expiresAt ? t("ends", { date: formatDate(e.expiresAt, loc, new Intl.DateTimeFormat().resolvedOptions()) }) : ""].filter(Boolean).join(" · ")}</span>
       </div>
       {e.kind === "user" && (state.isFull || state.isOwner) && !whyOff ? (
-        <button type="button" title="Why can they see this?" aria-label={`Why can ${e.name} see this?`} className="grid size-6 shrink-0 place-items-center rounded-xs text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink pointer-coarse:size-11" onClick={() => (why ? setWhy(null) : void askWhy())}>
+        <button type="button" title={t("why")} aria-label={t("whyName", { name: e.name })} className="grid size-6 shrink-0 place-items-center rounded-xs text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink pointer-coarse:size-11" onClick={() => (why ? setWhy(null) : void askWhy())}>
           ?
         </button>
       ) : null}
       {why ? <p className="basis-full text-xs text-ink-2">{why}</p> : null}
       {editable && direct && isClient ? (
-        <div role="group" aria-label={`What ${e.name} can do`} className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
+        <div role="group" aria-label={t("canDo", { name: e.name })} className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
           {(["comment", "approve", "forms"] as const).map((a) => (
             <label key={a} className="flex min-h-6 items-center gap-1.5 pointer-coarse:min-h-11">
               <input type="checkbox" className="accent-accent" checked={e.clientActions.includes(a)} onChange={(ev) => run(() => setShare(state.pageId, e.shareId!, e.level, undefined, ev.target.checked ? [...e.clientActions, a] : e.clientActions.filter((x) => x !== a)))} />
-              {a === "comment" ? "Comment" : a === "approve" ? "Approve" : "Forms"}
+              {ts(`clientAction.${a}`)}
             </label>
           ))}
         </div>
       ) : null}
       {editable && direct && canExpire(e.level) && !e.expiresAt && !ending ? (
         <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink max-[767px]:min-h-11" onClick={() => setEnding(true)}>
-          Set end date
+          {t("setEnd")}
         </button>
       ) : null}
       {editable && direct && canExpire(e.level) && (e.expiresAt || ending) ? (
         <input
           type="date"
-          aria-label={`Access ends for ${e.name}`}
+          aria-label={t("endsFor", { name: e.name })}
           min={today}
           value={e.expiresAt?.slice(0, 10) ?? ""}
           onChange={(ev) => (setEnding(false), run(() => setShare(state.pageId, e.shareId!, e.level, ev.target.value || null)))}
@@ -458,12 +467,12 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
       ) : null}
       {e.kind === "owner" ? (
         <>
-          <span className="shrink-0 text-sm text-ink-2">Owner</span>
+          <span className="shrink-0 text-sm text-ink-2">{t("owner")}</span>
           <TransferOwner state={state} run={run} />
         </>
       ) : editable ? (
         <select
-          aria-label={`Access for ${e.name}`}
+          aria-label={t("accessFor", { name: e.name })}
           className={cx(selectClass, "w-auto")}
           value={e.level}
           onChange={(ev) => {
@@ -475,14 +484,14 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
         >
           {rolesFor(state, e.level).filter((l) => !isClient || l === "comment" || l === "view").map((l) => (
             <option key={l} value={l}>
-              {ROLE_LABEL[l]}
+              {ts(`role.${l}`)}
             </option>
           ))}
-          {e.shareId && e.from.kind === "direct" ? <option value="remove">Remove access</option> : null}
+          {e.shareId && e.from.kind === "direct" ? <option value="remove">{t("remove")}</option> : null}
         </select>
       ) : (
-        <span className="shrink-0 text-sm text-ink-2" title={DESC[e.level]}>
-          {e.kind === "teamspace-role" ? "By role" : ROLE_LABEL[e.level]}
+        <span className="shrink-0 text-sm text-ink-2" title={tp(`desc.${e.level}`)}>
+          {e.kind === "teamspace-role" ? t("byRole") : ts(`role.${e.level}`)}
         </span>
       )}
     </li>
@@ -491,6 +500,8 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
 
 function SharePanel({ pageId }: { pageId: string }) {
   const router = useRouter();
+  const t = useTranslations("share.popover");
+  const ts = useTranslations("share");
   const [state, setState] = useState<ShareState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -506,40 +517,40 @@ function SharePanel({ pageId }: { pageId: string }) {
     start(async () => {
       setError(null);
       const r = await f();
-      if (!r.ok) setError(r.error ?? "That didn't work. Try again.");
+      if (!r.ok) setError(r.error ?? t("failed"));
       await load();
       router.refresh();
     });
-  if (!state) return <p className="p-1 text-sm text-ink-3">{error ?? "Loading…"}</p>;
+  if (!state) return <p className="p-1 text-sm text-ink-3">{error ?? t("loading")}</p>;
   if (view === "settings") return <Settings state={state} run={run} back={() => setView("share")} />;
   const canRestrict = state.canManage && !state.isRow && (state.hasParent || state.teamspaceId);
   return (
     <div className={cx("flex flex-col gap-3", pending && "opacity-70")} aria-busy={pending}>
       <div className="flex items-center gap-2">
-        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">Share “{state.title}”</h2>
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">{t("title", { title: state.title })}</h2>
         {state.canManage ? (
-          <button type="button" aria-label="Share settings" title="Share settings" className="grid size-7 max-[767px]:size-11 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => setView("settings")}>
+          <button type="button" aria-label={t("settings")} title={t("settings")} className="grid size-7 max-[767px]:size-11 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => setView("settings")}>
             <IconSliders size={16} />
           </button>
         ) : null}
       </div>
-      {state.canManage ? <Invite state={state} run={run} /> : <p className="text-sm text-ink-3">You can see who has access but not change it. You are {ROLE_LABEL[state.myLevel].toLowerCase()}.</p>}
-      {state.isRow ? <p className="text-xs text-ink-3">A row follows its table&apos;s access. You can add people here, not take anyone away.</p> : null}
+      {state.canManage ? <Invite state={state} run={run} /> : <p className="text-sm text-ink-3">{t("readOnly", { role: ts(`role.${state.myLevel}`).toLowerCase() })}</p>}
+      {state.isRow ? <p className="text-xs text-ink-3">{t("rowFollows")}</p> : null}
       <Requests state={state} run={run} />
       <section className="flex flex-col gap-1">
-        <h3 className="text-xs font-medium text-ink-3">People with access</h3>
+        <h3 className="text-xs font-medium text-ink-3">{t("peopleWithAccess")}</h3>
         <ul className="-mx-2 flex max-h-64 flex-col overflow-y-auto">
           {state.entries.map((e) => (
             <Person key={e.key} e={e} state={state} run={run} />
           ))}
         </ul>
-        {state.cut ? <p className="text-xs text-ink-3">This page stops inheriting: teamspace members and parent pages&apos; people don&apos;t get it unless listed here. Teamspace owners keep Full access.</p> : null}
+        {state.cut ? <p className="text-xs text-ink-3">{t("cut")}</p> : null}
         {canRestrict ? (
           <label className="flex items-start gap-2 pt-1 text-sm text-ink-2">
             <input type="checkbox" className="mt-0.5 accent-accent" checked={state.restricted} onChange={(e) => run(() => setRestricted(state.pageId, e.target.checked))} />
             <span>
-              Stop inheriting access
-              <span className="block text-xs text-ink-3">Only people listed on this page, and teamspace owners, can open it and its subpages.</span>
+              {t("stopInheriting")}
+              <span className="block text-xs text-ink-3">{t("stopInheritingHint")}</span>
             </span>
           </label>
         ) : null}
@@ -556,12 +567,12 @@ function SharePanel({ pageId }: { pageId: string }) {
             setTimeout(() => setCopied(false), 1500);
           }}
         >
-          {copied ? "Copied" : "Copy link"}
+          {copied ? t("copied") : t("copyLink")}
         </Button>
         {state.isFull && state.kind === "page" && !state.isRow ? <ViewAsClient pageId={state.pageId} /> : null}
         {state.canHistory && state.kind === "page" ? (
           <button type="button" className="rounded-xs px-1 text-sm text-ink-2 hover:bg-hover hover:text-ink" onClick={() => window.dispatchEvent(new Event(OPEN_HISTORY_EVENT))}>
-            See version history
+            {t("history")}
           </button>
         ) : null}
         {error ? (
@@ -580,6 +591,8 @@ type Summary = { people: number; general: "restricted" | "workspace" | "link"; l
 export function ShareButton({ pageId, compact }: { pageId: string; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [sum, setSum] = useState<Summary | null>(null);
+  const t = useTranslations("share.button");
+  const tg = useTranslations("share.general");
   const load = useCallback(() => void getShareSummary(pageId).then((r) => r.ok && r.data && setSum(r.data)), [pageId]);
   useEffect(() => load(), [load]);
   useEffect(() => {
@@ -588,18 +601,18 @@ export function ShareButton({ pageId, compact }: { pageId: string; compact?: boo
     return () => window.removeEventListener(OPEN_SHARE_EVENT, show);
   }, []);
   // The summary: a globe when anyone with the link can open it, people in the workspace, or a lock; and how many people are listed.
-  const where = sum?.general === "link" ? "Anyone with the link" : sum?.general === "workspace" ? "Anyone in the workspace" : "Restricted";
+  const where = sum?.general === "link" ? tg("link") : sum?.general === "workspace" ? tg("workspace") : tg("restricted");
   const client = useContext(ClientShellContext); // a client is never told how many people have access
-  const who = sum && !client ? `${sum.people} ${sum.people === 1 ? "person has" : "people have"} access` : "";
+  const who = sum && !client ? t("who", { count: sum.people }) : "";
   return (
     <RP.Root open={open} onOpenChange={(o) => (setOpen(o), o || (load(), window.dispatchEvent(new Event("pbs:audience-changed"))))}>
       <RP.Trigger asChild>
         {compact ? (
-          <IconButton noTooltip label={sum ? `Share. ${where}. ${who}`.trim() : "Share"} icon={<IconShare size={20} />} className="size-11" />
+          <IconButton noTooltip label={sum ? t("shareSummary", { where, who }).trim() : t("share")} icon={<IconShare size={20} />} className="size-11" />
         ) : (
-          <Button variant="ghost" size="sm" title={sum ? [where, who].filter(Boolean).join(" · ") : undefined} aria-label={sum ? `Share. ${where}. ${who}`.trim() : "Share"}>
+          <Button variant="ghost" size="sm" title={sum ? [where, who].filter(Boolean).join(" · ") : undefined} aria-label={sum ? t("shareSummary", { where, who }).trim() : t("share")}>
             {sum ? <span aria-hidden>{sum.general === "link" ? "🌐" : sum.general === "workspace" ? "🏢" : "🔒"}</span> : null}
-            Share
+            {t("share")}
             {sum && !client && sum.people > 1 ? <span className="num rounded-full bg-surface-sunken px-1.5 text-xs text-ink-2">{sum.people}</span> : null}
           </Button>
         )}
@@ -615,12 +628,13 @@ export function ShareButton({ pageId, compact }: { pageId: string; compact?: boo
 
 /** 7.6.12: pages anyone with the link can open say so at the top, for members, with a way to manage it. */
 export function PublicBanner({ level }: { level: LinkLevel | null }) {
+  const t = useTranslations("share.banner");
   if (!level) return null;
   return (
     <div role="note" className="flex items-center gap-3 rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">
-      <span className="min-w-0 flex-1">Anyone with the link can {level === "edit" ? "edit (signed in) or comment on" : level === "comment" ? "view and comment on" : "view"} this page, including people outside the firm.</span>
+      <span className="min-w-0 flex-1">{t("text", { level })}</span>
       <button type="button" className="shrink-0 rounded-xs font-medium hover:underline" onClick={() => window.dispatchEvent(new Event(OPEN_SHARE_EVENT))}>
-        Manage
+        {t("manage")}
       </button>
     </div>
   );
