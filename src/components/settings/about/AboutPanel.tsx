@@ -54,7 +54,7 @@ export function AboutPanel({ info, checkedAt, locale }: { info: AboutInfo; check
           </div>
         </div>
         <div aria-busy={pending || undefined}>
-          <CheckList results={info.checks} />
+          <CheckList results={info.checks} wizard={false} />
         </div>
       </section>
     </div>

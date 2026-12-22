@@ -62,9 +62,10 @@ export function StepFrame({ step, title, focus = true, children }: { step?: Setu
   );
 }
 
-export function CheckList({ results }: { results: SetupCheckResult[] }) {
+/** `wizard`: a failed check that may wait reads "Fix later"; elsewhere it is simply failed. */
+export function CheckList({ results, wizard = true }: { results: SetupCheckResult[]; wizard?: boolean }) {
   const t = useTranslations("setup.checks");
-  const later = new Set(toFixLater(results).map((r) => r.id));
+  const later = new Set(wizard ? toFixLater(results).map((r) => r.id) : []);
   return (
     <ul aria-label={t("label")} className="flex flex-col divide-y divide-line-faint rounded-md border border-line bg-canvas">
       {results.map((r) => (
