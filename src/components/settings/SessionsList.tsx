@@ -1,17 +1,22 @@
 "use client";
 
 /* Settings ▸ Sessions and devices: every active session of the signed-in email, this browser first. */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDateTime, formatRelative } from "@/lib/format";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { timeAgo } from "@/lib/teamspace";
 import { logOutOtherSessions, logOutSession, type SessionRow } from "@/server/session-actions";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-const KIND = { desktop: "Computer", phone: "Phone", tablet: "Tablet" } as const;
+/** The browser's own locale and zone: what these dates were printed in before. */
+const here = () => Intl.DateTimeFormat().resolvedOptions();
 
 export function SessionsList({ rows }: { rows: SessionRow[] }) {
+  const t = useTranslations("settings.sessions");
+  const loc = useUserLocale();
+  const when = (iso: string) => formatDateTime(iso, loc, here(), { dateStyle: "medium", timeStyle: "short" });
   const router = useRouter();
   const [pending, start] = useTransition();
   const [confirm, setConfirm] = useState(false);
@@ -21,19 +26,19 @@ export function SessionsList({ rows }: { rows: SessionRow[] }) {
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>) =>
     start(async () => {
       const r = await fn();
-      setError(r.ok ? null : (r.error ?? "Couldn't log out."));
+      setError(r.ok ? null : (r.error ?? t("couldntLogOut")));
       setConfirm(false);
       router.refresh();
     });
 
   return (
-    <section aria-label="Sessions and devices" className="flex flex-col gap-4">
+    <section aria-label={t("sessionsAndDevices")} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ink-2">
-          Signed in on <strong className="font-semibold text-ink">{rows.length}</strong> {rows.length === 1 ? "device" : "devices"}.
+          {t.rich("signedInOn", { count: rows.length, strong: (chunks) => <strong className="font-semibold text-ink">{chunks}</strong> })}
         </p>
         <Button size="sm" variant="secondary" disabled={!others || pending} onClick={() => setConfirm(true)}>
-          Log out of all other sessions
+          {t("logOutOfAll")}
         </Button>
       </div>
       {error ? (
@@ -47,15 +52,15 @@ export function SessionsList({ rows }: { rows: SessionRow[] }) {
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium text-ink">{r.device}</span>
-                {r.current ? <span className="rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent-text">This device</span> : null}
+                {r.current ? <span className="rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent-text">{t("thisDevice")}</span> : null}
               </div>
               <p className="text-xs text-ink-3" suppressHydrationWarning>
-                {KIND[r.kind]} · {r.ip ?? "Location unknown"} · Signed in {when(r.signedInAt)} · Last active {r.current ? "now" : timeAgo(new Date(r.lastActive))}
+                {t("sessionLine", { kind: t(`kind.${r.kind}`), ip: r.ip ?? t("locationUnknown"), signedIn: when(r.signedInAt), active: r.current ? t("now") : formatRelative(r.lastActive, loc, Date.now()) })}
               </p>
             </div>
             {r.current ? null : (
-              <Button size="sm" variant="ghost" disabled={pending} onClick={() => run(() => logOutSession(r.id))} aria-label={`Log out ${r.device}`}>
-                Log out
+              <Button size="sm" variant="ghost" disabled={pending} onClick={() => run(() => logOutSession(r.id))} aria-label={t("logOutDevice", { device: r.device })}>
+                {t("logOut")}
               </Button>
             )}
           </li>
@@ -64,15 +69,15 @@ export function SessionsList({ rows }: { rows: SessionRow[] }) {
       <Dialog
         open={confirm}
         onOpenChange={setConfirm}
-        title="Log out of all other sessions?"
-        description={`${others} other ${others === 1 ? "device" : "devices"} will be signed out on their next request. This device stays signed in.`}
+        title={t("logOutOfAll2")}
+        description={t("othersWillBeSignedOut", { count: others })}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirm(false)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button variant="danger" disabled={pending} onClick={() => run(logOutOtherSessions)}>
-              Log out others
+              {t("logOutOthers")}
             </Button>
           </>
         }

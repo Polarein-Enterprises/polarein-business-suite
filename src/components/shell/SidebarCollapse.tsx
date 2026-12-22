@@ -13,6 +13,7 @@
  * from the top bar's menu button and closed by its backdrop, ×, Escape, a swipe to the left or any navigation.
  */
 import { usePathname } from "next/navigation";
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { IconBell } from "@/components/ui/icons";
@@ -114,8 +115,9 @@ function SidebarGlyph() {
 
 /** In the sidebar header. Collapses; while peeking it keeps the sidebar open instead. */
 export function SidebarToggle() {
+  const t = useTranslations("shell.sidebarCollapse");
   const { collapsed } = useSidebarState();
-  const label = collapsed ? "Keep sidebar open" : "Close sidebar";
+  const label = collapsed ? t("keepOpen") : t("close");
   return (
     <Tooltip content={label} shortcut={shortcut()} side="right">
       <button
@@ -138,14 +140,15 @@ export function SidebarToggle() {
  * floating next to the open button while it is collapsed (`floating`), so it never moves out of reach.
  */
 export function InboxButton({ floating = false }: { floating?: boolean }) {
+  const t = useTranslations("shell.sidebarCollapse");
   const pathname = usePathname();
   const active = pathname === "/inbox" || pathname.startsWith("/inbox/");
   return (
-    <Tooltip content="Inbox" side={floating ? "bottom" : "right"}>
+    <Tooltip content={t("inbox")} side={floating ? "bottom" : "right"}>
       <Link
         href="/inbox"
         data-tour="inbox"
-        aria-label="Inbox"
+        aria-label={t("inbox")}
         aria-current={active ? "page" : undefined}
         className={
           floating
@@ -164,6 +167,7 @@ export function InboxButton({ floating = false }: { floating?: boolean }) {
  * and hover tracking on the sidebar itself while it peeks.
  */
 export function SidebarControls() {
+  const t = useTranslations("shell.sidebarCollapse");
   const { collapsed } = useSidebarState();
   const pathname = usePathname();
   useEffect(() => setDrawer(false), [pathname]);
@@ -208,13 +212,13 @@ export function SidebarControls() {
   return (
     <>
       {/* Phones: the drawer's backdrop (canvas at 75 % under a blur, like a dialog's). Hidden from 768 px. */}
-      <button type="button" tabIndex={-1} aria-hidden aria-label="Close menu" className="app-drawer-backdrop no-tap-area" onClick={() => setDrawer(false)} />
+      <button type="button" tabIndex={-1} aria-hidden aria-label={t("closeMenu")} className="app-drawer-backdrop no-tap-area" onClick={() => setDrawer(false)} />
       <div aria-hidden className="app-sidebar-edge" onMouseEnter={peekOpen} onMouseLeave={peekClose} />
-      <Tooltip content="Open sidebar" shortcut={shortcut()} side="right">
+      <Tooltip content={t("open")} shortcut={shortcut()} side="right">
         <button
           id={OPEN_ID}
           type="button"
-          aria-label="Open sidebar"
+          aria-label={t("open")}
           aria-expanded={!collapsed}
           aria-controls={SIDEBAR_ID}
           onClick={() => setCollapsed(false)}
@@ -242,6 +246,7 @@ const currentWidth = () => document.getElementById(SIDEBAR_ID)?.getBoundingClien
 
 /** Drag handle on the sidebar's right hairline (full sidebar only). Arrow keys resize; double-click resets. */
 export function SidebarResizer() {
+  const t = useTranslations("shell.sidebarCollapse");
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -275,13 +280,13 @@ export function SidebarResizer() {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize sidebar"
+      aria-label={t("resize")}
       aria-controls={SIDEBAR_ID}
       aria-valuemin={MIN}
       aria-valuemax={MAX}
       aria-valuenow={DEFAULT}
       tabIndex={0}
-      title="Drag to resize. Double-click to reset."
+      title={t("resizeHint")}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       onDoubleClick={() => setWidth(DEFAULT, true)}
