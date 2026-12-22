@@ -27,6 +27,7 @@ import { STAT_SQL, statParams } from "../src/lib/page-events";
 import { isClientUser, loadClientDoc, refreshClientDocs } from "./client-docs";
 import { syncActionDone } from "./meeting-actions-sync";
 import { notifyMentions } from "./notify-mentions";
+import { notifyComments } from "./notify-comments";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -126,6 +127,8 @@ const server = new Server({
     for (const u of uids) await sql.unsafe(STAT_SQL.edit, statParams(documentName, u, "edit")).catch((e) => console.error("[analytics]", e));
     // WS-7 mention notifications (server/notify-mentions.ts). A failed notice must never fail the save.
     await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
+    // 7.7 comment alerts: new threads and replies notify the people they concern (server/notify-comments.ts).
+    await notifyComments(sql, documentName, document).catch((e) => console.error("[comments]", e));
     // 7.3 a ticked action item on a meeting's notes page is done in its Action items tab (server/meeting-actions-sync.ts).
     await syncActionDone(sql, documentName, document).catch((e) => console.error("[actions]", e));
     await refreshClientDocs(sql, server.hocuspocus as never, documentName, document); // 7.6: open client copies follow the page
@@ -163,3 +166,11 @@ if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-ser
 (await import("./access-recheck")).startAccessRecheck(sql, server.hocuspocus); // 7.6 AC-15: open connections re-checked every 60 s and on removal (server/access-recheck.ts)
 (await import("./access-sweep")).startAccessSweep(sql); // 7.6: nightly sweep of old shares, link redemptions, rate-limit rows (server/access-sweep.ts)
 (await import("./client-docs")).startClientRecheck(sql, server.hocuspocus as never); // 7.6 AC-11: clients' derived copies are closed when their share is gone (server/client-docs.ts)
+// 7.7: search index, notify loops, push, email, digests, API purge. Each start is isolated: one failing never stops collab or the others.
+const start = (name: string, fn: () => unknown) => void Promise.resolve().then(fn).catch((e) => console.error(`[${name}] not started:`, e));
+start("search-index", async () => (await import("./search-index")).startSearchIndex()); // phase 3: search index passes and nightly sweep (server/search-index.ts)
+start("notify-events", async () => (await import("./notify-events")).startNotifyEvents(sql)); // phase 5: assignments, delivery evaluator, purge (server/notify-events.ts)
+start("push-send", async () => (await import("./push-send")).startPushSend(sql)); // phase 7: web push (server/push-send.ts)
+start("email-send", async () => (await import("./email-send")).startEmailSend(sql)); // phase 8: alert emails (needs APP_URL, APP_SECRET)
+start("digests", async () => (await import("./email-send")).startDigests(sql)); // phase 8: daily digests
+start("api-purge", async () => (await import("./api-purge")).startApiPurge(sql)); // phase 9a: old API call log and idempotency rows (server/api-purge.ts)
