@@ -5,7 +5,7 @@
     "call": "Call {value}",
     "run": "Run",
     "sourceTrashed": "Source table is in Trash",
-    "errorsSkipped": "{count, plural, one {{count} error skipped} other {{count} error{s} skipped}}",
+    "errorsSkipped": "{count} {count, plural, one {error} other {errors}} skipped",
     "loading": "Loading…",
     "untitled": "Untitled",
     "noRows": "No rows counted",
@@ -54,8 +54,8 @@
   },
   "buttons": {
     "button": "Button",
-    "added": "{count, plural, one {added {count} row} other {added {count} row{s}}}",
-    "updated": "{count, plural, one {updated {count} row} other {updated {count} row{s}}}",
+    "added": "{count, plural, one {added {count} row} other {added {count} rows}}",
+    "updated": "{count, plural, one {updated {count} row} other {updated {count} rows}}",
     "done": "done",
     "running": "Running…",
     "run": "Run",
@@ -110,9 +110,8 @@
     }
   },
   "blockers": {
-    "label": "{count, plural, one {{count} blocker not done} other {{count} blocker{s} not done}}",
-    "title": "{count, plural, one {{count} blocker isn't done yet} other {{count} blocker{ending} done yet}}",
-    "othersEnding": "s aren't",
+    "label": "{count, plural, one {{count} blocker not done} other {{count} blockers not done}}",
+    "title": "{count} blocker{count, plural, one { isn't} other {s aren't}} done yet",
     "open": "{count} open"
   },
   "more": {
@@ -492,7 +491,7 @@
     "monthTo": "To",
     "into": "Into",
     "summary": "Adds {rows} ({people}{months}).{skips}",
-    "skips": "{count, plural, one {Skips {count} that already exist{s}.} other {Skips {count} that already exist.}}",
+    "skips": "{count, plural, one {Skips {count} that already exists.} other {Skips {count} that already exist.}}",
     "counting": "Counting…",
     "pickWho": "Pick who to add.",
     "new": "New",
@@ -541,7 +540,7 @@
     "from": "From meeting"
   },
   "rowComments": {
-    "count": "{count, plural, one {{count} comment on {title}} other {{count} comment{s} on {title}}}",
+    "count": "{count, plural, one {{count} comment on {title}} other {{count} comments on {title}}}",
     "add": "Comment on {title}",
     "untitled": "Untitled"
   },

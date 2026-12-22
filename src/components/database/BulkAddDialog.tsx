@@ -249,7 +249,7 @@ export function BulkAddDialog({ databaseId, open, onClose, onAdded }: { database
                     rows: tr("rows", { count: summary.added }),
                     people: tr("people", { count: summary.people }),
                     months: perMonth ? ` × ${tr("months", { count: summary.months })}` : "",
-                    skips: summary.skipped ? ` ${tr("skips", { count: summary.skipped, s: "s" })}` : "",
+                    skips: summary.skipped ? ` ${tr("skips", { count: summary.skipped })}` : "",
                   })
                 : input
                   ? tr("counting")

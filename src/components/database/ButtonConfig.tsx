@@ -117,7 +117,7 @@ export function RunActionButton({
       });
       if (!res.ok) return toast.show(`${label || t("button")}: ${res.error}`);
       if (res.cancelled) return;
-      const done = [res.added ? t("added", { count: res.added, s: "s" }) : "", res.updated ? t("updated", { count: res.updated, s: "s" }) : ""].filter(Boolean).join(", ");
+      const done = [res.added ? t("added", { count: res.added }) : "", res.updated ? t("updated", { count: res.updated }) : ""].filter(Boolean).join(", ");
       toast.show(`${label || t("button")}: ${done || t("done")}`);
     });
   };

@@ -329,7 +329,7 @@ function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: un
   const v = row ? valueOf(row, prop) : value;
   const paused = Boolean(prop.config?.rollup?.paused);
   const skipped = Number(row?.computed?.[`${prop.id}:skipped`] ?? 0);
-  const tip = [paused ? t("sourceTrashed") : "", skipped ? t("errorsSkipped", { count: skipped, s: "s" }) : ""].filter(Boolean).join(" · ");
+  const tip = [paused ? t("sourceTrashed") : "", skipped ? t("errorsSkipped", { count: skipped }) : ""].filter(Boolean).join(" · ");
   useEffect(() => {
     if (!open || !row) return;
     let live = true;
@@ -360,7 +360,7 @@ function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: un
         ))}
         {list && !list.items.length && !list.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">{t("noRows")}</span> : null}
         {list?.hidden ? <span className="px-2 py-1.5 text-sm text-ink-3">{t("restrictedRows", { count: list.hidden })}</span> : null}
-        {list?.skipped ? <span className="px-2 py-1.5 text-xs text-ink-3">{t("errorsSkipped", { count: list.skipped, s: "s" })}</span> : null}
+        {list?.skipped ? <span className="px-2 py-1.5 text-xs text-ink-3">{t("errorsSkipped", { count: list.skipped })}</span> : null}
         {list?.total && list.total > list.items.length ? <span className="px-2 py-1.5 text-xs text-ink-3">{t("showing", { shown: list.items.length, total: list.total })}</span> : null}
       </div>
     </Picker>

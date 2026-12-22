@@ -30,7 +30,7 @@ export function RowCommentsButton({ rowId, title, count, level, userName }: { ro
       trigger={
         <button
           type="button"
-          aria-label={n ? t("count", { count: n, title: title || t("untitled"), s: "s" }) : t("add", { title: title || t("untitled") })}
+          aria-label={n ? t("count", { count: n, title: title || t("untitled") }) : t("add", { title: title || t("untitled") })}
           className="num mr-1 flex h-6 shrink-0 items-center gap-1 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink"
         >
           <IconComments size={13} />

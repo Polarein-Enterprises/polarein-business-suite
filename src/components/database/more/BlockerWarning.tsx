@@ -24,7 +24,7 @@ export function useOpenBlockers(on: boolean | undefined, ids: string[]): number 
 export function OpenBlockersBadge({ n }: { n: number }) {
   const t = useTranslations("database.blockers");
   return (
-    <span role="img" aria-label={t("label", { count: n, s: "s" })} title={t("title", { count: n, ending: t("othersEnding") })} className="inline-flex h-5 shrink-0 items-center gap-1 rounded-xs px-1.5 text-sm font-medium" style={{ background: "var(--tag-amber-bg)", color: "var(--tag-amber-ink)" }}>
+    <span role="img" aria-label={t("label", { count: n })} title={t("title", { count: n })} className="inline-flex h-5 shrink-0 items-center gap-1 rounded-xs px-1.5 text-sm font-medium" style={{ background: "var(--tag-amber-bg)", color: "var(--tag-amber-ink)" }}>
       <IconWarning size={12} /> {t("open", { count: n })}
     </span>
   );
