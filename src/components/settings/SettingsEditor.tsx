@@ -6,6 +6,7 @@
  * and "Workspace defaults" (workspaces.settings), which everyone inherits until they pick their own.
  * Changes preview at once by setting the CSS variables and data attributes on <html>, and save after a short pause.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ALL_VARS,
@@ -52,7 +53,11 @@ function applyPreview(s: Settings) {
 }
 
 
-const familyLabel = (v: string) => (isFamilyId(v) ? FAMILIES[v].label : v);
+/** The drawn label of a setting's choice; a value outside the list is shown as it is. */
+function useChoiceLabel(def: SettingDef) {
+  const t = useTranslations("settings.choices");
+  return (v: string) => (def.choices?.some(([c]) => c === v) ? t(`${def.key}.${v.replace(".", "_")}`) : v);
+}
 type SetFn = (key: SettingKey, value: string | number | boolean | undefined) => void;
 export type Scope = "me" | "workspace";
 
@@ -61,14 +66,14 @@ const APPEARANCE_KEYS: SettingKey[] = ["ui.theme", "ui.accent", "ui.density", "u
 const isSection = (s: string) => (SECTIONS as readonly string[]).includes(s);
 
 /** Groups in display order; a setting lands in the first group that has it. ("appearance" is the whole editor's id, for the phone CSS.) */
-const GROUPS: { anchor: string; heading: string; intro: string; has: (d: SettingDef) => boolean }[] = [
-  { anchor: "theme", heading: "Appearance", intro: "", has: (d) => APPEARANCE_KEYS.includes(d.key) },
-  { anchor: "typography", heading: "Typography", intro: "", has: (d) => d.section === "global" || d.key === "editor.lineHeight" },
-  { anchor: "pages", heading: "Pages", intro: "Defaults for every page. A page’s own choice in its ⋯ menu wins.", has: (d) => d.section === "pages" },
-  { anchor: "formats", heading: "Tables & formats", intro: "How tables show dates, times and amounts.", has: (d) => d.section === "formats" },
-  { anchor: "notifications", heading: "Notifications", intro: "When people send you things or show you a page, and what the Send dialog starts with.", has: (d) => d.section === "notifications" },
-  { anchor: "workspace-only", heading: "Workspace only", intro: "Time zone, history and embeds for the whole workspace.", has: (d) => d.section === "workspace" },
-  { anchor: "advanced", heading: "Advanced", intro: "Lines, contrast and icons, and fonts section by section. A section inherits the global font until you change it.", has: (d) => d.section === "theme" || isSection(d.section) },
+const GROUPS: { anchor: string; has: (d: SettingDef) => boolean }[] = [
+  { anchor: "theme", has: (d) => APPEARANCE_KEYS.includes(d.key) },
+  { anchor: "typography", has: (d) => d.section === "global" || d.key === "editor.lineHeight" },
+  { anchor: "pages", has: (d) => d.section === "pages" },
+  { anchor: "formats", has: (d) => d.section === "formats" },
+  { anchor: "notifications", has: (d) => d.section === "notifications" },
+  { anchor: "workspace-only", has: (d) => d.section === "workspace" },
+  { anchor: "advanced", has: (d) => d.section === "theme" || isSection(d.section) },
 ];
 const groupRank = (d: SettingDef) => {
   const i = APPEARANCE_KEYS.indexOf(d.key);
@@ -117,6 +122,8 @@ export function SettingsEditor({
   /** 7.8: the organisation's stored choices, for a person's example. */
   firm?: Record<string, unknown>;
 }) {
+  const t = useTranslations("settings.editor");
+  const ts = useTranslations("settings");
   const [mine, setMine] = useState(initial);
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const [query, setQuery] = useState("");
@@ -140,7 +147,7 @@ export function SettingsEditor({
     if (scope === "me") setMine(next);
     else setWorkspace(next);
     applyPreview(scope === "me" ? resolveSettings(DEFAULTS, workspace, next) : resolveSettings(DEFAULTS, next, mine));
-    setStatus("Saving…");
+    setStatus(t("saving"));
     clearTimeout(timer.current);
     const save = scope === "me" ? saveSettings : saveWorkspaceSettings;
     timer.current = setTimeout(async () => {
@@ -150,7 +157,7 @@ export function SettingsEditor({
         r = await (scope === "me" ? saveMyGeneralSettings : saveWorkspaceGeneralSettings)(named);
         if (r.ok) for (const [k, v] of Object.entries(named)) if (unsaved.current[k] === v) delete unsaved.current[k];
       }
-      setStatus(r.ok ? "Saved" : (r.error ?? ""));
+      setStatus(r.ok ? t("saved") : (r.error ?? ""));
     }, delay);
   };
   const set: SetFn = (key, value) => {
@@ -164,7 +171,7 @@ export function SettingsEditor({
   const shown: Settings = { ...picked, ...settings };
 
   const q = query.trim().toLowerCase();
-  const visible = (scope === "me" ? PERSON_DEFS : WORKSPACE_DEFS).filter((d) => !q || `${d.title} ${d.key} ${d.description}`.toLowerCase().includes(q));
+  const visible = (scope === "me" ? PERSON_DEFS : WORKSPACE_DEFS).filter((d) => !q || `${d.title} ${d.key} ${d.description} ${ts(`titles.${d.key}`)} ${ts(`descriptions.${d.key}`)}`.toLowerCase().includes(q));
   const groups = GROUPS.filter((g) => !only || (only === "notifications") === (g.anchor === "notifications")).map((g) => ({ ...g, defs: visible.filter((d) => GROUPS.find((x) => x.has(d)) === g).sort((a, b) => groupRank(a) - groupRank(b)) })).filter((g) => g.defs.length);
   const modifiedCount = Object.values(shown).filter((v) => v !== undefined).length;
 
@@ -179,15 +186,15 @@ export function SettingsEditor({
   return (
     <div className="flex min-w-0 flex-col gap-6">
           {scope === "workspace" ? (
-            <p className="text-sm text-ink-3">Everyone in the organisation starts with these. A person’s own setting wins over them, and a page or view’s own choice wins over both.</p>
+            <p className="text-sm text-ink-3">{t("everyoneInTheOrganisation")}</p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search settings"
-              aria-label="Search settings"
+              placeholder={t("searchSettings")}
+              aria-label={t("searchSettings")}
               disabled={json !== null}
               className="min-w-48 flex-1"
             />
@@ -199,7 +206,7 @@ export function SettingsEditor({
                 setJson(json === null ? JSON.stringify(settings, null, 2) : null);
               }}
             >
-              JSON
+              {t("json")}
             </Button>
             <Button
               variant="ghost"
@@ -212,17 +219,17 @@ export function SettingsEditor({
                 commit({}, 0);
               }}
             >
-              Reset all
+              {t("resetAll")}
             </Button>
           </div>
           <p aria-live="polite" className="-mt-4 min-h-[18px] text-sm text-ink-3">
-            {status || (modifiedCount ? `${modifiedCount} modified` : scope === "me" ? "No settings of your own" : "All built-in defaults")}
+            {status || (modifiedCount ? t("modifiedCount", { count: modifiedCount }) : scope === "me" ? t("noSettingsOfYourOwn") : t("allBuiltInDefaults"))}
           </p>
 
           {json !== null ? (
-            <section aria-label="Settings JSON" className="flex flex-col gap-2 border-t border-line pt-6">
+            <section aria-label={t("settingsJson")} className="flex flex-col gap-2 border-t border-line pt-6">
               <p className="text-sm text-ink-3">
-                Like settings.json: only changed settings are listed. Families are inter, switzer, system, serif, mono, or a font-family list.
+                {t("likeSettingsJsonOnly")}
               </p>
               <Textarea
                 value={json}
@@ -233,7 +240,7 @@ export function SettingsEditor({
                     saveJson();
                   }
                 }}
-                aria-label="Settings JSON"
+                aria-label={t("settingsJson")}
                 aria-invalid={jsonErrors.length ? true : undefined}
                 aria-describedby={jsonErrors.length ? "settings-json-errors" : undefined}
                 spellCheck={false}
@@ -250,7 +257,7 @@ export function SettingsEditor({
               ) : null}
               <div className="flex gap-2">
                 <Button variant="primary" onClick={saveJson} shortcut="⌘S">
-                  Save JSON
+                  {t("saveJson")}
                 </Button>
                 <Button
                   variant="ghost"
@@ -259,18 +266,18 @@ export function SettingsEditor({
                     setJson(JSON.stringify(settings, null, 2));
                   }}
                 >
-                  Revert
+                  {t("revert")}
                 </Button>
               </div>
             </section>
           ) : (
             <>
               {groups.map((g) => {
-                const intro = scope === "workspace" && g.anchor === "theme" ? "The workspace default for theme, accent and density. A person’s own choice wins." : g.intro;
+                const intro = g.anchor === "theme" ? (scope === "workspace" ? ts("groups.theme.workspaceIntro") : "") : g.anchor === "typography" ? "" : ts(`groups.${g.anchor}.intro`);
                 return (
                   <section key={`${scope}-${g.anchor}`} id={g.anchor} aria-labelledby={`settings-${g.anchor}`} className="flex scroll-mt-10 flex-col border-t border-line pt-6">
                     <h2 id={`settings-${g.anchor}`} className="text-md font-semibold text-ink">
-                      {g.heading}
+                      {ts(`groups.${g.anchor}.heading`)}
                     </h2>
                     {intro ? <p className="mt-0.5 text-sm text-ink-3">{intro}</p> : null}
                     <div className="mt-2 flex flex-col divide-y divide-line-faint">
@@ -291,7 +298,7 @@ export function SettingsEditor({
                   </section>
                 );
               })}
-              {!groups.length ? <p className="text-sm text-ink-3">No settings match “{query}”.</p> : null}
+              {!groups.length ? <p className="text-sm text-ink-3">{t("noSettingsMatch", { query })}</p> : null}
             </>
           )}
 
@@ -317,13 +324,17 @@ function Row({
   unsettable: boolean;
   set: SetFn;
 }) {
+  const t = useTranslations("settings.editor");
+  const ts = useTranslations("settings");
+  const choiceLabel = useChoiceLabel(def);
   const id = useId();
   const value = settings[def.key];
   const modified = value !== undefined;
-  const [prefix, name] = def.title.includes(": ") ? def.title.split(": ") : ["", def.title];
+  const full = ts(`titles.${def.key}`);
+  const [prefix, name] = full.includes(": ") ? full.split(": ") : ["", full];
   const fallback = base[def.key];
   const control = { id, def, value, fallback, unsettable, workspaceScope, set, describedBy: `${id}-desc`, labelledBy: `${id}-label` };
-  const shownFallback = def.choices?.find(([v]) => v === fallback)?.[1] ?? (typeof fallback === "boolean" ? (fallback ? "On" : "Off") : String(fallback));
+  const shownFallback = typeof fallback === "boolean" ? (fallback ? t("on") : t("off")) : choiceLabel(String(fallback));
   const segments = SEGMENTED[def.key];
   // Radio groups are named by aria-labelledby, so their title is a span rather than a <label for>.
   const group = def.key === "ui.theme" || def.key === "ui.accent" || !!segments;
@@ -332,7 +343,7 @@ function Row({
     <>
       {prefix ? <span className="font-normal text-ink-3">{prefix}: </span> : null}
       {name}
-      {group && workspaceScope ? <span className="ml-2 text-xs font-normal text-ink-3">Workspace default</span> : null}
+      {group && workspaceScope ? <span className="ml-2 text-xs font-normal text-ink-3">{t("workspaceDefault")}</span> : null}
     </>
   );
   return (
@@ -351,16 +362,16 @@ function Row({
           )}
           {modified ? (
             <>
-              <span className="text-xs text-ink-3">Modified</span>
+              <span className="text-xs text-ink-3">{t("modified")}</span>
               <button type="button" onClick={() => set(def.key, undefined)} className="-mx-1 rounded-xs px-1 text-xs font-medium text-accent-text hover:bg-hover">
-                Reset
+                {t("reset")}
               </button>
             </>
           ) : null}
         </div>
         <p id={`${id}-desc`} className="text-sm text-ink-3">
-          {def.description}
-          {fromWorkspace ? <span className="text-ink-2"> Workspace default: {shownFallback}.</span> : null}
+          {ts(`descriptions.${def.key}`)}
+          {fromWorkspace ? <span className="text-ink-2"> {t("workspaceDefaultIs", { value: shownFallback })}</span> : null}
         </p>
       </div>
       <div className="min-w-0">
@@ -423,10 +434,11 @@ function Mock({ c, className }: { c: (typeof MOCK)["light"]; className?: string 
 
 /** Theme: four cards with a small picture of each theme; System is split light | dark. Native radios give arrow keys. */
 function ThemeControl({ id, def, value, fallback, set, describedBy, labelledBy }: ControlProps) {
+  const choiceLabel = useChoiceLabel(def);
   const current = String(value ?? fallback);
   return (
     <div role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy} className="grid grid-cols-2 gap-3 min-[520px]:grid-cols-4">
-      {def.choices?.map(([v, label]) => (
+      {def.choices?.map(([v]) => (
         <label key={v} className="group flex cursor-pointer flex-col gap-1.5">
           <span
             className={cx(
@@ -450,7 +462,7 @@ function ThemeControl({ id, def, value, fallback, set, describedBy, labelledBy }
               </span>
             ) : null}
           </span>
-          <span className={cx("text-sm", current === v ? "font-medium text-ink" : "text-ink-2 group-hover:text-ink")}>{short(label)}</span>
+          <span className={cx("text-sm", current === v ? "font-medium text-ink" : "text-ink-2 group-hover:text-ink")}>{short(choiceLabel(v))}</span>
         </label>
       ))}
     </div>
@@ -459,10 +471,12 @@ function ThemeControl({ id, def, value, fallback, set, describedBy, labelledBy }
 
 /** Accent: round swatches in each accent's colour, named by aria-label and a tooltip. */
 function AccentControl({ id, def, value, fallback, set, describedBy, labelledBy }: ControlProps) {
+  const choiceLabel = useChoiceLabel(def);
   const current = String(value ?? fallback);
   return (
     <div role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy} className="flex flex-wrap gap-2.5">
-      {def.choices?.map(([v, label]) => {
+      {def.choices?.map(([v]) => {
+        const label = choiceLabel(v);
         const [bg, check] = SWATCH[v] ?? ["var(--accent)", "white"];
         return (
           <Tooltip key={v} content={label}>
@@ -486,11 +500,12 @@ function AccentControl({ id, def, value, fallback, set, describedBy, labelledBy 
 
 /** A few short options side by side, as one control. */
 function SegmentedControl({ id, def, value, fallback, set, describedBy, labelledBy, order }: ControlProps & { order: string[] }) {
+  const choiceLabel = useChoiceLabel(def);
   const current = String(value ?? fallback);
   const choices = [...(def.choices ?? [])].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   return (
     <div role="radiogroup" aria-labelledby={labelledBy} aria-describedby={describedBy} className="inline-flex max-w-full rounded-full bg-active p-0.5">
-      {choices.map(([v, label]) => (
+      {choices.map(([v]) => (
         <label
           key={v}
           className={cx(
@@ -500,7 +515,7 @@ function SegmentedControl({ id, def, value, fallback, set, describedBy, labelled
           )}
         >
           <input type="radio" name={id} value={v} checked={current === v} onChange={() => set(def.key, v)} className="sr-only" />
-          {short(label)}
+          {short(choiceLabel(v))}
         </label>
       ))}
     </div>
@@ -530,12 +545,13 @@ function SliderControl({ id, def, value, fallback, set, describedBy }: ControlPr
 }
 
 function ChoiceControl({ id, def, value, fallback, unsettable, workspaceScope, set, describedBy }: ControlProps) {
+  const choiceLabel = useChoiceLabel(def);
   return (
     <select id={id} aria-describedby={describedBy} value={String(value ?? (unsettable ? "" : fallback))} onChange={(e) => set(def.key, e.target.value || undefined)} className={selectClass}>
-      {unsettable ? <UnsetOption person={!workspaceScope} value={def.choices?.find(([v]) => v === fallback)?.[1] ?? String(fallback)} /> : null}
-      {def.choices?.map(([v, label]) => (
+      {unsettable ? <UnsetOption person={!workspaceScope} value={choiceLabel(String(fallback))} /> : null}
+      {def.choices?.map(([v]) => (
         <option key={v} value={v}>
-          {label}
+          {choiceLabel(v)}
         </option>
       ))}
     </select>
@@ -556,13 +572,16 @@ function ToggleControl({ id, def, value, fallback, set, describedBy }: ControlPr
 }
 
 function FamilyControl({ id, def, value, set, describedBy, global }: ControlProps & { global: string }) {
+  const t = useTranslations("settings.editor");
+  const ts = useTranslations("settings");
   const isGlobal = def.section === "global";
   const stored = typeof value === "string" ? value : undefined;
   const [customMode, setCustomMode] = useState(stored !== undefined && !isFamilyId(stored));
   const [text, setText] = useState(stored && !isFamilyId(stored) ? stored : "");
   const [error, setError] = useState("");
   const selected = customMode ? "custom" : (stored ?? (isGlobal ? DEFAULTS["global.fontFamily"] : ""));
-  const inherited = def.section === "code" ? "Default · Mono" : `Inherited · ${short(familyLabel(global))}`;
+  const familyLabel = (v: string) => (isFamilyId(v) ? ts(`families.${v}`) : v);
+  const inherited = def.section === "code" ? t("defaultMono") : t("inherited", { name: short(familyLabel(global)) });
   return (
     <div className="flex flex-col gap-1.5">
       <select
@@ -583,12 +602,12 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
         className={selectClass}
       >
         {isGlobal ? null : <option value="">{inherited}</option>}
-        {Object.entries(FAMILIES).map(([k, f]) => (
+        {Object.keys(FAMILIES).map((k) => (
           <option key={k} value={k}>
-            {f.label}
+            {familyLabel(k)}
           </option>
         ))}
-        <option value="custom">Custom…</option>
+        <option value="custom">{t("custom")}</option>
       </select>
       {customMode ? (
         <>
@@ -598,11 +617,11 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
               const v = e.target.value;
               setText(v);
               const ok = allSettingsSchema.shape[def.key].safeParse(v.trim()).success;
-              setError(ok || !v.trim() ? "" : "Use only letters, digits, spaces, hyphens, commas and quotes.");
+              setError(ok || !v.trim() ? "" : t("badFamily"));
               if (ok) set(def.key, v.trim());
             }}
             placeholder={`"Fira Code", Menlo, monospace`}
-            aria-label={`${def.title}, custom font-family list`}
+            aria-label={t("customFamilyList", { title: ts(`titles.${def.key}`) })}
             aria-invalid={error ? true : undefined}
             spellCheck={false}
             className="min-[640px]:w-56"
@@ -615,6 +634,7 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
 }
 
 function NumberControl({ id, def, value, fallback: fb, set, describedBy }: ControlProps) {
+  const t = useTranslations("settings.editor");
   const lh = def.kind === "lineHeight";
   const fallback = typeof fb === "number" ? fb : undefined;
   const shown = typeof value === "number" ? value : fallback;
@@ -624,11 +644,11 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
     setDraft((d) => (d !== "" && Number(d) === shown ? d : (shown?.toString() ?? "")));
   }, [shown]);
   const [min, max, step] = lh ? [LH_MIN, LH_MAX, 0.1] : def.kind === "number" ? [def.min ?? 0, def.max ?? 9999, 1] : [SIZE_MIN, SIZE_MAX, 1];
-  const unit = def.unit ?? "px";
+  const unit = def.unit === "days" ? t("days") : (def.unit ?? "px");
   const valid = (n: number) => Number.isFinite(n) && n >= min && n <= max && (lh || Number.isInteger(n));
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <div className="relative w-24" title={`${min} to ${max}${lh ? "" : ` ${unit}`}`}>
+      <div className="relative w-24" title={t("range", { min: String(min), max: String(max), unit: lh ? "" : ` ${unit}` })}>
       <Input
         id={id}
         type="number"
@@ -637,7 +657,7 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
         max={max}
         step={step}
         value={draft}
-        placeholder={fallback === undefined ? "Auto" : String(fallback)}
+        placeholder={fallback === undefined ? t("auto") : String(fallback)}
         aria-describedby={describedBy}
         aria-invalid={draft !== "" && !valid(Number(draft)) ? true : undefined}
         onChange={(e) => {
@@ -652,13 +672,14 @@ function NumberControl({ id, def, value, fallback: fb, set, describedBy }: Contr
       />
       {lh ? null : <span aria-hidden className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-sm text-ink-3">{unit}</span>}
       </div>
-      {def.key === "ui.sidebarWidth" ? <span className="basis-full text-xs text-ink-3">Or drag the sidebar edge to resize.</span> : null}
+      {def.key === "ui.sidebarWidth" ? <span className="basis-full text-xs text-ink-3">{t("orDragTheSidebar")}</span> : null}
     </div>
   );
 }
 
 /** Free text, checked against the setting's schema; saved once valid, cleared when emptied. */
 function TextControl({ id, def, value, fallback, workspaceScope, set, describedBy }: ControlProps) {
+  const t = useTranslations("settings.editor");
   const [draft, setDraft] = useState(typeof value === "string" ? value : "");
   const [error, setError] = useState("");
   return (
@@ -666,7 +687,7 @@ function TextControl({ id, def, value, fallback, workspaceScope, set, describedB
       <Input
         id={id}
         value={draft}
-        placeholder={def.key === "general.timezone" ? "Follows the workspace" : String(fallback ?? "") || "None"}
+        placeholder={def.key === "general.timezone" ? t("followsTheWorkspace") : String(fallback ?? "") || t("none")}
         list={def.key === "general.timezone" ? "pbs-timezones" : undefined}
         aria-describedby={describedBy}
         aria-invalid={error ? true : undefined}
@@ -676,7 +697,7 @@ function TextControl({ id, def, value, fallback, workspaceScope, set, describedB
           setDraft(v);
           if (!v.trim()) return setError(""), set(def.key, undefined);
           const r = allSettingsSchema.shape[def.key].safeParse(v.trim());
-          setError(r.success ? "" : (r.error.issues[0]?.message ?? "Check the value."));
+          setError(r.success ? "" : (r.error.issues[0]?.message ?? t("checkTheValue")));
           if (r.success) set(def.key, v.trim());
         }}
         className="max-w-md"
@@ -690,11 +711,12 @@ function TextControl({ id, def, value, fallback, workspaceScope, set, describedB
 
 /** A sample of each region, styled from the same variables the app uses. */
 function Preview() {
+  const t = useTranslations("settings.editor");
   const editorSize = "var(--fs-editor, calc(var(--fs-global, 14px) * 16 / 14))";
   return (
     <section id="preview" aria-labelledby="settings-preview" className="flex scroll-mt-10 flex-col gap-3 border-t border-line pt-6">
       <h2 id="settings-preview" className="text-md font-semibold text-ink">
-        Preview
+        {t("preview")}
       </h2>
       <div className="flex flex-col gap-4 rounded-md border border-line bg-canvas p-4">
         <div
@@ -702,7 +724,7 @@ function Preview() {
           className="flex h-8 items-center gap-2 text-ink-2"
         >
           <IconPage size={15} className="text-ink-3" />
-          Sidebar row · Q1 planning
+          {t("sidebarRowQ1Planning")}
         </div>
         <div className="flex flex-col gap-2 border-t border-line pt-4">
           <p
@@ -714,28 +736,28 @@ function Preview() {
             }}
             className="font-semibold text-ink"
           >
-            Heading one
+            {t("headingOne")}
           </p>
           <p
             style={{ fontFamily: "var(--font-editor, var(--font-global))", fontSize: editorSize, lineHeight: "var(--lh-editor, 1.625)" }}
             className="text-ink"
           >
-            Body text in the page editor. The quick brown fox jumps over the lazy dog, and the figures 0123456789 line up.
+            {t("bodyTextInThe")}
           </p>
         </div>
         <table className="w-full border-collapse text-left">
           <thead>
             <tr className="text-ink-3">
-              <th className="border-b border-line py-1.5 font-normal">Name</th>
-              <th className="border-b border-line py-1.5 font-normal">Status</th>
-              <th className="border-b border-line py-1.5 text-right font-normal">Due</th>
+              <th className="border-b border-line py-1.5 font-normal">{t("name")}</th>
+              <th className="border-b border-line py-1.5 font-normal">{t("status")}</th>
+              <th className="border-b border-line py-1.5 text-right font-normal">{t("due")}</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td className="border-b border-line py-2 text-ink">Launch plan</td>
-              <td className="border-b border-line py-2 text-ink-2">In progress</td>
-              <td className="num border-b border-line py-2 text-right text-ink-2">14 Dec</td>
+              <td className="border-b border-line py-2 text-ink">{t("launchPlan")}</td>
+              <td className="border-b border-line py-2 text-ink-2">{t("inProgress")}</td>
+              <td className="num border-b border-line py-2 text-right text-ink-2">{t("n14Dec")}</td>
             </tr>
           </tbody>
         </table>

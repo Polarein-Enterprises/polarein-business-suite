@@ -1,12 +1,15 @@
 "use client";
 
 /* Settings ▸ Organisation ▸ General ▸ Page analytics: record who views pages, on or off (src/server/analytics-actions.ts). */
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { setTrackViews } from "@/server/analytics-actions";
-import { READ_ONLY_NOTE, Section } from "./autosave";
+import { Section, useReadOnlyNote } from "./autosave";
 import { Switch } from "@/components/ui/Switch";
 
 export function OrgAnalyticsToggle({ initial, canManage }: { initial: boolean; canManage: boolean }) {
+  const t = useTranslations("settings.org_analytics");
+  const readOnlyNote = useReadOnlyNote();
   const [on, setOn] = useState(initial);
   const [error, setError] = useState("");
   const change = async (next: boolean) => {
@@ -19,16 +22,16 @@ export function OrgAnalyticsToggle({ initial, canManage }: { initial: boolean; c
     }
   };
   return (
-    <Section title="Page analytics" hint="Editors see who viewed a page, how often and when, under Analytics in the page menu. Turn this off to stop recording views. Edits, changes and the audit log are still recorded, and views already recorded stay.">
+    <Section title={t("pageAnalytics")} hint={t("editorsSeeWhoViewed")}>
       <label className="flex w-fit cursor-pointer items-center gap-3 text-sm text-ink">
         <Switch
           checked={on}
           disabled={!canManage}
           onChange={(e) => change(e.target.checked)}
         />
-        Record page views
+        {t("recordPageViews")}
       </label>
-      {!canManage ? <p className="text-sm text-ink-3">{READ_ONLY_NOTE}</p> : null}
+      {!canManage ? <p className="text-sm text-ink-3">{readOnlyNote}</p> : null}
       {error ? (
         <p role="alert" className="text-sm text-danger-ink">
           {error}

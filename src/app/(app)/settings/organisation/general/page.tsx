@@ -1,12 +1,11 @@
+import { getTranslations } from "next-intl/server";
 import { and, asc, count, eq, isNull } from "drizzle-orm";
-import { NextIntlClientProvider } from "next-intl";
 import { GeneralDefaults } from "@/components/settings/GeneralDefaults";
 import { OrgDangerZone } from "@/components/settings/org/OrgDangerZone";
 import { OrgAnalyticsToggle } from "@/components/settings/org/OrgAnalyticsToggle";
 import { OrgGeneralForm } from "@/components/settings/org/OrgGeneralForm";
 import { memberships } from "@/server/auth";
 import { db, schema } from "@/server/db";
-import { areaMessages } from "@/i18n/request";
 import { listLanguages } from "@/i18n/translator";
 import { MAX_UPLOAD_CEILING_MB } from "@/lib/files";
 import { resolveUserLocale } from "@/lib/format";
@@ -18,7 +17,9 @@ import { orgCounts } from "@/server/org-lifecycle";
 import { getSignedInEmail } from "@/server/session";
 import { TRASH_GRACE_DAYS } from "../../../../../../server/trash-retention";
 
-export const metadata = { title: "Organisation" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("general") };
+}
 
 export default async function OrgGeneralPage() {
   const user = await orgPageUser("general");
@@ -45,20 +46,18 @@ export default async function OrgGeneralPage() {
       {/* key: a fresh form per organisation, so switching never shows the last one's values (not per save: autosave keeps focus). */}
       <OrgGeneralForm key={user.workspaceId} org={org} />
       {defaults ? (
-        <NextIntlClientProvider messages={await areaMessages("generalSettings")}>
-          <GeneralDefaults
-            key={user.workspaceId}
-            general={defaults[0].general}
-            language={String(defaults[0].stored["workspace.language"] ?? "")}
-            maxUploadMb={defaults[0].maxUploadMb}
-            maxUploadCeiling={MAX_UPLOAD_CEILING_MB}
-            trashFrom={defaults[0].trashFrom}
-            graceDays={TRASH_GRACE_DAYS}
-            languages={listLanguages().filter((l) => !defaults[0].general["workspace.languagesOff"].includes(l.code))}
-            teamspaces={defaults[1]}
-            locale={resolveUserLocale(user.settings, ws?.settings)}
-          />
-        </NextIntlClientProvider>
+        <GeneralDefaults
+          key={user.workspaceId}
+          general={defaults[0].general}
+          language={String(defaults[0].stored["workspace.language"] ?? "")}
+          maxUploadMb={defaults[0].maxUploadMb}
+          maxUploadCeiling={MAX_UPLOAD_CEILING_MB}
+          trashFrom={defaults[0].trashFrom}
+          graceDays={TRASH_GRACE_DAYS}
+          languages={listLanguages().filter((l) => !defaults[0].general["workspace.languagesOff"].includes(l.code))}
+          teamspaces={defaults[1]}
+          locale={resolveUserLocale(user.settings, ws?.settings)}
+        />
       ) : null}
       <OrgAnalyticsToggle initial={tracksViews(ws?.settings)} canManage={org.canManage} />
       <OrgDangerZone

@@ -1,11 +1,10 @@
+import { getTranslations } from "next-intl/server";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { SessionsList } from "@/components/settings/SessionsList";
 import { listSessions } from "@/server/session-actions";
 import { headers } from "next/headers";
-import { NextIntlClientProvider } from "next-intl";
 import { RegionSettings } from "@/components/settings/RegionSettings";
-import { areaMessages } from "@/i18n/request";
 import { listLanguages } from "@/i18n/translator";
 import { getMyGeneralSettings } from "@/server/general/general-settings-actions";
 import { devAutologin } from "@/server/session";
@@ -27,10 +26,13 @@ import { NotificationSettings } from "@/components/settings/NotificationSettings
 import { getMyGoogleStatus } from "@/server/google/connection";
 import { getCredential } from "@/server/integrations";
 
-export const metadata = { title: "Settings" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("settings") };
+}
 
 /** Settings ▸ Account pages (and Developer ▸ View as). /settings itself is My account; on phones it shows the nav. */
 export default async function AccountSettingsPage({ params, searchParams }: { params: Promise<{ section?: string[] }>; searchParams: Promise<{ connect?: string }> }) {
+  const t = await getTranslations("settings.account");
   const { section = [] } = await params;
   if (section.length > 1) notFound();
   const page = section[0] ?? "account";
@@ -48,7 +50,7 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
       <div className="flex flex-col gap-10">
         {profile}
         <OrgDangerZone
-          orgName={ws?.name ?? "this organisation"}
+          orgName={ws?.name ?? t("thisOrganisation")}
           isOwner={false}
           lastOwner={false}
           people={[]}
@@ -69,28 +71,26 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
     const off = (g.firm["workspace.languagesOff"] ?? []) as string[];
     const tips = me.role !== "guest";
     return (
-      <NextIntlClientProvider messages={await areaMessages("generalSettings")}>
-        {page === "notifications" ? (
-          <>
-            {editor}
-            <NotificationSettings />
-          </>
-        ) : (
-          <>
-            <RegionSettings
-              key={`region-${me.id}`}
-              language={String(g.mine["general.language"] ?? "")}
-              firmLanguage={String(g.firm["workspace.language"] || "en")}
-              languages={listLanguages().filter((l) => !off.includes(l.code))}
-              hideTips={g.mine["general.hideTips"] === true}
-              tips={tips}
-              replay={tips && g.firm["welcome.enabled"] !== false}
-              hint={<>More languages later. The week start is under Tables &amp; formats.</>}
-            />
-            {editor}
-          </>
-        )}
-      </NextIntlClientProvider>
+      page === "notifications" ? (
+        <>
+          {editor}
+          <NotificationSettings />
+        </>
+      ) : (
+        <>
+          <RegionSettings
+            key={`region-${me.id}`}
+            language={String(g.mine["general.language"] ?? "")}
+            firmLanguage={String(g.firm["workspace.language"] || "en")}
+            languages={listLanguages().filter((l) => !off.includes(l.code))}
+            hideTips={g.mine["general.hideTips"] === true}
+            tips={tips}
+            replay={tips && g.firm["welcome.enabled"] !== false}
+            hint={<>{t("moreLanguages")}</>}
+          />
+          {editor}
+        </>
+      )
     );
   }
   if (page === "sessions") {
@@ -105,13 +105,13 @@ export default async function AccountSettingsPage({ params, searchParams }: { pa
   }
   if (page === "login-methods") {
     return (
-      <section aria-label="Password and login methods" className="flex flex-col gap-3">
-        <p className="text-sm text-ink-2">How you sign in to PBS. More ways to sign in are coming later; nothing to set up yet.</p>
+      <section aria-label={t("loginMethods")} className="flex flex-col gap-3">
+        <p className="text-sm text-ink-2">{t("howYouSignIn")}</p>
         <dl className="divide-y divide-line border-y border-line text-sm">
-          {["Password", "Google", "Passkeys"].map((m) => (
+          {[t("password"), "Google", t("passkeys")].map((m) => (
             <div key={m} className="flex items-center justify-between gap-4 py-3">
               <dt className="font-medium text-ink">{m}</dt>
-              <dd className="text-ink-3">Coming later</dd>
+              <dd className="text-ink-3">{t("comingLater")}</dd>
             </div>
           ))}
         </dl>

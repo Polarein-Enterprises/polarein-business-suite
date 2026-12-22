@@ -1,12 +1,13 @@
-import { NextIntlClientProvider } from "next-intl";
+import { getTranslations } from "next-intl/server";
 import { OrgTeamspaces } from "@/components/settings/org/OrgTeamspaces";
 import { TeamspaceAdmin } from "@/components/settings/org/TeamspaceAdmin";
-import { areaMessages } from "@/i18n/request";
 import { listAllTeamspaces } from "@/server/general/teamspace-admin-actions";
 import { getOrgPeople, getOrgTeamspaces } from "@/server/org";
 import { orgPageUser } from "@/server/org-gate";
 
-export const metadata = { title: "Teamspaces" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("teamspaces") };
+}
 
 export default async function OrgTeamspacesPage() {
   const user = await orgPageUser("teamspaces");
@@ -19,8 +20,6 @@ export default async function OrgTeamspacesPage() {
   const rows = [...active.data.teamspaces, ...archived.data.teamspaces].map((t) => ({ id: t.id, pages: t.pages, noOwner: t.noOwner, isMember: t.isMember }));
   const people = org.people.filter((p) => p.active && p.role !== "guest").map((p) => ({ id: p.id, name: p.name, email: p.email }));
   return (
-    <NextIntlClientProvider messages={await areaMessages("teamspaceAdmin")}>
-      <TeamspaceAdmin key={user.workspaceId} {...screen} rows={rows} people={people} meId={user.id} />
-    </NextIntlClientProvider>
+    <TeamspaceAdmin key={user.workspaceId} {...screen} rows={rows} people={people} meId={user.id} />
   );
 }

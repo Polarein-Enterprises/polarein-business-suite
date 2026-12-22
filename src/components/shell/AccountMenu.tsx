@@ -130,7 +130,7 @@ function SheetRow({ r, done }: { r: Row; done: () => void }) {
 export function AccountMenu({ account, userName, workspaceName }: { account: Account; userName: string; workspaceName: string }) {
   const router = useRouter();
   const t = useTranslations("shell.account");
-  const themes = useTranslations("settings.choices.theme");
+  const themes = useTranslations("settings.choices.ui.theme");
   const [, start] = useTransition();
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false);

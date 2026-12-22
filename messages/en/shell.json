@@ -6,7 +6,16 @@
     "locked": "Only owners and admins can change this",
     "failed": "This section didn't load.",
     "help": "Need help? {contact}",
-    "retry": "Try again"
+    "retry": "Try again",
+    "settings": "Settings",
+    "closeSettings": "Close settings",
+    "closeSettingsEsc": "Close settings (Esc)",
+    "searchSettings": "Search settings",
+    "searchResults": "Search results",
+    "account": "Account",
+    "developer": "Developer",
+    "viewAs": "View as",
+    "noSettingsMatch": "No settings match “{query}”."
   },
   "clientNav": {
     "shared": "Shared with you",

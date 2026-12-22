@@ -3,6 +3,7 @@
  * What an owner sees on opening an organisation pending deletion (docs/org-settings-spec.md §2.6), instead of the app:
  * "{org} will be deleted on {date}." with Cancel deletion. Other organisations and Log out are a click away.
  */
+import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { signOut, switchWorkspace } from "@/server/auth-actions";
@@ -11,6 +12,7 @@ import { OrgMark, type Account } from "@/components/shell/WorkspaceMenu";
 import { Button } from "@/components/ui/Button";
 
 export function DeletedOrgScreen({ name, deletesOn, account }: { name: string; deletesOn: string; account: Account }) {
+  const t = useTranslations("settings.org_deleted");
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +21,7 @@ export function DeletedOrgScreen({ name, deletesOn, account }: { name: string; d
   const act = (p: () => Promise<{ ok: boolean; error?: string }>, home = false) =>
     start(async () => {
       const r = await p();
-      if (!r.ok) return setError(r.error ?? "Something went wrong. Try again.");
+      if (!r.ok) return setError(r.error ?? t("somethingWentWrong"));
       if (home) router.push("/");
       router.refresh();
     });
@@ -30,12 +32,12 @@ export function DeletedOrgScreen({ name, deletesOn, account }: { name: string; d
         <OrgMark name={name} logoUrl={current?.logoUrl} icon={current?.icon} size={40} />
         <div className="flex flex-col gap-2">
           <h1 className="text-title font-semibold">
-            {name} will be deleted on {deletesOn}.
+            {t("willBeDeletedOn", { name, date: deletesOn })}
           </h1>
-          <p className="text-sm text-ink-3">Nobody else can open it until then. Cancel to restore it for everyone, as it was.</p>
+          <p className="text-sm text-ink-3">{t("nobodyElseCanOpen")}</p>
         </div>
         <Button variant="primary" size="lg" disabled={pending} onClick={() => act(cancelOrganisationDeletion)}>
-          {pending ? "Working…" : "Cancel deletion"}
+          {pending ? t("working") : t("cancelDeletion")}
         </Button>
         {error ? (
           <p role="alert" className="text-sm text-danger-ink">
@@ -45,11 +47,11 @@ export function DeletedOrgScreen({ name, deletesOn, account }: { name: string; d
         <div className="flex flex-wrap justify-center gap-2 border-t border-line pt-6">
           {others.map((w) => (
             <Button key={w.id} disabled={pending} onClick={() => act(() => switchWorkspace(w.id), true)}>
-              <OrgMark name={w.name} logoUrl={w.logoUrl} icon={w.icon} size={16} /> Go to {w.name}
+              <OrgMark name={w.name} logoUrl={w.logoUrl} icon={w.icon} size={16} /> {t("goTo", { name: w.name })}
             </Button>
           ))}
           <Button variant="ghost" disabled={pending} onClick={() => start(() => signOut())}>
-            Log out
+            {t("logOut")}
           </Button>
         </div>
       </div>

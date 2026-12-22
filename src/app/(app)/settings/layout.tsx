@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import { SettingsShell } from "@/components/settings/SettingsNav";
 import { avatarOf } from "@/lib/avatar";
 import { readGeneralSettings } from "@/lib/general-settings";
@@ -16,7 +17,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
       // key: switching organisation remounts the shell, so nothing from the last one lingers.
       key={user.workspaceId}
       me={{ name: me.name, email: me.email, avatarUrl: avatarOf(me.settings) }}
-      org={{ name: ws?.name ?? "Organisation", ...orgMark(ws?.settings) }}
+      org={{ name: ws?.name ?? (await getTranslations("settings.tabTitle"))("general"), ...orgMark(ws?.settings) }}
       role={user.role}
       developer={viewAsAllowed()}
       extraOrg={extraOrg}

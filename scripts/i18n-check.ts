@@ -299,11 +299,12 @@ const ALLOWED: Allowed[] = [
   { file: "src/components/page/PageView.tsx", text: "Page title", reason: "code and CSS select on this label" },
   { file: "src/components/page/PageView.tsx", text: "Breadcrumb", reason: "code and CSS select on this label" },
   { file: "src/components/setup/SetupWizard.tsx", text: "example.com", reason: "an example domain" },
+  { file: "src/components/settings/GeneralDefaults.tsx", text: "example.com", reason: "an example domain" },
+  { file: "src/components/settings/SettingsEditor.tsx", text: '"Fira Code", Menlo, monospace', reason: "an example font list" },
+  { file: "src/components/settings/org/OrgBillingForm.tsx", text: "29ABCDE1234F1Z5", reason: "an example GSTIN" },
   // unfinished: another part of the language sweep still owns these. Remove each once it is moved.
   { file: "src/components/auth/", reason: "unfinished" },
-  { file: "src/components/settings/", reason: "unfinished" },
   { file: "src/app/login/page.tsx", reason: "unfinished" },
-  { file: "src/app/(app)/settings/[[...section]]/page.tsx", reason: "unfinished" },
 ];
 
 /** Words written straight into a screen instead of messages/en (7.8 GP-14). */

@@ -6,6 +6,9 @@
  * Templates and action-item destinations are shaped by every member (spec MT-5 logic 1, MT-11).
  * Server: src/server/meeting-actions.ts.
  */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { consentFor, DEFAULT_MODEL, LANGUAGE_LABEL, type MeetingSettings, type SttProviderId } from "@/lib/meetings/settings";
@@ -19,7 +22,7 @@ import { Switch } from "@/components/ui/Switch";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconNotetaker } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { AutoField, READ_ONLY_NOTE, Section, saveOn, selectClass, useAutosave } from "../org/autosave";
+import { AutoField, Section, saveOn, selectClass, useAutosave, useReadOnlyNote } from "../org/autosave";
 import { MeetingTemplates } from "./MeetingTemplates";
 import { TaskTargets } from "./TaskTargets";
 
@@ -45,6 +48,7 @@ type AudioDue = {
 };
 
 function WhisperTest() {
+  const t = useTranslations("settings.meetings");
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -55,7 +59,7 @@ function WhisperTest() {
         setMsg(r.ok ? { ok: r.data.ok, text: r.data.message } : { ok: false, text: r.error });
         router.refresh(); // the status list above reflects a server the test just started
       })}>
-        {pending ? "Testing…" : "Test"}
+        {pending ? t("testing") : t("test")}
       </Button>
       {msg ? <span role="status" className={msg.ok ? "text-success-ink" : "text-danger-ink"}>{msg.text}</span> : null}
     </div>
@@ -63,16 +67,11 @@ function WhisperTest() {
 }
 
 /** Current Claude models; a stored id that isn't listed still shows. */
-const MODELS = [
-  ["claude-sonnet-5-5", "Claude Sonnet 5.5 (recommended)"],
-  ["claude-opus-5-5", "Claude Opus 5.5"],
-  ["claude-haiku-5-5", "Claude Haiku 5.5 (fastest, cheapest)"],
-  ["claude-fable-5-2", "Claude Fable 5.2 (most capable, costly)"],
-] as const;
+const MODELS = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
 export const bytes = (n: number) => (n < 1e6 ? `${Math.max(0, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`);
-const day = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
-const fmtDay = (s: string | null) => (s ? day.format(new Date(s)) : "—");
+/** The browser's own zone: what these dates were printed in before. */
+const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function MeetingSettingsPage({
   canManage,
@@ -94,6 +93,10 @@ export function MeetingSettingsPage({
   canSetDefaultTarget: boolean;
   audio: AudioDue | null;
 }) {
+  const t = useTranslations("settings.meetings");
+  const tc = useTranslations("settings");
+  const readOnlyNote = useReadOnlyNote();
+  const loc = useUserLocale();
   const [v, setV] = useState(settings);
   const [stack, setStack] = useState<{ auto: boolean; state: string; next: string | null } | null>(null);
   useEffect(() => void getNotetakerStack().then((r) => r.ok && setStack(r.data)), []);
@@ -116,7 +119,7 @@ export function MeetingSettingsPage({
           onChange={(e) => put(k, Number(e.target.value), false)}
           {...saveOn((x) => {
             const n = Number(x);
-            commit(k, { [k]: n }, Number.isInteger(n) && n >= min && n <= max ? null : `Enter a whole number from ${min} to ${max}.`);
+            commit(k, { [k]: n }, Number.isInteger(n) && n >= min && n <= max ? null : t("wholeNumber", { min: String(min), max: String(max) }));
           })}
         />
       )}
@@ -124,24 +127,24 @@ export function MeetingSettingsPage({
   );
 
   const ready = server.configured.length > 0;
-  const modelListed = MODELS.some(([id]) => id === v.summaryModel);
+  const modelListed = MODELS.includes(v.summaryModel);
 
   return (
     <div className="flex flex-col gap-8">
       <p className="text-sm text-ink-3">
-        How meetings are recorded, transcribed and summarised in this organisation.{canManage ? null : ` ${READ_ONLY_NOTE} Anyone can shape the templates and destinations below.`}
+        {t("howMeetingsAreRecorded")}{canManage ? null : ` ${t("anyoneCanShape", { note: readOnlyNote })}`}
       </p>
 
       <fieldset disabled={!canManage} className="contents">
-        <Section title="Speech service" hint="Turns the audio into a transcript. It runs on this server; nothing is sent to an outside service.">
+        <Section title={t("speechService")} hint={t("turnsTheAudioInto")}>
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex items-center gap-2">
               <span aria-hidden className={cx("size-2 shrink-0 rounded-full", ready ? "bg-success" : "bg-danger")} />
-              <ServiceLogo id={SERVICE_FOR.whisper} size={16} label="Whisper" />
-              <span className="font-medium text-ink">Local Whisper + sherpa</span>
-              <span className="text-ink-3">{ready ? "set up on this server" : "not set up"}</span>
+              <ServiceLogo id={SERVICE_FOR.whisper} size={16} label={t("whisper")} />
+              <span className="font-medium text-ink">{t("localWhisperSherpa")}</span>
+              <span className="text-ink-3">{ready ? t("setUpOnThisServer") : t("notSetUp")}</span>
             </div>
-            <ul className="flex flex-col gap-1 border-l border-line pl-3 text-ink-2" aria-label="Speech service status">
+            <ul className="flex flex-col gap-1 border-l border-line pl-3 text-ink-2" aria-label={t("speechServiceStatus")}>
               {server.speech.checks.map((c) => (
                 <li key={c.id} className="flex items-baseline gap-2">
                   <span aria-hidden className={cx("size-1.5 shrink-0 translate-y-[-1px] rounded-full", c.ok ? "bg-success" : "bg-warning")} />
@@ -154,16 +157,16 @@ export function MeetingSettingsPage({
             <WhisperTest />
             {!ready ? (
               <p role="alert" className="text-danger-ink">
-                Recording and uploads are off. {server.speech.hint ?? "Ask whoever runs the server to run scripts/setup-transcription.sh and restart."}
+                {t("recordingAndUploadsOff")} {server.speech.hint ?? t("askWhoeverRuns")}
               </p>
             ) : null}
           </div>
-          <AutoField label="Default language" status={status("defaultLanguage")} hint="What people speak in most meetings. Templates and the meeting page can change it." className="max-w-sm">
+          <AutoField label={t("defaultLanguage")} status={status("defaultLanguage")} hint={t("whatPeopleSpeakIn")} className="max-w-sm">
             {(p) => (
               <select {...p} value={v.defaultLanguage} className={selectClass} onChange={(e) => put("defaultLanguage", e.target.value as MeetingSettings["defaultLanguage"])}>
-                {Object.entries(LANGUAGE_LABEL).map(([k, label]) => (
+                {Object.keys(LANGUAGE_LABEL).map((k) => (
                   <option key={k} value={k}>
-                    {label}
+                    {tc(`languages.${k}`)}
                   </option>
                 ))}
               </select>
@@ -171,86 +174,86 @@ export function MeetingSettingsPage({
           </AutoField>
         </Section>
 
-        <Section title="AI summaries" hint="Claude writes the summary, decisions, action items and enhanced notes.">
-          <AutoField label="Model" status={status("summaryModel")} className="max-w-sm">
+        <Section title={t("aiSummaries")} hint={t("claudeWritesTheSummary")}>
+          <AutoField label={t("model")} status={status("summaryModel")} className="max-w-sm">
             {(p) => (
               <select {...p} value={v.summaryModel} className={selectClass} onChange={(e) => put("summaryModel", e.target.value)}>
                 {modelListed ? null : <option value={v.summaryModel}>{v.summaryModel}</option>}
-                {MODELS.map(([id, label]) => (
+                {MODELS.map((id) => (
                   <option key={id} value={id}>
-                    {label}
+                    {tc(`models.${id}`)}
                   </option>
                 ))}
               </select>
             )}
           </AutoField>
           {server.ai ? (
-            <p className="text-sm text-ink-3">The Claude API key is set up on the server.{v.summaryModel === DEFAULT_MODEL ? null : ` The default is ${DEFAULT_MODEL}.`}</p>
+            <p className="text-sm text-ink-3">{t("claudeKeyIsSetUp")}{v.summaryModel === DEFAULT_MODEL ? null : ` ${t("theDefaultIs", { model: DEFAULT_MODEL })}`}</p>
           ) : (
             <p role="alert" className="text-sm text-danger-ink">
-              No Claude API key is set up on this server (<code className="num">ANTHROPIC_API_KEY</code>), so summaries and enhanced notes are off. Transcripts still work.
+              {t.rich("noClaudeKey", { code: () => <code className="num">{t("anthropicApiKey")}</code> })}
             </p>
           )}
-          <AutoField label="Summary language" status={status("summaryLanguage")} className="max-w-sm">
+          <AutoField label={t("summaryLanguage")} status={status("summaryLanguage")} className="max-w-sm">
             {(p) => (
               <select {...p} value={v.summaryLanguage} className={selectClass} onChange={(e) => put("summaryLanguage", e.target.value as MeetingSettings["summaryLanguage"])}>
-                <option value="english">Always English</option>
-                <option value="spoken">The language people spoke</option>
+                <option value="english">{t("alwaysEnglish")}</option>
+                <option value="spoken">{t("theLanguagePeopleSpoke")}</option>
               </select>
             )}
           </AutoField>
         </Section>
 
-        <Section title="Consent notice" hint="Shown in the Start dialog. Whoever starts a meeting ticks it every time; it can’t be turned off.">
-          <AutoField label="Notice" status={status("consentText")} hint={`20 to 1,000 characters. Changing it doesn’t change meetings already recorded.`}>
-            {(p) => <Textarea {...p} rows={4} value={v.consentText} maxLength={1000} onChange={(e) => put("consentText", e.target.value, false)} {...saveOn((x) => commit("consentText", { consentText: x.trim() }, x.trim().length < 20 ? "The notice needs at least 20 characters." : null))} />}
+        <Section title={t("consentNotice")} hint={t("shownInTheStart")}>
+          <AutoField label={t("notice")} status={status("consentText")} hint={t("noticeHint")}>
+            {(p) => <Textarea {...p} rows={4} value={v.consentText} maxLength={1000} onChange={(e) => put("consentText", e.target.value, false)} {...saveOn((x) => commit("consentText", { consentText: x.trim() }, x.trim().length < 20 ? t("noticeTooShort") : null))} />}
           </AutoField>
           <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-ink-2">Preview</span>
+            <span className="text-sm font-medium text-ink-2">{t("preview")}</span>
             <div className="rounded-sm border border-line bg-surface-sunken p-3 text-sm text-ink">
               <p>{consentFor(v)}</p>
               <label className="mt-2 flex items-center gap-2 text-ink-2">
-                <input type="checkbox" disabled /> I have told everyone in this meeting that it is being recorded
+                <input type="checkbox" disabled /> {t("iHaveToldEveryone")}
               </label>
             </div>
           </div>
         </Section>
 
-        <Section title="Notetaker" hint="A bot that joins your scheduled video meetings as a visible participant, listens and writes the transcript. Its name in the call is the notice people see. In-person and phone meetings never get one.">
+        <Section title={t("notetaker")} hint={t("aBotThatJoins")}>
           <label className="flex items-center gap-2 text-base text-ink">
             <Switch checked={v.notetakerEnabled} onChange={(e) => put("notetakerEnabled", e.target.checked)} />
             <IconNotetaker size={18} className="text-ink-3" />
-            Notetaker joins scheduled meetings
+            {t("notetakerJoins")}
             {stack && stack.state !== "off" && (
-              <Tooltip content={stack.auto ? `Starts about 10 minutes before a meeting and stops when idle.${stack.next ? ` Next: ${new Date(stack.next).toLocaleString()}.` : ""}` : "Runs until you stop it."}>
-                <span className="text-sm text-ink-3">{{ running: "Service on", starting: "Service starting", stopped: "Service off" }[stack.state]}{stack.auto ? " · auto" : ""}</span>
+              <Tooltip content={stack.auto ? t("startsAbout", { next: stack.next ? ` ${t("next", { when: formatDateTime(stack.next, loc, Intl.DateTimeFormat().resolvedOptions(), { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) })}` : "" }) : t("runsUntil")}>
+                <span className="text-sm text-ink-3">{["running", "starting", "stopped"].includes(stack.state) ? t(`service.${stack.state}`) : null}{stack.auto ? ` · ${t("auto")}` : ""}</span>
               </Tooltip>
             )}
           </label>
-          <AutoField label="Name in the call" status={status("notetakerName")} hint="2 to 60 characters. Applies to meetings the bot joins from now on." className="max-w-sm">
+          <AutoField label={t("nameInTheCall")} status={status("notetakerName")} hint={t("n2To60Characters")} className="max-w-sm">
             {(p) => (
               <Input
                 {...p}
                 value={v.notetakerName}
                 maxLength={60}
                 onChange={(e) => put("notetakerName", e.target.value, false)}
-                {...saveOn((x) => commit("notetakerName", { notetakerName: x.trim() }, x.trim().length < 2 ? "The name needs at least 2 characters." : null))}
+                {...saveOn((x) => commit("notetakerName", { notetakerName: x.trim() }, x.trim().length < 2 ? t("nameTooShort") : null))}
               />
             )}
           </AutoField>
         </Section>
 
-        <Section title="Ask across meetings" hint="A search box on the Meetings page that answers questions from past meetings the person can open, with links to where it was said. Needs an Anthropic key to write the answer. Clients never see it.">
+        <Section title={t("askAcrossMeetings")} hint={t("aSearchBoxOn")}>
           <label className="flex items-center gap-2 text-base text-ink">
             <input type="checkbox" checked={v.askEnabled} onChange={(e) => put("askEnabled", e.target.checked)} className="size-4 accent-(--accent)" />
-            Let members ask questions across meetings
+            {t("letMembersAskQuestions")}
           </label>
         </Section>
 
-        <Section title="Limits">
+        <Section title={t("limits")}>
           <div className="grid gap-4 min-[640px]:grid-cols-2">
-            {num("maxMeetingMinutes", "Longest recording (minutes)", 30, 360, "Recording stops by itself after this.")}
-            {num("maxUploadMb", "Largest upload (MB)", 50, 2000, "For uploaded recordings.")}
+            {num("maxMeetingMinutes", t("longestRecording"), 30, 360, t("recordingStops"))}
+            {num("maxUploadMb", t("largestUpload"), 50, 2000, t("forUploaded"))}
           </div>
         </Section>
       </fieldset>
@@ -264,6 +267,7 @@ export function MeetingSettingsPage({
 
 /** Admins: audio past its date, waiting for a person to confirm (spec MT-14 logic 3–4). Metadata only. */
 function AudioDueList({ audio }: { audio: AudioDue }) {
+  const t = useTranslations("settings.meetings");
   const router = useRouter();
   const [pending, start] = useTransition();
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -278,11 +282,13 @@ function AudioDueList({ audio }: { audio: AudioDue }) {
       after?.();
       router.refresh();
     });
-  const titleOf = (id: string) => audio.due.find((d) => d.id === id)?.title || "Untitled meeting";
+  const titleOf = (id: string) => audio.due.find((d) => d.id === id)?.title || t("untitledMeeting");
+  const loc = useUserLocale();
+  const fmtDay = (s: string | null) => (s ? formatDate(s, loc, { locale: "en-IN", timeZone: here() }, { day: "numeric", month: "short", year: "numeric" }) : "—");
   const th = "h-8 px-2 text-left text-xs font-medium text-ink-3";
 
   return (
-    <Section title="Audio waiting for deletion" hint={`${bytes(audio.totalBytes)} of audio in ${audio.recordings} recording${audio.recordings === 1 ? "" : "s"}; ${audio.due.length} waiting for deletion.`}>
+    <Section title={t("audioWaitingForDeletion")} hint={t("audioHint", { size: bytes(audio.totalBytes), recordings: audio.recordings, due: audio.due.length })}>
       {error ? (
         <p role="alert" className="text-sm text-danger-ink">
           {error}
@@ -297,18 +303,18 @@ function AudioDueList({ audio }: { audio: AudioDue }) {
                   <th scope="col" className={cx(th, "w-8")}>
                     <input
                       type="checkbox"
-                      aria-label="Select all"
+                      aria-label={t("selectAll")}
                       checked={open.length > 0 && open.every((d) => picked.has(d.id))}
                       onChange={(e) => setPicked(new Set(e.target.checked ? open.map((d) => d.id) : []))}
                     />
                   </th>
-                  <th scope="col" className={th}>Meeting</th>
-                  <th scope="col" className={th}>Owner</th>
-                  <th scope="col" className={th}>Held</th>
-                  <th scope="col" className={th}>Due</th>
-                  <th scope="col" className={cx(th, "text-right")}>Size</th>
+                  <th scope="col" className={th}>{t("meeting")}</th>
+                  <th scope="col" className={th}>{t("owner")}</th>
+                  <th scope="col" className={th}>{t("held")}</th>
+                  <th scope="col" className={th}>{t("due")}</th>
+                  <th scope="col" className={cx(th, "text-right")}>{t("size")}</th>
                   <th scope="col" className={th}>
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">{t("actions")}</span>
                   </th>
                 </tr>
               </thead>
@@ -318,14 +324,14 @@ function AudioDueList({ audio }: { audio: AudioDue }) {
                     <td className="px-2">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${d.title || "Untitled meeting"}`}
+                        aria-label={t("selectTitle", { title: d.title || t("untitledMeeting") })}
                         disabled={d.confirmed}
                         checked={picked.has(d.id)}
                         onChange={(e) => setPicked((s) => (e.target.checked ? new Set(s).add(d.id) : new Set([...s].filter((x) => x !== d.id))))}
                       />
                     </td>
                     <td className="max-w-56 px-2">
-                      <span className="block truncate font-medium text-ink">{d.title || "Untitled meeting"}</span>
+                      <span className="block truncate font-medium text-ink">{d.title || t("untitledMeeting")}</span>
                       {d.error ? <span className="block text-xs text-danger-ink">{d.error}</span> : null}
                     </td>
                     <td className="max-w-32 truncate px-2 text-ink-2">{d.owner}</td>
@@ -334,11 +340,11 @@ function AudioDueList({ audio }: { audio: AudioDue }) {
                     <td className="num px-2 text-right text-ink-2">{bytes(d.bytes)}</td>
                     <td className="px-2">
                       {d.confirmed ? (
-                        <span className="text-ink-3">Deleting…</span>
+                        <span className="text-ink-3">{t("deleting")}</span>
                       ) : (
                         <span className="flex items-center justify-end gap-1">
                           <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming([d.id])}>
-                            Delete now
+                            {t("deleteNow")}
                           </Button>
                         </span>
                       )}
@@ -350,26 +356,26 @@ function AudioDueList({ audio }: { audio: AudioDue }) {
           </div>
           <div>
             <Button variant="danger" disabled={!picked.size || pending} onClick={() => setConfirming([...picked])}>
-              Delete selected audio{picked.size ? ` (${picked.size})` : ""}
+              {t("deleteSelectedAudio")}{picked.size ? ` (${picked.size})` : ""}
             </Button>
           </div>
         </>
       ) : (
-        <p className="text-sm text-ink-3">Nothing is waiting. Audio shows here once its date passes.</p>
+        <p className="text-sm text-ink-3">{t("nothingIsWaitingAudio")}</p>
       )}
       {confirming ? (
         <Dialog
           open
           onOpenChange={(o) => !o && setConfirming(null)}
-          title={confirming.length === 1 ? `Delete the audio of ${titleOf(confirming[0])}?` : `Delete the audio of ${confirming.length} meetings?`}
-          description="This can’t be undone. The transcript, notes, summary and action items are kept."
+          title={confirming.length === 1 ? t("deleteAudioOf", { title: titleOf(confirming[0]!) }) : t("deleteAudioOfMany", { count: confirming.length })}
+          description={t("thisCantBeUndone")}
           footer={
             <>
               <Button variant="ghost" onClick={() => setConfirming(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button variant="danger" disabled={pending} onClick={() => run(() => confirmAudioDeletion(confirming), () => (setConfirming(null), setPicked(new Set())))}>
-                Delete audio
+                {t("deleteAudio")}
               </Button>
             </>
           }

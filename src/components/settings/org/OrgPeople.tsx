@@ -5,6 +5,7 @@
  * URL as ?tab=, so it can be linked), one "Search people" box that filters the open tab, and Invite members for
  * those allowed to invite (Security ▸ Who can invite).
  */
+import { useTranslations } from "next-intl";
 import { Tabs } from "radix-ui";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -19,7 +20,6 @@ import { OrgTeams } from "./OrgTeams";
 
 export const PEOPLE_TABS = ["members", "guests", "clients", "teams"] as const;
 export type PeopleTab = (typeof PEOPLE_TABS)[number];
-const LABEL: Record<PeopleTab, string> = { members: "Members", guests: "Guests", clients: "Guests", teams: "Teams" };
 const tabClass =
   "-mb-px flex h-9 max-[767px]:h-11 items-center gap-1.5 border-b-2 border-transparent px-1 text-sm font-medium text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-(--accent-mark) data-[state=active]:border-accent data-[state=active]:text-ink";
 
@@ -41,14 +41,15 @@ export function OrgPeople({
   /** ⋯ ▸ Make owner on a member (owners only); hidden when not given. */
   onMakeOwner?: (person: OrgPerson) => void;
 }) {
+  const t = useTranslations("settings.org_people");
   const [tab, setTab] = useState(initial);
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
 
-  const choose = (t: string) => {
-    setTab(t as PeopleTab);
+  const choose = (tm: string) => {
+    setTab(tm as PeopleTab);
     const url = new URL(window.location.href);
-    url.searchParams.set("tab", t);
+    url.searchParams.set("tab", tm);
     window.history.replaceState(null, "", url);
   };
   const count: Partial<Record<PeopleTab, number>> = {
@@ -61,22 +62,22 @@ export function OrgPeople({
   return (
     <Tabs.Root value={tab} onValueChange={choose} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-line">
-        <Tabs.List aria-label="People" className="flex gap-4">
-          {PEOPLE_TABS.filter((t) => (t === "clients" ? data.canManage : t !== "guests" || !data.canManage)).map((t) => (
-            <Tabs.Trigger key={t} value={t} className={tabClass}>
-              {LABEL[t]} {count[t] === undefined ? null : <span className="num font-normal text-ink-3">{count[t]}</span>}
+        <Tabs.List aria-label={t("people")} className="flex gap-4">
+          {PEOPLE_TABS.filter((tm) => (tm === "clients" ? data.canManage : tm !== "guests" || !data.canManage)).map((tm) => (
+            <Tabs.Trigger key={tm} value={tm} className={tabClass}>
+              {t(`tab.${tm}`)} {count[tm] === undefined ? null : <span className="num font-normal text-ink-3">{count[tm]}</span>}
             </Tabs.Trigger>
           ))}
         </Tabs.List>
         <div className="mb-2 ml-auto flex items-center gap-2">
           <label className="relative">
-            <span className="sr-only">Search people</span>
+            <span className="sr-only">{t("searchPeople")}</span>
             <IconSearch size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people" className="w-48 pl-8 min-[768px]:pl-8" />
+            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("searchPeople")} className="w-48 pl-8 min-[768px]:pl-8" />
           </label>
           {invite.canInvite ? (
             <Button variant="primary" icon={<IconPlus size={14} />} onClick={() => setInviting(true)}>
-              Invite members
+              {t("inviteMembers")}
             </Button>
           ) : null}
         </div>

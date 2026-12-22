@@ -4,6 +4,7 @@
  * Settings ▸ Organisation controls (docs/org-settings-spec.md §2.1): text fields save on blur and on Enter, selects
  * and toggles on change, a quiet "Saved" beside the field for 1.5 s, refusals inline in text-danger-ink. No Save button.
  */
+import { useTranslations } from "next-intl";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { INDIAN_STATES, pinError, type OrgAddress } from "@/lib/org";
 import type { OrgResult } from "@/server/org-run";
@@ -12,7 +13,8 @@ import { cx } from "@/components/ui/cx";
 import { Switch as SwitchControl } from "@/components/ui/Switch";
 
 export const selectClass = sharedSelect;
-export const READ_ONLY_NOTE = "Only organisation owners and admins can change these.";
+/** "Only organisation owners and admins can change these." */
+export const useReadOnlyNote = () => useTranslations("settings.autosave")("readOnlyNote");
 
 /** A titled block of the form, hairline above, like ProfileSettings. */
 export function Section({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
@@ -41,6 +43,7 @@ export function useAutosave(initial: Patch, send: (patch: Patch) => Promise<OrgR
   const last = useRef(new Map(Object.entries(initial).map(([k, v]) => [k, canon(v)])));
   const timers = useRef(new Map<string, number>());
   const [status, setStatus] = useState<Record<string, Status>>({});
+  const t = useTranslations("settings.autosave");
   const set = (field: string, s: Status) => setStatus((m) => ({ ...m, [field]: s }));
 
   function commit(field: string, patch: Patch, error?: string | null) {
@@ -49,7 +52,7 @@ export function useAutosave(initial: Patch, send: (patch: Patch) => Promise<OrgR
     if (error) return set(field, { error });
     if (entries.every(([k, v]) => last.current.get(k) === canon(v))) return set(field, {});
     send(patch)
-      .catch(() => ({ ok: false as const, error: "Couldn't save. Check your connection and try again." }))
+      .catch(() => ({ ok: false as const, error: t("couldntSave") }))
       .then((r) => {
         if (!r.ok) return set(field, { error: r.error });
         for (const [k, v] of entries) last.current.set(k, canon(v));
@@ -79,11 +82,12 @@ export const saveOn = (save: (value: string) => void) => ({
 
 /** Field with the "Saved" note at the right of its label row; `status.error` shows as the field's error. */
 export function AutoField({ status, className, ...p }: Omit<Parameters<typeof Field>[0], "error"> & { status: Status }) {
+  const t = useTranslations("settings.autosave");
   return (
     <div className={cx("relative min-w-0", className)}>
       <Field {...p} error={status.error} />
       <span role="status" className="absolute top-0 right-0 text-sm text-ink-3">
-        {status.saved ? "Saved" : ""}
+        {status.saved ? t("saved") : ""}
       </span>
     </div>
   );
@@ -115,6 +119,7 @@ export function AddressFields({
   status: (field: string) => Status;
   warnings?: Partial<Record<AddressKey, string>>;
 }) {
+  const t = useTranslations("settings.autosave");
   const put = (k: AddressKey, v: string) => ({ ...value, [k]: v });
   const india = isIndia(value.country);
   const text = (k: AddressKey, label: string, auto: string, max: number, wide = false, check?: (a: Address) => string | null) => (
@@ -125,7 +130,7 @@ export function AddressFields({
           value={value[k] ?? ""}
           maxLength={max}
           autoComplete={auto}
-          placeholder={k === "country" ? "India" : undefined}
+          placeholder={k === "country" ? t("india") : undefined}
           onChange={(e) => onChange(put(k, e.target.value))}
           {...saveOn((v) => {
             const a = put(k, k === "postalCode" && india ? v.replace(/\s+/g, "") : v.trim());
@@ -139,11 +144,11 @@ export function AddressFields({
   const state = value.state ?? "";
   return (
     <div className="grid gap-4 min-[640px]:grid-cols-2">
-      {text("line1", "Address line 1", "address-line1", 200, true)}
-      {text("line2", "Address line 2", "address-line2", 200, true)}
-      {text("city", "City", "address-level2", 100)}
+      {text("line1", t("addressLine1"), "address-line1", 200, true)}
+      {text("line2", t("addressLine2"), "address-line2", 200, true)}
+      {text("city", t("city"), "address-level2", 100)}
       {india ? (
-        <AutoField label="State" status={status("address.state")} hint={warnings.state}>
+        <AutoField label={t("state")} status={status("address.state")} hint={warnings.state}>
           {(p) => (
             <select
               {...p}
@@ -156,7 +161,7 @@ export function AddressFields({
               }}
               className={selectClass}
             >
-              <option value="">Pick a state</option>
+              <option value="">{t("pickAState")}</option>
               {/* A stored name that isn't on the list (older data) still shows. */}
               {state && !INDIAN_STATES.some((s) => s[1] === state) ? <option value={state}>{state}</option> : null}
               {INDIAN_STATES.map(([code, name]) => (
@@ -168,12 +173,12 @@ export function AddressFields({
           )}
         </AutoField>
       ) : (
-        text("state", "State / region", "address-level1", 100)
+        text("state", t("stateRegion"), "address-level1", 100)
       )}
-      {text("postalCode", india ? "PIN code" : "Postal code", "postal-code", 20, false, (a) =>
-        india ? pinError(a.postalCode, a.country) : a.postalCode && !/^[A-Za-z0-9 -]+$/.test(a.postalCode) ? "Postal codes use letters, digits, spaces and hyphens." : null,
+      {text("postalCode", india ? t("pinCode") : t("postalCode"), "postal-code", 20, false, (a) =>
+        india ? pinError(a.postalCode, a.country) : a.postalCode && !/^[A-Za-z0-9 -]+$/.test(a.postalCode) ? t("postalCodesUse") : null,
       )}
-      {text("country", "Country", "country-name", 100)}
+      {text("country", t("country"), "country-name", 100)}
     </div>
   );
 }

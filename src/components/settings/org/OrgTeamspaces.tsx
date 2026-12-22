@@ -6,6 +6,9 @@
  * (updateOrgTeamspace) and pick the default teamspaces everyone joins (setTeamspaceDefault). Members see open ones
  * and their own, read-only. Archived ones sit in a folded section below.
  */
+import { useTranslations } from "next-intl";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 import Link from "next/link";
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
@@ -24,26 +27,29 @@ import { Switch } from "@/components/ui/Switch";
 import { ItemMenu } from "@/components/ui/MenuAt";
 
 type Visibility = "open" | "closed" | "private";
-const VISIBILITY: Record<Visibility, string> = { open: "Open", closed: "Closed", private: "Private" };
+const VISIBILITY: Visibility[] = ["open", "closed", "private"];
 type Patch = Parameters<typeof updateOrgTeamspace>[1];
 type Result = { ok: true; message?: string } | { ok: false; error: string };
-const created = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
+/** The browser's own locale and zone: what these dates were printed in before. */
+const here = () => Intl.DateTimeFormat().resolvedOptions();
 
 /** 7.8 GP-9: what the owners' and admins' view adds to this screen (TeamspaceAdmin.tsx). Without it, nothing changes. */
 export type TeamspaceAdminSlots = {
-  filter: (t: OrgTeamspace) => boolean;
+  filter: (tm: OrgTeamspace) => boolean;
   toolbar: ReactNode;
   /** Shown when the filter leaves no live teamspace. */
   empty: ReactNode;
   selectAll: (rows: OrgTeamspace[]) => ReactNode;
-  select: (t: OrgTeamspace) => ReactNode;
+  select: (tm: OrgTeamspace) => ReactNode;
   pagesHead: ReactNode;
-  pages: (t: OrgTeamspace) => ReactNode;
-  owners: (t: OrgTeamspace) => ReactNode;
-  actions: (t: OrgTeamspace) => ReactNode;
+  pages: (tm: OrgTeamspace) => ReactNode;
+  owners: (tm: OrgTeamspace) => ReactNode;
+  actions: (tm: OrgTeamspace) => ReactNode;
 };
 
 export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, admin }: { teamspaces: OrgTeamspace[]; canManage: boolean; canCreate: boolean; memberCount: number; admin?: TeamspaceAdminSlots }) {
+  const t = useTranslations("settings.org_teamspaces");
+  const loc = useUserLocale();
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -51,8 +57,8 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
   const [renameError, setRenameError] = useState<string>();
   const [defaulting, setDefaulting] = useState<OrgTeamspace | null>(null);
   const shown = admin ? teamspaces.filter(admin.filter) : teamspaces;
-  const live = shown.filter((t) => !t.archived);
-  const archived = shown.filter((t) => t.archived);
+  const live = shown.filter((tm) => !tm.archived);
+  const archived = shown.filter((tm) => tm.archived);
 
   const act = (fn: () => Promise<Result>, onOk?: () => void, onError = setError) =>
     start(async () => {
@@ -72,98 +78,98 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
         <thead>
           <tr className="border-b border-line">
             {admin ? <th scope="col" className={cx(th, "w-8")}>{admin.selectAll(rows)}</th> : null}
-            <th scope="col" className={th}>Name</th>
-            <th scope="col" className={th}>Owners</th>
-            <th scope="col" className={cx(th, "text-right")}>Members</th>
+            <th scope="col" className={th}>{t("name")}</th>
+            <th scope="col" className={th}>{t("owners")}</th>
+            <th scope="col" className={cx(th, "text-right")}>{t("members")}</th>
             {admin ? <th scope="col" className={cx(th, "text-right")}>{admin.pagesHead}</th> : null}
-            <th scope="col" className={th}>Access</th>
-            <th scope="col" className={th}>Default</th>
-            <th scope="col" className={th}>Created</th>
+            <th scope="col" className={th}>{t("access")}</th>
+            <th scope="col" className={th}>{t("default")}</th>
+            <th scope="col" className={th}>{t("created")}</th>
             <th scope="col" className={cx(th, "w-10")}>
-              <span className="sr-only">Actions</span>
+              <span className="sr-only">{t("actions")}</span>
             </th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((t) => {
-            const canOpen = !t.archived && (t.isMember || t.visibility === "open");
+          {rows.map((tm) => {
+            const canOpen = !tm.archived && (tm.isMember || tm.visibility === "open");
             return (
-              <Fragment key={t.id}>
-              <tr className={cx("h-10", !admin && "border-b border-line-faint", t.archived && "text-ink-3")}>
-                {admin ? <td className="px-2">{admin.select(t)}</td> : null}
+              <Fragment key={tm.id}>
+              <tr className={cx("h-10", !admin && "border-b border-line-faint", tm.archived && "text-ink-3")}>
+                {admin ? <td className="px-2">{admin.select(tm)}</td> : null}
                 <td className={cx("px-2", admin ? "max-w-44" : "max-w-56")}>
-                  <span className={cx("flex min-w-0 items-center gap-2", t.archived && "opacity-60")}>
+                  <span className={cx("flex min-w-0 items-center gap-2", tm.archived && "opacity-60")}>
                     <TeamspaceIcon
-                      emoji={t.iconEmoji}
-                      url={t.iconUrl}
+                      emoji={tm.iconEmoji}
+                      url={tm.iconUrl}
                       size={18}
-                      fallback={<span aria-hidden className="grid size-[18px] place-items-center rounded-xs bg-active text-xs font-semibold text-ink-2">{(t.name.trim()[0] ?? "?").toUpperCase()}</span>}
+                      fallback={<span aria-hidden className="grid size-[18px] place-items-center rounded-xs bg-active text-xs font-semibold text-ink-2">{(tm.name.trim()[0] ?? "?").toUpperCase()}</span>}
                     />
                     {canOpen ? (
-                      <Link href={`/t/${t.id}`} className="truncate rounded-xs font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-(--accent-mark)">
-                        {t.name}
+                      <Link href={`/t/${tm.id}`} className="truncate rounded-xs font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-(--accent-mark)">
+                        {tm.name}
                       </Link>
                     ) : (
-                      <span className="truncate font-medium text-ink">{t.name}</span>
+                      <span className="truncate font-medium text-ink">{tm.name}</span>
                     )}
                   </span>
                 </td>
-                <td className="max-w-40 truncate px-2 text-ink-2" title={t.owners.join(", ") || undefined}>
-                  {t.owners.join(", ") || "—"}
-                  {admin?.owners(t)}
+                <td className="max-w-40 truncate px-2 text-ink-2" title={tm.owners.join(", ") || undefined}>
+                  {tm.owners.join(", ") || "—"}
+                  {admin?.owners(tm)}
                 </td>
-                <td className="num px-2 text-right text-ink-2">{t.members}</td>
-                {admin ? <td className="num px-2 text-right text-ink-2">{admin.pages(t)}</td> : null}
-                <td className="px-2 text-ink-2">{VISIBILITY[t.visibility as Visibility] ?? t.visibility}</td>
+                <td className="num px-2 text-right text-ink-2">{tm.members}</td>
+                {admin ? <td className="num px-2 text-right text-ink-2">{admin.pages(tm)}</td> : null}
+                <td className="px-2 text-ink-2">{VISIBILITY.includes(tm.visibility as Visibility) ? t(`visibility.${tm.visibility as Visibility}`) : tm.visibility}</td>
                 <td className="px-2">
-                  {canManage && !t.archived ? (
+                  {canManage && !tm.archived ? (
                     <Switch
-                      aria-label={`${t.name} is a default teamspace`}
-                      checked={t.isDefault}
+                      aria-label={t("isDefault", { name: tm.name })}
+                      checked={tm.isDefault}
                       disabled={pending}
-                      onChange={(e) => (e.target.checked ? setDefaulting(t) : act(() => setTeamspaceDefault(t.id, false)))}
+                      onChange={(e) => (e.target.checked ? setDefaulting(tm) : act(() => setTeamspaceDefault(tm.id, false)))}
                     />
                   ) : (
-                    <span className="text-ink-2">{t.isDefault ? "Yes" : "—"}</span>
+                    <span className="text-ink-2">{tm.isDefault ? t("yes") : "—"}</span>
                   )}
                 </td>
-                <td className="num px-2 whitespace-nowrap text-ink-2">{created.format(new Date(t.createdAt))}</td>
+                <td className="num px-2 whitespace-nowrap text-ink-2">{formatDate(tm.createdAt, loc, { locale: "en-IN", timeZone: here().timeZone }, { day: "numeric", month: "short", year: "numeric" })}</td>
                 <td className="px-1 text-right">
                   {canManage || canOpen ? (
-                    <ItemMenu item="tr" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" className="align-middle pointer-coarse:size-11" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
+                    <ItemMenu item="tr" trigger={<IconButton label={t("actionsFor", { name: tm.name })} noTooltip size="sm" className="align-middle pointer-coarse:size-11" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
                           {canOpen ? (
-                            <DM.Item className={itemClass} onSelect={() => router.push(`/t/${t.id}`)}>
-                              Open
+                            <DM.Item className={itemClass} onSelect={() => router.push(`/t/${tm.id}`)}>
+                              {t("open")}
                             </DM.Item>
                           ) : null}
                           {canManage ? (
                             <>
-                              <DM.Item className={itemClass} disabled={t.archived} onSelect={() => (setRenameError(undefined), setRenaming(t))}>
-                                Rename…
+                              <DM.Item className={itemClass} disabled={tm.archived} onSelect={() => (setRenameError(undefined), setRenaming(tm))}>
+                                {t("renameMenu")}
                               </DM.Item>
                               <DM.Sub>
-                                <DM.SubTrigger disabled={t.archived} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
-                                  <span className="flex-1">Access</span> <IconChevronRight size={14} className="text-ink-3" />
+                                <DM.SubTrigger disabled={tm.archived} className={`${itemClass} data-[state=open]:bg-hover data-[state=open]:text-ink`}>
+                                  <span className="flex-1">{t("access")}</span> <IconChevronRight size={14} className="text-ink-3" />
                                 </DM.SubTrigger>
                                 <DM.Portal>
                                   <DM.SubContent sideOffset={6} alignOffset={-5} collisionPadding={12} className={`${menuClass} shadow-md`}>
-                                    <DM.RadioGroup value={t.visibility} onValueChange={(v) => v !== t.visibility && update(t.id, { visibility: v as Visibility })}>
-                                      {(Object.keys(VISIBILITY) as Visibility[]).map((v) => (
-                                        <DM.RadioItem key={v} value={v} disabled={t.isDefault && v !== "open"} className={itemClass}>
+                                    <DM.RadioGroup value={tm.visibility} onValueChange={(v) => v !== tm.visibility && update(tm.id, { visibility: v as Visibility })}>
+                                      {VISIBILITY.map((v) => (
+                                        <DM.RadioItem key={v} value={v} disabled={tm.isDefault && v !== "open"} className={itemClass}>
                                           <span className="w-[15px] text-accent-text" aria-hidden>
                                             <DM.ItemIndicator>✓</DM.ItemIndicator>
                                           </span>
-                                          {VISIBILITY[v]}
+                                          {t(`visibility.${v}`)}
                                         </DM.RadioItem>
                                       ))}
                                     </DM.RadioGroup>
-                                    {t.isDefault ? <p className="max-w-52 px-2.5 py-1.5 text-xs text-ink-3">A default teamspace stays Open. Turn Default off to change it.</p> : null}
+                                    {tm.isDefault ? <p className="max-w-52 px-2.5 py-1.5 text-xs text-ink-3">{t("aDefaultTeamspaceStays")}</p> : null}
                                   </DM.SubContent>
                                 </DM.Portal>
                               </DM.Sub>
                               <DM.Separator className="my-1 h-px bg-line" />
-                              <DM.Item className={itemClass} onSelect={() => update(t.id, { archived: !t.archived })}>
-                                {t.archived ? "Restore" : "Archive"}
+                              <DM.Item className={itemClass} onSelect={() => update(tm.id, { archived: !tm.archived })}>
+                                {tm.archived ? t("restore") : t("archive")}
                               </DM.Item>
                             </>
                           ) : null}
@@ -175,7 +181,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
                 <tr className="border-b border-line-faint">
                   <td />
                   <td colSpan={8} className="pb-1">
-                    <span className="flex flex-wrap items-center gap-x-1">{admin.actions(t)}</span>
+                    <span className="flex flex-wrap items-center gap-x-1">{admin.actions(tm)}</span>
                   </td>
                 </tr>
               ) : null}
@@ -187,14 +193,14 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
     </div>
   );
 
-  const newButton = (primary: boolean) => <NewTeamspace trigger={<Button variant={primary ? "primary" : "secondary"} icon={<IconPlus size={15} />}>New teamspace</Button>} />;
+  const newButton = (primary: boolean) => <NewTeamspace trigger={<Button variant={primary ? "primary" : "secondary"} icon={<IconPlus size={15} />}>{t("newTeamspace")}</Button>} />;
 
   return (
-    <section aria-label="Teamspaces" className="flex flex-col gap-4">
+    <section aria-label={t("teamspaces")} className="flex flex-col gap-4">
       {teamspaces.length ? (
         <div className="flex items-end justify-between gap-4">
           <p className="text-sm text-ink-3">
-            {canManage ? "New and reactivated members join every default teamspace." : "Open teamspaces and the ones you’re in."}
+            {canManage ? t("newMembersJoin") : t("openAndYours")}
           </p>
           {canCreate ? newButton(false) : null}
         </div>
@@ -210,11 +216,11 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
 
       {live.length ? (
         table(live)
-      ) : admin && teamspaces.some((t) => !t.archived) ? (
+      ) : admin && teamspaces.some((tm) => !tm.archived) ? (
         admin.empty
       ) : (
         <div className="flex flex-col items-start gap-3 border-t border-line py-6">
-          <p className="text-sm text-ink-3">No teamspaces yet.</p>
+          <p className="text-sm text-ink-3">{t("noTeamspacesYet")}</p>
           {canCreate && !archived.length ? newButton(true) : null}
         </div>
       )}
@@ -223,7 +229,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
         <details className="group flex flex-col gap-2">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm px-1 text-sm font-medium text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) [&::-webkit-details-marker]:hidden">
             <IconChevronRight size={14} className="text-ink-3 transition-transform group-open:rotate-90" />
-            Archived <span className="num font-normal text-ink-3">{archived.length}</span>
+            {t("archived")} <span className="num font-normal text-ink-3">{archived.length}</span>
           </summary>
           <div className="pt-2">{table(archived)}</div>
         </details>
@@ -233,19 +239,19 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
         <Dialog
           open
           onOpenChange={(o) => !o && setDefaulting(null)}
-          title={`Add all ${memberCount} members to ${defaulting.name}?`}
+          title={t("addAllMembers", { count: String(memberCount), name: defaulting.name })}
           description={
             defaulting.visibility === "open"
-              ? "Everyone who joins later is added too. Nobody is removed if you turn this off."
-              : `It becomes Open, so everyone can find it. Everyone who joins later is added too. Nobody is removed if you turn this off.`
+              ? t("everyoneLater")
+              : t("becomesOpen")
           }
           footer={
             <>
               <Button variant="ghost" onClick={() => setDefaulting(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button variant="primary" disabled={pending} onClick={() => act(() => setTeamspaceDefault(defaulting.id, true), () => setDefaulting(null))}>
-                Add everyone
+                {t("addEveryone")}
               </Button>
             </>
           }
@@ -255,14 +261,14 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
       <Dialog
         open={renaming != null}
         onOpenChange={(o) => !o && setRenaming(null)}
-        title="Rename teamspace"
+        title={t("renameTeamspace")}
         footer={
           <>
             <Button variant="ghost" onClick={() => setRenaming(null)}>
-              Cancel
+              {t("cancel")}
             </Button>
             <Button type="submit" form="org-ts-rename" variant="primary" disabled={pending}>
-              {pending ? "Saving…" : "Rename"}
+              {pending ? t("saving") : t("rename")}
             </Button>
           </>
         }
@@ -276,7 +282,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, a
               update(renaming.id, { name }, () => setRenaming(null), setRenameError);
             }}
           >
-            <Field label="Name" error={renameError}>
+            <Field label={t("name")} error={renameError}>
               {(p) => <Input {...p} name="name" defaultValue={renaming.name} required maxLength={60} autoFocus />}
             </Field>
           </form>

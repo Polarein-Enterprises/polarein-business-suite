@@ -73,7 +73,7 @@ export function CommandPalette() {
     html().setAttribute(key === "ui.theme" ? "data-theme" : "data-density", value);
     const r = await updateSettings({ [key]: value });
     if (!r.ok) return toast.show(r.error);
-    toast.show(key === "ui.theme" ? t("theme", { name: choiceName(`theme.${value}`) }) : t("density", { name: choiceName(`density.${value}`) }));
+    toast.show(key === "ui.theme" ? t("theme", { name: choiceName(`ui.theme.${value}`) }) : t("density", { name: choiceName(`ui.density.${value}`) }));
     router.refresh();
   };
   const nextTheme = () => {
@@ -121,8 +121,8 @@ export function CommandPalette() {
     { id: "settings", label: t("goSettings"), english: "Go to Settings", icon: <IconGear size={16} />, shortcut: "settings", run: () => go("/settings") },
     { id: "trash", label: t("goTrash"), english: "Go to Trash", icon: <IconTrash size={16} />, run: () => go("/trash") },
     { id: "sidebar", label: t("toggleSidebar"), english: "Show or hide the sidebar", icon: <IconCommand size={16} />, shortcut: "sidebar", run: () => document.getElementById(`${SIDEBAR_ID}-toggle`)?.click() },
-    ...CHOICES["ui.density"].map(([v, label]) => ({ id: `density-${v}`, label: t("density", { name: choiceName(`density.${v}`) }), english: `Density: ${label}`, icon: <IconSliders size={16} />, run: () => void setUi("ui.density", v) })),
-    ...CHOICES["ui.theme"].map(([v, label]) => ({ id: `theme-${v}`, label: t("theme", { name: choiceName(`theme.${v}`) }), english: `Theme: ${label}`, icon: <IconSun size={16} />, run: () => void setUi("ui.theme", v) })),
+    ...CHOICES["ui.density"].map(([v, label]) => ({ id: `density-${v}`, label: t("density", { name: choiceName(`ui.density.${v}`) }), english: `Density: ${label}`, icon: <IconSliders size={16} />, run: () => void setUi("ui.density", v) })),
+    ...CHOICES["ui.theme"].map(([v, label]) => ({ id: `theme-${v}`, label: t("theme", { name: choiceName(`ui.theme.${v}`) }), english: `Theme: ${label}`, icon: <IconSun size={16} />, run: () => void setUi("ui.theme", v) })),
     { id: "shortcuts", label: t("shortcuts"), english: "Keyboard shortcuts", icon: <IconQuestion size={16} />, shortcut: "shortcuts", run: () => window.dispatchEvent(new Event(SHORTCUTS_EVENT)) },
   ];
 

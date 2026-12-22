@@ -1,8 +1,11 @@
+import { getTranslations } from "next-intl/server";
 import { OrgSecurity } from "@/components/settings/org/OrgSecurity";
 import { orgPageUser } from "@/server/org-gate";
 import { orgSecurity } from "@/server/org-security";
 
-export const metadata = { title: "Security" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("security") };
+}
 
 /** Organisation ▸ Security: owners edit, admins read. */
 export default async function OrgSecurityPage() {

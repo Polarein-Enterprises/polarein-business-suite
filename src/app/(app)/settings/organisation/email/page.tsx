@@ -1,8 +1,11 @@
+import { getTranslations } from "next-intl/server";
 import { EmailSettings } from "@/components/settings/EmailSettings";
 import { orgPageUser } from "@/server/org-gate";
 import { getEmailSettings, listOutbox } from "@/server/send-actions";
 
-export const metadata = { title: "Email" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("email") };
+}
 
 /** Organisation ▸ Email: delivery setup and the organisation's outbox. Owners and admins. */
 export default async function OrgEmailPage() {

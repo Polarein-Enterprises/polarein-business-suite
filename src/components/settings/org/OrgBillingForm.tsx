@@ -5,14 +5,17 @@
  * company's documents carry. Blank fields fall back to Company details, shown as placeholders. Each field saves
  * as you leave it. Server: saveOrgBilling (src/server/org-details-actions.ts).
  */
+import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
 import { companyIssues, gstinError, normId, type Billing } from "@/lib/org";
 import { saveOrgBilling } from "@/server/org-details-actions";
 import { Input } from "@/components/ui/Input";
-import { AddressFields, AutoField, READ_ONLY_NOTE, Section, Switch, saveOn, useAutosave, type Address } from "./autosave";
+import { AddressFields, AutoField, Section, Switch, saveOn, useAutosave, type Address, useReadOnlyNote } from "./autosave";
 
 export function OrgBillingForm({ billing, company, canManage }: { billing: Billing; company: { name: string; taxId?: string; address?: Address }; canManage: boolean }) {
+  const t = useTranslations("settings.org_billing");
+  const readOnlyNote = useReadOnlyNote();
   const initial = {
     name: billing.name ?? "",
     email: billing.email ?? "",
@@ -28,12 +31,12 @@ export function OrgBillingForm({ billing, company, canManage }: { billing: Billi
   return (
     <div className="flex flex-col gap-8">
       <p className="text-sm text-ink-3">
-        Printed on the invoices and documents this organisation issues. No payments are taken here.{canManage ? null : ` ${READ_ONLY_NOTE}`}
+        {t("printedOnInvoices")}{canManage ? null : ` ${readOnlyNote}`}
       </p>
       <fieldset disabled={!canManage} className="contents">
-        <Section title="Billing contact">
+        <Section title={t("billingContact")}>
           <div className="grid gap-4 min-[640px]:grid-cols-2">
-            <AutoField label="Billing name" status={status("name")}>
+            <AutoField label={t("billingName")} status={status("name")}>
               {(p) => (
                 <Input
                   {...p}
@@ -46,7 +49,7 @@ export function OrgBillingForm({ billing, company, canManage }: { billing: Billi
                 />
               )}
             </AutoField>
-            <AutoField label="Billing email" status={status("email")}>
+            <AutoField label={t("billingEmail")} status={status("email")}>
               {(p) => (
                 <Input
                   {...p}
@@ -61,9 +64,9 @@ export function OrgBillingForm({ billing, company, canManage }: { billing: Billi
               )}
             </AutoField>
             <AutoField
-              label="GSTIN for billing"
+              label={t("gstinForBilling")}
               status={status("taxId")}
-              hint={companyIssues({ taxId: v.taxId, address: v.sameAddress ? company.address : v.address }).warnings["address.state"] ?? "Blank uses the company GSTIN. Use another for a branch in a different state."}
+              hint={companyIssues({ taxId: v.taxId, address: v.sameAddress ? company.address : v.address }).warnings["address.state"] ?? t("blankUsesGstin")}
             >
               {(p) => (
                 <Input
@@ -86,16 +89,16 @@ export function OrgBillingForm({ billing, company, canManage }: { billing: Billi
           </div>
         </Section>
 
-        <Section title="Billing address">
+        <Section title={t("billingAddress")}>
           <AutoField
-            label="Same as registered address"
+            label={t("sameAsRegisteredAddress")}
             status={status("sameAddress")}
             hint={
               v.sameAddress ? (
                 <>
-                  {registered || "No registered address yet."}{" "}
+                  {registered || t("noRegisteredAddress")}{" "}
                   <Link href="/settings/organisation/company" className="text-ink-2 underline underline-offset-2 hover:text-ink">
-                    Edit in Company details
+                    {t("editInCompanyDetails")}
                   </Link>
                 </>
               ) : undefined

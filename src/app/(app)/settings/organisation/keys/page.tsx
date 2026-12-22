@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import { headers } from "next/headers";
 import { KeysConnections } from "@/components/settings/KeysConnections";
 import { dataRoot } from "@/server/meetings/core";
@@ -9,7 +10,9 @@ import { getCredential, listIntegrations } from "@/server/integrations";
 import { orgPageUser } from "@/server/org-gate";
 import { getEmailSettings } from "@/server/send-actions";
 
-export const metadata = { title: "Keys & connections" };
+export async function generateMetadata() {
+  return { title: (await getTranslations("settings.tabTitle"))("keys") };
+}
 
 /** Organisation ▸ Keys & connections (7.3 phase B): owners and admins. Secrets never reach this page, only "set" and the last 4 characters. */
 export default async function KeysPage({ searchParams }: { searchParams: Promise<{ connect?: string }> }) {

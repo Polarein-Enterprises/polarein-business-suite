@@ -5,6 +5,7 @@
  * roles, deactivate and remove; the server enforces who may change whom (orgMemberError, Security's Allow guests) and
  * its refusal shows in the alert line. Members see the list read-only.
  */
+import { useTranslations } from "next-intl";
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -14,7 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { IconChevronDown, IconMore } from "@/components/ui/icons";
 import { chevTrigger, cx } from "@/components/ui/cx";
-import { ORG_ROLES, ORG_ROLE_HINT, ORG_ROLE_LABEL, type OrgRole } from "@/lib/org";
+import { ORG_ROLES, type OrgRole } from "@/lib/org";
 import { removeMember, setMemberActive, setMemberRole } from "@/server/org-actions";
 import type { OrgPerson } from "@/server/org";
 import { TeamChip } from "./TeamChip";
@@ -25,16 +26,8 @@ import { ItemMenu } from "@/components/ui/MenuAt";
 type Result = { ok: true; message?: string } | { ok: false; error: string };
 const RANK: Record<OrgRole, number> = { owner: 3, admin: 2, member: 1, guest: 0 };
 /** What demoting yourself to this role takes away (the Demote yourself dialog). */
-const LOSES: Record<OrgRole, string> = {
-  owner: "",
-  admin: "Security, making and removing owners, and deleting the organisation",
-  member: "the organisation's settings, people, teams and teamspace admin",
-  guest: "everything outside the teamspaces you're in",
-};
-const GUESTS_OFF = "Guests are turned off in Security.";
-
 export const matchesPerson = (p: OrgPerson, needle: string) =>
-  !needle || [p.name, p.email, ...p.teams.map((t) => t.name), ...p.teamspaces.map((t) => t.name)].some((s) => s.toLowerCase().includes(needle));
+  !needle || [p.name, p.email, ...p.teams.map((tm) => tm.name), ...p.teamspaces.map((tm) => tm.name)].some((s) => s.toLowerCase().includes(needle));
 
 export function OrgMembers({
   people,
@@ -59,6 +52,8 @@ export function OrgMembers({
   /** ⋯ ▸ Make owner (owners only); the item is hidden without it. */
   onMakeOwner?: (person: OrgPerson) => void;
 }) {
+  const t = useTranslations("settings.org_members");
+  const ts = useTranslations("settings");
   const router = useRouter();
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -91,10 +86,10 @@ export function OrgMembers({
             checked={showDeactivated}
             onChange={(e) => setShowDeactivated(e.target.checked)}
           />
-          Show deactivated <span className="num text-ink-3">{deactivated}</span>
+          {t("showDeactivated")} <span className="num text-ink-3">{deactivated}</span>
         </label>
       ) : null}
-      {guests && !allowGuests ? <p className="text-sm text-ink-3">{GUESTS_OFF} Existing guests keep their access.</p> : null}
+      {guests && !allowGuests ? <p className="text-sm text-ink-3">{t("guestsAreOff")} {t("existingGuests")}</p> : null}
 
       {error ? (
         <p role="alert" className="text-sm text-danger-ink">
@@ -108,18 +103,18 @@ export function OrgMembers({
             <thead>
               <tr className="border-b border-line">
                 <th scope="col" className={th}>
-                  {guests ? "Guest" : "Person"}
+                  {guests ? t("guest") : t("person")}
                 </th>
                 <th scope="col" className={th}>
-                  {guests ? "Teamspaces" : "Teams"}
+                  {guests ? t("teamspaces") : t("teams")}
                 </th>
                 {guests ? null : (
                   <th scope="col" className={th}>
-                    Role
+                    {t("role")}
                   </th>
                 )}
                 <th scope="col" className={cx(th, "w-10")}>
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t("actions")}</span>
                 </th>
               </tr>
             </thead>
@@ -146,8 +141,8 @@ export function OrgMembers({
                             >
                               {p.name}
                             </a>
-                            {me ? <span className="shrink-0 text-ink-3">(you)</span> : null}
-                            {p.active ? null : <span className="shrink-0 rounded-xs bg-active px-1.5 text-xs font-medium text-ink-2">Deactivated</span>}
+                            {me ? <span className="shrink-0 text-ink-3">{t("you")}</span> : null}
+                            {p.active ? null : <span className="shrink-0 rounded-xs bg-active px-1.5 text-xs font-medium text-ink-2">{t("deactivated")}</span>}
                           </span>
                           {p.email ? <span className="truncate text-xs text-ink-3">{p.email}</span> : null}
                         </span>
@@ -156,16 +151,16 @@ export function OrgMembers({
                     <td className="max-w-48 pr-3">
                       {guests ? (
                         p.teamspaces.length ? (
-                          <span className="block truncate text-ink-2" title={p.teamspaces.map((t) => t.name).join(", ")}>
-                            {p.teamspaces.map((t) => t.name).join(", ")}
+                          <span className="block truncate text-ink-2" title={p.teamspaces.map((tm) => tm.name).join(", ")}>
+                            {p.teamspaces.map((tm) => tm.name).join(", ")}
                           </span>
                         ) : (
-                          <span className="text-ink-3">None yet</span>
+                          <span className="text-ink-3">{t("noneYet")}</span>
                         )
                       ) : p.teams.length ? (
                         <span className="flex min-w-0 gap-1 overflow-hidden">
-                          {p.teams.map((t) => (
-                            <TeamChip key={t.id} team={t} />
+                          {p.teams.map((tm) => (
+                            <TeamChip key={tm.id} team={tm} />
                           ))}
                         </span>
                       ) : (
@@ -177,8 +172,8 @@ export function OrgMembers({
                         {editable ? (
                           <RoleMenu person={p} meRole={meRole} allowGuests={allowGuests} disabled={pending} onPick={(r) => pickRole(p, r)} />
                         ) : (
-                          <span title={ORG_ROLE_HINT[p.role]} className="px-2 text-ink-2">
-                            {ORG_ROLE_LABEL[p.role]}
+                          <span title={ts(`roleHint.${p.role}`)} className="px-2 text-ink-2">
+                            {ts(`role.${p.role}`)}
                           </span>
                         )}
                       </td>
@@ -186,29 +181,29 @@ export function OrgMembers({
                     <td className="text-right">
                       {editable && !me ? (
                         <ItemMenu item="tr" trigger={<button type="button"
-                            aria-label={`Actions for ${p.name}`}
+                            aria-label={t("actionsFor", { name: p.name })}
                             disabled={pending}
                             className="inline-flex size-7 items-center justify-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-expanded:bg-hover disabled:opacity-45"
                           ><IconMore size={16} /></button>} className={menuClass}>
                               {guests ? (
                                 <DM.Item className={itemClass} onSelect={() => act(() => setMemberRole(p.id, "member"))}>
-                                  Make member
+                                  {t("makeMember")}
                                 </DM.Item>
                               ) : (
                                 <>
                                   {onMakeOwner && meRole === "owner" && p.role !== "owner" && p.active ? (
                                     <DM.Item className={itemClass} onSelect={() => onMakeOwner(p)}>
-                                      Make owner…
+                                      {t("makeOwner")}
                                     </DM.Item>
                                   ) : null}
                                   <DM.Item className={itemClass} onSelect={() => act(() => setMemberActive(p.id, !p.active))}>
-                                    {p.active ? "Deactivate" : "Reactivate"}
+                                    {p.active ? t("deactivate") : t("reactivate")}
                                   </DM.Item>
                                 </>
                               )}
                               <DM.Separator className="my-1 h-px bg-line" />
                               <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setRemoving(p)}>
-                                Remove from organisation…
+                                {t("removeFromOrganisation")}
                               </DM.Item>
                             </ItemMenu>
                       ) : null}
@@ -222,10 +217,10 @@ export function OrgMembers({
       ) : (
         <p className="border-t border-line py-6 text-sm text-ink-3">
           {needle && inTab.length
-            ? `No one matches “${query.trim()}”.`
+            ? t("noOneMatches", { query: query.trim() })
             : guests
-              ? "No guests. Guests see only the teamspaces they're added to; nothing else in the organisation."
-              : "No members yet."}
+              ? t("noGuests")
+              : t("noMembersYet")}
         </p>
       )}
 
@@ -233,15 +228,15 @@ export function OrgMembers({
         <Dialog
           open
           onOpenChange={(o) => !o && setRemoving(null)}
-          title={`Remove ${removing.name} from ${orgName}?`}
-          description="They lose access straight away. Their pages stay, and you can invite them back later."
+          title={t("removeFrom", { name: removing.name, org: orgName })}
+          description={t("theyLoseAccessStraight")}
           footer={
             <>
               <Button variant="ghost" onClick={() => setRemoving(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button variant="danger" disabled={pending} onClick={() => act(() => removeMember(removing.id), () => setRemoving(null))}>
-                Remove
+                {t("remove")}
               </Button>
             </>
           }
@@ -251,15 +246,15 @@ export function OrgMembers({
         <Dialog
           open
           onOpenChange={(o) => !o && setDemoting(null)}
-          title={`Make yourself ${ORG_ROLE_LABEL[demoting].toLowerCase()}?`}
-          description={`You'll lose access to ${LOSES[demoting]}. Only an owner can undo this.`}
+          title={t("makeYourself", { role: ts(`role.${demoting}`).toLowerCase() })}
+          description={t("youllLose", { what: demoting === "owner" ? "" : t(`loses.${demoting}`) })}
           footer={
             <>
               <Button variant="ghost" onClick={() => setDemoting(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button variant="danger" disabled={pending} onClick={() => act(() => setMemberRole(meId, demoting), () => setDemoting(null))}>
-                Change my role
+                {t("changeMyRole")}
               </Button>
             </>
           }
@@ -272,14 +267,16 @@ export function OrgMembers({
 
 /** The role dropdown: each role with its ORG_ROLE_HINT line; Owner only for owners; Guest off when Security turns guests off. */
 function RoleMenu({ person, meRole, allowGuests, disabled, onPick }: { person: OrgPerson; meRole: OrgRole; allowGuests: boolean; disabled: boolean; onPick: (r: OrgRole) => void }) {
+  const t = useTranslations("settings.org_members");
+  const ts = useTranslations("settings");
   return (
     <DM.Root>
       <DM.Trigger
         disabled={disabled}
-        aria-label={`Role for ${person.name}: ${ORG_ROLE_LABEL[person.role]}`}
+        aria-label={t("roleFor", { name: person.name, role: ts(`role.${person.role}`) })}
         className={cx(chevTrigger, "inline-flex h-7 items-center rounded-sm pl-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) aria-expanded:bg-hover disabled:opacity-45")}
       >
-        <span className="truncate">{ORG_ROLE_LABEL[person.role]}</span> <IconChevronDown size={16} className="shrink-0 text-ink-3" />
+        <span className="truncate">{ts(`role.${person.role}`)}</span> <IconChevronDown size={16} className="shrink-0 text-ink-3" />
       </DM.Trigger>
       <DM.Portal>
         <DM.Content align="start" sideOffset={4} collisionPadding={12} className={cx(menuClass, "w-72")}>
@@ -292,8 +289,8 @@ function RoleMenu({ person, meRole, allowGuests, disabled, onPick }: { person: O
                     <DM.ItemIndicator>✓</DM.ItemIndicator>
                   </span>
                   <span className="flex min-w-0 flex-col">
-                    <span className="text-ink">{ORG_ROLE_LABEL[r]}</span>
-                    <span className="text-xs text-ink-3">{off ? GUESTS_OFF : ORG_ROLE_HINT[r]}</span>
+                    <span className="text-ink">{ts(`role.${r}`)}</span>
+                    <span className="text-xs text-ink-3">{off ? t("guestsAreOff") : ts(`roleHint.${r}`)}</span>
                   </span>
                 </DM.RadioItem>
               );

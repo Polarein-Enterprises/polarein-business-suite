@@ -4,6 +4,7 @@
  * Settings ▸ Organisation ▸ People ▸ Teams: departments like Design or Finance. Owners and admins create, edit and
  * delete teams; everyone else reads.
  */
+import { useTranslations } from "next-intl";
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -28,6 +29,7 @@ const blank: Draft = { name: "", description: "", leadUserId: "", color: "gray",
 const asColor = (c: string): TeamColor => ((TEAM_COLORS as readonly string[]).includes(c) ? (c as TeamColor) : "gray");
 
 export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgTeam[]; people: OrgPerson[]; canManage: boolean; query?: string }) {
+  const t = useTranslations("settings.org_teams");
   const router = useRouter();
   const [editing, setEditing] = useState<Draft | null>(null);
   const [deleting, setDeleting] = useState<OrgTeam | null>(null);
@@ -37,13 +39,13 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
   const needle = query.trim().toLowerCase();
   // People search: a team matches by its name, description, lead or members.
   const shown = needle
-    ? teams.filter((t) => [t.name, t.description ?? "", ...[t.leadUserId, ...t.memberIds].map((id) => (id ? (byId.get(id)?.name ?? "") : ""))].some((s) => s.toLowerCase().includes(needle)))
+    ? teams.filter((tm) => [tm.name, tm.description ?? "", ...[tm.leadUserId, ...tm.memberIds].map((id) => (id ? (byId.get(id)?.name ?? "") : ""))].some((s) => s.toLowerCase().includes(needle)))
     : teams;
 
-  const remove = (t: OrgTeam) =>
+  const remove = (tm: OrgTeam) =>
     start(async () => {
       setError(undefined);
-      const r = await deleteTeam(t.id);
+      const r = await deleteTeam(tm.id);
       if (!r.ok) return setError(r.error);
       setDeleting(null);
       router.refresh();
@@ -53,7 +55,7 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
     <div className="flex flex-col gap-3">
       {canManage && teams.length ? (
         <Button className="self-end" icon={<IconPlus size={14} />} onClick={() => setEditing(blank)}>
-          New team
+          {t("newTeam")}
         </Button>
       ) : null}
 
@@ -65,17 +67,17 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
 
       {shown.length ? (
         <ul className="flex flex-col border-t border-line">
-          {shown.map((t) => {
-            const lead = t.leadUserId ? byId.get(t.leadUserId) : undefined;
-            const members = t.memberIds.map((id) => byId.get(id)).filter((p): p is OrgPerson => !!p);
+          {shown.map((tm) => {
+            const lead = tm.leadUserId ? byId.get(tm.leadUserId) : undefined;
+            const members = tm.memberIds.map((id) => byId.get(id)).filter((p): p is OrgPerson => !!p);
             return (
-              <li key={t.id} className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-line py-3 text-sm">
+              <li key={tm.id} className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-line py-3 text-sm">
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="flex min-w-0 items-center gap-2">
-                    <TeamChip team={t} className="h-6 max-w-64 text-sm" />
+                    <TeamChip team={tm} className="h-6 max-w-64 text-sm" />
                   </span>
-                  {t.description ? <p className="line-clamp-2 text-ink-2">{t.description}</p> : null}
-                  <p className="text-ink-3">Lead: {lead ? <span className="text-ink-2">{lead.name}</span> : "none"}</p>
+                  {tm.description ? <p className="line-clamp-2 text-ink-2">{tm.description}</p> : null}
+                  <p className="text-ink-3">{t("leadColon")} {lead ? <span className="text-ink-2">{lead.name}</span> : t("none")}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="flex -space-x-1.5" aria-hidden>
@@ -84,21 +86,21 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
                     ))}
                   </span>
                   <span className="num text-ink-2">
-                    {members.length} {members.length === 1 ? "member" : "members"}
+                    {t("memberCount", { count: members.length })}
                   </span>
                 </div>
                 {canManage ? (
-                  <ItemMenu item="li" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />} className={menuClass}>
+                  <ItemMenu item="li" trigger={<IconButton label={t("actionsFor", { name: tm.name })} noTooltip size="sm" icon={<IconMore size={16} />} />} className={menuClass}>
                         <DM.Item
                           className={itemClass}
                           onSelect={() =>
-                            setEditing({ id: t.id, name: t.name, description: t.description ?? "", leadUserId: t.leadUserId ?? "", color: asColor(t.color), emoji: t.emoji, memberIds: t.memberIds })
+                            setEditing({ id: tm.id, name: tm.name, description: tm.description ?? "", leadUserId: tm.leadUserId ?? "", color: asColor(tm.color), emoji: tm.emoji, memberIds: tm.memberIds })
                           }
                         >
-                          Edit…
+                          {t("edit")}
                         </DM.Item>
-                        <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(t)}>
-                          Delete…
+                        <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(tm)}>
+                          {t("delete")}
                         </DM.Item>
                       </ItemMenu>
                 ) : null}
@@ -107,13 +109,13 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
           })}
         </ul>
       ) : teams.length ? (
-        <p className="border-t border-line py-6 text-sm text-ink-3">No team matches “{query.trim()}”.</p>
+        <p className="border-t border-line py-6 text-sm text-ink-3">{t("noTeamMatches", { query: query.trim() })}</p>
       ) : (
         <div className="flex flex-col items-start gap-3 border-t border-line py-6">
-          <p className="text-sm text-ink-3">No teams yet. Group people by department, like Sales or Design, and add a whole team to a teamspace at once.</p>
+          <p className="text-sm text-ink-3">{t("noTeamsYetGroup")}</p>
           {canManage ? (
             <Button variant="primary" icon={<IconPlus size={14} />} onClick={() => setEditing(blank)}>
-              New team
+              {t("newTeam")}
             </Button>
           ) : null}
         </div>
@@ -124,15 +126,15 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
         <Dialog
           open
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Delete ${deleting.name}?`}
-          description="The team goes; its people stay in the organisation and keep their pages and teamspaces."
+          title={t("deleteName", { name: deleting.name })}
+          description={t("theTeamGoesIts")}
           footer={
             <>
               <Button variant="ghost" onClick={() => setDeleting(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button variant="danger" disabled={pending} onClick={() => remove(deleting)}>
-                Delete team
+                {t("deleteTeam")}
               </Button>
             </>
           }
@@ -143,6 +145,7 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
 }
 
 function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people: OrgPerson[]; onClose: () => void; onSaved: () => void }) {
+  const t = useTranslations("settings.org_teams");
   const [d, setD] = useState(draft);
   const [q, setQ] = useState("");
   const [error, setError] = useState<string>();
@@ -165,25 +168,25 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
   };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={draft.id ? `Edit ${draft.name}` : "New team"}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={draft.id ? t("editName", { name: draft.name }) : t("newTeam")}>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex items-end gap-2">
           <IconPicker
             value={{ emoji: d.emoji, url: null }}
             onChange={(v) => set({ emoji: v.emoji })}
             trigger={
-              <button type="button" aria-label={d.emoji ? "Change emoji" : "Add emoji"} className={cx(fieldClass, "border-line-input grid size-11 shrink-0 place-items-center min-[768px]:size-8")}>
+              <button type="button" aria-label={d.emoji ? t("changeEmoji") : t("addEmoji")} className={cx(fieldClass, "border-line-input grid size-11 shrink-0 place-items-center min-[768px]:size-8")}>
                 {d.emoji ? <TeamspaceIcon emoji={d.emoji} size={16} /> : <IconPlus size={14} className="text-ink-3" />}
               </button>
             }
           />
-          <Field label="Name" className="flex-1">
-            {(f) => <Input {...f} required maxLength={60} autoFocus value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="Design" />}
+          <Field label={t("name")} className="flex-1">
+            {(f) => <Input {...f} required maxLength={60} autoFocus value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("design")} />}
           </Field>
         </div>
 
         <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1.5 text-sm font-medium text-ink-2">Colour</legend>
+          <legend className="mb-1.5 text-sm font-medium text-ink-2">{t("colour")}</legend>
           <div className="flex flex-wrap gap-1.5">
             {TEAM_COLORS.map((c) => (
               <label key={c} className="relative cursor-pointer">
@@ -198,14 +201,14 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
           </div>
         </fieldset>
 
-        <Field label="Description">
+        <Field label={t("description")}>
           {(f) => <Textarea {...f} rows={2} maxLength={500} value={d.description} onChange={(e) => set({ description: e.target.value })} />}
         </Field>
 
-        <Field label="Lead">
+        <Field label={t("lead")}>
           {(f) => (
             <select {...f} value={d.leadUserId} onChange={(e) => set({ leadUserId: e.target.value })} className={cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8")}>
-              <option value="">No lead</option>
+              <option value="">{t("noLead")}</option>
               {pickable.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -217,9 +220,9 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
 
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1.5 flex w-full items-baseline justify-between text-sm font-medium text-ink-2">
-            Members <span className="num font-normal text-ink-3">{chosen.size} selected</span>
+            {t("members")} <span className="num font-normal text-ink-3">{t("selected", { count: chosen.size })}</span>
           </legend>
-          <Input type="search" aria-label="Search people" placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input type="search" aria-label={t("searchPeople")} placeholder={t("searchPeople")} value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="flex max-h-56 flex-col overflow-y-auto rounded-sm border border-line p-1">
             {listed.map((p) => (
               <label key={p.id} className="flex min-h-8 cursor-pointer items-center gap-2.5 rounded-sm px-2 text-sm text-ink hover:bg-hover has-focus-visible:bg-hover">
@@ -234,7 +237,7 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
                 <span className="ml-auto truncate text-ink-3">{p.email}</span>
               </label>
             ))}
-            {listed.length ? null : <p className="px-2 py-1.5 text-sm text-ink-3">No one matches.</p>}
+            {listed.length ? null : <p className="px-2 py-1.5 text-sm text-ink-3">{t("noOneMatches")}</p>}
           </div>
         </fieldset>
 
@@ -245,10 +248,10 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
         ) : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" variant="primary" disabled={pending || !d.name.trim()}>
-            {pending ? "Saving…" : draft.id ? "Save" : "Create team"}
+            {pending ? t("saving") : draft.id ? t("save") : t("createTeam")}
           </Button>
         </div>
       </form>

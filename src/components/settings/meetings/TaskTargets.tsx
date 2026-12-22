@@ -5,6 +5,7 @@
  * how an action item fills their fields, and the firm default. Field pickers only offer columns of a type that
  * can hold the value (the server's mappingProblems rule); saved destinations show its warnings.
  */
+import { useTranslations } from "next-intl";
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type FormEvent } from "react";
@@ -24,12 +25,12 @@ import { ItemMenu } from "@/components/ui/MenuAt";
 type Col = { id: string; name: string; type: string; options: { id: string; name: string }[] };
 type Key = "title" | "owner" | "due" | "detail" | "meeting_link";
 /** What each item field can go into (src/server/meetings/summary.ts FIELD_TYPES). */
-const FIELDS: [Key, string, string[]][] = [
-  ["title", "Title", ["title", "text"]],
-  ["owner", "Owner", ["person"]],
-  ["due", "Due date", ["date"]],
-  ["detail", "Details", ["text"]],
-  ["meeting_link", "Meeting link", ["url", "text"]],
+const FIELDS: [Key, string[]][] = [
+  ["title", ["title", "text"]],
+  ["owner", ["person"]],
+  ["due", ["date"]],
+  ["detail", ["text"]],
+  ["meeting_link", ["url", "text"]],
 ];
 const FIXED_TYPES = ["status", "select", "checkbox"];
 export type Draft = { id?: string; name: string; tableId: string; fieldMap: TaskFieldMap; isDefault: boolean };
@@ -41,6 +42,7 @@ export type Draft = { id?: string; name: string; tableId: string; fieldMap: Task
 type Row = TargetRow;
 
 export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSetDefault: boolean }) {
+  const t = useTranslations("settings.taskTargets");
   const router = useRouter();
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState<Draft | null>(null);
@@ -54,10 +56,10 @@ export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSet
       after?.();
       router.refresh();
     });
-  const draftOf = (t: Row): Draft => ({ id: t.id, name: t.name, tableId: t.tableId, fieldMap: t.fieldMap, isDefault: t.isDefault });
+  const draftOf = (row: Row): Draft => ({ id: row.id, name: row.name, tableId: row.tableId, fieldMap: row.fieldMap, isDefault: row.isDefault });
 
   return (
-    <Section title="Action-item destinations" hint="Tables that “Send to tasks” adds a row to, and which field gets the title, owner, due date and link back. Templates can pick their own.">
+    <Section title={t("actionItemDestinations")} hint={t("tablesThatSendTo")}>
       {error ? (
         <p role="alert" className="text-sm text-danger-ink">
           {error}
@@ -65,34 +67,34 @@ export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSet
       ) : null}
       {targets.length ? (
         <ul className="flex flex-col border-t border-line" aria-busy={pending || undefined}>
-          {targets.map((t) => (
-            <li key={t.id} className="flex items-start gap-3 border-b border-line py-2.5 text-sm">
+          {targets.map((row) => (
+            <li key={row.id} className="flex items-start gap-3 border-b border-line py-2.5 text-sm">
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-medium text-ink">{t.name}</span>
-                  {t.isDefault ? <span className="shrink-0 rounded-xs bg-accent-soft px-1.5 text-xs font-medium text-accent-text">Default</span> : null}
+                  <span className="truncate font-medium text-ink">{row.name}</span>
+                  {row.isDefault ? <span className="shrink-0 rounded-xs bg-accent-soft px-1.5 text-xs font-medium text-accent-text">{t("default")}</span> : null}
                 </span>
-                <span className="truncate text-ink-3">Adds rows to {t.tableTitle || "Untitled"}</span>
-                {t.problems.map((p) => (
+                <span className="truncate text-ink-3">{t("addsRowsTo", { table: row.tableTitle || t("untitled") })}</span>
+                {row.problems.map((p) => (
                   <span key={p} className="flex items-center gap-1 text-warning-ink">
                     <IconAtRisk size={14} aria-hidden /> {p}
                   </span>
                 ))}
-                {t.canAdd ? null : <span className="text-ink-3">You can’t add rows to this table.</span>}
+                {row.canAdd ? null : <span className="text-ink-3">{t("youCantAddRows")}</span>}
               </div>
-              {!t.canManage ? null : (
-                <ItemMenu item="li" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
-                      <DM.Item className={itemClass} disabled={!t.canAdd} onSelect={() => setEditing(draftOf(t))}>
-                        Edit…
+              {!row.canManage ? null : (
+                <ItemMenu item="li" trigger={<IconButton label={t("actionsFor", { name: row.name })} noTooltip size="sm" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
+                      <DM.Item className={itemClass} disabled={!row.canAdd} onSelect={() => setEditing(draftOf(row))}>
+                        {t("edit")}
                       </DM.Item>
-                      {t.isDefault || !t.canSetDefault ? null : (
-                        <DM.Item className={itemClass} disabled={!t.canAdd || t.problems.length > 0} onSelect={() => act(() => saveTaskTarget({ ...draftOf(t), isDefault: true }))}>
-                          Make default
+                      {row.isDefault || !row.canSetDefault ? null : (
+                        <DM.Item className={itemClass} disabled={!row.canAdd || row.problems.length > 0} onSelect={() => act(() => saveTaskTarget({ ...draftOf(row), isDefault: true }))}>
+                          {t("makeDefault")}
                         </DM.Item>
                       )}
                       <DM.Separator className="my-1 h-px bg-line" />
-                      <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(t)}>
-                        Remove…
+                      <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setDeleting(row)}>
+                        {t("remove")}
                       </DM.Item>
                     </ItemMenu>
               )}
@@ -100,28 +102,28 @@ export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSet
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-ink-3">No destinations yet. Add the table your team keeps tasks in.</p>
+        <p className="text-sm text-ink-3">{t("noDestinationsYetAdd")}</p>
       )}
       <div>
         <Button icon={<IconPlus size={14} />} onClick={() => setEditing({ name: "", tableId: "", fieldMap: { title: "" }, isDefault: targets.length === 0 && canSetDefault })}>
-          Add destination
+          {t("addDestination")}
         </Button>
       </div>
 
-      {editing ? <TargetDialog draft={editing} canSetDefault={editing.id ? Boolean(targets.find((t) => t.id === editing.id)?.canSetDefault) : canSetDefault} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
+      {editing ? <TargetDialog draft={editing} canSetDefault={editing.id ? Boolean(targets.find((row) => row.id === editing.id)?.canSetDefault) : canSetDefault} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
       {deleting ? (
         <Dialog
           open
           onOpenChange={(o) => !o && setDeleting(null)}
-          title={`Remove ${deleting.name}?`}
-          description="Tasks already sent stay in the table. Templates that used it fall back to the default."
+          title={t("removeName", { name: deleting.name })}
+          description={t("tasksAlreadySentStay")}
           footer={
             <>
               <Button variant="ghost" onClick={() => setDeleting(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button variant="danger" disabled={pending} onClick={() => act(() => deleteTaskTarget(deleting.id), () => setDeleting(null))}>
-                Remove
+                {t("remove2")}
               </Button>
             </>
           }
@@ -132,6 +134,7 @@ export function TaskTargets({ targets, canSetDefault }: { targets: Row[]; canSet
 }
 
 export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft: Draft; canSetDefault: boolean; onClose: () => void; onSaved: (id?: string) => void }) {
+  const t = useTranslations("settings.taskTargets");
   const [d, setD] = useState(draft);
   const [tables, setTables] = useState<{ id: string; title: string; iconEmoji: string | null }[] | null>(null);
   const [cols, setCols] = useState<Col[] | null>(null);
@@ -158,17 +161,17 @@ export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft
 
   const setMap = (patch: Partial<TaskFieldMap>) => setD((x) => ({ ...x, fieldMap: { ...x.fieldMap, ...patch } }));
   const pickTable = (tableId: string) => {
-    const t = tables?.find((x) => x.id === tableId);
+    const row = tables?.find((x) => x.id === tableId);
     setCols(null);
     setError(undefined);
-    setD((x) => ({ ...x, tableId, name: x.name || t?.title || "", fieldMap: { title: "" } }));
+    setD((x) => ({ ...x, tableId, name: x.name || row?.title || "", fieldMap: { title: "" } }));
   };
   const fixedCol = cols?.find((c) => c.id === fixed?.field_id);
-  const unmapped = FIELDS.filter(([k]) => k !== "title" && !map[k]).map(([, label]) => label);
+  const unmapped = FIELDS.filter(([k]) => k !== "title" && !map[k]).map(([k]) => t(`field.${k}`));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!map.title) return setError("Pick the field that gets the title.");
+    if (!map.title) return setError(t("pickTheTitleField"));
     start(async () => {
       setError(undefined);
       const clean = Object.fromEntries(Object.entries(map).filter(([, v]) => v !== "" && v !== undefined)) as TaskFieldMap;
@@ -182,50 +185,51 @@ export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={<span title="Pick a table you can add rows to, then the field each part of an action item goes into.">{draft.id ? `Edit ${draft.name}` : "Add destination"}</span>}
+      title={<span title={t("pickATableYou")}>{draft.id ? t("editName", { name: draft.name }) : t("addDestination")}</span>}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t("cancel")}
           </Button>
           <Button type="submit" form="mtt-form" variant="primary" disabled={pending || !cols}>
-            {pending ? "Saving…" : "Save"}
+            {pending ? t("saving") : t("save")}
           </Button>
         </>
       }
     >
       <form id="mtt-form" onSubmit={submit} className="flex max-h-[65dvh] min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto px-0.5 pb-1">
-        <Field label="Table">
+        <Field label={t("table")}>
           {(f) => (
             <select {...f} required className={selectClass} value={d.tableId} disabled={!tables} onChange={(e) => pickTable(e.target.value)}>
-              <option value="">{tables ? (tables.length ? "Pick a table" : "No tables you can add rows to") : "Loading…"}</option>
+              <option value="">{tables ? (tables.length ? t("pickATable") : t("noTables")) : t("loading")}</option>
               {/* The saved table, even if it isn't listed (e.g. its access changed). */}
-              {d.tableId && tables && !tables.some((t) => t.id === d.tableId) ? <option value={d.tableId}>{draft.name}</option> : null}
-              {tables?.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.iconEmoji ? `${t.iconEmoji} ` : ""}
-                  {t.title}
+              {d.tableId && tables && !tables.some((row) => row.id === d.tableId) ? <option value={d.tableId}>{draft.name}</option> : null}
+              {tables?.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.iconEmoji ? `${row.iconEmoji} ` : ""}
+                  {row.title}
                 </option>
               ))}
             </select>
           )}
         </Field>
-        <Field label="Name" hint="How it shows in “Send to tasks”.">
-          {(f) => <Input {...f} required maxLength={60} value={d.name} onChange={(e) => setD((x) => ({ ...x, name: e.target.value }))} placeholder="Tasks" />}
+        <Field label={t("name")} hint={t("howItShowsIn")}>
+          {(f) => <Input {...f} required maxLength={60} value={d.name} onChange={(e) => setD((x) => ({ ...x, name: e.target.value }))} placeholder={t("tasks")} />}
         </Field>
 
-        {d.tableId && !cols ? <p className="text-sm text-ink-3">Loading the table’s fields…</p> : null}
+        {d.tableId && !cols ? <p className="text-sm text-ink-3">{t("loadingTheTablesFields")}</p> : null}
         {cols ? (
           <fieldset className="flex flex-col gap-3">
-            <legend className="mb-1.5 text-sm font-medium text-ink-2">Fields</legend>
-            {FIELDS.map(([k, label, types]) => {
+            <legend className="mb-1.5 text-sm font-medium text-ink-2">{t("fields")}</legend>
+            {FIELDS.map(([k, types]) => {
+              const label = t(`field.${k}`);
               const options = cols.filter((c) => types.includes(c.type));
               const gone = map[k] && !cols.some((c) => c.id === map[k]);
               return (
-                <Field key={k} label={label} error={gone ? `Field ${label} no longer exists. Pick another.` : undefined}>
+                <Field key={k} label={label} error={gone ? t("fieldGone", { label }) : undefined}>
                   {(f) => (
                     <select {...f} required={k === "title"} className={selectClass} value={gone ? "" : (map[k] ?? "")} onChange={(e) => setMap({ [k]: e.target.value || undefined })}>
-                      <option value="">{k === "title" ? "Pick a field" : options.length ? "Don’t send" : "No field of the right type"}</option>
+                      <option value="">{k === "title" ? t("pickAField") : options.length ? t("dontSend") : t("noFieldOfType")}</option>
                       {options.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
@@ -237,10 +241,10 @@ export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft
               );
             })}
             <div className="grid gap-3 min-[640px]:grid-cols-2">
-              <Field label="Set a field on every task" hint="For example Status = To do.">
+              <Field label={t("setAFieldOn")} hint={t("forExampleStatusTo")}>
                 {(f) => (
                   <select {...f} className={selectClass} value={fixedCol ? fixed!.field_id : ""} onChange={(e) => setMap({ fixed: e.target.value ? [{ field_id: e.target.value, value: cols.find((c) => c.id === e.target.value)?.type === "checkbox" ? false : null }] : undefined })}>
-                    <option value="">Nothing</option>
+                    <option value="">{t("nothing")}</option>
                     {cols
                       .filter((c) => FIXED_TYPES.includes(c.type))
                       .map((c) => (
@@ -252,16 +256,16 @@ export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft
                 )}
               </Field>
               {fixedCol ? (
-                <Field label={`${fixedCol.name} is`}>
+                <Field label={t("columnIs", { name: fixedCol.name })}>
                   {(f) =>
                     fixedCol.type === "checkbox" ? (
                       <select {...f} className={selectClass} value={String(fixed!.value === true)} onChange={(e) => setMap({ fixed: [{ field_id: fixedCol.id, value: e.target.value === "true" }] })}>
-                        <option value="false">Unticked</option>
-                        <option value="true">Ticked</option>
+                        <option value="false">{t("unticked")}</option>
+                        <option value="true">{t("ticked")}</option>
                       </select>
                     ) : (
                       <select {...f} required className={selectClass} value={typeof fixed!.value === "string" ? fixed!.value : ""} onChange={(e) => setMap({ fixed: [{ field_id: fixedCol.id, value: e.target.value || null }] })}>
-                        <option value="">Pick a value</option>
+                        <option value="">{t("pickAValue")}</option>
                         {fixedCol.options.map((o) => (
                           <option key={o.id} value={o.id}>
                             {o.name}
@@ -273,14 +277,14 @@ export function TargetDialog({ draft, canSetDefault, onClose, onSaved }: { draft
                 </Field>
               ) : null}
             </div>
-            {unmapped.length ? <p className="text-sm text-ink-3">{unmapped.join(", ")} won’t be sent.</p> : null}
+            {unmapped.length ? <p className="text-sm text-ink-3">{t("wontBeSent", { fields: unmapped.join(", ") })}</p> : null}
           </fieldset>
         ) : null}
 
         {canSetDefault ? (
           <label className="flex items-center gap-2 text-sm text-ink">
             <input type="checkbox" checked={d.isDefault} onChange={(e) => setD((x) => ({ ...x, isDefault: e.target.checked }))} />
-            Make this the default destination
+            {t("makeThisTheDefault")}
           </label>
         ) : null}
         {error ? (

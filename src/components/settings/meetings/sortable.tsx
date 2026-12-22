@@ -7,6 +7,7 @@
 import { useDndMonitor } from "@dnd-kit/core";
 import { arrayMove, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useTranslations } from "next-intl";
 import type { CSSProperties } from "react";
 import { DragCard, type DragData } from "@/components/dnd/DndProvider";
 import { IconGrip } from "@/components/ui/icons";
@@ -15,6 +16,7 @@ const LIST_SPRING = { duration: 400, easing: "var(--ease-spring-list)" };
 
 /** One row: spread `ref` and `style` on the row, put `grip` at its start. */
 export function useSortRow(scope: string, id: string, label: string, disabled = false) {
+  const t = useTranslations("settings.sortable");
   const s = useSortable({
     id: `${scope}:${id}`,
     disabled,
@@ -31,8 +33,8 @@ export function useSortRow(scope: string, id: string, label: string, disabled = 
         ref={s.setActivatorNodeRef}
         {...s.attributes}
         {...s.listeners}
-        aria-label={`Move ${label}`}
-        aria-roledescription="draggable row"
+        aria-label={t("move", { label })}
+        aria-roledescription={t("draggableRow")}
         className="grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) active:cursor-grabbing max-[767px]:size-9"
       >
         <IconGrip size={14} />
