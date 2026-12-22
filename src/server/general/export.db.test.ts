@@ -392,7 +392,10 @@ test("export, download, import and purge", { skip, timeout: 240_000 }, async () 
   await assert.rejects(tryImport(b64), /cut short|damaged/);
   await nothing();
 
-  const result = await tryImport(await pack(b64, good));
+  // Exported while marked for deletion (and overdue): the copy must not be due for purging. The comparison below holds both null.
+  const marked = good.map((e) => (e.name === "rows/workspaces/000001.jsonl" ? { ...e, data: Buffer.from(e.data.toString().replace('"deleted_at": null', '"deleted_at": "2020-01-01T00:00:00Z"').replace('"purge_after": null', '"purge_after": "2020-01-08T00:00:00Z"')) } : e));
+  assert.equal(marked.filter((e) => e.data.includes("2020-01-08")).length, 1);
+  const result = await tryImport(await pack(b64, marked));
   assert.equal(result.workspaceId, ws);
   assert.equal(result.missing.length, 1);
   const after_ = await dump(b, ws);

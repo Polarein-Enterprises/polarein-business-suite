@@ -164,6 +164,8 @@ export async function importWorkspace({ url, archive, log = console.log }: { url
 
       // Strip anything secret a hand-made archive put back into a settings column.
       await tx.unsafe(`update workspaces t set settings = (${rowJson("workspaces")})::jsonb -> 'settings' where settings is not null`);
+      // An organisation exported while marked for deletion must not be purged from its new server.
+      await tx`update workspaces set deleted_at = null, purge_after = null`;
       // Nothing is sent because of an import.
       await tx`update notifications set delivery_state = coalesce(delivery_state, 'skipped'),
         push_state = case when push_state = 'pending' then 'skipped' else push_state end,
