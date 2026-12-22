@@ -49,3 +49,23 @@ test("scrubLog masks emails and drops sensitive attributes", () => {
   assert.equal(l.message, "sent to [email]");
   assert.deepEqual(l.attributes, { to: "[email]", n: 3, company: "ok" });
 });
+
+test("secret links are hidden in messages, exceptions, logs, log attributes and breadcrumbs", () => {
+  const t = "abcdefghijklmnopqrstuvwxyz012345";
+  const links = `open https://x.test/invite/${t} or /s/${t}, /f/${t}, /unsubscribe/${t}, /login?t=${t} and /rt/meetings/1?a=1&token=${t}`;
+  const hidden = "open https://x.test/invite/[token] or /s/[token], /f/[token], /unsubscribe/[token], /login?t=[token] and /rt/meetings/1?a=1&token=[token]";
+  const e = scrubEvent({
+    message: links,
+    logentry: { message: links },
+    exception: { values: [{ value: links }] },
+    breadcrumbs: [{ message: links, data: { arguments: [links, 1], reason: links } }],
+  } as never) as Record<string, any>;
+  assert.equal(e.message, hidden);
+  assert.equal(e.logentry.message, hidden);
+  assert.equal(e.exception.values[0].value, hidden);
+  assert.equal(e.breadcrumbs[0].message, hidden);
+  assert.deepEqual(e.breadcrumbs[0].data, { arguments: [hidden, 1], reason: hidden });
+  const l = scrubLog({ level: "error", message: links, attributes: { url: links, n: 1 } } as never);
+  assert.equal(l.message, hidden);
+  assert.deepEqual(l.attributes, { url: hidden, n: 1 });
+});
