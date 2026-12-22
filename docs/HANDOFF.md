@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 21 Dec 2026. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 22 Dec 2026. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -87,16 +87,38 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.00 7.5 Google Workspace: paused 22 Dec (read first)
+### 4.00 7.5 Google Workspace: done, audited, merging; 7.6 planned (22 Dec, read first)
 
-- **Branch `7.5`** (cut from the finished 7.4 head `822d81b`), pushed as `origin/7.5-Google-Workspace`. PR #39 (`claude/hardening-7.3-7.4`) stays 7.3 and 7.4 only.
-- **Docs:** PRD `docs/spec/7.5.md`, decisions copy `docs/spec/7.5-with-decisions.md`, plan `docs/spec/7.5-build-plan.md` (11 phases, §9 questions), status `docs/google/PRD-CHECK.md`.
-- **Done and reviewed:** phase 0 plan (`1aa769d`), phase 1 connection layer (`889f8da`), phase 2 Connected apps page (`57ea194`), phase 3 Drive client and picker (`e3862d5`; not yet reviewed line by line).
-- **Phase 4 (links and access states) half done.** Committed as WIP: `drive-links.ts` and its DB test (7/7 pass alone), `DriveCards.tsx`, `drive-actions.ts`. The card's blocked/busy states and phone layout are not finished, there is no `drive_file` block yet, and the server-worker registration and export test are not done. **The Drive entry in the table Files cell is in `git stash` ("7.5 phase 4 WIP …")**: `registry.ts` is changed, but `cells.tsx:537` still reads `f.url`. Pop it and finish `cells.tsx` before committing.
-- **Never commit** `src/app/(app)/zz-drive/` or `zz-editor/` (dev-only routes). Delete `zz-drive` when the picker work is done.
-- **Migrations** `7.5-google-connection.sql` and `7.5-drive.sql` are on the dev DB only. They are not on the live DB and not in the running image.
-- **Owner answers:** Q1 consent screen is **Internal** (Aman, 22 Dec). Q2 to Q10 are open, with defaults in plan §9.
-- **Agents:** Aman asked for one Sonnet agent at medium effort for 7.5, briefed and reviewed by the main thread. Next: finish phase 4, then phases 5 to 11.
+- **Branches and PRs (22 Dec, Aman: raise and merge in order).** 7.1, 7.2, 7.3 and #39 were already in `main`. #40 (`7.4-Calendar`, the 7.4 commits after #39) merged as `410f467`. `7.5` goes to `main` next through `origin/7.5-Google-Workspace`. Then `7.6` is cut from the merged `main`.
+- **Docs:** PRD `docs/spec/7.5.md`, decisions `docs/spec/7.5-with-decisions.md`, plan `docs/spec/7.5-build-plan.md`, status `docs/google/PRD-CHECK.md` (marks, deviations, owner steps), overview `docs/google/README.md`, Google Cloud steps `docs/google/ADMIN.md`.
+- **Built (all 11 phases):** GW-2 to GW-14. GW-13 is Partly (GW-10 perf script passes: picker p95 685 ms on fake Drive); GW-1 and GW-15 are Excluded. Everything is tested against fake Google only. Commits:
+  - `6178cbc` PBS-7.5: an editor's legacy attach only adopts a Drive link the page really holds (body or row cells) (GW-6, GW-7)
+  - `55155a7` PBS-7.5: review fixes: folder path hidden without access, Drive caches cleared on account change and after writes, cancelled move trashes its copy, content size guard, one storage key, shared Drive id check and connect URL, worker block props (GW-2, GW-3, GW-5, GW-8, GW-12, GW-13)
+  - `2d9d72e` PBS-7.5: integration: Upload here in the Drive folder block, New Google file in table Files cells (GW-3, GW-8, GW-11)
+  - `1a1678d` PBS-7.5: integration: lazy Drive picker in folder block, page id for /google items, Copy to app on Drive cards, Drive notice kinds in the Inbox (GW-6, GW-7, GW-11, GW-13, GW-2)
+  - `b2a730a` PBS-7.5: phase 8, save uploads to the app or to Drive (GW-3, GW-14)
+  - `07a3065` PBS-7.5: phase 9, new Google Docs, Sheets and Slides from the app; gallery Drive entries; folder block reuses picker rows (GW-11, GW-8)
+  - `2a1974f` PBS-7.5: phase 10, move files to Drive and copy to app, resumable Drive upload (GW-13)
+  - `8541bf1` PBS-7.5: phase 7, Drive folder per teamspace and page (GW-5)
+  - `47e6bec` PBS-7.5: phase 5, Drive previews and media (GW-9, GW-12)
+  - `5f99488` PBS-7.5: phase 6, live Drive folder block (GW-8)
+  - `61252bf` PBS-7.5: phase 11, daily Google sweep and purge, README and ADMIN (GW-2)
+  - `2155ba9` PBS-7.5: schema for folder mappings, created files, file moves, Drive-stored files (GW-3, GW-5, GW-11, GW-13)
+  - `a74f946` PBS-7.5: phase 4, Drive links and access states: drive_file block, Files cell Drive entries, /drive and paste menu, export, notification kinds (GW-6, GW-7)
+  - `b7824d6` PBS-7.5: WIP phase 4, Drive links and access states (server side and cards; block and Files cell not done) (GW-6, GW-7)
+  - `e3862d5` PBS-7.5: Drive client and picker: retry and token loop shared with Calendar, permissions endpoints refused, 60 s listing cache, account switch wipes the old account's cache, Q1 answered (GW-4, GW-10, GW-14)
+  - `57ea194` PBS-7.5: Connected apps page in Settings, Gmail logo, Google health line in Keys & connections (GW-2, GW-14)
+  - `889f8da` PBS-7.5: Google connection layer: one refresh at a time, reconnect state and weekly notice, explicit disconnect wipes the calendar cache, named scope sets (GW-2, GW-14)
+- **How it was built:** parallel Sonnet agents (medium effort, Aman 22 Dec), each owning separate files. One owner held the schema. An independent review found 8 issues, all fixed (`55155a7`, `6178cbc`).
+- **Aman's decisions, 22 Dec.** (1) A Drive link resolves only through a page that holds it and that the viewer can open (table `drive_link_pages`); a pasted block re-links for an editor whose own Google access opens the file. (2) One **Connect Google** (sidebar row above Trash, and Connected apps) connects Meet, Calendar, Gmail and Drive in one consent, from PBS's own Google client in the server `.env`; nobody enters keys. (3) No 7.1 to 7.4 behaviour may change: Drive entries are hidden for people who never connected Google, and their uploads go straight to the app as before.
+- **Audits.** Review (8 fixes, `55155a7`, `6178cbc`), browser QA (`8353527`, re-measured at 375 and 1440), regression and security audit (`fae60de`: Copy to app sniffs the real type, Google tokens only to `*.googleapis.com` / `*.googleusercontent.com`, request caps, no legacy link adoption). All 68 DB test files pass one at a time.
+- **Kept 7.4 change (ask Aman):** the calendar reconnect alert is now the 7.5 `google_reconnect` notice linking to Settings ▸ Connected apps (the 7.4 link went to the admin-only Keys page).
+- **Migrations, dev DB only** (not on the live DB, not in the running image): `7.5-google-connection.sql`, `7.5-drive.sql`, `7.5-drive-rest.sql`, `7.5-drive-link-pages.sql`.
+- **Collab restart needed** to load `server/google-sweep.ts` (daily purge and sweep) and `server/drive-moves.ts` (move worker, 5 s tick).
+- **Deploy order (important):** apply the four migrations to `pbs-db-1` **before** starting an image with 7.5 in it (`7.5-google-connection`, `7.5-drive`, `7.5-drive-rest`, `7.5-drive-link-pages`). Without them file serving, Calendar, Meetings and the Keys page fail on the live app.
+- **Open:** `.env` needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (APP_URL and APP_SECRET are set). Google Cloud: redirect URIs `{APP_URL}/api/connections/google/callback` and `{APP_URL}/api/auth/google/callback`; scopes openid, email, calendar, meetings.space.created, gmail.send, drive on the Internal consent screen; APIs Calendar, Gmail, Drive, Meet REST (`docs/google/ADMIN.md`). Then migrations, rebuild, restart; everyone presses Connect Google. The sidebar row is not browser-checked (it needs the keys). Live Google checks only after Aman's yes, with "ZZ" files. Plan questions Q2 to Q10 still use their defaults.
+- **Never commit** `src/app/(app)/zz-drive/` or `zz-editor/`. The phase 4 stash was popped and committed in `a74f946`.
+- **7.6 Access and clients:** planned from the live PRD (`docs/spec/7.6.md`, `7.6-with-decisions.md`, `7.6-build-plan.md`): 24 ids AC-1 to AC-25 (no AC-9), phases 0 to 14 with parallel groups, questions Q1 to Q15 with defaults. Six questions that change 7.1 behaviour were put to Aman on 22 Dec.
 
 ### 4.0 Where things stand on 21 Dec
 
@@ -368,16 +390,17 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 22 Dec), in this order
 
-1. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
-2. **Phone and admin checks still open** (`docs/calendar/PRD-CHECK.md`, "Browser checks"): on a 375 px phone, add a table source, quick-create a Task or Meeting, the side panel toggle and ⌘K. Then a full admin click-through, and CA-12 in the browser (locked rows, drop onto Day and Month, touch drag). Then T14's embedded view and Undo.
-3. **Rebuild the image with `c9bd347`** (§8), then check the Undated panel on the live app at 1440 px and 375 px. The image build needs the pre-downloaded wheels step in §8 if PyPI is slow.
-4. Get Aman's answers to the owner actions in §4.0.1 (steps 3, 4 and 7 are still open), and to the open questions in `docs/calendar/PRD-CHECK.md`. Open for him now: whether `gmail.send` and the Calendar scope are added.
-5. Once the Google scope is added, people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
-6. 7.4 leftovers, if Aman agrees: an inbox notification kind for calendar alerts. The perf script `scripts/perf-calendar.ts` exists and its figures are in `PRD-CHECK.md`. CA-12 is built, so it is not a leftover.
-7. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2. The Notion "PBS — Project Home" log is a private page; Aman moves it into a "PBS" teamspace himself.
-8. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
-9. Next module after 7.4: the order is in §1 (PRD modules).
-10. Push only when Aman says so, per branch. Push at the end of the day if he asks. Update §4 and §5 of this file before the end of the day.
+1. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
+2. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
+3. **Phone and admin checks still open** (`docs/calendar/PRD-CHECK.md`, "Browser checks"): on a 375 px phone, add a table source, quick-create a Task or Meeting, the side panel toggle and ⌘K. Then a full admin click-through, and CA-12 in the browser (locked rows, drop onto Day and Month, touch drag). Then T14's embedded view and Undo.
+4. **Rebuild the image with `c9bd347`** (§8), then check the Undated panel on the live app at 1440 px and 375 px. The image build needs the pre-downloaded wheels step in §8 if PyPI is slow.
+5. Get Aman's answers to the owner actions in §4.0.1 (steps 3, 4 and 7 are still open), and to the open questions in `docs/calendar/PRD-CHECK.md`. Open for him now: whether `gmail.send` and the Calendar scope are added.
+6. Once the Google scope is added, people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
+7. 7.4 leftovers, if Aman agrees: an inbox notification kind for calendar alerts. The perf script `scripts/perf-calendar.ts` exists and its figures are in `PRD-CHECK.md`. CA-12 is built, so it is not a leftover.
+8. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2. The Notion "PBS — Project Home" log is a private page; Aman moves it into a "PBS" teamspace himself.
+9. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
+10. Next module after 7.4: the order is in §1 (PRD modules).
+11. Push only when Aman says so, per branch. Push at the end of the day if he asks. Update §4 and §5 of this file before the end of the day.
 
 ---
 
