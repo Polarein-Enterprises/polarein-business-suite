@@ -9,6 +9,7 @@
  */
 import { createFileBlockConfig, fileParse } from "@blocknote/core";
 import { createReactBlockSpec, FileBlockWrapper } from "@blocknote/react";
+import { MoveToDriveButton } from "@/components/drive/FileMoveMenu";
 import { isOwnFileUrl, safeHref, safeMediaUrl } from "@/lib/safe-url";
 
 // The PDF frame has no sandbox attribute on purpose: any sandbox flag (checked in Chromium) disables its PDF viewer.
@@ -23,6 +24,8 @@ const kind = (name: string, url: string) => {
   return null;
 };
 
+const ownFileId = (url: string) => (isOwnFileUrl(url) ? /^\/api\/files\/([0-9a-f-]{36})(?:\?|$)/i.exec(url.trim())?.[1] ?? null : null);
+
 export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
   render: (props) => {
     const { name } = props.block.props;
@@ -34,6 +37,14 @@ export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
         {k === "image" ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={url} alt={name} className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} draggable={false} /> : null}
         {k === "video" ? <video src={url} controls className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} /> : null}
         {k === "audio" ? <audio src={url} controls contentEditable={false} /> : null}
+        {props.editor.isEditable && ownFileId(url ?? "") ? (
+          <div contentEditable={false}>
+            <MoveToDriveButton
+              fileId={ownFileId(url ?? "")!}
+              onDone={(v) => v.driveLinkId && props.editor.updateBlock(props.block, { type: "drive_file", props: { linkId: v.driveLinkId, name } } as never)} // the block id stays, so its comments stay
+            />
+          </div>
+        ) : null}
       </FileBlockWrapper>
     );
   },

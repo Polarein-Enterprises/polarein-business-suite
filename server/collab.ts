@@ -144,3 +144,4 @@ if (process.env.MEETINGS_LIVE_TRANSCRIPT === "1") void import("./stt/whisper-ser
 (await import("./calendar-sync")).startCalendarSync(); // 7.4: Google events in, every few minutes (server/calendar-sync.ts)
 (await import("./calendar-push")).startCalendarPush(); // 7.4: table dates out to shared Google calendars (server/calendar-push.ts)
 (await import("./google-sweep")).startGoogleSweep(); // 7.5 GW-2: daily Google purge (03:00) and connection sweep (03:30), server/google-sweep.ts
+(await import("./drive-moves")).startDriveMoves(); // 7.5 GW-13: Move to Drive / Copy to app jobs (server/drive-moves.ts)
