@@ -34,6 +34,7 @@ import { proofHref } from "@/lib/proof";
 import { formatKeys, isMac } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/Kbd";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
+import { driveSaveOn, KIND_LABEL, openNewGoogleFile, SAVE_OFF_HINT, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { openSend } from "@/components/share/SendDialog";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
@@ -357,6 +358,33 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: <ServiceLogo id="google_drive" size={16} decorative />,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_folder" }),
   });
+  // GW-11: new Google files. Greyed (with the hint) while saving to Drive is off (GW-14).
+  const pageId = typeof window === "undefined" ? undefined : /^\/p\/([0-9a-f-]{36})(?:\/|$)/.exec(window.location.pathname)?.[1];
+  if (pageId) {
+    warmDriveSave();
+    const on = driveSaveOn();
+    for (const k of Object.keys(KIND_LABEL) as NewKind[])
+      add("Basic blocks", {
+        title: `Google ${KIND_LABEL[k]}`,
+        subtext: on ? `A new blank Google ${KIND_LABEL[k]}, made in Drive` : SAVE_OFF_HINT,
+        aliases: [`google ${KIND_LABEL[k].toLowerCase()}`, k === "doc" ? "gdoc" : k === "sheet" ? "gsheet" : "gslides"],
+        icon: <ServiceLogo id="google_drive" size={16} decorative />,
+        onItemClick: () => {
+          if (!on) return;
+          const ref = editor.getTextCursorPosition().block;
+          openNewGoogleFile({
+            pageId,
+            kind: k,
+            onCreated: ({ linkId, card, display }) => {
+              const block = { type: "drive_file", props: { linkId, name: card.name, display } } as never;
+              const empty = ref.type === "paragraph" && Array.isArray(ref.content) && !ref.content.length;
+              if (empty) editor.replaceBlocks([ref], [block]);
+              else editor.insertBlocks([block], ref, "after");
+            },
+          });
+        },
+      });
+  }
   add("Advanced", {
     title: "Breadcrumb",
     subtext: "The path to this page",
