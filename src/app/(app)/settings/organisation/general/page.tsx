@@ -47,7 +47,7 @@ export default async function OrgGeneralPage() {
       <OrgGeneralForm key={user.workspaceId} org={org} />
       {defaults ? (
         <GeneralDefaults
-          key={user.workspaceId}
+          key={`defaults-${user.workspaceId}`}
           general={defaults[0].general}
           language={String(defaults[0].stored["workspace.language"] ?? "")}
           maxUploadMb={defaults[0].maxUploadMb}
