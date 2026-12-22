@@ -25,6 +25,7 @@ const ALLOWED: Record<string, [calls: number, why: string]> = {
   "src/server/mcp/auth.ts": [1, "whose connector token is this"],
   "src/server/mcp/oauth.ts": [4, "whose code, refresh or access token is this"],
   "src/server/notification-prefs-actions.ts": [1, "digest unsubscribe: a signed link, no session"],
+  "src/server/open-signin.ts": [1, "test server only (PBS_OPEN_SIGNIN=1): does it hold exactly one organisation"],
   "src/server/org-lifecycle.ts": [1, "an email's memberships"],
   "src/server/org-security.ts": [3, "whose public link or form token is this; may this email create an organisation"],
   "src/server/outsiders.ts": [4, "finds other organisations' ids in what someone sends, so it must see them"],

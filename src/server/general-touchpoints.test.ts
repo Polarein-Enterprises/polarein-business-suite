@@ -28,6 +28,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/server/api/services.ts": "GP-12: the upload limit",
   "src/server/settings-actions.ts": "GP-11/12: older saves keep the 7.8 keys and built-in date and number choices",
   "src/server/org.ts": "GP-6: inviteInto records an invitation beside each new invite",
+  "src/server/open-signin.ts": "GP-6: a name from Google is cleaned like a setup name (test server only)",
   "src/server/client-invite-actions.ts": "GP-6: the client invite records one too",
   "src/server/auth.ts": "GP-6/7: startSession accepts, or expires, the email's pending invitations",
   "src/app/api/auth/google/callback/route.ts": "GP-3: the first owner claim while the server is being set up",
