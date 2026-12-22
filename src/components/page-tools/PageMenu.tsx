@@ -40,6 +40,9 @@ import { menuClass, itemClass } from "@/components/database/AddMenu";
 import dynamic from "next/dynamic";
 
 const ImportSpreadsheetDialog = dynamic(() => import("@/components/database/ImportSpreadsheetDialog").then((m) => m.ImportSpreadsheetDialog), { ssr: false });
+const DrivePicker = dynamic(() => import("@/components/drive/DrivePicker").then((m) => m.DrivePicker), { ssr: false });
+import { clearDriveFolder, getPageDriveFolder, setPageDriveFolder, type OwnFolder } from "@/server/drive-folder-actions";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Destinations, type Destination } from "./Destinations";
 import { HistoryPanel, formatWhen } from "./HistoryPanel";
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
@@ -189,6 +192,8 @@ export function PageMenu({
   const router = useRouter();
   const [dialog, setDialog] = useState<null | "move" | "import" | "csv" | "template" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
+  const [drivePick, setDrivePick] = useState(false);
+  const [ownDrive, setOwnDrive] = useState<OwnFolder>(null); // this page's own Drive folder (GW-5), read when the menu opens
   useEffect(() => {
     const open = () => setDialog("history");
     window.addEventListener(OPEN_HISTORY_EVENT, open);
@@ -312,6 +317,23 @@ export function PageMenu({
     { icon: null, label: "HTML", note: ".zip with subpages and images; opens offline", run: () => (location.href = `/api/pages/${page.id}/export?format=html`) /* 5B */ },
   ];
   const template = item({ icon: <IconPage size={15} />, label: "Save as template", run: () => setDialog("template") });
+  const driveRows = canEdit ? (
+    <>
+      {item({ icon: <ServiceLogo id="google_drive" size={16} decorative />, label: "Use as this page's Drive folder", run: () => setDrivePick(true) })}
+      {ownDrive
+        ? item({
+            icon: <ServiceLogo id="google_drive" size={16} decorative />,
+            label: "Remove this page's Drive folder",
+            run: async () => {
+              const r = await clearDriveFolder({ pageId: page.id });
+              if (!r.ok) return notify(r.error);
+              setOwnDrive(null);
+              notify("Drive folder removed");
+            },
+          })
+        : null}
+    </>
+  ) : null;
   const footer = (
     <div className="flex flex-col gap-0.5 px-2.5 py-1.5 text-xs text-ink-3">
       <span className="num">Word count: {words.toLocaleString()}</span>
@@ -325,7 +347,13 @@ export function PageMenu({
 
   return (
     <>
-      <DM.Root onOpenChange={(o) => o && setWords(wordCount())}>
+      <DM.Root
+        onOpenChange={(o) => {
+          if (!o) return;
+          setWords(wordCount());
+          if (canEdit) void getPageDriveFolder(page.id).then((r) => r.ok && setOwnDrive(r.data));
+        }}
+      >
         <DM.Trigger asChild>
           <IconButton label="Page options" icon={<IconMore size={16} />} />
         </DM.Trigger>
@@ -350,6 +378,7 @@ export function PageMenu({
                 {moveTo}
                 {lock}
                 {template}
+                {driveRows}
                 {sep}
                 {label("Show")}
                 {show}
@@ -423,6 +452,7 @@ export function PageMenu({
                   </DM.Sub>
                 )}
                 {template}
+                {driveRows}
                 {/* ponytail: no page notification settings yet; they come with the Inbox and alerts (7.8). */}
               </>
             )}
@@ -445,6 +475,21 @@ export function PageMenu({
             }}
           />
         </Dialog>
+      ) : null}
+      {drivePick ? (
+        <DrivePicker
+          open
+          onOpenChange={setDrivePick}
+          mode="folder"
+          title="Choose this page's Drive folder"
+          pageId={page.id}
+          onPick={async (p) => {
+            const r = await setPageDriveFolder({ pageId: page.id, folder: { id: p.id } });
+            if (!r.ok) return notify(r.error);
+            setOwnDrive(r.data);
+            notify("Drive folder set for this page and its subpages");
+          }}
+        />
       ) : null}
       {dialog === "copy" ? <MakeCopyDialog pageId={page.id} onClose={() => setDialog(null)} /> : null}
       {dialog === "csv" ? <ImportSpreadsheetDialog open onOpenChange={(o) => !o && setDialog(null)} parentId={page.id} /> : null}

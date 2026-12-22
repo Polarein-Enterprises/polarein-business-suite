@@ -11,6 +11,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Textarea, fieldClass, selectClass } from "@/components/ui/Input";
 import { IconClose, IconLink, IconPlus } from "@/components/ui/icons";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
+import { TeamspaceDriveFolder } from "@/components/drive/TeamspaceDriveFolder";
 import { cx } from "@/components/ui/cx";
 import { buildTrees } from "@/lib/tree";
 import { safeHref } from "@/lib/safe-url";
@@ -165,6 +166,7 @@ export function EditDetails({ ts, tables = [], canManage = true, taskTable = nul
             </select>
           )}
         </Field>
+        {canManage ? <TeamspaceDriveFolder teamspaceId={ts.id} name={ts.defaultDriveFolderName} /> : null}
         <fieldset className="flex flex-col gap-1.5" disabled={!canManage}>
           <legend className="mb-1.5 text-sm font-medium text-ink">Access</legend>
           {(["open", "closed", "private"] as const).map((v) => (

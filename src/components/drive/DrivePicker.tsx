@@ -18,6 +18,8 @@ import { cx } from "@/components/ui/cx";
 import { PREVIEW_LABEL, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
 import { pickerAncestors, pickerChose, pickerFolder, pickerNewFolder, pickerRoots, pickerSearch } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
+import { resolveDefaultFolder } from "@/server/drive-folder-actions";
+import type { ResolvedFolder } from "@/server/google/drive-folders";
 
 export type PickerApi = {
   roots: () => Promise<DriveResult<DriveRoots>>;
@@ -26,10 +28,12 @@ export type PickerApi = {
   ancestors: (id: string) => Promise<DriveResult<{ id: string; name: string }[]>>;
   newFolder: (parentId: string, name: string) => Promise<DriveResult<DriveItem>>;
   chose: (f: { id: string; driveId: string | null; name: string; path: string }) => Promise<DriveResult<null>>;
+  /** The default folder of a page or teamspace for "Jump to default folder" (GW-5). */
+  resolve?: (i: { pageId?: string | null; teamspaceId?: string | null }) => Promise<DriveResult<ResolvedFolder | null>>;
 };
-const REAL: PickerApi = { roots: pickerRoots, folder: pickerFolder, search: pickerSearch, ancestors: pickerAncestors, newFolder: pickerNewFolder, chose: pickerChose };
+const REAL: PickerApi = { roots: pickerRoots, folder: pickerFolder, search: pickerSearch, ancestors: pickerAncestors, newFolder: pickerNewFolder, chose: pickerChose, resolve: resolveDefaultFolder };
 
-type Mode = "folder" | "file" | "any";
+export type Mode = "folder" | "file" | "any";
 export type Picked = { id: string; name: string; mimeType: string; isFolder: boolean; driveId: string | null; webViewLink: string | null; size: number | null; modifiedAt: string | null; path: string };
 type Crumb = { id: string; name: string; driveId: string | null };
 type Where = { kind: "recent" } | { kind: "drives" } | { kind: "folder"; trail: Crumb[] } | { kind: "shared" };
@@ -38,19 +42,40 @@ type Problem = { code: string; error: string } | null;
 const SORT_KEY = "pbs.drive.sort";
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 
-const FolderIcon = () => (
+export const FolderIcon = () => (
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" className="shrink-0 text-ink-3" aria-hidden>
     <path d="M2.8 5.6a1.4 1.4 0 0 1 1.4-1.4h3.3l1.6 1.8h5.7a1.4 1.4 0 0 1 1.4 1.4v6.4a1.4 1.4 0 0 1-1.4 1.4H4.2a1.4 1.4 0 0 1-1.4-1.4z" />
   </svg>
 );
-const FileIcon = () => (
+export const FileIcon = () => (
   <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" className="shrink-0 text-ink-3" aria-hidden>
     <path d="M5.4 2.8h6.2l3 3v10.4a1 1 0 0 1-1 1H5.4a1 1 0 0 1-1-1V3.8a1 1 0 0 1 1-1z" />
     <path d="M11.4 2.9v3.2h3.2" />
   </svg>
 );
 
-export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REAL }: { open: boolean; onOpenChange: (o: boolean) => void; mode: Mode; title?: string; onPick: (p: Picked) => void; api?: PickerApi }) {
+/** One file or folder row: open a folder by clicking it, "Select" when the mode allows picking it. */
+export function DriveRow({ it, mode, onOpen, onSelect }: { it: DriveItem; mode: Mode; onOpen: (it: DriveItem) => void; onSelect: (it: DriveItem) => void }) {
+  const selectable = !it.unavailable && ((mode === "folder" && it.isFolder) || (mode !== "folder" && !it.isFolder));
+  return (
+    <div role="listitem" className={cx("group flex min-h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 hover:bg-hover min-[768px]:min-h-10", it.unavailable && "opacity-50")}>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-1.5 text-left disabled:cursor-default" disabled={!it.isFolder || it.unavailable} onClick={() => onOpen(it)} title={it.unavailable ? "Shortcut to an unavailable item" : undefined}>
+        {it.isFolder ? <FolderIcon /> : <FileIcon />}
+        <span className="min-w-0 flex-1 truncate text-sm text-ink">{it.name}</span>
+        {it.shortcut ? <span className="text-xs text-ink-3">Shortcut</span> : null}
+        <span className="w-20 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.isFolder ? "" : PREVIEW_LABEL[previewKindOf(it.mimeType)]}</span>
+        <span className="w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{date(it.modifiedAt)}</span>
+      </button>
+      {selectable && !(mode === "any" && it.isFolder) ? (
+        <Button size="sm" variant="secondary" className="max-[767px]:h-11" onClick={() => onSelect(it)}>
+          Select
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REAL, pageId, teamspaceId }: { open: boolean; onOpenChange: (o: boolean) => void; mode: Mode; title?: string; onPick: (p: Picked) => void; api?: PickerApi; pageId?: string | null; teamspaceId?: string | null }) {
   const [roots, setRoots] = useState<DriveRoots | null>(null);
   const [where, setWhere] = useState<Where>({ kind: "drives" });
   const [items, setItems] = useState<DriveItem[] | null>(null);
@@ -61,6 +86,8 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
   const [searching, setSearching] = useState<{ everywhere: boolean } | null>(null);
   const [sort, setSort] = useState<"name" | "modified">(() => (typeof localStorage !== "undefined" && localStorage.getItem(SORT_KEY) === "modified" ? "modified" : "name"));
   const [naming, setNaming] = useState<string | null>(null);
+  const [def, setDef] = useState<ResolvedFolder | null>(null);
+  const [denied, setDenied] = useState<ResolvedFolder | null>(null);
   const seq = useRef(0);
   const back = typeof window === "undefined" ? "/" : window.location.pathname + window.location.search;
 
@@ -97,6 +124,9 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
       setProblem(null);
       setQ("");
       setSearching(null);
+      setDef(null);
+      setDenied(null);
+      if ((pageId || teamspaceId) && api.resolve) void api.resolve({ pageId, teamspaceId }).then((d) => alive && d.ok && setDef(d.data));
       const r = await api.roots();
       if (!alive) return;
       if (!r.ok) return (fail(r), setItems([]));
@@ -135,6 +165,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
   }, [q, searching, open, api, here, mode]);
 
   const go = (w: Where) => {
+    setDenied(null);
     setQ("");
     setSearching(null);
     setWhere(w);
@@ -152,6 +183,13 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
     const trail = where.kind === "folder" ? where.trail : where.kind === "shared" ? [] : [];
     void go({ kind: "folder", trail: [...(searching ? [] : trail), { id: it.id, name: it.name, driveId: it.driveId }] });
     if (searching) void api.ancestors(it.id).then((r) => r.ok && setWhere({ kind: "folder", trail: r.data.map((a, i, all) => ({ id: a.id, name: a.name, driveId: i === all.length - 1 ? it.driveId : null })) }));
+  };
+  // "Jump to default folder": open it with its breadcrumb, or show "Ask for access" (no file names) when Google says no.
+  const jump = async (d: ResolvedFolder) => {
+    if (d.access === "no_access") return (setDenied(d), setSearching(null), setQ(""), seq.current++, setItems([]), setProblem(null));
+    const a = await api.ancestors(d.folderId);
+    const trail: Crumb[] = a.ok && a.data.length ? a.data.map((x, i, all) => ({ id: x.id, name: x.name, driveId: i === all.length - 1 ? d.driveId : null })) : [{ id: d.folderId, name: d.name, driveId: d.driveId }];
+    go({ kind: "folder", trail });
   };
   const finish = (it: Pick<Picked, "id" | "name" | "mimeType" | "isFolder" | "driveId" | "webViewLink" | "size" | "modifiedAt">, path: string) => {
     if (it.isFolder) void api.chose({ id: it.id, driveId: it.driveId, name: it.name, path });
@@ -172,7 +210,8 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
   const connectUrl = (set: string) => `/api/connections/google?${new URLSearchParams({ return: back, set })}`;
   const leftValue = where.kind === "folder" ? (where.trail.length === 1 && where.trail[0].id === roots?.myDrive.id ? "my" : where.trail[0].driveId === null && roots?.sharedDrives.some((d) => d.id === where.trail[0].id) ? `sd:${where.trail[0].id}` : "other") : where.kind;
   const goLeft = (v: string) => {
-    if (v === "my" && roots) go({ kind: "folder", trail: [{ id: roots.myDrive.id, name: roots.myDrive.name, driveId: null }] });
+    if (v === "default" && def) void jump(def);
+    else if (v === "my" && roots) go({ kind: "folder", trail: [{ id: roots.myDrive.id, name: roots.myDrive.name, driveId: null }] });
     else if (v === "shared") go({ kind: "shared" });
     else if (v === "drives") go({ kind: "drives" });
     else if (v === "recent") go({ kind: "recent" });
@@ -190,6 +229,12 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
     <Dialog open={open} onOpenChange={onOpenChange} title={title ?? (mode === "folder" ? "Choose a folder" : "Choose from Drive")} className="sm:max-w-3xl! sm:w-[48rem]! max-sm:top-0 max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none sm:h-[34rem]">
       <div className="flex min-h-0 flex-1 gap-4 max-sm:flex-col">
         <nav aria-label="Where to look" className="flex w-44 shrink-0 flex-col gap-0.5 max-sm:hidden">
+          {def ? (
+            <button type="button" className={side} onClick={() => void jump(def)} title={`${def.name}${def.source === "teamspace" ? ", the teamspace's folder" : def.source === "recent" ? ", your latest folder" : ", this page's folder"}`}>
+              <FolderIcon />
+              <span className="min-w-0 flex-1 truncate">Jump to default folder</span>
+            </button>
+          ) : null}
           {(roots?.recent.length ?? 0) > 0 ? (
             <button type="button" className={side} aria-current={where.kind === "recent"} onClick={() => goLeft("recent")}>
               Recent
@@ -208,6 +253,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           <select aria-label="Where to look" className={cx(selectAutoClass, "sm:hidden")} value={leftValue} onChange={(e) => goLeft(e.target.value)}>
+            {def ? <option value="default">Jump to default folder</option> : null}
             {(roots?.recent.length ?? 0) > 0 ? <option value="recent">Recent</option> : null}
             <option value="my">My Drive</option>
             <option value="drives">Shared drives</option>
@@ -256,7 +302,15 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto rounded-sm border border-line" role="list" aria-label="Files and folders" aria-busy={busy}>
-            {blocked ? (
+            {denied ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                <ServiceLogo id="google_drive" size={28} />
+                <p className="text-sm text-ink">{denied.name}</p>
+                <Button variant="primary" className="max-[767px]:h-11" onClick={() => window.open(`https://drive.google.com/drive/folders/${encodeURIComponent(denied.folderId)}`, "_blank", "noopener")}>
+                  Ask for access
+                </Button>
+              </div>
+            ) : blocked ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                 <ServiceLogo id="google_drive" size={28} />
                 <p className="text-sm text-ink-2">{problem!.code === "SCOPE_MISSING" ? "Viewing Drive is off for your account." : problem!.code === "NEEDS_RECONNECT" ? "Reconnect Google to use Drive." : "Connect Google Drive to browse your files."}</p>
@@ -284,25 +338,9 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
                   </div>
                 ) : null}
                 {rows.length === 0 && !problem ? <p className="p-6 text-center text-sm text-ink-3">{searching ? "No matches" : "Nothing here"}</p> : null}
-                {rows.map((it, i) => {
-                  const selectable = !it.unavailable && ((mode === "folder" && it.isFolder) || (mode !== "folder" && !it.isFolder));
-                  return (
-                    <div key={`${it.id}-${i}`} role="listitem" className={cx("group flex min-h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 hover:bg-hover min-[768px]:min-h-10", it.unavailable && "opacity-50")}>
-                      <button type="button" className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-1.5 text-left disabled:cursor-default" disabled={!it.isFolder || it.unavailable} onClick={() => openItem(it)} title={it.unavailable ? "Shortcut to an unavailable item" : undefined}>
-                        {it.isFolder ? <FolderIcon /> : <FileIcon />}
-                        <span className="min-w-0 flex-1 truncate text-sm text-ink">{it.name}</span>
-                        {it.shortcut ? <span className="text-xs text-ink-3">Shortcut</span> : null}
-                        <span className="w-20 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.isFolder ? "" : PREVIEW_LABEL[previewKindOf(it.mimeType)]}</span>
-                        <span className="w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{date(it.modifiedAt)}</span>
-                      </button>
-                      {selectable && !(mode === "any" && it.isFolder) ? (
-                        <Button size="sm" variant="secondary" className="max-[767px]:h-11" onClick={() => pickRow(it)}>
-                          Select
-                        </Button>
-                      ) : null}
-                    </div>
-                  );
-                })}
+                {rows.map((it, i) => (
+                  <DriveRow key={`${it.id}-${i}`} it={it} mode={mode} onOpen={openItem} onSelect={pickRow} />
+                ))}
                 {next ? (
                   <div className="p-2 text-center">
                     <Button size="sm" variant="ghost" className="max-[767px]:h-11" disabled={busy} onClick={() => (here || where.kind === "shared") && void loadFolder(where.kind === "shared" ? { id: "shared", name: "", driveId: null } : here!, { cursor: next })}>
@@ -324,7 +362,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {here && !searching ? (
+        {here && !searching && !denied ? (
           <Button variant="ghost" className="max-[767px]:h-11" onClick={() => setNaming("")}>
             <IconPlus size={14} />
             New folder
@@ -336,7 +374,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
           <Button variant="secondary" className="max-[767px]:h-11" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          {(mode === "folder" || mode === "any") && here && !searching ? (
+          {(mode === "folder" || mode === "any") && here && !searching && !denied ? (
             <Button variant="primary" className="max-[767px]:h-11" onClick={pickHere}>
               Select this folder
             </Button>
