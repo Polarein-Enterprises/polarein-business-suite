@@ -11,7 +11,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconArchive, IconCheck, IconClock, IconDocument, IconEye, IconMeetings, IconMessage, IconShare, IconUndo, IconUnread } from "@/components/ui/icons";
 import { Kbd } from "@/components/ui/Kbd";
-import { dayGroups, INBOX_TABS, inboxHref, inboxSentence, inTab, type InboxDetail, type InboxTab } from "@/lib/inbox";
+import { dayGroups, INBOX_TABS, inboxHref, inboxSentence, inTab, isGoogleNotice, type InboxDetail, type InboxTab } from "@/lib/inbox";
 import { useMotionTokens } from "@/lib/motion";
 import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
@@ -312,7 +312,7 @@ function Who({ i }: { i: Item }) {
   if (!i.actorName) {
     return (
       <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-hover text-ink-2">
-        {i.kind === "meeting" ? <IconMeetings size={16} /> : i.kind === "reminder" ? <IconClock size={16} /> : <IconDocument size={16} />}
+        {i.kind === "meeting" ? <IconMeetings size={16} /> : i.kind === "reminder" || isGoogleNotice(i.kind) ? <IconClock size={16} /> : <IconDocument size={16} />}
       </span>
     );
   }

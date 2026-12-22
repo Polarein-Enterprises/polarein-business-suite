@@ -9,7 +9,11 @@
  */
 import { createFileBlockConfig, fileParse } from "@blocknote/core";
 import { createReactBlockSpec, FileBlockWrapper } from "@blocknote/react";
+import { useEffect } from "react";
+import { MoveToDriveButton } from "@/components/drive/FileMoveMenu";
+import { useGoogleConnected } from "@/components/drive/google-connected";
 import { isOwnFileUrl, safeHref, safeMediaUrl } from "@/lib/safe-url";
+import { driveSaved } from "@/lib/upload-client";
 
 // The PDF frame has no sandbox attribute on purpose: any sandbox flag (checked in Chromium) disables its PDF viewer.
 // It is safe because only our own file route is framed, and that route serves inline only content-checked PDFs
@@ -23,6 +27,24 @@ const kind = (name: string, url: string) => {
   return null;
 };
 
+const ownFileId = (url: string) => (isOwnFileUrl(url) ? /^\/api\/files\/([0-9a-f-]{36})(?:\?|$)/i.exec(url.trim())?.[1] ?? null : null);
+
+/** A file just saved to Drive (GW-3) becomes the Drive card on this same block, so its comments stay. */
+function SwapToDrive({ fileId, swap }: { fileId: string | null; swap: (linkId: string, name: string) => void }) {
+  useEffect(() => {
+    const d = fileId ? driveSaved.get(fileId) : undefined;
+    if (!d) return;
+    driveSaved.delete(fileId!);
+    swap(d.linkId, d.name);
+  }, [fileId, swap]);
+  return null;
+}
+
+/** "Move to Drive" only for people who connected Google; everyone else sees the file block exactly as before. */
+function MoveToDriveIfConnected(props: Parameters<typeof MoveToDriveButton>[0]) {
+  return useGoogleConnected() ? <MoveToDriveButton {...props} /> : null;
+}
+
 export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
   render: (props) => {
     const { name } = props.block.props;
@@ -30,10 +52,19 @@ export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
     const k = url ? kind(name, url) : null;
     return (
       <FileBlockWrapper {...props}>
+        {props.editor.isEditable ? <SwapToDrive fileId={ownFileId(url ?? "")} swap={(linkId, n) => props.editor.updateBlock(props.block, { type: "drive_file", props: { linkId, name: n } } as never)} /> : null}
         {k === "pdf" && isOwnFileUrl(url) ? <iframe title={name || "PDF"} src={url} className="h-[480px] w-full rounded-sm border border-line bg-surface" contentEditable={false} /> : null}
         {k === "image" ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={url} alt={name} className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} draggable={false} /> : null}
         {k === "video" ? <video src={url} controls className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} /> : null}
         {k === "audio" ? <audio src={url} controls contentEditable={false} /> : null}
+        {props.editor.isEditable && ownFileId(url ?? "") ? (
+          <div contentEditable={false}>
+            <MoveToDriveIfConnected
+              fileId={ownFileId(url ?? "")!}
+              onDone={(v) => v.driveLinkId && props.editor.updateBlock(props.block, { type: "drive_file", props: { linkId: v.driveLinkId, name } } as never)} // the block id stays, so its comments stay
+            />
+          </div>
+        ) : null}
       </FileBlockWrapper>
     );
   },

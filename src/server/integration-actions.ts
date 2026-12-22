@@ -63,20 +63,13 @@ export async function meetingPlatformStates(): Promise<R<{ id: PlatformId; label
   }
 }
 
-/** Disconnect my Google account: deletes the stored tokens (and asks Google to revoke the refresh token). */
+/** Disconnect my Google account: Google revokes the refresh token, my calendar cache goes, and the stored tokens are deleted. */
 export async function disconnectGoogle(): Promise<R<null>> {
   try {
     const u = await getCurrentUser();
-    const uc = schema.userConnections;
-    const [c] = await db.select({ refresh: uc.refreshSealed }).from(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "google")));
-    await db.delete(uc).where(and(eq(uc.userId, u.id), eq(uc.provider, "google")));
-    if (c?.refresh) {
-      const { open } = await import("./secret-box");
-      try {
-        await fetch("https://oauth2.googleapis.com/revoke", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: open(c.refresh) }), signal: AbortSignal.timeout(8000) });
-      } catch {}
-    }
+    await (await import("./google/connection")).revokeGoogleConnection(u.workspaceId, u.id);
     revalidatePath(PATH);
+    revalidatePath("/settings/connected-apps");
     return { ok: true, data: null };
   } catch {
     return { ok: false, error: "Couldn't disconnect. Try again." };

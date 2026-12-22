@@ -9,6 +9,7 @@ Trademarks belong to their owners. The licence below is the licence of the *file
 | google_meet | Google Meet | SVG Logos `google-meet` (https://github.com/gilbarbara/logos) | CC0-1.0 files; Google brand: https://about.google/brand-resource-center/ |
 | google | Google (OAuth, connection) | SVG Logos `google-icon` | CC0-1.0; https://developers.google.com/identity/branding-guidelines |
 | google_calendar | Google Calendar | SVG Logos `google-calendar` | CC0-1.0; https://about.google/brand-resource-center/ |
+| gmail | Gmail (Connected apps) | SVG Logos `gmail-icon` | CC0-1.0; https://about.google/brand-resource-center/ |
 | google_drive | Google Drive | SVG Logos `google-drive` | CC0-1.0; https://about.google/brand-resource-center/ |
 | teams | Microsoft Teams | SVG Logos `microsoft-teams` (Simple Icons dropped Microsoft marks) | CC0-1.0; https://www.microsoft.com/legal/intellectualproperty/trademarks |
 | microsoft | Microsoft (Entra, Outlook, connection) | Drawn from the published four-square geometry and official colours F25022 / 7FBA00 / 00A4EF / FFB900 | https://www.microsoft.com/legal/intellectualproperty/trademarks (do not alter proportions or colours) |

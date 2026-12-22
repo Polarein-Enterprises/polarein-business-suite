@@ -333,7 +333,7 @@ export function CollabEditor({
   const editor = useCreateBlockNote(
     collabEditorOptions(doc, provider.awareness ?? undefined, userName, {
       schema: pageSchema,
-      uploadFile: (file: File) => uploadFile(file, pageId),
+      uploadFile: (file: File) => uploadFile(file, pageId, { ask: true }),
       extensions: [CommentsExtension({ threadStore, resolveUsers: resolveUsersFrom(() => dirRef.current), schema: commentSchema }), pbsShortcuts()],
       // Paste a bare link: it lands as a link as usual, then we offer to turn it into an embed or bookmark.
       pasteHandler: ({ event, editor, defaultPasteHandler }) => {
@@ -440,7 +440,7 @@ export function CollabEditor({
       <SuggestionMenuController triggerCharacter="/" getItems={async (query) => {
           // BlockNote ranks in menu order, so "graph" put Paragraph (it contains "graph") above Graph: titles that start with the query go first.
           const q = query.trim().toLowerCase();
-          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description }), query);
+          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description, pageId }), query);
           if (!q) return hits;
           const ranked = [...hits.filter((i) => i.title.toLowerCase().startsWith(q)), ...hits.filter((i) => !i.title.toLowerCase().startsWith(q))];
           // Keep each group contiguous (the menu keys groups by name; split groups warn about duplicate keys).

@@ -159,6 +159,11 @@ const meetingLinkHTML = (block) => {
   return { dom: /^[0-9a-f-]{36}$/.test(meetingId) ? el("p", {}, el("a", { href: `/meetings/${meetingId}` }, title || "Untitled meeting")) : el("span") };
 };
 const meetingLink = createBlockSpec({ type: "meetingLink", propSchema: { meetingId: { default: "" }, title: { default: "" }, heldAt: { default: "" } }, content: "none" }, { render: meetingLinkHTML, toExternalHTML: meetingLinkHTML });
+/* 7.5: a Drive file exports as its name (the link id means nothing outside PBS, and a Drive address isn't every reader's to open). */
+const driveFileHTML = (block) => ({ dom: el("p", { "data-pbs-drive": "" }, block.props.name || "Drive file") });
+const driveFolderHTML = (block) => ({ dom: el("p", { "data-pbs-drive": "" }, block.props.name || "Drive folder") });
+const drive_folder = createBlockSpec({ type: "drive_folder", propSchema: { linkId: { default: "" }, name: { default: "" }, view: { default: "list" }, sort: { default: "name" } }, content: "none" }, { render: driveFolderHTML, toExternalHTML: driveFolderHTML });
+const drive_file = createBlockSpec({ type: "drive_file", propSchema: { linkId: { default: "" }, name: { default: "" }, display: { default: "card", values: ["card", "preview", "inline"] }, height: { default: 0 } }, content: "none" }, { render: driveFileHTML, toExternalHTML: driveFileHTML });
 /* end 4A */
 /* Page calculations and graphs (src/lib/calc): export as one line of text, from the last result kept in the block. */
 const calcText = (block) => {
@@ -183,7 +188,7 @@ const graph = createBlockSpec({ type: "graph", propSchema: { config: { default: 
 const editor = ServerBlockNoteEditor.create(
   {
     schema: BlockNoteSchema.create({
-      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage(), meetingLink: meetingLink(), calc: calc(), graph: graph() },
+      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage(), meetingLink: meetingLink(), drive_file: drive_file(), drive_folder: drive_folder(), calc: calc(), graph: graph() },
       inlineContentSpecs: { ...defaultInlineContentSpecs, mention, inlineEquation },
     }),
   },

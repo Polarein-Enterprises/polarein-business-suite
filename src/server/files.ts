@@ -18,14 +18,14 @@ import { fileIdOf, ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
 import { AppError, myTeamspaceIds, pageAccess, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
+import { storageKeyFor, uploadDir } from "./upload-paths";
 
-const uploadDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
 
 /** Low-level file persistence shared by signed-in uploads and public form submissions. */
 export async function saveFileBytes(workspaceId: string, createdBy: string, input: { bytes: Uint8Array; name: string; mime: string; pageId: string | null }, keyPrefix = "") {
   const id = randomUUID();
   const now = new Date();
-  const storageKey = `${keyPrefix}${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${id}`;
+  const storageKey = `${keyPrefix}${storageKeyFor(id, now)}`;
   const full = path.join(uploadDir(), storageKey);
   await mkdir(path.dirname(full), { recursive: true });
   await writeFile(full, input.bytes, { flag: "wx" });
@@ -45,7 +45,7 @@ export async function saveFileBytes(workspaceId: string, createdBy: string, inpu
 export async function deleteFiles(ids: string[]) {
   if (!ids.length) return;
   const rows = await db.delete(schema.files).where(inArray(schema.files.id, ids)).returning({ storageKey: schema.files.storageKey });
-  await Promise.all(rows.map((r) => unlink(path.join(uploadDir(), r.storageKey)).catch(() => {})));
+  await Promise.all(rows.filter((r) => r.storageKey).map((r) => unlink(path.join(uploadDir(), r.storageKey!)).catch(() => {})));
 }
 
 let lastSweep = 0;
@@ -108,7 +108,8 @@ export async function requireFile(user: CurrentUser, id: string) {
 }
 
 /** Size and a stream of the stored bytes (optionally a byte range), or null if the bytes are gone from disk. */
-export async function openFile(storageKey: string) {
+export async function openFile(storageKey: string | null) {
+  if (!storageKey) return null; // Drive-stored file: no bytes on disk
   const full = path.join(uploadDir(), storageKey);
   const s = await stat(full).catch(() => null);
   if (!s?.isFile()) return null;

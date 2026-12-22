@@ -132,7 +132,7 @@ export function CardPreview({ row, card, props }: { row: TableRow; card: Card; p
   if (card.preview === "files") {
     const p = props.find((x) => x.id === card.filesPropId) ?? props.find((x) => x.type === "files");
     const files = p ? row.props[p.id] : null;
-    url = Array.isArray(files) ? (files as { name: string; url: string }[]).find((f) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(f.name))?.url : null;
+    url = Array.isArray(files) ? (files as { name: string; url?: string }[]).find((f) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(f.name))?.url : null;
   }
   if (!url) return null;
   const gallery = galleryCover(url);

@@ -11,11 +11,12 @@ export const ACCOUNT_SECTIONS = [
   ["login-methods", "Password and login methods"],
   ["preferences", "Preferences"],
   ["notifications", "Notifications"],
+  ["connected-apps", "Connected apps"],
   ["voice", "Voice profile"],
 ] as const;
 export type AccountSection = (typeof ACCOUNT_SECTIONS)[number][0];
-/** Account pages this role sees: a voice profile is for members of the organisation, not guests. */
-export const accountSections = (role: OrgRole) => ACCOUNT_SECTIONS.filter(([slug]) => slug !== "voice" || role !== "guest");
+/** Account pages this role sees: a voice profile and Google and other connected apps are for members of the organisation, not guests. */
+export const accountSections = (role: OrgRole) => ACCOUNT_SECTIONS.filter(([slug]) => (slug !== "voice" && slug !== "connected-apps") || role !== "guest");
 
 /** [slug, label, who sees it]: "member" = every non-guest (read-only for members), "admin" = owners and admins. */
 export const ORG_SECTIONS = [

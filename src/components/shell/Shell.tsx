@@ -25,6 +25,8 @@ import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
 import { Logo } from "@/components/ui/Logo";
 import { DisabledReason, Tooltip } from "@/components/ui/Tooltip";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
+import { googleConnectUrl } from "@/lib/drive";
 import { Kbd } from "@/components/ui/Kbd";
 import { cx } from "@/components/ui/cx";
 import { IconPicker, type IconValue } from "@/components/ui/IconPicker";
@@ -542,7 +544,21 @@ function TeamspaceSections({ teamspaces, scope, sortable }: { teamspaces: Sideba
   );
 }
 
+/** Connect Google (7.5, Aman 22 Dec): one click, one Google screen for Meet, Calendar, Gmail and Drive. Shown only while there is no working connection. */
+function ConnectGoogle({ mode }: { mode: "connect" | "reconnect" }) {
+  const label = mode === "reconnect" ? "Reconnect Google" : "Connect Google";
+  return (
+    <Tooltip content={label} side="right">
+      <a href="/api/connections/google" onClick={(e) => { e.preventDefault(); window.location.href = googleConnectUrl({ returnTo: window.location.pathname + window.location.search }); }} className="sb-row max-[767px]:min-h-11">
+        <span className="sb-ico"><ServiceLogo id="google" size={20} decorative /></span>
+        <span className="sb-label">{label}</span>
+      </a>
+    </Tooltip>
+  );
+}
+
 function SidebarPanel({
+  googleConnect,
   sidebar,
   recent,
   sections,
@@ -550,6 +566,7 @@ function SidebarPanel({
   userName,
   account,
 }: {
+  googleConnect: "connect" | "reconnect" | null;
   sidebar: Sidebar;
   recent: RecentItem[];
   sections: SectionPrefs;
@@ -592,6 +609,7 @@ function SidebarPanel({
       <div className="mt-auto flex flex-col gap-px sb-full:mt-0">
         <div aria-hidden className="sb-rule mb-2 hidden sb-full:block" />
         {/* Templates, Trash and Settings live in the account menu; Trash shows here only as a drop zone while a page is dragged. */}
+        {googleConnect ? <ConnectGoogle mode={googleConnect} /> : null}
         <TrashDrop whileDragging>
           <SidebarLink item={TRASH} />
         </TrashDrop>
@@ -712,6 +730,7 @@ function BottomBar({ guest }: { guest: boolean }) {
 }
 
 export function Shell({
+  googleConnect = null,
   sidebar,
   recent,
   sections: savedSections,
@@ -720,6 +739,7 @@ export function Shell({
   account,
   children,
 }: {
+  googleConnect?: "connect" | "reconnect" | null;
   sidebar: Sidebar;
   recent: RecentItem[];
   sections: SectionPrefs;
@@ -746,6 +766,7 @@ export function Shell({
       </a>
       <div className="app-frame min-h-dvh min-[768px]:grid min-[768px]:grid-cols-[64px_minmax(0,1fr)] min-[1180px]:grid-cols-[240px_minmax(0,1fr)]">
         <SidebarPanel
+          googleConnect={googleConnect}
           sidebar={sidebar}
           recent={recent}
           sections={sections}

@@ -4,6 +4,8 @@ import { recentItems } from "@/server/workspace";
 import { readSections, SECTIONS_KEY } from "@/lib/sidebar-prefs";
 import { connection } from "next/server";
 import { getBaseUser, getCurrentUser, getSignedInEmail, getViewAs, getWorkspace } from "@/server/session";
+import { getMyGoogleStatus } from "@/server/google/connection";
+import { getCredential } from "@/server/integrations";
 import { organisationCreation } from "@/server/org-security";
 import { workspaceList } from "@/server/auth";
 import { ViewingAsPill } from "@/components/settings/ViewAs";
@@ -31,6 +33,18 @@ async function accountLinks(workspaceId: string) {
   return { bugForm: bug?.token ?? null, homeId: home?.id ?? null };
 }
 
+/** The sidebar's Connect Google row: only for a member (not a guest) of an organisation whose server has Google keys, and only while not connected. Two small reads. */
+async function googleConnectMode(workspaceId: string, userId: string, role: string): Promise<"connect" | "reconnect" | null> {
+  if (role === "guest") return null;
+  try {
+    const [key, st] = await Promise.all([getCredential(workspaceId, "google"), getMyGoogleStatus(workspaceId, userId)]);
+    if (!key || st.state === "connected") return null;
+    return st.state === "needs_reconnect" ? "reconnect" : "connect";
+  } catch {
+    return null; // a failed read must never break the app shell
+  }
+}
+
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // Per request, always: in production nothing here reads cookies (View as is dev-only), so without this Next
   // prerendered /, /inbox and /settings at build time with that moment's sidebar and inbox, frozen until the next deploy.
@@ -43,6 +57,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const role = user.role as OrgRole;
   const canInvite = canInviteBy(readSecurity(ws?.settings), role);
   const account = { email, currentId: me?.workspaceId ?? user.workspaceId, role, canInvite, canCreateOrg: mayCreateOrg.ok, workspaces, ...links };
+  const googleConnect = me ? await googleConnectMode(me.workspaceId, me.id, me.role) : null;
   // Pending deletion (only its owners get here): one screen with Cancel deletion instead of the app.
   if (ws?.deletedAt) return <DeletedOrgScreen name={ws.name} deletesOn={deletesOn(ws.deletedAt)} account={account} />;
   return (
@@ -56,7 +71,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>
         {/* key: switching organisation remounts the shell, so no client state (tree, drafts, open menus) carries over. */}
-        <Shell key={account.currentId} sidebar={sidebar} recent={recent} sections={readSections(user.settings?.[SECTIONS_KEY])} workspaceName={ws?.name ?? ""} userName={user.name} account={account}>
+        <Shell key={account.currentId} googleConnect={googleConnect} sidebar={sidebar} recent={recent} sections={readSections(user.settings?.[SECTIONS_KEY])} workspaceName={ws?.name ?? ""} userName={user.name} account={account}>
           <RouteEnter>{children}</RouteEnter>
         </Shell>
       </OfflineUser>

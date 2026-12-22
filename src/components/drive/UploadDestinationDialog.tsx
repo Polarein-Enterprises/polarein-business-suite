@@ -1,0 +1,87 @@
+"use client";
+
+/*
+ * 7.5 GW-3 / GW-14: "Where should this go?" Save to app or Save to Drive, once for a whole drop. Drive shows the folder the page
+ * resolves to (change it with the picker, or take a recent one). With saving off Drive is greyed and "Allow saving to Drive" starts
+ * the same connect step as Connected apps. Mounted on demand by askUploadDestination (src/lib/upload-client.ts), so no layout and
+ * no table file carries it. A bottom sheet on phones (the shared Dialog), 44 px targets there.
+ */
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { DrivePicker } from "@/components/drive/DrivePicker";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { googleConnectUrl } from "@/lib/drive";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
+import { cx } from "@/components/ui/cx";
+import type { UploadOptions } from "@/server/google/drive-upload-dest";
+
+export type Destination = { kind: "app" } | { kind: "drive"; folderId: string; folderName: string };
+export const SAVE_OFF = "Allow saving to Drive";
+type Folder = { id: string; name: string; path: string };
+
+const row = "flex min-h-11 w-full items-center gap-3 rounded-sm border px-3 py-2 text-left text-sm";
+
+function Chooser({ options, onDone }: { options: UploadOptions; onDone: (d: Destination | null) => void }) {
+  const usable = options.folder && options.folder.access === "open" ? options.folder : null;
+  const [to, setTo] = useState<"app" | "drive">(options.default);
+  const [folder, setFolder] = useState<Folder | null>(usable);
+  const [picking, setPicking] = useState(false);
+  const [open, setOpen] = useState(true);
+  const close = (d: Destination | null) => (setOpen(false), onDone(d));
+  const go = () => (window.location.href = googleConnectUrl({ set: "drive_save", returnTo: window.location.pathname + window.location.search }));
+  const ready = to === "app" || !!folder;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => !o && close(null)}
+      title="Where should this go?"
+      footer={
+        <>
+          <Button variant="ghost" className="max-[767px]:h-11" onClick={() => close(null)}>Cancel</Button>
+          <Button variant="primary" className="max-[767px]:h-11" disabled={!ready} onClick={() => close(to === "app" ? { kind: "app" } : { kind: "drive", folderId: folder!.id, folderName: folder!.name })}>Save</Button>
+        </>
+      }
+    >
+      <div role="radiogroup" aria-label="Where should this go?" className="flex flex-col gap-2">
+        <button type="button" role="radio" aria-checked={to === "app"} className={cx(row, to === "app" ? "border-accent bg-active" : "border-line hover:bg-hover")} onClick={() => setTo("app")}>
+          Save to app
+        </button>
+        <button type="button" role="radio" aria-checked={to === "drive"} disabled={!options.saveOn} title={options.saveOn ? undefined : SAVE_OFF} className={cx(row, to === "drive" ? "border-accent bg-active" : "border-line hover:bg-hover", "disabled:pointer-events-none disabled:opacity-50")} onClick={() => setTo("drive")}>
+          <ServiceLogo id="google_drive" size={16} decorative /> Save to Drive
+        </button>
+        {!options.saveOn ? (
+          <Button variant="secondary" className="max-[767px]:h-11" onClick={go}>{SAVE_OFF}</Button>
+        ) : null}
+      </div>
+      {to === "drive" && options.saveOn ? (
+        <div className="flex flex-col gap-2">
+          <div className={cx(row, "border-line")}>
+            <span className="min-w-0 flex-1 truncate" title={folder?.path ?? undefined}>{folder ? folder.path || folder.name : options.folder ? "You can't open this folder" : "Choose a folder"}</span>
+            <Button size="sm" variant="ghost" className="max-[767px]:h-11" onClick={() => setPicking(true)}>{folder ? "Change" : "Choose"}</Button>
+          </div>
+          {options.recent.length ? (
+            <div className="flex flex-wrap gap-1.5" aria-label="Recent folders">
+              {options.recent.map((r) => (
+                <button key={r.id} type="button" title={r.path} className={cx("max-w-full truncate rounded-sm border px-2 text-sm max-[767px]:min-h-11 sm:h-7", folder?.id === r.id ? "border-accent bg-active" : "border-line hover:bg-hover")} onClick={() => setFolder(r)}>
+                  {r.name}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <DrivePicker open={picking} onOpenChange={setPicking} mode="folder" title="Save to Drive" onPick={(p) => setFolder({ id: p.id, name: p.name, path: p.path || p.name })} />
+    </Dialog>
+  );
+}
+
+/** Opens the dialog and resolves with the choice; null when it is closed without one. */
+export function askUploadDestination(options: UploadOptions): Promise<Destination | null> {
+  return new Promise((resolve) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    root.render(<Chooser options={options} onDone={(d) => (resolve(d), setTimeout(() => (root.unmount(), host.remove()), 400))} />);
+  });
+}

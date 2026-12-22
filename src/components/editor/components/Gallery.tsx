@@ -163,6 +163,10 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
     place(editor, last.current, [{ type: "component", props: { kind, config: "{}" } }]);
     setOpen(false);
   };
+  const insertBlock = (type: "drive_folder" | "drive_file") => {
+    place(editor, last.current, [{ type } as never]);
+    setOpen(false);
+  };
   const insertSaved = (s: Saved) => {
     try {
       place(editor, last.current, stripIds(s.blocks as unknown as AnyBlock[]));
@@ -234,7 +238,7 @@ export function ComponentGallery({ editor }: { editor: GalleryEditor }) {
               : null}
             {cat !== "Mine"
               ? items.map((i) => (
-                  <button key={i.key} type="button" disabled={!i.kind} onClick={() => i.kind && insertKind(i.kind)} className={cx(card, i.kind ? "hover:border-line-strong hover:bg-hover" : "cursor-default opacity-55")}>
+                  <button key={i.key} type="button" disabled={!i.kind && !i.block} onClick={() => (i.kind ? insertKind(i.kind) : i.block && insertBlock(i.block))} className={cx(card, i.kind || i.block ? "hover:border-line-strong hover:bg-hover" : "cursor-default opacity-55")}>
                     {SKETCH[i.key]}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-base font-medium text-ink">{i.name}</span>

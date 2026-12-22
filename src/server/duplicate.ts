@@ -128,6 +128,9 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
   );
   const refs = new Map([...newId, ...newView]);
   if (docs.length) await tx.insert(pageDocs).values(docs.map((d) => ({ pageId: newId.get(d.pageId)!, state: opts.comments === false ? stripComments(remapDocRefs(d.state, refs)) : remapDocRefs(d.state, refs) })));
+  // 7.5: Drive links resolve only through a drive_link_pages row, so the copy needs the same rows as the original.
+  const held = await tx.select().from(schema.driveLinkPages).where(inArray(schema.driveLinkPages.pageId, ids));
+  if (held.length) await tx.insert(schema.driveLinkPages).values(held.map((h) => ({ linkId: h.linkId, pageId: newId.get(h.pageId)!, workspaceId: h.workspaceId }))).onConflictDoNothing();
   await copyTables();
   if (opts.sharing) {
     // The same people at the same roles (ended shares stay behind); the copier owns the copy, so no share for them.

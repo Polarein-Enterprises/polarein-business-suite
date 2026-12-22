@@ -33,6 +33,8 @@ import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actio
 import { proofHref } from "@/lib/proof";
 import { formatKeys, isMac } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/Kbd";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
+import { driveSaveOn, KIND_LABEL, openNewGoogleFile, SAVE_OFF_HINT, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { openSend } from "@/components/share/SendDialog";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
@@ -249,7 +251,7 @@ export const pbsShortcuts = createExtension(({ editor }) => ({
 /* "/" menu -------------------------------------------------------------------------------------------- */
 
 /** `noDatabase`: a database's own description can't hold a new database (it would be its child); linked views are fine. */
-export function slashItems(editor: PageEditor, { noDatabase = false } = {}): DefaultReactSuggestionItem[] {
+export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: { noDatabase?: boolean; pageId?: string | null } = {}): DefaultReactSuggestionItem[] {
   const items = getDefaultReactSlashMenuItems(editor);
   // Every table is a database table (typed columns, views, rows as pages): BlockNote's plain text grid is not offered.
   const at = items.findIndex((i) => (i as { key?: string }).key === "table");
@@ -342,6 +344,46 @@ export function slashItems(editor: PageEditor, { noDatabase = false } = {}): Def
     icon: icons4A.meetings,
     onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "meetingLink" }),
   });
+  add("Basic blocks", {
+    title: "Google Drive file",
+    subtext: "A card for a file in Google Drive",
+    aliases: ["drive", "google drive", "gdrive", "google doc", "sheet", "slides"],
+    icon: <ServiceLogo id="google_drive" size={16} decorative />,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_file" }),
+  });
+  add("Basic blocks", {
+    title: "Google Drive folder",
+    subtext: "A live list of a folder in Google Drive",
+    aliases: ["drive folder", "google drive folder", "gdrive folder", "folder"],
+    icon: <ServiceLogo id="google_drive" size={16} decorative />,
+    onItemClick: () => insertOrUpdateBlockForSlashMenu(editor, { type: "drive_folder" }),
+  });
+  // GW-11: new Google files. Greyed (with the hint) while saving to Drive is off (GW-14).
+  if (pageId) {
+    warmDriveSave();
+    const on = driveSaveOn();
+    for (const k of Object.keys(KIND_LABEL) as NewKind[])
+      add("Basic blocks", {
+        title: `Google ${KIND_LABEL[k]}`,
+        subtext: on ? `A new blank Google ${KIND_LABEL[k]}, made in Drive` : SAVE_OFF_HINT,
+        aliases: [`google ${KIND_LABEL[k].toLowerCase()}`, k === "doc" ? "gdoc" : k === "sheet" ? "gsheet" : "gslides"],
+        icon: <ServiceLogo id="google_drive" size={16} decorative className={on ? undefined : "opacity-40 grayscale"} />,
+        onItemClick: () => {
+          if (!on) return;
+          const ref = editor.getTextCursorPosition().block;
+          openNewGoogleFile({
+            pageId,
+            kind: k,
+            onCreated: ({ linkId, card, display }) => {
+              const block = { type: "drive_file", props: { linkId, name: card.name, display } } as never;
+              const empty = ref.type === "paragraph" && Array.isArray(ref.content) && !ref.content.length;
+              if (empty) editor.replaceBlocks([ref], [block]);
+              else editor.insertBlocks([block], ref, "after");
+            },
+          });
+        },
+      });
+  }
   add("Advanced", {
     title: "Breadcrumb",
     subtext: "The path to this page",

@@ -37,7 +37,11 @@ export type FPerson = { id: string; name: string; email?: string };
 /** What a formula sees for a cell (1B's FType): number, text, boolean, date, person, list, or null for empty. */
 export type FValue = number | string | boolean | FDate | FPerson | FValue[] | null;
 export type PropCtx = { people?: Map<string, { name: string; email?: string }>; now?: Date };
-export type FileValue = { name: string; url: string };
+/** A file in a Files cell: one in the app (`url` is our file route or https) or one in Google Drive (`type: "drive"`, resolved per viewer through 7.5 resolveDriveLinks; no URL is stored). */
+export type AppFileValue = { name: string; url: string };
+export type DriveFileValue = { name: string; type: "drive"; linkId: string };
+export type FileValue = AppFileValue | DriveFileValue;
+export const isDriveFile = (f: FileValue): f is DriveFileValue => "type" in f && f.type === "drive";
 
 export const OPTION_COLORS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red", "purple", "orange"] as const satisfies readonly OptionColor[];
 /** Option colours: the tag palette (globals.css --tag-*). COLOR_VAR is the vivid dot/bar colour; TAG_BG and TAG_INK the chip. */
@@ -400,7 +404,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     label: "Files & media",
     group: "advanced",
     configSchema: z.object({ files: z.object({ max: z.number().int().min(1).max(100) }).optional() }) as z.ZodType<PropConfig>,
-    valueSchema: z.array(z.object({ name: z.string().min(1).max(255), url: z.string().max(2000).regex(/^(\/api\/files\/[0-9a-f-]{36}|https:\/\/\S+)$/) })).max(100),
+    valueSchema: z.array(z.union([z.object({ name: z.string().min(1).max(255), url: z.string().max(2000).regex(/^(\/api\/files\/[0-9a-f-]{36}|https:\/\/\S+)$/) }), z.object({ name: z.string().min(1).max(255), type: z.literal("drive"), linkId: z.string().uuid() })])).max(100),
     clean(p, v) {
       if (v === null || v === undefined || (Array.isArray(v) && !v.length)) return null;
       const r = REGISTRY.files.valueSchema.safeParse(v);
@@ -408,12 +412,12 @@ export const REGISTRY: Record<PropType, PropDef> = {
       const list = r.data as FileValue[];
       const max = p.config?.files?.max ?? 100;
       if (list.length > max) throw new Error(max === 1 ? `${p.name || "This column"} takes one file.` : `${p.name || "This column"} takes up to ${max} files.`);
-      return list.map(({ name, url }) => ({ name, url }));
+      return list.map((f) => (isDriveFile(f) ? { name: f.name, type: "drive" as const, linkId: f.linkId } : { name: f.name, url: f.url }));
     },
     text: (_, v) => (Array.isArray(v) ? (v as FileValue[]).map((f) => f.name).join(", ") : ""),
     ops: LIST_OPS,
     toFormula: (_, v) => (Array.isArray(v) ? (v as FileValue[]).map((f) => f.name) : []),
-    csvOut: (_, v) => (Array.isArray(v) ? (v as FileValue[]).map((f) => f.url).join(", ") : ""),
+    csvOut: (_, v) => (Array.isArray(v) ? (v as FileValue[]).map((f) => (isDriveFile(f) ? f.name : f.url)).join(", ") : ""), // a Drive file exports by name only: its link is not the reader's to open
     csvIn: () => null,
   }),
   checkbox: def({

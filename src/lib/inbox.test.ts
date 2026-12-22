@@ -23,4 +23,5 @@ test("tabs, links and sentences", () => {
   assert.deepEqual(inboxSentence({ ...base, kind: "sent_to_you", detail: { label: "the row ‘Task’" } }), { actor: "Ann", verb: "sent you the row", page: true });
   assert.deepEqual(inboxSentence({ ...base, actorName: null, kind: "sent_to_you", detail: { label: "Form submission on ‘Bugs’" } }), { actor: null, verb: "Form submission on ‘Bugs’:", page: true });
   assert.deepEqual(inboxSentence({ ...base, kind: "reminder" }), { actor: null, verb: "Reminder on", page: true });
+  assert.deepEqual(inboxSentence({ ...base, kind: "drive_move_failed", detail: { subject: "Copy failed" } }), { actor: null, verb: "Copy failed", page: false });
 });

@@ -14,7 +14,7 @@ export type Kind = (typeof KINDS)[number];
 export const CATEGORIES = ["Data", "Tasks", "People", "Pages", "Actions", "Google", "Coming"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-export type CatalogueItem = { kind: Kind | null; key: string; name: string; description: string; category: Category; keywords: string; needs?: string };
+export type CatalogueItem = { kind: Kind | null; /** a block type other than `component` that the gallery inserts (7.5 Google blocks) */ block?: "drive_folder" | "drive_file"; key: string; name: string; description: string; category: Category; keywords: string; needs?: string };
 
 /** Everything the gallery lists. `kind: null` means it can't be built yet; `needs` says why. */
 export const CATALOGUE: CatalogueItem[] = [
@@ -29,8 +29,8 @@ export const CATALOGUE: CatalogueItem[] = [
   { kind: "toc", key: "toc", name: "Table of contents", description: "This page's headings, linked", category: "Pages", keywords: "toc outline headings contents" },
   { kind: "button", key: "button", name: "New-row button", description: "Adds a row to a table with preset values", category: "Actions", keywords: "create add row template button" },
   { kind: "form", key: "form", name: "Form", description: "Fields that add a row to a table, with a thank-you", category: "Actions", keywords: "form input submit intake request" },
-  { kind: null, key: "drive", name: "Drive folder", description: "A Drive folder listed live", category: "Google", keywords: "google drive folder files", needs: "Needs Google sign-in (7.5)" },
-  { kind: null, key: "gdoc", name: "Google Doc preview", description: "A Doc, Sheet or Slides, live", category: "Google", keywords: "google docs sheets slides", needs: "Needs Google sign-in (7.5)" },
+  { kind: null, block: "drive_folder", key: "drive", name: "Drive folder", description: "A Drive folder listed live", category: "Google", keywords: "google drive folder files" },
+  { kind: null, block: "drive_file", key: "gdoc", name: "Google Doc preview", description: "A Doc, Sheet or Slides, live", category: "Google", keywords: "google docs sheets slides" },
   { kind: null, key: "gmail", name: "Gmail thread", description: "An email thread linked to the page", category: "Google", keywords: "email gmail", needs: "Needs Google sign-in; Later in the PRD" },
   { kind: null, key: "meetings", name: "Meeting notes", description: "Recent meetings with summaries", category: "Coming", keywords: "meetings notes transcript", needs: "Needs Meetings (7.3)" },
   { kind: null, key: "approval", name: "Approval", description: "Approve or send back, logged", category: "Coming", keywords: "approve sign-off client review", needs: "Needs client actions (7.6)" },

@@ -4,7 +4,10 @@
  * After a bare link is pasted (WS-14): a small menu under the block offering an embed for supported
  * sites, a bookmark card for the rest, or keeping the plain link. Esc or typing dismisses it.
  */
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useState } from "react";
+import { parseGoogleUrl } from "@/lib/drive";
+import { linkDriveFile } from "@/server/drive-actions";
+import { HostPageContext } from "./components/ComponentBlock";
 import { thumbSrc, toEmbed, videoRef } from "@/lib/embeds";
 import type { PageEditor } from "./blocks";
 import { useVideoMeta } from "./VideoBlocks";
@@ -15,6 +18,9 @@ export type Pasted = { url: string; blockId: string };
 export function PastePrompt({ editor, pasted, onDone }: { editor: PageEditor; pasted: Pasted; onDone: () => void }) {
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const embed = toEmbed(pasted.url);
+  const pageId = useContext(HostPageContext);
+  const google = parseGoogleUrl(pasted.url); // 7.5: a Docs, Sheets, Slides, Forms or Drive file address (never a network call)
+  const [driveError, setDriveError] = useState<string | null>(null);
   const video = videoRef(pasted.url);
   const meta = useVideoMeta(video ? pasted.url : "", {}); // YouTube, Vimeo, Loom: thumbnail and title for the preview
 
@@ -43,6 +49,19 @@ export function PastePrompt({ editor, pasted, onDone }: { editor: PageEditor; pa
     onDone();
   };
 
+  const linkDrive = async () => {
+    const block = editor.getBlock(pasted.blockId);
+    if (!block || !google || !pageId) return onDone();
+    const r = await linkDriveFile({ pageId, driveFileId: google.id });
+    if (!r.ok) return setDriveError(r.error);
+    const props = { linkId: r.data.linkId, name: r.data.card.name };
+    const driveBlock = google.kind === "folder" ? { type: "drive_folder" as const, props } : { type: "drive_file" as const, props };
+    const text = Array.isArray(block.content) ? block.content.map((c) => ("text" in c ? c.text : c.type === "link" ? c.content.map((t) => t.text).join("") : "")).join("").trim() : "";
+    if (text === pasted.url) editor.replaceBlocks([block], [driveBlock]);
+    else editor.insertBlocks([driveBlock], block, "after");
+    onDone();
+  };
+
   if (!pos) return null;
   return (
     <div role="menu" aria-label="Pasted link" className="pbs-paste-menu" style={{ top: pos.top, left: pos.left }}>
@@ -59,6 +78,11 @@ export function PastePrompt({ editor, pasted, onDone }: { editor: PageEditor; pa
           {embed ? `Embed ${embed.provider}` : "Create bookmark"}
         </button>
       )}
+      {google && pageId ? (
+        <button type="button" role="menuitem" onClick={() => void linkDrive()}>
+          {driveError ?? (google.kind === "folder" ? "Link Drive folder" : "Link Drive file")}
+        </button>
+      ) : null}
       <button type="button" role="menuitem" onClick={() => (mentionLink(editor, pasted), onDone())}>
         Mention
       </button>

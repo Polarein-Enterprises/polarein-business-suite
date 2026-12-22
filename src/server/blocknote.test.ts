@@ -32,3 +32,27 @@ test("stateToHTML and stateToBlocksHTML drop javascript:/data: URLs and keep goo
     assert.match(out, /\/api\/files\/0f8fad5b-d9cb-469f-a165-70867728950e/);
   }
 });
+
+test("a page with a Drive file block exports without error and shows its name (7.5)", async () => {
+  const { stateToHTML, stateToMarkdown } = await import("./blocknote");
+  const state = await bad([{ type: "drive_file", props: { linkId: "6f1c1f0e-8c0a-4c7e-9d62-3b5a2f1d9a01", name: "Q4 plan" } }, { type: "paragraph", content: "after" }]);
+  const md = await stateToMarkdown(state);
+  const html = await stateToHTML(state);
+  for (const out of [md, html]) {
+    assert.match(out, /Q4 plan/);
+    assert.match(out, /after/);
+  }
+  assert.ok(!md.includes("6f1c1f0e"), "Markdown carries the name only"); // HTML keeps block props as inert data-* attributes, like every block
+});
+
+test("a page with a Drive folder block exports without error and shows the folder name (7.5)", async () => {
+  const { stateToHTML, stateToMarkdown } = await import("./blocknote");
+  const state = await bad([{ type: "drive_folder", props: { linkId: "6f1c1f0e-8c0a-4c7e-9d62-3b5a2f1d9a02", name: "Festive launch", view: "grid", sort: "modified" } }, { type: "paragraph", content: "after" }]);
+  const md = await stateToMarkdown(state);
+  const html = await stateToHTML(state);
+  for (const out of [md, html]) {
+    assert.match(out, /Festive launch/);
+    assert.match(out, /after/);
+  }
+  assert.ok(!md.includes("6f1c1f0e"), "Markdown carries the name only");
+});
