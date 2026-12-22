@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { addLanguage } from "../../scripts/i18n-add";
 import { check, englishForms, parseMessage } from "../../scripts/i18n-check";
 import { pickLocale } from "./config";
-import { listLanguages, loadMessages, translator } from "./translator";
+import { listLanguages, loadMessages, pseudo, translator } from "./translator";
 
 const roots: string[] = [];
 after(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })));
@@ -119,4 +119,30 @@ test("i18n-add starts a language from English and never overwrites", () => {
   assert.deepEqual(check(root), []);
   assert.throws(() => addLanguage("hi", root), /already exists/);
   assert.throws(() => addLanguage("../x", root), /not a language code/);
+});
+
+test("the test language lengthens text and keeps everything a message needs", () => {
+  assert.equal(pseudo("Save"), "Šávéé");
+  const message = "Read <link>the guide</link>, {name}: {count, plural, one {{count} row} =0 {no rows} other {{count} rows}} '{'literal'}' It's {kind, select, page {a page} other {# x}}";
+  const long = pseudo(message);
+  for (const kept of ["<link>", "</link>", "{name}", "{count, plural, one {{count} ", "} =0 {", "} other {{count} ", "'{'", "'}'", "{kind, select, page {", "} other {# "]) assert.ok(long.includes(kept), `${kept}: ${long}`);
+  assert.deepEqual(parseMessage(long).length, parseMessage(message).length);
+  const plain = "Restore the previous version of this page";
+  const grown = pseudo(plain).length / plain.length;
+  assert.ok(grown > 1.25 && grown < 1.45, String(grown));
+});
+
+test("the test language is offered and translated outside production only", () => {
+  const root = messages(project({ "messages/en/mail.json": MAIL }));
+  assert.ok(listLanguages(root).some((l) => l.code === "en-XA"));
+  assert.match(translator("en-XA", "mail", root)("hello", { name: "Asha" }), /^Ĥ.* Asha$/);
+  const env = process.env as Record<string, string | undefined>;
+  const before = env.NODE_ENV;
+  env.NODE_ENV = "production";
+  try {
+    assert.ok(!listLanguages(root).some((l) => l.code === "en-XA"));
+    assert.equal(translator("en-XA", "mail", root)("hello", { name: "Asha" }), "Hello Asha");
+  } finally {
+    env.NODE_ENV = before;
+  }
 });

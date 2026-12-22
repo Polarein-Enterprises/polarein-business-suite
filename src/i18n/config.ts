@@ -2,6 +2,7 @@
  * 7.8 GP-14: language files. No locale in any address. Order: the person's language, the workspace's, English; a message a
  * language lacks is shown in English.
  *
+ * TEST     outside production the language list also has en-XA, long accented English made from messages/en (./translator).
  * FILES    messages/<language>/<area>.json, one per part of the app (common, database, editor, meetings, calendar, shell,
  *          settings, mail, …) and _meta.json. Text of src/components/ui goes in common.
  * KEYS     <area>.<screen or component>.<element> in camelCase ("settings.profile.save"). The file name is the area, so the
