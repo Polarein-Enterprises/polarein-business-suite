@@ -61,6 +61,7 @@ export async function saveTableVersion(tableId: string, label?: string) {
 }
 
 async function requireVersion(versionId: string) {
+  await getCurrentUser(); // before the first query: it says whose versions the request may see (7.8 GP-1)
   const [version] = await db.select().from(tableVersions).where(eq(tableVersions.id, uuid.parse(versionId)));
   if (!version) throw new AppError("NOT_FOUND", "That version no longer exists.");
   const t = await requireTable(version.databasePageId);

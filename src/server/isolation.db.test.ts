@@ -1,12 +1,12 @@
 /*
- * 7.8 GP-1: can someone in one organisation read or change anything belonging to another? Nothing in the database separates them
- * (plan §9 Q1), so this is the proof. Every entry point (test-support/isolation-cases.ts; completeness: isolation-coverage.test.ts)
+ * 7.8 GP-1: can someone in one organisation read or change anything belonging to another? By default nothing in the database separates them
+ * (docs/general/DATABASE-SEPARATION.md), so this is the proof. Every entry point (test-support/isolation-cases.ts; completeness: isolation-coverage.test.ts)
  * is called as an owner of organisation A with organisation B's ids, once all B's and once per id swapped into an A call, both by
  * someone who is only in A and by someone who is in A and B with A active. After every call B's rows are compared, the answer is
  * searched for B's text and ids, and A's rows and documents for B's ids. The same call then runs inside a third organisation C to
  * show it is well formed. A change to B counts when the same call does it again to a second, untouched B. Run alone: pnpm exec tsx --env-file=.env --test src/server/isolation.db.test.ts
  * ISOLATION_REPORT=<file> writes what every call answered; ISOLATION_ONLY=<regex> runs some cases; ISOLATION_SHARD=i/n runs one
- * part (`off` skips the suite). Parts need a database each: pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts
+ * part (`off` skips the suite); PBS_RLS=1 runs it with the database separating organisations too. Parts need a database each: pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -178,7 +178,13 @@ function request(r: Req & { method?: string }, token?: string) {
 }
 
 /** Calls one entry point as the current session, with these arguments. `tokens` are the caller's own API and MCP tokens. */
-async function call(key: string, args: unknown[], tokens: Ids): Promise<Out | null> {
+function call(key: string, args: unknown[], tokens: Ids): Promise<Out | null> {
+  // With PBS_RLS=1 each call gets what a web request gets: a holder that sees nothing until the app says whose it is.
+  const { inRequest } = req(`${root}/src/server/db/tenant.ts`) as typeof import("./db/tenant");
+  return inRequest(() => answer(key, args, tokens));
+}
+
+async function answer(key: string, args: unknown[], tokens: Ids): Promise<Out | null> {
   const [file, name] = key.split("#");
   try {
     if (key in MCP_CASES) {

@@ -24,7 +24,7 @@ import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
 import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swapColumns, swapRow, titleConfigSchema, type TitleConfig } from "@/lib/title";
 import { CALC_LABEL, defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
-import { db, schema } from "./db";
+import { crossOrg, db, schema } from "./db";
 import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema } from "./pages";
 import { propForCell, propForSchema, refuseHiddenReads } from "./prop-access";
@@ -110,7 +110,8 @@ async function requireCrossTargets(user: CurrentUser, candidate: Parameters<type
   const rollup = candidate.type === "rollup" ? (candidate.config as PropConfig | undefined)?.rollup : undefined;
   if (rollup && rollup.targetPropId !== storedTarget && z.uuid().safeParse(rollup.targetPropId).success) {
     const related = (props as (Prop & { related?: Prop[] })[]).find((p) => p.id === rollup.relationPropId)?.related;
-    if (!related?.some((p) => p.id === rollup.targetPropId) && (await db.select({ id: databaseProps.id }).from(databaseProps).where(eq(databaseProps.id, rollup.targetPropId))).length)
+    // A column that exists but isn't the related table's, in any organisation: separated, another's would look like a deleted one.
+    if (!related?.some((p) => p.id === rollup.targetPropId) && (await crossOrg(db, (q) => q.select({ id: databaseProps.id }).from(databaseProps).where(eq(databaseProps.id, rollup.targetPropId)))).length)
       throw new AppError("VALIDATION", "That column no longer exists.");
   }
   for (const relId of crossRels(candidate as unknown as Parameters<typeof crossRels>[0], props)) {

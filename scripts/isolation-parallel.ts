@@ -3,6 +3,7 @@
  * pbs_iso_<n>, set up with CI's steps and dropped again. Only a database server on localhost:5432; only databases it created.
  *   pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts [4]     all parts (at most 4)
  *   pnpm exec tsx scripts/isolation-parallel.ts 2/4                     one part (what each CI job runs)
+ *   PBS_RLS=1 before either: the same with the database's own separation switched on.
  */
 import { spawn } from "node:child_process";
 import { createWriteStream, mkdtempSync, readFileSync } from "node:fs";
@@ -25,7 +26,7 @@ const logs = mkdtempSync(path.join(tmpdir(), "pbs-iso-logs-"));
 
 /** Runs a command with only what CI sets (nothing from .env reaches it); resolves to its exit code and output. */
 function run(cmd: string, args: string[], db: string, extra: Record<string, string> = {}, log?: string) {
-  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, NODE_ENV: "test" as const, DATABASE_URL: urlOf(db), APP_SECRET: "ci-dummy-app-secret-not-real-0000000000000000", COLLAB_SECRET: "ci-dummy-collab-secret-not-real-000000000000", PBS_DEV_USER_EMAIL: "ci-dev@example.com", ...extra };
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, NODE_ENV: "test" as const, DATABASE_URL: urlOf(db), APP_SECRET: "ci-dummy-app-secret-not-real-0000000000000000", COLLAB_SECRET: "ci-dummy-collab-secret-not-real-000000000000", PBS_DEV_USER_EMAIL: "ci-dev@example.com", ...(process.env.PBS_RLS ? { PBS_RLS: process.env.PBS_RLS } : {}), ...extra };
   return new Promise<{ code: number; out: string }>((done) => {
     const child = spawn(cmd, args, { env });
     const file = log ? createWriteStream(log) : null;
