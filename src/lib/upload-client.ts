@@ -34,7 +34,7 @@ async function chooseDestination(pageId: string): Promise<Dest> {
     const r = await uploadDestinationOptions(pageId).catch(() => null);
     if (!r?.ok || !r.data.canDrive) return { kind: "app" }; // clients, or no Google: nothing to ask
     const { askUploadDestination } = await import("@/components/drive/UploadDestinationDialog"); // lazy: no import cycle with the table cells
-    const d = await askUploadDestination(r.data);
+    const d = await askUploadDestination(r.data, pageId);
     if (!d) throw new Cancelled("Upload cancelled.");
     return d;
   })();
