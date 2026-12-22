@@ -329,6 +329,8 @@ cmd_restore() {
   dc stop web collab </dev/null
   dc exec -T db dropdb -U pbs --force pbs </dev/null
   dc exec -T db createdb -U pbs pbs </dev/null
+  # A dump holds no roles, and its policies name this one (7.8-rls.sql): a server that never ran the migrations lacks it.
+  query "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'pbs_app') then create role pbs_app nologin; end if; end \$\$"
   dc exec -T db pg_restore -U pbs -d pbs --exit-on-error --single-transaction < "$file"
   local files="${file%.dump}.files.tar.gz"
   if [ -f "$files" ]; then

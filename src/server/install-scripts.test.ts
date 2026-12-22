@@ -210,7 +210,7 @@ test("backup keeps BACKUP_KEEP dumps; restore only goes into an empty install", 
   assert.doesNotMatch(s.log(), /dropdb/);
   const ok = s.run("polarein", ["restore", dump, "--yes"]);
   assert.equal(ok.code, 0, ok.out);
-  order(s.log(), "stop web collab", "dropdb", "createdb", "pg_restore -U pbs", "scripts/migrate.ts", "up -d --no-build");
+  order(s.log(), "stop web collab", "dropdb", "createdb", "create role pbs_app nologin", "pg_restore -U pbs", "scripts/migrate.ts", "up -d --no-build");
 });
 
 test("import: into an empty install only, database first, then the app; a refusal leaves the server as it was", () => {
