@@ -130,7 +130,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
   const [error, setError] = useState<string | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
 
-  if (missing) return <div className={cx(shell, className)}><span className="text-sm text-ink-3">This Drive link isn&rsquo;t available.</span></div>;
+  if (missing) return <div className={cx(shell, className)}><span className="text-sm text-ink-3">{t("unavailableLink")}</span></div>;
   if (!card)
     return (
       <SkeletonGroup className={cx(shell, className)} label={t("checking")}>

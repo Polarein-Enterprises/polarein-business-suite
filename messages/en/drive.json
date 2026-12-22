@@ -26,7 +26,8 @@
     "notePlaceholder": "Add a note (optional)",
     "send": "Send",
     "cancel": "Cancel",
-    "addFromDrive": "Add from Drive"
+    "addFromDrive": "Add from Drive",
+    "unavailableLink": "This Drive link isn’t available."
   },
   "preview": {
     "clickToLoad": "Click to load preview",
