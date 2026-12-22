@@ -6,6 +6,7 @@
  * Types stamped with the person writing them (verification, approval, signature, vote) send the whole value; the server
  * overwrites who and when and checks the rules (server/more-types.ts).
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COLOR_VAR, formatTimestamp, TAG_BG, TAG_INK, type AnyProp, type AnyRow } from "@/lib/props/registry";
@@ -79,7 +80,8 @@ function Chip({ color, children }: { color: keyof typeof TAG_BG; children: React
 }
 const StateChip = ({ type, id }: { type: "verification" | "approval" | "sla"; id: string }) => {
   const o = STATE_OPTIONS[type]!.find((x) => x.id === id)!;
-  return <Chip color={o.color}>{o.name}</Chip>;
+  const t = useTranslations("database.moreState");
+  return <Chip color={o.color}>{t(`${type}.${o.id}`)}</Chip>;
 };
 
 /** Text input that keeps a draft and saves on blur or Enter; Escape puts the saved value back. */
@@ -127,6 +129,7 @@ function Glyph({ kind, on, size = 16 }: { kind: keyof typeof GLYPH; on: boolean;
   );
 }
 function RatingCell({ prop, value, label, onChange }: Props) {
+  const t = useTranslations("database.more");
   const { max, icon } = ratingConfig(prop.config);
   const n = typeof value === "number" ? value : 0;
   const [hover, setHover] = useState(0);
@@ -136,7 +139,7 @@ function RatingCell({ prop, value, label, onChange }: Props) {
         <button
           key={i}
           type="button"
-          aria-label={`${i + 1} of ${max}`}
+          aria-label={t("rating", { n: i + 1, max })}
           aria-pressed={n === i + 1}
           onMouseEnter={() => setHover(i + 1)}
           onClick={() => onChange(n === i + 1 ? null : i + 1)}
@@ -170,19 +173,20 @@ export function ProgressDisplay({ value, display, color = "blue" }: { value: num
   );
 }
 function ProgressCell({ prop, value, label, onChange, row }: Props) {
+  const t = useTranslations("database.more");
   const cfg = progressConfig(prop.config);
   const v = row ? progressOf(row, prop.id, cfg) : typeof value === "number" ? value : null;
   const shown = v === null ? <span className="text-ink-4">{cfg.source ? "—" : ""}</span> : <ProgressDisplay value={v} display={cfg.display} />;
-  if (cfg.source) return <span title="Worked out from another column" aria-label={label} className="flex h-9 items-center px-2">{shown}</span>;
+  if (cfg.source) return <span title={t("progressFrom")} aria-label={label} className="flex h-9 items-center px-2">{shown}</span>;
   return (
     <Pop label={label} display={shown} width="w-64">
       {(close) => (
         <>
-          <input type="range" min={0} max={100} step={5} value={v ?? 0} aria-label="Progress" onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-(--accent)" />
+          <input type="range" min={0} max={100} step={5} value={v ?? 0} aria-label={t("progress")} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-(--accent)" />
           <div className="flex items-center gap-2">
-            <input type="number" min={0} max={100} aria-label="Percent" value={v ?? ""} placeholder="0" onChange={(e) => onChange(e.target.value === "" ? null : Math.max(0, Math.min(100, Number(e.target.value))))} className={cx(smallInput, "num")} />
+            <input type="number" min={0} max={100} aria-label={t("percent")} value={v ?? ""} placeholder="0" onChange={(e) => onChange(e.target.value === "" ? null : Math.max(0, Math.min(100, Number(e.target.value))))} className={cx(smallInput, "num")} />
             <span className="text-ink-3">%</span>
-            <button type="button" className={btnSoft} onClick={() => (onChange(null), close())}>Clear</button>
+            <button type="button" className={btnSoft} onClick={() => (onChange(null), close())}>{t("clear")}</button>
           </div>
         </>
       )}
@@ -193,6 +197,7 @@ function ProgressCell({ prop, value, label, onChange, row }: Props) {
 /* ---------- currency ---------- */
 
 function CurrencyCell({ prop, value, label, onChange }: Props) {
+  const t = useTranslations("database.more");
   const cfg = currencyConfig(prop.config);
   const parts = currencyParts(cfg, value);
   const [edit, setEdit] = useState(false);
@@ -221,7 +226,7 @@ function CurrencyCell({ prop, value, label, onChange }: Props) {
         </button>
       )}
       {cfg.perCell ? (
-        <select aria-label={`Currency of ${label}`} value={parts?.code ?? cfg.code} onChange={(e) => save(parts?.amount ?? null, e.target.value)} disabled={!parts} className="mr-1 h-6 w-16 shrink-0 rounded-xs bg-transparent text-xs text-ink-3 outline-none hover:bg-hover disabled:opacity-0">
+        <select aria-label={t("currencyOf", { label })} value={parts?.code ?? cfg.code} onChange={(e) => save(parts?.amount ?? null, e.target.value)} disabled={!parts} className="mr-1 h-6 w-16 shrink-0 rounded-xs bg-transparent text-xs text-ink-3 outline-none hover:bg-hover disabled:opacity-0">
           {[...new Set([cfg.code, ...(parts ? [parts.code] : []), ...CURRENCIES])].map((c) => (
             <option key={c} value={c}>
               {c}
@@ -260,6 +265,7 @@ function TimeCell({ prop, value, label, onChange }: Props) {
 /* ---------- place ---------- */
 
 function PlaceCell({ value, label, onChange }: Props) {
+  const t = useTranslations("database.more");
   const v = (value && typeof value === "object" ? value : {}) as { address?: string; lat?: number; lng?: number };
   const [address, setAddress] = useState(v.address ?? "");
   const [lat, setLat] = useState(v.lat === undefined ? "" : String(v.lat));
@@ -278,25 +284,25 @@ function PlaceCell({ value, label, onChange }: Props) {
             className="flex flex-col gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if ((lat === "") !== (lng === "")) return setError("Give both latitude and longitude, or neither.");
-              if (lat !== "" && !(Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180)) return setError("Latitude is -90 to 90 and longitude -180 to 180.");
+              if ((lat === "") !== (lng === "")) return setError(t("placeBoth"));
+              if (lat !== "" && !(Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180)) return setError(t("placeRange"));
               setError(null);
               onChange(address.trim() || lat ? { address: address.trim(), ...(lat !== "" ? { lat: Number(lat), lng: Number(lng) } : {}) } : null);
               close();
             }}
           >
-            <input autoFocus value={address} onChange={(e) => setAddress(e.target.value)} maxLength={500} placeholder="Address" aria-label="Address" className={smallInput} />
+            <input autoFocus value={address} onChange={(e) => setAddress(e.target.value)} maxLength={500} placeholder={t("address")} aria-label={t("address")} className={smallInput} />
             <div className="grid grid-cols-2 gap-2">
-              <input value={lat} onChange={(e) => setLat(e.target.value)} inputMode="decimal" placeholder="Latitude" aria-label="Latitude" className={cx(smallInput, "num")} />
-              <input value={lng} onChange={(e) => setLng(e.target.value)} inputMode="decimal" placeholder="Longitude" aria-label="Longitude" className={cx(smallInput, "num")} />
+              <input value={lat} onChange={(e) => setLat(e.target.value)} inputMode="decimal" placeholder={t("latitude")} aria-label={t("latitude")} className={cx(smallInput, "num")} />
+              <input value={lng} onChange={(e) => setLng(e.target.value)} inputMode="decimal" placeholder={t("longitude")} aria-label={t("longitude")} className={cx(smallInput, "num")} />
             </div>
             {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
             <div className="flex items-center gap-2">
-              <button type="submit" className={btnPrimary}>Save</button>
-              <button type="button" className={btnSoft} onClick={() => (onChange(null), setAddress(""), setLat(""), setLng(""), close())}>Clear</button>
+              <button type="submit" className={btnPrimary}>{t("save")}</button>
+              <button type="button" className={btnSoft} onClick={() => (onChange(null), setAddress(""), setLat(""), setLng(""), close())}>{t("clear")}</button>
               {url ? (
                 <a href={url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-sm text-accent-text underline-offset-2 hover:underline">
-                  Open in Maps <IconArrowUpRight size={12} />
+                  {t("openInMaps")} <IconArrowUpRight size={12} />
                 </a>
               ) : null}
             </div>
@@ -304,7 +310,7 @@ function PlaceCell({ value, label, onChange }: Props) {
         )}
       </Pop>
       {url ? (
-        <a href={url} target="_blank" rel="noreferrer" aria-label={`Open ${placeText(value)} in Maps`} className="mr-1 grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
+        <a href={url} target="_blank" rel="noreferrer" aria-label={t("openPlace", { place: placeText(value) })} className="mr-1 grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
           <IconLink size={14} />
         </a>
       ) : null}
@@ -315,6 +321,7 @@ function PlaceCell({ value, label, onChange }: Props) {
 /* ---------- verification and approval ---------- */
 
 function VerificationCell({ prop, value, label, onChange, people }: Props) {
+  const t = useTranslations("database.more");
   const cfg = verificationConfig(prop.config);
   const me = useMe();
   const state = verifyState(cfg, value);
@@ -327,15 +334,15 @@ function VerificationCell({ prop, value, label, onChange, people }: Props) {
         <>
           {v ? (
             <p className="text-sm text-ink-2">
-              {state === "expired" ? "Expired" : "Verified"} by {nameOf(people, v.by) || "someone"} on {dayOf(v.at)}
-              {v.owner ? <><br />Owner: {nameOf(people, v.owner) || "someone"}</> : null}
-              {end !== null ? <><br />{state === "expired" ? "Expired on" : "Expires on"} {dayOf(new Date(end).toISOString())}</> : <><br />No expiry</>}
+              {t("verifiedBy", { state, name: nameOf(people, v.by) || t("someone"), date: dayOf(v.at) })}
+              {v.owner ? <><br />{t("ownerName", { name: nameOf(people, v.owner) || t("someone") })}</> : null}
+              {end !== null ? <><br />{t("expiresOn", { state, date: dayOf(new Date(end).toISOString()) })}</> : <><br />{t("noExpiry")}</>}
             </p>
           ) : (
-            <p className="text-sm text-ink-3">Not verified yet.{cfg.expiryDays ? ` A verification lasts ${cfg.expiryDays} days.` : ""}</p>
+            <p className="text-sm text-ink-3">{t("notVerified")}{cfg.expiryDays ? ` ${t("lasts", { days: cfg.expiryDays })}` : ""}</p>
           )}
           <label className="flex items-center gap-2 text-sm text-ink-3">
-            Owner
+            {t("owner")}
             <select value={owner ?? v?.owner ?? me?.id ?? ""} onChange={(e) => setOwner(e.target.value)} className={cx(smallInput, "flex-1")}>
               {people.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -346,9 +353,9 @@ function VerificationCell({ prop, value, label, onChange, people }: Props) {
           </label>
           <div className="flex gap-2">
             <button type="button" disabled={!me} className={btnPrimary} onClick={() => (onChange({ by: me!.id, at: new Date().toISOString(), owner: owner ?? v?.owner ?? me!.id }), close())}>
-              {state === "verified" ? "Verify again" : "Verify"}
+              {state === "verified" ? t("verifyAgain") : t("verify")}
             </button>
-            {v ? <button type="button" className={btnSoft} onClick={() => (onChange(null), close())}>Remove</button> : null}
+            {v ? <button type="button" className={btnSoft} onClick={() => (onChange(null), close())}>{t("remove")}</button> : null}
           </div>
         </>
       )}
@@ -357,6 +364,7 @@ function VerificationCell({ prop, value, label, onChange, people }: Props) {
 }
 
 function ApprovalCell({ prop, value, label, onChange, people, row }: Props) {
+  const t = useTranslations("database.more");
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const cfg = approvalConfig(prop.config);
   const me = useMe();
@@ -376,26 +384,26 @@ function ApprovalCell({ prop, value, label, onChange, people, row }: Props) {
     <Pop label={label} display={<StateChip type="approval" id={state} />}>
       {(close) => (
         <>
-          <p className="text-sm text-ink-3">Approvers: {cfg.approvers.map((id) => nameOf(people, id)).filter(Boolean).join(", ") || "none yet (set them in Edit property)"}</p>
+          <p className="text-sm text-ink-3">{t("approvers", { names: cfg.approvers.map((id) => nameOf(people, id)).filter(Boolean).join(", ") || t("noApprovers") })}</p>
           {v ? (
             <p className="text-sm text-ink-2">
-              {nameOf(people, v.by) || "Someone"} · {dayOf(v.at)}
+              {nameOf(people, v.by) || t("someoneCapital")} · {dayOf(v.at)}
               {v.comment ? <><br />“{v.comment}”</> : null}
             </p>
           ) : null}
           {allowed ? (
             <>
-              <textarea ref={commentRef} value={comment} onChange={(e) => (at.change(e.target.value), setComment(e.target.value))} onKeyDown={(e) => at.key(e) && e.preventDefault()} {...at.aria} maxLength={1000} rows={2} placeholder="Comment (optional)" aria-label="Comment" className={cx(smallInput, "h-auto py-1.5")} />
+              <textarea ref={commentRef} value={comment} onChange={(e) => (at.change(e.target.value), setComment(e.target.value))} onKeyDown={(e) => at.key(e) && e.preventDefault()} {...at.aria} maxLength={1000} rows={2} placeholder={t("commentOptional")} aria-label={t("comment")} className={cx(smallInput, "h-auto py-1.5")} />
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={btnPrimary} onClick={() => decide("approved", close)}>Approve</button>
-                <button type="button" className={btnSoft} onClick={() => decide("changes", close)}>Request changes</button>
-                <button type="button" className={btnSoft} onClick={() => decide("rejected", close)}>Reject</button>
-                {v ? <button type="button" className={btnSoft} onClick={() => (onChange(null), close())}>Reset</button> : null}
+                <button type="button" className={btnPrimary} onClick={() => decide("approved", close)}>{t("approve")}</button>
+                <button type="button" className={btnSoft} onClick={() => decide("changes", close)}>{t("requestChanges")}</button>
+                <button type="button" className={btnSoft} onClick={() => decide("rejected", close)}>{t("reject")}</button>
+                {v ? <button type="button" className={btnSoft} onClick={() => (onChange(null), close())}>{t("reset")}</button> : null}
               </div>
               {at.menu}
             </>
           ) : (
-            <p className="text-sm text-ink-3">Only the listed approvers can decide.</p>
+            <p className="text-sm text-ink-3">{t("onlyApprovers")}</p>
           )}
         </>
       )}
@@ -407,12 +415,13 @@ function ApprovalCell({ prop, value, label, onChange, people, row }: Props) {
 
 const SLA_ICON_COLOR = { "on-track": "var(--tag-green-ink)", "at-risk": "var(--tag-amber-ink)", breached: "var(--tag-red-ink)" } as const;
 export function SlaDisplay({ row, prop }: { row?: AnyRow; prop: AnyProp }) {
+  const t = useTranslations("database.more");
   const cfg = slaConfig(prop.config);
   const elapsed = row ? slaElapsed(row, cfg) : null;
   const s = slaState(cfg, elapsed);
   if (!s || elapsed === null) return <span className="flex h-9 items-center px-2 text-ink-4" aria-label={prop.name}>—</span>;
   return (
-    <span className="flex h-9 min-w-0 items-center gap-2 px-2" title={`${spanText(elapsed)} of ${spanText(cfg.targetMinutes)}`}>
+    <span className="flex h-9 min-w-0 items-center gap-2 px-2" title={t("spanOfTarget", { elapsed: spanText(elapsed), target: spanText(cfg.targetMinutes) })}>
       <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: SLA_ICON_COLOR[s] }} />
       <StateChip type="sla" id={s} />
       <span className="num truncate text-ink-3">{spanText(elapsed)}</span>
@@ -420,17 +429,18 @@ export function SlaDisplay({ row, prop }: { row?: AnyRow; prop: AnyProp }) {
   );
 }
 function HistoryDisplay({ row, prop }: { row?: AnyRow; prop: AnyProp }) {
+  const t = useTranslations("database.more");
   const h = row ? historyOfRow(row, prop.id) : null;
   if (!h) return <span className="flex h-9 items-center px-2 text-ink-4">—</span>;
   const parts = Object.entries(h.per).filter(([, ms]) => ms >= 60_000);
   return (
     <span className="flex h-9 min-w-0 items-center gap-1.5 overflow-hidden px-2" title={historyText(h)}>
       <span className="num shrink-0 font-medium text-ink">{spanText(h.total / 60_000)}</span>
-      <span className="shrink-0 text-xs text-ink-3">{h.done ? "cycle" : "so far"}</span>
+      <span className="shrink-0 text-xs text-ink-3">{h.done ? t("cycle") : t("soFar")}</span>
       {parts.map(([id, ms]) => (
         <span key={id} className="inline-flex shrink-0 items-center gap-1 text-xs text-ink-2">
           <span aria-hidden className="size-1.5 rounded-full" style={{ background: `var(--tag-${h.colors?.[id] ?? "gray"})` }} />
-          {h.names?.[id] ?? "Removed"} {spanText(ms / 60_000)}
+          {h.names?.[id] ?? t("removed")} {spanText(ms / 60_000)}
         </span>
       ))}
     </span>
@@ -441,6 +451,7 @@ function HistoryDisplay({ row, prop }: { row?: AnyRow; prop: AnyProp }) {
 
 const SWATCHES = ["#ef4444", "#f97316", "#f59e0b", "#84cc16", "#22c55e", "#14b8a6", "#06b6d4", "#3b82f6", "#6366f1", "#a855f7", "#ec4899", "#64748b", "#000000", "#ffffff"];
 function ColorCell({ value, label, onChange }: Props) {
+  const t = useTranslations("database.more");
   const hex = typeof value === "string" ? value : null;
   const [draft, setDraft] = useState(hex ?? "");
   useEffect(() => setDraft(hex ?? ""), [hex]);
@@ -467,15 +478,15 @@ function ColorCell({ value, label, onChange }: Props) {
       {(close) => (
         <>
           <div className="flex items-center gap-2">
-            <input type="color" aria-label="Pick a colour" value={hex ?? "#3b82f6"} onChange={(e) => put(e.target.value)} className="h-8 w-10 shrink-0 cursor-pointer rounded-sm border border-line-input bg-field p-0.5" />
-            <input value={draft} onChange={(e) => (setDraft(e.target.value), /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(e.target.value.trim()) && put(e.target.value))} placeholder="#3b82f6" aria-label="Hex code" maxLength={7} className={cx(smallInput, "num")} />
+            <input type="color" aria-label={t("pickColour")} value={hex ?? "#3b82f6"} onChange={(e) => put(e.target.value)} className="h-8 w-10 shrink-0 cursor-pointer rounded-sm border border-line-input bg-field p-0.5" />
+            <input value={draft} onChange={(e) => (setDraft(e.target.value), /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(e.target.value.trim()) && put(e.target.value))} placeholder="#3b82f6" aria-label={t("hexCode")} maxLength={7} className={cx(smallInput, "num")} />
           </div>
           <div className="flex flex-wrap gap-1.5">
             {SWATCHES.map((c) => (
               <button key={c} type="button" aria-label={c} onClick={() => put(c)} className="size-5 rounded-full outline-1 -outline-offset-1 outline-black/15 focus-visible:outline-2 focus-visible:outline-(--accent-mark)" style={{ background: c, boxShadow: hex === c ? `0 0 0 2px var(--overlay), 0 0 0 3.5px ${inkOn(c) === "#000" ? "#000" : c}` : undefined }} />
             ))}
           </div>
-          <button type="button" className={cx(btnSoft, "self-start")} onClick={() => (onChange(null), close())}>Clear</button>
+          <button type="button" className={cx(btnSoft, "self-start")} onClick={() => (onChange(null), close())}>{t("clear")}</button>
         </>
       )}
     </Pop>
@@ -484,6 +495,7 @@ function ColorCell({ value, label, onChange }: Props) {
 
 const EMOJI = "⭐ 🔥 ✅ ❌ ⚠️ 🚀 💡 🎯 🏆 ❤️ 👍 👎 🐞 🔒 🔑 📌 📎 📅 ⏰ 💰 📦 🧪 🛠️ 📝 📣 🎉 🌱 ⚡ 🧩 🔔 🟢 🟡 🔴 🔵 🟣 ⚪ ⚫ 🏁 🚧 💬".split(" ");
 function IconCell({ value, label, onChange }: Props) {
+  const t = useTranslations("database.more");
   const v = typeof value === "string" ? value : "";
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -508,11 +520,11 @@ function IconCell({ value, label, onChange }: Props) {
             ))}
           </div>
           <form className="flex items-center gap-2" onSubmit={(e) => (e.preventDefault(), draft.trim() && put(draft, close))}>
-            <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Type or paste any emoji" aria-label="Any emoji" className={smallInput} />
-            <button type="submit" className={btnSoft}>Set</button>
+            <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("emojiPlaceholder")} aria-label={t("anyEmoji")} className={smallInput} />
+            <button type="submit" className={btnSoft}>{t("set")}</button>
           </form>
           {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
-          {v ? <button type="button" className={cx(btnSoft, "self-start")} onClick={() => (onChange(null), close())}>Clear</button> : null}
+          {v ? <button type="button" className={cx(btnSoft, "self-start")} onClick={() => (onChange(null), close())}>{t("clear")}</button> : null}
         </>
       )}
     </Pop>
@@ -522,13 +534,14 @@ function IconCell({ value, label, onChange }: Props) {
 /* ---------- barcode / QR ---------- */
 
 export function CodeSvg({ format, text, size = 28, label }: { format: "qr" | "code39"; text: string; size?: number; label?: string }) {
+  const t = useTranslations("database.more");
   if (format === "qr") {
     const m = qrMatrix(text);
-    if (!m) return <span className="text-xs text-danger-ink">Too long</span>;
+    if (!m) return <span className="text-xs text-danger-ink">{t("tooLong")}</span>;
     const n = m.length + 4;
     const d = m.flatMap((row, r) => row.map((on, c) => (on ? `M${c + 2} ${r + 2}h1v1h-1z` : ""))).join("");
     return (
-      <svg role="img" aria-label={label ?? `QR code of ${text}`} width={size} height={size} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" className="shrink-0 rounded-xs">
+      <svg role="img" aria-label={label ?? t("qrOf", { text })} width={size} height={size} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" className="shrink-0 rounded-xs">
         <rect width={n} height={n} fill="#fff" />
         <path d={d} fill="#000" />
       </svg>
@@ -537,7 +550,7 @@ export function CodeSvg({ format, text, size = 28, label }: { format: "qr" | "co
   const { bars, width } = code39Bars(text);
   const w = width + 20;
   return (
-    <svg role="img" aria-label={label ?? `Barcode of ${text}`} width={(size * w) / 14} height={size} viewBox={`0 0 ${w} 14`} preserveAspectRatio="none" shapeRendering="crispEdges" className="shrink-0 rounded-xs">
+    <svg role="img" aria-label={label ?? t("barcodeOf", { text })} width={(size * w) / 14} height={size} viewBox={`0 0 ${w} 14`} preserveAspectRatio="none" shapeRendering="crispEdges" className="shrink-0 rounded-xs">
       <rect width={w} height={14} fill="#fff" />
       {bars.map(([x, bw], i) => (
         <rect key={i} x={x + 10} y={1} width={bw} height={12} fill="#000" />
@@ -546,14 +559,15 @@ export function CodeSvg({ format, text, size = 28, label }: { format: "qr" | "co
   );
 }
 function BarcodeCell({ prop, value, label, onChange }: Props) {
+  const t = useTranslations("database.more");
   const { format } = barcodeConfig(prop.config);
   const v = typeof value === "string" ? value : "";
   return (
     <span className="flex items-center">
-      <Draft aria-label={label} value={v} placeholder={format === "qr" ? "Text or link" : "A-Z, 0-9, - . $ / + %"} onCommit={(s) => onChange(s.trim() || null)} />
+      <Draft aria-label={label} value={v} placeholder={format === "qr" ? t("textOrLink") : "A-Z, 0-9, - . $ / + %"} onCommit={(s) => onChange(s.trim() || null)} />
       {v ? (
         <RP.Root>
-          <RP.Trigger aria-label={`Show ${v} larger`} className="mr-1 grid shrink-0 place-items-center rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-(--accent-mark)">
+          <RP.Trigger aria-label={t("showLarger", { value: v })} className="mr-1 grid shrink-0 place-items-center rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-(--accent-mark)">
             <CodeSvg format={format} text={v} size={26} />
           </RP.Trigger>
           <RP.Portal>
@@ -571,6 +585,7 @@ function BarcodeCell({ prop, value, label, onChange }: Props) {
 /* ---------- signature ---------- */
 
 function SignaturePad({ onSave, busy }: { onSave: (blob: Blob) => void; busy: boolean }) {
+  const t = useTranslations("database.more");
   const ref = useRef<HTMLCanvasElement>(null);
   const [inked, setInked] = useState(false);
   const last = useRef<[number, number] | null>(null);
@@ -603,7 +618,7 @@ function SignaturePad({ onSave, busy }: { onSave: (blob: Blob) => void; busy: bo
         ref={ref}
         width={320}
         height={140}
-        aria-label="Sign here"
+        aria-label={t("signHere")}
         onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), (last.current = at(e)), draw(e))}
         onPointerMove={draw}
         onPointerUp={() => (last.current = null)}
@@ -611,14 +626,15 @@ function SignaturePad({ onSave, busy }: { onSave: (blob: Blob) => void; busy: bo
       />
       <div className="flex gap-2">
         <button type="button" disabled={!inked || busy} className={btnPrimary} onClick={() => ref.current!.toBlob((b) => b && onSave(b), "image/png")}>
-          {busy ? "Saving…" : "Sign"}
+          {busy ? t("saving") : t("sign")}
         </button>
-        <button type="button" disabled={!inked} className={btnSoft} onClick={clear}>Clear pad</button>
+        <button type="button" disabled={!inked} className={btnSoft} onClick={clear}>{t("clearPad")}</button>
       </div>
     </>
   );
 }
 function SignatureCell({ value, label, onChange, row, people }: Props) {
+  const t = useTranslations("database.more");
   const me = useMe();
   const v = (value && typeof value === "object" ? value : null) as { url: string; by: string; at: string } | null;
   const [busy, setBusy] = useState(false);
@@ -645,7 +661,7 @@ function SignatureCell({ value, label, onChange, row, people }: Props) {
         v ? (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={v.url} alt="Signature" className="h-6 max-w-20 shrink-0 rounded-xs bg-white object-contain" />
+            <img src={v.url} alt={t("signature")} className="h-6 max-w-20 shrink-0 rounded-xs bg-white object-contain" />
             <span className="truncate text-sm text-ink-3">{nameOf(people, v.by)} · {dayOf(v.at)}</span>
           </>
         ) : null
@@ -653,10 +669,10 @@ function SignatureCell({ value, label, onChange, row, people }: Props) {
     >
       {(close) => (
         <>
-          {v ? <p className="text-sm text-ink-3">Signed by {nameOf(people, v.by) || "someone"} on {dayOf(v.at)}. Draw again to replace it.</p> : null}
+          {v ? <p className="text-sm text-ink-3">{t("signedBy", { name: nameOf(people, v.by) || t("someone"), date: dayOf(v.at) })}</p> : null}
           <SignaturePad busy={busy} onSave={(b) => void save(b, close)} />
           {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
-          {v ? <button type="button" className={cx(btnSoft, "self-start")} onClick={() => (onChange(null), close())}>Remove signature</button> : null}
+          {v ? <button type="button" className={cx(btnSoft, "self-start")} onClick={() => (onChange(null), close())}>{t("removeSignature")}</button> : null}
         </>
       )}
     </Pop>

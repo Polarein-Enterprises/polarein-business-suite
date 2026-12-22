@@ -3,6 +3,7 @@
 /*
  * 4B Shared button execution + action list editor, used by both the `button` property column and the `/button` page block.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useTransition } from "react";
 import { ACTOR_TYPES } from "@/lib/props/more";
 import { useRouter } from "next/navigation";
@@ -75,8 +76,6 @@ export async function executeButtonSteps(
   }
 }
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-
 /** Button trigger with built-in confirmation dialog when actions include a confirm step. Errors and success show as a toast. */
 export function RunActionButton({
   label,
@@ -99,6 +98,7 @@ export function RunActionButton({
   const [pending, start] = useTransition();
   const [confirmState, setConfirmState] = useState<{ message: string; okLabel?: string; resolve: (ok: boolean) => void } | null>(null);
   const toast = useUndo(4000);
+  const t = useTranslations("database.buttons");
 
   const click = () => {
     start(async () => {
@@ -115,10 +115,10 @@ export function RunActionButton({
           else window.open(url, "_blank", "noopener,noreferrer");
         },
       });
-      if (!res.ok) return toast.show(`${label || "Button"}: ${res.error}`);
+      if (!res.ok) return toast.show(`${label || t("button")}: ${res.error}`);
       if (res.cancelled) return;
-      const done = [res.added ? `added ${plural(res.added, "row")}` : "", res.updated ? `updated ${plural(res.updated, "row")}` : ""].filter(Boolean).join(", ");
-      toast.show(`${label || "Button"}: ${done || "done"}`);
+      const done = [res.added ? t("added", { count: res.added, s: "s" }) : "", res.updated ? t("updated", { count: res.updated, s: "s" }) : ""].filter(Boolean).join(", ");
+      toast.show(`${label || t("button")}: ${done || t("done")}`);
     });
   };
 
@@ -131,7 +131,7 @@ export function RunActionButton({
         className={className ?? "press inline-flex h-7 items-center gap-1.5 rounded-sm border border-line-strong bg-surface-raised px-2.5 text-sm font-medium text-ink shadow-xs transition-colors hover:bg-hover disabled:opacity-45"}
       >
         <IconPlay size={12} />
-        <span className="truncate">{pending ? "Running…" : label || "Run"}</span>
+        <span className="truncate">{pending ? t("running") : label || t("run")}</span>
       </button>
       <UndoStatus status={toast.status} toast />
       <Dialog
@@ -142,7 +142,7 @@ export function RunActionButton({
             setConfirmState(null);
           }
         }}
-        title="Confirm action"
+        title={t("confirmTitle")}
         description={confirmState?.message}
       >
         {confirmState ? (
@@ -154,7 +154,7 @@ export function RunActionButton({
                 setConfirmState(null);
               }}
             >
-              Cancel
+              {t("cancel")}
             </Button>
             <Button
               variant="primary"
@@ -163,7 +163,7 @@ export function RunActionButton({
                 setConfirmState(null);
               }}
             >
-              {confirmState.okLabel || "Continue"}
+              {confirmState.okLabel || t("continue")}
             </Button>
           </div>
         ) : null}
@@ -196,6 +196,7 @@ export function ButtonActionListEditor({
 }) {
   const [dbs, setDbs] = useState<SimpleDb[]>([]);
   const [propsByDb, setPropsByDb] = useState<Record<string, Prop[]>>({});
+  const t = useTranslations("database.buttons");
 
   useEffect(() => {
     let live = true;
@@ -238,19 +239,19 @@ export function ButtonActionListEditor({
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-ink-2">
               {idx + 1}.{" "}
-              {step.type === "add_row" ? "Add row to table" : step.type === "edit_rows" ? "Edit rows" : step.type === "open_url" ? "Open page or URL" : step.type === "insert_blocks" ? "Insert blocks" : "Ask confirmation"}
+              {t(`step.${step.type}`)}
             </span>
-            <button type="button" aria-label="Remove step" onClick={() => onChange(actions.filter((_, i) => i !== idx))} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+            <button type="button" aria-label={t("removeStep")} onClick={() => onChange(actions.filter((_, i) => i !== idx))} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
               <IconClose size={12} />
             </button>
           </div>
 
           {step.type === "confirm" ? (
-            <input value={step.message} onChange={(e) => setStep(idx, { ...step, message: e.target.value })} placeholder="Confirmation message" aria-label="Confirmation message" className={field} />
+            <input value={step.message} onChange={(e) => setStep(idx, { ...step, message: e.target.value })} placeholder={t("message")} aria-label={t("message")} className={field} />
           ) : null}
 
           {step.type === "open_url" ? (
-            <input value={step.url} onChange={(e) => setStep(idx, { ...step, url: e.target.value })} placeholder="https://… or /p/<id>" aria-label="URL or workspace path" className={field} />
+            <input value={step.url} onChange={(e) => setStep(idx, { ...step, url: e.target.value })} placeholder={t("urlExample")} aria-label={t("urlLabel")} className={field} />
           ) : null}
 
           {step.type === "insert_blocks" ? (
@@ -261,8 +262,8 @@ export function ButtonActionListEditor({
                 setStep(idx, { type: "insert_blocks", blocks: (lines.length ? lines : [""]).slice(0, 20).map((text) => ({ type: "paragraph", text })) });
               }}
               rows={2}
-              placeholder="One paragraph per line to insert below"
-              aria-label="Blocks to insert"
+              placeholder={t("linesExample")}
+              aria-label={t("blocksLabel")}
               className={cx(fieldClass, "border-line-input p-2 text-sm")}
             />
           ) : null}
@@ -272,16 +273,16 @@ export function ButtonActionListEditor({
               {step.type === "edit_rows" && rowContext ? (
                 <label className="flex items-center gap-2 text-xs text-ink-2">
                   <input type="checkbox" checked={Boolean(step.onlyCurrentRow)} onChange={(e) => setStep(idx, { ...step, onlyCurrentRow: e.target.checked })} className="size-3.5 accent-(--accent)" />
-                  Edit the clicked row
+                  {t("editClicked")}
                 </label>
               ) : null}
               {step.type === "add_row" || !step.onlyCurrentRow ? (
-                <select value={step.databaseId ?? ""} aria-label="Table" onChange={(e) => setStep(idx, { ...step, databaseId: e.target.value })} className={field}>
-                  {!step.databaseId ? <option value="">Choose table…</option> : null}
+                <select value={step.databaseId ?? ""} aria-label={t("table")} onChange={(e) => setStep(idx, { ...step, databaseId: e.target.value })} className={field}>
+                  {!step.databaseId ? <option value="">{t("chooseTable")}</option> : null}
                   {dbs.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.iconEmoji ? `${d.iconEmoji} ` : ""}
-                      {d.title || "Untitled"}
+                      {d.title || t("untitled")}
                     </option>
                   ))}
                 </select>
@@ -290,7 +291,7 @@ export function ButtonActionListEditor({
                 <Filters value={step.filters ?? []} onChange={(filters) => setStep(idx, { ...step, filters })} d={{ props: propsByDb[step.databaseId] ?? [], people: [] }} />
               ) : null}
               {step.type === "add_row" ? (
-                <input value={step.title ?? ""} onChange={(e) => setStep(idx, { ...step, title: e.target.value })} placeholder="New row title (optional)" aria-label="New row title" className={field} />
+                <input value={step.title ?? ""} onChange={(e) => setStep(idx, { ...step, title: e.target.value })} placeholder={t("rowTitleOptional")} aria-label={t("rowTitle")} className={field} />
               ) : null}
               <PresetValuesEditor props={propsByDb[step.databaseId ?? defaultDatabaseId ?? ""] ?? []} values={step.values ?? {}} onChange={(values) => setStep(idx, { ...step, values })} />
             </div>
@@ -305,21 +306,21 @@ export function ButtonActionListEditor({
 
       <div className="flex flex-wrap gap-1.5 pt-1">
         <Button size="sm" icon={<IconPlus size={12} />} onClick={() => addStep("add_row")}>
-          Add row
+          {t("addRow")}
         </Button>
         <Button size="sm" icon={<IconPlus size={12} />} onClick={() => addStep("edit_rows")}>
-          Edit rows
+          {t("editRows")}
         </Button>
         {allowInsertBlocks ? (
           <Button size="sm" icon={<IconPlus size={12} />} onClick={() => addStep("insert_blocks")}>
-            Insert blocks
+            {t("insertBlocks")}
           </Button>
         ) : null}
         <Button size="sm" icon={<IconPlus size={12} />} onClick={() => addStep("open_url")}>
-          Open URL
+          {t("openUrl")}
         </Button>
         <Button size="sm" icon={<IconPlus size={12} />} onClick={() => addStep("confirm")}>
-          Confirm
+          {t("confirm")}
         </Button>
       </div>
     </div>
@@ -337,6 +338,7 @@ function PresetValuesEditor({
 }) {
   const editable = props.filter((p) => p.type !== "title" && p.type !== "formula" && p.type !== "rollup" && p.type !== "button" && p.type !== "subtable" && !ACTOR_TYPES.has(p.type) && p.type !== "sla" && p.type !== "status_history" && !p.type.startsWith("created_") && !p.type.startsWith("edited_") && p.type !== "unique_id");
   const entries = Object.entries(values);
+  const t = useTranslations("database.buttons");
   const addField = () => {
     const unused = editable.find((p) => !(p.id in values));
     if (!unused) return;
@@ -371,7 +373,7 @@ function PresetValuesEditor({
                 onChange={(e) => onChange({ ...values, [propId]: e.target.value })}
                 className={cx(small, "min-w-0 flex-1")}
               >
-                <option value="">(clear)</option>
+                <option value="">{t("clear")}</option>
                 {p.options.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name}
@@ -386,7 +388,7 @@ function PresetValuesEditor({
                   const next = p?.type === "checkbox" ? raw === "true" : p?.type === "number" && raw && !Number.isNaN(Number(raw)) ? Number(raw) : raw;
                   onChange({ ...values, [propId]: next });
                 }}
-                placeholder="@today, @month, @me, or value"
+                placeholder={t("valueExample")}
                 className={cx(small, "min-w-0 flex-1")}
               />
             )}
@@ -397,7 +399,7 @@ function PresetValuesEditor({
                 delete copy[propId];
                 onChange(copy);
               }}
-              aria-label="Remove field value"
+              aria-label={t("removeValue")}
               className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink"
             >
               <IconClose size={11} />
@@ -407,7 +409,7 @@ function PresetValuesEditor({
       })}
       {editable.length > entries.length ? (
         <button type="button" onClick={addField} className="h-7 w-fit rounded-sm px-1.5 text-xs text-ink-3 hover:bg-hover hover:text-ink">
-          + Set field value
+          {t("setValue")}
         </button>
       ) : null}
     </div>

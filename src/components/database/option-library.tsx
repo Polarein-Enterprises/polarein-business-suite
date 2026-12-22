@@ -4,11 +4,14 @@
  * The workspace option library on the client: every Select, Multi-select and Status option made in this workspace
  * (src/server/workspace-options.ts), loaded when a picker or an option menu opens, and the "Created by" line.
  */
-import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
+import { useCallback, useEffect, useState } from "react";
 import { optionLibrary } from "@/server/database-actions";
 import type { LibraryOption } from "@/server/workspace-options";
 import type { PropOption } from "@/lib/props/types";
 import { Avatar } from "@/components/ui/Avatar";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatDate } from "@/lib/format";
 
 type Library = { options: LibraryOption[]; names: Record<string, string> };
 const empty: Library = { options: [], names: {} };
@@ -32,16 +35,23 @@ export function useLibrary(active: boolean): Library {
   return lib;
 }
 
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-
 /** "Created by Aman · 17 Dec 2026", the same text the tooltips show. */
-export function createdText(o: Pick<PropOption, "createdBy" | "createdAt">, names: Record<string, string>) {
-  return `Created by ${(o.createdBy && names[o.createdBy]) || "Unknown"}${o.createdAt ? ` · ${day(o.createdAt)}` : ""}`;
+export function useCreatedText() {
+  const t = useTranslations("database.optionLibrary");
+  const locale = useUserLocale();
+  return useCallback(
+    (o: Pick<PropOption, "createdBy" | "createdAt">, names: Record<string, string>) => {
+      const day = o.createdAt ? formatDate(o.createdAt, locale, { locale: "en-GB", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }) : "";
+      return t("createdBy", { name: (o.createdBy && names[o.createdBy]) || t("unknown"), when: day ? ` · ${day}` : "" });
+    },
+    [t, locale],
+  );
 }
 
 /** The small "Created by" line with the creator's avatar. */
 export function CreatedBy({ option, names }: { option: Pick<PropOption, "createdBy" | "createdAt">; names: Record<string, string> }) {
   const who = (option.createdBy && names[option.createdBy]) || null;
+  const createdText = useCreatedText();
   return (
     <p className="mb-2 flex items-center gap-1.5 px-1 text-xs text-ink-3">
       {who ? <Avatar seed={option.createdBy!} name={who} size="xs" /> : null}
