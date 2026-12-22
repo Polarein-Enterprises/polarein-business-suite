@@ -469,6 +469,12 @@ export async function setActionDone(user: User, itemId: string, done: boolean) {
 export async function addActionItem(user: User, meetingId: string, raw: unknown) {
   await requireMeeting(user, meetingId, "edit", "action_items");
   const p = itemPatch.extend({ text: z.string().trim().min(1, "An action item needs text.").max(300) }).parse(raw);
+  if (p.ownerUserId) {
+    // As updateActionItem does.
+    const [u] = await db.select({ name: users.name }).from(users).where(and(eq(users.id, p.ownerUserId), eq(users.workspaceId, user.workspaceId)));
+    if (!u) throw new MeetingError("VALIDATION", "Pick someone in this organisation.");
+    p.ownerName ??= u.name;
+  }
   const [last] = await db.select({ p: meetingActionItems.position }).from(meetingActionItems).where(eq(meetingActionItems.meetingId, meetingId)).orderBy(sql`${meetingActionItems.position} collate "C" desc`).limit(1);
   const [row] = await db.insert(meetingActionItems).values({ ...p, status: "proposed", meetingId, source: "person", createdBy: user.id, position: generateKeyBetween(last?.p ?? null, null) }).returning();
   await recount(db, meetingId);

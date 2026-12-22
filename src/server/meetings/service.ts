@@ -15,6 +15,7 @@ import { consentFor, effectiveProvider, NO_PROVIDER, type SttProviderId } from "
 import { BLANK_SNAPSHOT, titleFromPattern } from "../../lib/meetings/templates";
 import { delayMetrics, echoIds, labelFor, mergeGaps, recordedMs, splitLong, wordCount, type Seg } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
+import { withoutOutsideMentions } from "../outsiders";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
 import { PLATFORM_IDS } from "../../lib/integrations";
 import { notetakerView } from "../../lib/meetings/notetaker";
@@ -822,7 +823,7 @@ export async function getMyNotes(user: User, meetingId: string) {
 /** Autosave with optimistic versioning (spec Live logic 7): a stale base version is a CONFLICT carrying the server copy. */
 export async function saveMyNotes(user: User, meetingId: string, baseVersion: number, content: unknown) {
   const { n } = await myNotepad(user, meetingId);
-  const blocks = blocksSchema.parse(content) as NoteBlock[];
+  const blocks = (await withoutOutsideMentions(user.workspaceId, blocksSchema.parse(content))) as NoteBlock[];
   if (Buffer.byteLength(JSON.stringify(blocks)) > MAX_NOTES_BYTES) throw new MeetingError("LIMIT", "These notes are over 500 KB. Split them into another meeting or page.");
   const r = await db
     .update(meetingNotes)
@@ -844,7 +845,10 @@ async function editEnhanced(user: User, meetingId: string, fn: (c: NoteBlock[]) 
   await db.update(meetingNotes).set({ enhancedContent: next, updatedAt: new Date() }).where(eq(meetingNotes.id, n.id));
   return next;
 }
-export const saveEnhancedNotes = (user: User, meetingId: string, content: unknown) => editEnhanced(user, meetingId, () => blocksSchema.parse(content) as NoteBlock[]);
+export const saveEnhancedNotes = async (user: User, meetingId: string, content: unknown) => {
+  const blocks = (await withoutOutsideMentions(user.workspaceId, blocksSchema.parse(content))) as NoteBlock[];
+  return editEnhanced(user, meetingId, () => blocks);
+};
 export const keepAiBlocks = (user: User, meetingId: string, ids: string[] | "all") => editEnhanced(user, meetingId, (c) => keepBlocks(c, ids));
 export const removeAiBlocks = (user: User, meetingId: string, ids: string[] | "all") => editEnhanced(user, meetingId, (c) => removeBlocks(c, ids));
 

@@ -18,7 +18,7 @@ import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { onlyViewable } from "./relations";
 import { hiddenPropIds } from "./hidden-props";
-import { withoutOutsiders } from "./prop-access";
+import { withoutOutsiders } from "./outsiders";
 import { loadProps, nextRowNumbers, recompute } from "./table-engine";
 
 const { pages, pageDocs, rowTemplates, databaseViews } = schema;
@@ -60,7 +60,7 @@ export async function listRowTemplates(databaseId: string): Promise<RowTemplate[
 }
 
 /** Defaults sent by the client: known, editable columns only; each value a token or a value its column takes. */
-async function checkDefaults(databaseId: string, raw: Record<string, unknown>) {
+async function checkDefaults(workspaceId: string, databaseId: string, raw: Record<string, unknown>) {
   const props = await loadProps(db, databaseId);
   const out: Record<string, unknown> = {};
   for (const [id, v] of Object.entries(raw)) {
@@ -71,7 +71,7 @@ async function checkDefaults(databaseId: string, raw: Record<string, unknown>) {
       continue;
     }
     try {
-      const c = cleanValue(p, v);
+      const c = await withoutOutsiders(workspaceId, p.type, cleanValue(p, v));
       if (c !== null) out[id] = c;
     } catch (e) {
       throw new AppError("VALIDATION", `${p.name}: ${(e as Error).message}`);
@@ -92,7 +92,7 @@ export async function saveRowTemplate(databaseId: string, input: z.input<typeof 
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
     const v = templateInput.parse(input);
-    const defaults = await checkDefaults(database.id, v.defaults);
+    const defaults = await checkDefaults(user.workspaceId, database.id, v.defaults);
     if (v.contentPageId) await requirePage(user, v.contentPageId, "view");
     if (input.id) {
       const [t] = await db

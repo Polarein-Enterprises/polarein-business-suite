@@ -19,7 +19,7 @@ import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
 import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes } from "./pages";
-import { outsiders } from "./prop-access";
+import { withoutOutsideMentions } from "./outsiders";
 import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
 import { liveLink } from "./public-share";
@@ -595,24 +595,6 @@ export async function commentOp(pageId: string, input: CommentOp): Promise<Resul
       }
     }
   }, false);
-}
-
-async function withoutOutsideMentions(workspaceId: string, body: unknown) {
-  // A mention is {type:"mention", props:{kind:"user", id}}; `userId` is accepted too.
-  const who = (n: unknown): unknown => {
-    const o = n as { type?: unknown; props?: { kind?: unknown; id?: unknown; userId?: unknown } } | null;
-    return o?.type === "mention" ? (o.props?.userId ?? (o.props?.kind === "user" ? o.props.id : undefined)) : undefined;
-  };
-  const ids: unknown[] = [];
-  const walk = (n: unknown, drop: Set<string>): unknown => {
-    if (Array.isArray(n)) return n.filter((x) => !drop.has(String(who(x)).toLowerCase())).map((x) => walk(x, drop));
-    if (!n || typeof n !== "object") return n;
-    if (who(n) !== undefined) ids.push(who(n));
-    return Object.fromEntries(Object.entries(n).map(([k, v]) => [k, walk(v, drop)]));
-  };
-  walk(body, new Set());
-  const drop = await outsiders(workspaceId, ids);
-  return drop.size ? walk(body, drop) : body;
 }
 
 /** A store call's outcome without a rejected promise left waiting while collab syncs (Node would call it unhandled). */

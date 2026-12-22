@@ -21,7 +21,7 @@ import { notInlineTable } from "./page-filters";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { rowWritten } from "./table-engine";
-import { withoutOutsiders } from "./prop-access";
+import { withoutOutsiders } from "./outsiders";
 
 const { pages, databaseProps, teamspaces, teamspaceMembers, users, savedComponents } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };

@@ -3,7 +3,7 @@
  * a cell is editing its row (a row follows the table's access unless it has its own). Kept apart from the "use server"
  * actions so the rules can be tested with a given user.
  */
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Prop } from "@/lib/db-props";
 import type { OrgRole } from "@/lib/org";
@@ -14,23 +14,6 @@ import { AppError, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
 
 const uuid = z.uuid();
-
-/** Which of these ids are users of another organisation. An id that is nobody's is not listed, so it stays as before. */
-export async function outsiders(workspaceId: string, ids: unknown[]): Promise<Set<string>> {
-  const given = ids.filter((x): x is string => uuid.safeParse(x).success);
-  if (!given.length) return new Set();
-  const found = await db.select({ id: schema.users.id }).from(schema.users).where(and(inArray(schema.users.id, given), ne(schema.users.workspaceId, workspaceId)));
-  return new Set(found.map((u) => u.id));
-}
-
-/** A cleaned person value without other organisations' users; null when none is left. Other columns pass through. */
-export async function withoutOutsiders(workspaceId: string, type: string, value: unknown): Promise<unknown> {
-  if (type !== "person" || !Array.isArray(value)) return value;
-  const out = await outsiders(workspaceId, value);
-  if (!out.size) return value;
-  const kept = value.filter((id) => !out.has(String(id).toLowerCase()));
-  return kept.length ? kept : null;
-}
 
 async function load(propId: string) {
   const [prop] = await db.select().from(schema.databaseProps).where(eq(schema.databaseProps.id, uuid.parse(propId)));
