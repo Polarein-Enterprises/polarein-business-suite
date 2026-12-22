@@ -11,7 +11,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { atLeast, canExpire, expiryFor, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, type Level, type LinkLevel } from "@/lib/access";
+import { atLeast, canExpire, isClient, expiryFor, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, type Level, type LinkLevel } from "@/lib/access";
 import { clientIp } from "@/lib/forms";
 import { signCollabToken } from "@/lib/collab-token";
 import type { TokenReply } from "@/lib/offline-cleanup";
@@ -21,7 +21,8 @@ import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes } from 
 import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
 import { liveLink } from "./public-share";
-import { grantableUsers } from "./share-policy";
+import { grantableTeams, grantableUsers, MAX_SHARES_PER_PAGE, MAX_SUBPAGES, subpageIds } from "./share-policy";
+import { writeAudit } from "./audit";
 import { appOrigin } from "./app-url";
 import { readSettings } from "@/lib/appearance";
 import { canManageOrg } from "@/lib/org";
@@ -30,7 +31,7 @@ import { meetingAccess } from "./meetings/core";
 import { deliver, emailConfig, emailReady, sentLastHour } from "./mailer";
 import { getCurrentUser, type CurrentUser } from "./session";
 
-const { pages, pageShares, shareLinks, users, teamspaces, teamspaceMembers, auditLog } = schema;
+const { pages, pageShares, shareLinks, users, teamspaces, teamspaceMembers, teams, auditLog } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
 async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> {
@@ -54,7 +55,7 @@ const audit = (user: CurrentUser | null, workspaceId: string, pageId: string, ac
 
 export type ShareEntry = {
   key: string;
-  kind: "user" | "teamspace" | "teamspace-role" | "owner";
+  kind: "user" | "teamspace" | "team" | "teamspace-role" | "owner";
   id: string;
   name: string;
   sub: string;
@@ -77,17 +78,26 @@ export async function getShareState(pageId: string) {
     const { page } = a;
     const chain = await chainOf(id);
     const ids = chain.map((c) => c.id);
-    const [allShares, titles, people, spaces, link, requests] = await Promise.all([
-      db.select({ id: pageShares.id, pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, expiresAt: pageShares.expiresAt }).from(pageShares).where(inArray(pageShares.pageId, ids)),
+    const client = isClient(user); // 7.6 AC-6: a client sees the page, never who else has it or its link
+    const [allShares, titles, people, spaces, link, requests, orgTeams, subs] = await Promise.all([
+      db.select({ id: pageShares.id, pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, workspaceWide: pageShares.workspaceWide, expiresAt: pageShares.expiresAt }).from(pageShares).where(inArray(pageShares.pageId, ids)),
       db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)),
-      db.select({ id: users.id, name: users.name, email: emailFor(user), role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))).orderBy(asc(users.name)),
+      db.select({ id: users.id, name: users.name, email: emailFor(user), role: users.role, company: sql<string | null>`(select c.name from client_companies c where c.id = ${users.clientCompanyId})` }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt))).orderBy(asc(users.name)),
       db
         .select({ id: teamspaces.id, name: teamspaces.name, members: sql<number>`(select count(*)::int from teamspace_members m where m.teamspace_id = ${teamspaces.id})` })
         .from(teamspaces)
         .where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt)))
         .orderBy(asc(teamspaces.name)),
-      liveLink(id),
+      client ? null : liveLink(id),
       a.canShare ? pendingRequests(id) : [],
+      a.canShare
+        ? db
+            .select({ id: teams.id, name: teams.name, kind: teams.kind, members: sql<number>`(select count(*)::int from team_members m where m.team_id = ${teams.id})` })
+            .from(teams)
+            .where(eq(teams.workspaceId, user.workspaceId))
+            .orderBy(asc(teams.name))
+        : [],
+      a.canShare ? subpageIds(user.workspaceId, id) : [],
     ]);
     const shares = allShares.filter(isLive); // an ended share no longer applies (and isn't listed)
     const clients = canShareWithClients(await orgSecurity(user.workspaceId), user.role);
@@ -95,6 +105,7 @@ export async function getShareState(pageId: string) {
     const title = new Map(titles.map((t) => [t.id, t.title || "Untitled"]));
     const person = new Map(people.map((p) => [p.id, p]));
     const space = new Map(spaces.map((t) => [t.id, t]));
+    const teamById = new Map(orgTeams.map((t) => [t.id, t]));
     const entries: ShareEntry[] = [];
     const owner = a.ownerId ? person.get(a.ownerId) : undefined;
     // The owner's real level: always Full on My pages; on a teamspace page a demoted creator shows what they actually have.
@@ -103,22 +114,26 @@ export async function getShareState(pageId: string) {
       const [ou] = await db.select().from(users).where(eq(users.id, a.ownerId));
       ownerLevel = ou ? ((await pageAccess(ou, id))?.level ?? null) : null;
     }
-    if (a.ownerId) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? "Owner", sub: [owner?.email, ownerLevel ? "" : "No access"].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null });
-    if (page.teamspaceId && !cut) {
+    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? "Owner", sub: [owner?.email, ownerLevel ? "" : "No access"].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null });
+    if (page.teamspaceId && !cut && !client) {
       const ts = space.get(page.teamspaceId);
       entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: `Everyone in ${ts?.name ?? "the teamspace"}`, sub: "Owners: Full access · Members: Can edit · Viewers: Can view · Guests: only if invited", level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null });
     }
     let workspace: { level: Level; shareId: string | null; from: string | null } | null = null;
     for (const [principal, g] of grants) {
-      const [kind, pid] = principal.split(":") as ["user" | "ts" | "ws", string];
-      const own = kind === "ws" ? shares.find((s) => s.pageId === id && s.workspaceWide) : shares.find((s) => s.pageId === id && (kind === "user" ? s.userId === pid : s.teamspaceId === pid));
+      const [kind, pid] = principal.split(":") as ["user" | "ts" | "team" | "ws", string];
+      if (client) continue;
+      const own = kind === "ws" ? shares.find((s) => s.pageId === id && s.workspaceWide) : shares.find((s) => s.pageId === id && (kind === "user" ? s.userId === pid : kind === "team" ? s.teamId === pid : s.teamspaceId === pid));
       const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? "a parent page" };
       const base = { level: g.level, from, shareId: own?.id ?? null, expiresAt: own?.expiresAt?.toISOString() ?? null };
       if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? "a parent page") };
       else if (kind === "user") {
         if (pid === a.ownerId) continue; // listed once, as the owner
         const p = person.get(pid);
-        entries.push({ key: principal, kind: "user", id: pid, name: p?.name ?? "Someone", sub: p?.email ?? "", ...base });
+        entries.push({ key: principal, kind: "user", id: pid, name: p?.name ?? "Someone", sub: [p?.company, p?.email].filter(Boolean).join(" · "), ...base });
+      } else if (kind === "team") {
+        const t = teamById.get(pid);
+        entries.push({ key: principal, kind: "team", id: pid, name: t?.name ?? "A team", sub: t ? `${t.members} ${t.members === 1 ? "person" : "people"}${t.kind === "clients" ? " · Clients" : ""}` : "Team", ...base });
       } else {
         const t = space.get(pid);
         entries.push({ key: principal, kind: "teamspace", id: pid, name: `${t?.name ?? "A teamspace"} members`, sub: `${t?.members ?? 0} people`, ...base });
@@ -148,8 +163,12 @@ export async function getShareState(pageId: string) {
       requests,
       // Guests (clients) are offered only where the organisation lets this person share with them; anyone who already has access stays listed above.
       // Only people who can share see who could be added (and, for guests, never other people's emails).
-      people: (a.canShare ? people.filter((p) => p.role !== "guest" || clients) : []).map((p) => ({ id: p.id, name: p.name, email: p.email, guest: p.role === "guest" })),
+      people: (a.canShare ? people.filter((p) => p.role !== "guest" || clients) : []).map((p) => ({ id: p.id, name: p.name, email: p.email, guest: p.role === "guest", company: p.company })),
       teamspaces: (a.canShare ? spaces : []).map((t) => ({ id: t.id, name: t.name, members: t.members })),
+      // 7.6 AC-4: teams as groups; a clients team only where the organisation lets this person share with clients.
+      teams: orgTeams.filter((t) => t.kind !== "clients" || clients).map((t) => ({ id: t.id, name: t.name, members: t.members, clients: t.kind === "clients" })),
+      /** Pages under this one that "Include subpages" would share (plain pages and meetings that exist now). */
+      subpages: Math.min(subs.length, MAX_SUBPAGES),
     };
   }, false);
 }
@@ -187,7 +206,8 @@ async function pendingRequests(pageId: string) {
 
 /* Sharing ---------------------------------------------------------------------------------------------- */
 
-const principal = z.object({ kind: z.enum(["user", "teamspace"]), id: uuid });
+const principal = z.object({ kind: z.enum(["user", "teamspace", "team"]), id: uuid });
+const CLIENT_ACTIONS = ["comment", "approve", "forms"] as const;
 const day = z.iso.date("Use a valid date.");
 
 /** Only Full access gives or changes Full access; an Editor who may share can't hand out more than that, or touch the owner. */
@@ -209,37 +229,104 @@ function expiryOf(lv: Level, expiresOn: string | null | undefined) {
  * `expiresOn` ends a Viewer or Commenter share on that day. `notify` adds an Inbox notification for each person (and an
  * email only through the workspace's own opt-in mail setup, as the Send dialog does).
  */
-export async function invite(pageId: string, input: { principals: { kind: "user" | "teamspace"; id: string }[]; level: Level; expiresOn?: string | null; notify?: { message: string } | null }) {
+export async function invite(
+  pageId: string,
+  input: { principals: { kind: "user" | "teamspace" | "team"; id: string }[]; level: Level; expiresOn?: string | null; notify?: { message: string } | null; includeSubpages?: boolean; clientActions?: ("comment" | "approve" | "forms")[] },
+) {
   return run(async () => {
     const user = await getCurrentUser();
     const a = await requireSharer(user, uuid.parse(pageId));
     const page = a.page;
     const v = z
-      .object({ principals: z.array(principal).min(1, "Pick someone to invite.").max(50), level, expiresOn: day.nullish(), notify: z.object({ message: z.string().max(2000, "Keep the message under 2,000 characters.") }).nullish() })
+      .object({
+        principals: z.array(principal).min(1, "Pick someone to invite.").max(50),
+        level,
+        expiresOn: day.nullish(),
+        notify: z.object({ message: z.string().max(2000, "Keep the message under 2,000 characters.") }).nullish(),
+        includeSubpages: z.boolean().default(false),
+        clientActions: z.array(z.enum(CLIENT_ACTIONS)).max(CLIENT_ACTIONS.length).default([]),
+      })
       .parse(input);
     guardFull(a, v.level);
+    // AC-4: never more access than the person giving it has.
+    if (!atLeast(a.level, v.level)) throw new AppError("FORBIDDEN", "You can't give more access than you have.");
     const expiresAt = expiryOf(v.level, v.expiresOn);
-    const userIds = v.principals.filter((p) => p.kind === "user").map((p) => p.id);
-    const tsIds = v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id);
+    const userIds = [...new Set(v.principals.filter((p) => p.kind === "user").map((p) => p.id))];
+    const tsIds = [...new Set(v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id))];
+    const teamIds = [...new Set(v.principals.filter((p) => p.kind === "team").map((p) => p.id))];
     if (!page.teamspaceId && a.ownerId && userIds.includes(a.ownerId)) throw new AppError("VALIDATION", "The owner already has full access.");
-    const [okUsers, okTs] = await Promise.all([
+    const [okUsers, okTs, okTeams] = await Promise.all([
       grantableUsers(user, userIds, v.level),
       tsIds.length ? db.select({ id: teamspaces.id }).from(teamspaces).where(and(inArray(teamspaces.id, tsIds), eq(teamspaces.workspaceId, user.workspaceId))) : [],
+      grantableTeams(user, teamIds, v.level),
     ]);
     if (okTs.length !== tsIds.length) throw new AppError("VALIDATION", "A teamspace you picked isn't in this workspace.");
-    // Taking Full access from someone is Full access's job too.
-    const existing = await db.select({ level: pageShares.level }).from(pageShares).where(and(eq(pageShares.pageId, page.id), or(userIds.length ? inArray(pageShares.userId, userIds) : undefined, tsIds.length ? inArray(pageShares.teamspaceId, tsIds) : undefined)));
+    // Taking Full access from someone is Full access's job too; and a page holds at most 200 shares.
+    const existing = await db
+      .select({ level: pageShares.level })
+      .from(pageShares)
+      .where(and(eq(pageShares.pageId, page.id), or(userIds.length ? inArray(pageShares.userId, userIds) : undefined, tsIds.length ? inArray(pageShares.teamspaceId, tsIds) : undefined, teamIds.length ? inArray(pageShares.teamId, teamIds) : undefined)));
     guardFull(a, ...existing.map((e) => e.level));
+    const [{ n: shareCount }] = await db.select({ n: sql<number>`count(*)::int` }).from(pageShares).where(eq(pageShares.pageId, page.id));
+    const fresh = userIds.length + tsIds.length + teamIds.length - existing.length;
+    if (shareCount + fresh > MAX_SHARES_PER_PAGE) throw new AppError("LIMIT", `A page can be shared with at most ${MAX_SHARES_PER_PAGE} people and groups.`);
+
+    // Client shares: the people (a guest with a company) and clients teams that get the client actions and, if asked, the subpages.
+    const clientUsers = okUsers.filter((u) => u.role === "guest" && u.clientCompanyId);
+    const clientTeams = okTeams.filter((t) => t.kind === "clients");
+    const hasClient = clientUsers.length + clientTeams.length > 0;
+    const actions = hasClient ? [...new Set(v.clientActions)] : [];
+    const batchId = v.includeSubpages && hasClient ? randomUUID() : null;
+    // Subpages are shared only where this person could share them too, at no more than their own level there.
+    const subs: string[] = [];
+    if (batchId) {
+      const ids = await subpageIds(user.workspaceId, page.id);
+      if (ids.length > MAX_SUBPAGES) throw new AppError("LIMIT", `This page has more than ${MAX_SUBPAGES} subpages. Share them in smaller groups.`);
+      for (const sid of ids) {
+        const sa = await pageAccess(user, sid);
+        if (!sa?.canShare || !atLeast(sa.level, v.level)) continue;
+        const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(pageShares).where(eq(pageShares.pageId, sid));
+        if (n + clientUsers.length + clientTeams.length > MAX_SHARES_PER_PAGE) throw new AppError("LIMIT", `A subpage already has ${MAX_SHARES_PER_PAGE} shares.`);
+        subs.push(sid);
+      }
+    }
     await db.transaction(async (tx) => {
-      for (const u of okUsers)
-        await tx.insert(pageShares).values({ pageId: page.id, userId: u.id, level: v.level, expiresAt, createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: v.level, expiresAt } });
+      for (const u of okUsers) {
+        const isC = clientUsers.includes(u);
+        const acts = isC ? actions : [];
+        const batch = isC ? batchId : null;
+        await tx.insert(pageShares).values({ pageId: page.id, userId: u.id, level: v.level, expiresAt, createdBy: user.id, clientActions: acts, batchId: batch }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: v.level, expiresAt, clientActions: acts, batchId: batch } });
+      }
       for (const t of okTs)
         await tx.insert(pageShares).values({ pageId: page.id, teamspaceId: t.id, level: v.level, expiresAt, createdBy: user.id }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.teamspaceId], set: { level: v.level, expiresAt } });
-      await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: page.id, action: "share.add", detail: { level: v.level, users: userIds, teamspaces: tsIds, expiresAt, notified: Boolean(v.notify) } });
+      for (const t of okTeams) {
+        const isC = t.kind === "clients";
+        const acts = isC ? actions : [];
+        const batch = isC ? batchId : null;
+        await tx.insert(pageShares).values({ pageId: page.id, teamId: t.id, level: v.level, expiresAt, createdBy: user.id, clientActions: acts, batchId: batch }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.teamId], set: { level: v.level, expiresAt, clientActions: acts, batchId: batch } });
+      }
+      for (const sid of subs) {
+        for (const u of clientUsers)
+          await tx.insert(pageShares).values({ pageId: sid, userId: u.id, level: v.level, expiresAt, createdBy: user.id, clientActions: actions, batchId }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.userId], set: { level: v.level, expiresAt, clientActions: actions, batchId } });
+        for (const t of clientTeams)
+          await tx.insert(pageShares).values({ pageId: sid, teamId: t.id, level: v.level, expiresAt, createdBy: user.id, clientActions: actions, batchId }).onConflictDoUpdate({ target: [pageShares.pageId, pageShares.teamId], set: { level: v.level, expiresAt, clientActions: actions, batchId } });
+      }
+      await writeAudit(tx, {
+        workspaceId: user.workspaceId,
+        actorId: user.id,
+        actorLabel: user.name,
+        action: "share.add",
+        pageId: page.id,
+        targetType: "page",
+        targetId: page.id,
+        targetLabel: page.title || "Untitled",
+        detail: { level: v.level, users: userIds, teamspaces: tsIds, teams: teamIds, expiresAt, notified: Boolean(v.notify), ...(hasClient ? { clientActions: actions } : {}), ...(batchId ? { batchId, subpages: subs } : {}) },
+      });
       // A pending request from someone just invited is answered by the invite.
       if (userIds.length) await tx.update(schema.pageAccessRequests).set({ status: "approved", level: v.level, resolvedBy: user.id, resolvedAt: new Date() }).where(and(eq(schema.pageAccessRequests.pageId, page.id), inArray(schema.pageAccessRequests.userId, userIds), eq(schema.pageAccessRequests.status, "pending")));
     });
     if (v.notify) await notifyShared(user, page, okUsers.filter((u) => u.id !== user.id), v.level, v.notify.message.trim());
+    return { subpages: subs.length };
   });
 }
 
@@ -276,12 +363,27 @@ export async function setShare(pageId: string, shareId: string, newLevel: Level 
     const [share] = await db.select().from(pageShares).where(and(eq(pageShares.id, uuid.parse(shareId)), eq(pageShares.pageId, page.id)));
     if (!share) throw new AppError("NOT_FOUND", "That share is already gone.");
     guardFull(a, share.level, lv);
+    if (lv && !atLeast(a.level, lv)) throw new AppError("FORBIDDEN", "You can't give more access than you have."); // AC-4
+    if (lv && !atLeast("comment", lv) && (await isClientShare(share))) throw new AppError("VALIDATION", "Clients can have at most Commenter access.");
     if (lv) {
       const expiresAt = expiresOn === undefined ? (canExpire(lv) ? share.expiresAt : null) : expiryOf(lv, expiresOn);
       await db.update(pageShares).set({ level: lv, expiresAt }).where(eq(pageShares.id, share.id));
     } else await db.delete(pageShares).where(eq(pageShares.id, share.id));
-    await audit(user, user.workspaceId, page.id, lv ? "share.change" : "share.remove", { userId: share.userId, teamspaceId: share.teamspaceId, workspaceWide: share.workspaceWide, from: share.level, to: lv });
+    await audit(user, user.workspaceId, page.id, lv ? "share.change" : "share.remove", { userId: share.userId, teamspaceId: share.teamspaceId, teamId: share.teamId, workspaceWide: share.workspaceWide, from: share.level, to: lv });
   });
+}
+
+/** A share to a client (a guest with a client company) or to a clients team. */
+async function isClientShare(share: { userId: string | null; teamId: string | null }) {
+  if (share.userId) {
+    const [u] = await db.select({ c: users.clientCompanyId }).from(users).where(eq(users.id, share.userId));
+    return Boolean(u?.c);
+  }
+  if (share.teamId) {
+    const [t] = await db.select({ k: teams.kind }).from(teams).where(eq(teams.id, share.teamId));
+    return t?.k === "clients";
+  }
+  return false;
 }
 
 /**

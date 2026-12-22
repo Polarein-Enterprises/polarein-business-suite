@@ -18,6 +18,7 @@ import { fieldClass, selectAutoClass } from "@/components/ui/Input";
 import { canExpire, LEVELS, LINK_LEVELS, ROLE_LABEL, type Level, type LinkLevel } from "@/lib/access";
 import { setShareSettings, transferOwnership, resolveRequest } from "@/server/access-actions";
 import { rankPeople } from "@/lib/people-search";
+import { explainAccess } from "@/server/access-summary-actions";
 import { getShareState, getShareSummary, invite, setGeneral, setRestricted, setShare, type ShareEntry, type ShareState } from "@/server/share-actions";
 
 /** Opens the page history panel from the Share popover (PageMenu listens). */
@@ -37,7 +38,7 @@ function fromLabel(e: ShareEntry) {
   return e.from.kind === "teamspace" ? "Teamspace" : e.from.kind === "owner" ? "Owner" : "";
 }
 
-type Opt = { kind: "user" | "teamspace"; id: string; name: string; sub: string; guest?: boolean };
+type Opt = { kind: "user" | "teamspace" | "team"; id: string; name: string; sub: string; guest?: boolean; client?: boolean };
 
 function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok: boolean; error?: string }>) => void }) {
   const [q, setQ] = useState("");
@@ -48,17 +49,20 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
   const [endsOn, setEndsOn] = useState("");
   const [notify, setNotify] = useState(true);
   const [message, setMessage] = useState("");
+  const [subpages, setSubpages] = useState(false);
+  const [actions, setActions] = useState<("comment" | "approve" | "forms")[]>(["comment"]);
   const uid = useId();
   const input = useRef<HTMLInputElement>(null);
   const opts = useMemo<Opt[]>(
     () => [
-      ...state.people.map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: p.email, guest: p.guest })),
+      ...state.people.map((p) => ({ kind: "user" as const, id: p.id, name: p.name, sub: [p.company, p.email].filter(Boolean).join(" · "), guest: p.guest, client: Boolean(p.company) })),
+      ...state.teams.map((t) => ({ kind: "team" as const, id: t.id, name: t.name, sub: `${t.members} ${t.members === 1 ? "person" : "people"}`, client: t.clients })),
     ],
-    [state.people],
+    [state.people, state.teams],
   );
   const byId = useMemo(() => new Map(opts.map((o) => [o.id, o])), [opts]);
   // Who already has access, and how: shown in the list but not selectable.
-  const has = useMemo(() => new Map(state.entries.filter((e) => e.kind === "user" || e.kind === "teamspace" || e.kind === "owner").map((e) => [e.id, e.kind === "owner" ? "Owner" : ROLE_LABEL[e.level]])), [state.entries]);
+  const has = useMemo(() => new Map(state.entries.filter((e) => e.kind === "user" || e.kind === "teamspace" || e.kind === "team" || e.kind === "owner").map((e) => [e.id, e.kind === "owner" ? "Owner" : ROLE_LABEL[e.level]])), [state.entries]);
   const shown = useMemo(() => {
     return rankPeople(opts, q, (o) => [o.name, o.sub]);
   }, [opts, q]);
@@ -88,6 +92,10 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
     }
   };
   const invited = Boolean(sel.ids.size);
+  const hasClient = chips.some((c) => c.client);
+  // A client never gets more than Commenter (the server refuses anything else).
+  const roles = rolesFor(state).filter((l) => !hasClient || l === "comment" || l === "view");
+  const lv: Level = roles.includes(level) ? level : (roles[0] ?? level);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex gap-2">
@@ -126,11 +134,11 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
               onMouseDown={(e) => e.preventDefault()}
               className="absolute inset-x-0 top-full z-10 mt-1 flex max-h-60 flex-col overflow-y-auto rounded-md border border-line bg-overlay p-1 shadow-md"
             >
-              {(["user", "teamspace"] as const).map((kind) => {
+              {(["user", "team", "teamspace"] as const).map((kind) => {
                 const rows = shown.filter((o) => o.kind === kind);
                 return rows.length ? (
                   <li key={kind} role="presentation" className="flex flex-col">
-                    <span className="px-2 pt-1 pb-0.5 text-xs font-medium text-ink-3">{kind === "user" ? "People" : "Teamspaces"}</span>
+                    <span className="px-2 pt-1 pb-0.5 text-xs font-medium text-ink-3">{kind === "user" ? "People" : kind === "team" ? "Teams" : "Teamspaces"}</span>
                     <ul role="group" className="flex flex-col">
                       {rows.map((o) => {
                         const access = has.get(o.id);
@@ -150,7 +158,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
                               <span className="truncate text-ink">{o.name}</span>
                               <span className="truncate text-xs text-ink-3">{o.sub}</span>
                             </span>
-                            {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Guest</span> : null}
+                            {o.guest ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">{o.client ? "Client" : "Guest"}</span> : o.client ? <span className="shrink-0 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">Clients</span> : null}
                             {access ? <span className="shrink-0 text-xs text-ink-3">Has access · {access}</span> : on ? <span aria-hidden className="shrink-0 text-xs text-accent-text">✓</span> : null}
                           </li>
                         );
@@ -163,8 +171,8 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
             </ul>
           ) : null}
         </div>
-        <select aria-label="Role for new people" className={cx(selectClass, "h-8 w-auto")} value={level} onChange={(e) => (setLevel(e.target.value as Level), canExpire(e.target.value as Level) || setEndsOn(""))}>
-          {rolesFor(state).map((l) => (
+        <select aria-label="Role for new people" className={cx(selectClass, "h-8 w-auto")} value={lv} onChange={(e) => (setLevel(e.target.value as Level), canExpire(e.target.value as Level) || setEndsOn(""))}>
+          {roles.map((l) => (
             <option key={l} value={l}>
               {ROLE_LABEL[l]}
             </option>
@@ -173,11 +181,27 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
       </div>
       {invited ? (
         <div className="flex flex-col gap-2 rounded-sm bg-surface-sunken p-2">
-          {canExpire(level) ? (
+          {canExpire(lv) ? (
             <label className="flex items-center gap-2 text-sm text-ink-2">
               Access ends (optional)
               <input type="date" aria-label="Access ends on" min={new Date().toISOString().slice(0, 10)} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
             </label>
+          ) : null}
+          {hasClient ? (
+            <div role="group" aria-label="What clients can do" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
+              {(["comment", "approve", "forms"] as const).map((a) => (
+                <label key={a} className="flex min-h-6 items-center gap-1.5 pointer-coarse:min-h-11">
+                  <input type="checkbox" className="accent-accent" checked={actions.includes(a)} onChange={(e) => setActions((c) => (e.target.checked ? [...c, a] : c.filter((x) => x !== a)))} />
+                  {a === "comment" ? "Comment" : a === "approve" ? "Approve" : "Forms"}
+                </label>
+              ))}
+              {state.subpages > 0 ? (
+                <label className="flex min-h-6 items-center gap-1.5 pointer-coarse:min-h-11">
+                  <input type="checkbox" className="accent-accent" checked={subpages} onChange={(e) => setSubpages(e.target.checked)} />
+                  Include {state.subpages} {state.subpages === 1 ? "subpage" : "subpages"}
+                </label>
+              ) : null}
+            </div>
           ) : null}
           <label className="flex items-center gap-2 text-sm text-ink-2">
             <input type="checkbox" className="accent-accent" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
@@ -193,8 +217,8 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
               size="sm"
               onClick={() =>
                 run(async () => {
-                  const r = await invite(state.pageId, { principals: chips.map(({ kind, id }) => ({ kind, id })), level, expiresOn: endsOn || null, notify: notify ? { message } : null });
-                  if (r.ok) (setSel({ ids: new Set(), anchor: null }), setEndsOn(""), setMessage(""));
+                  const r = await invite(state.pageId, { principals: chips.map(({ kind, id }) => ({ kind, id })), level: lv, expiresOn: endsOn || null, notify: notify ? { message } : null, ...(hasClient ? { includeSubpages: subpages, clientActions: actions } : {}) });
+                  if (r.ok) (setSel({ ids: new Set(), anchor: null }), setEndsOn(""), setMessage(""), setSubpages(false));
                   return r;
                 })
               }
@@ -380,15 +404,29 @@ function Requests({ state, run }: { state: ShareState; run: Run }) {
 
 function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run }) {
   const [ending, setEnding] = useState(false);
-  const editable = state.canManage && (e.kind === "user" || e.kind === "teamspace") && !(e.level === "full" && !state.isFull);
+  const editable = state.canManage && (e.kind === "user" || e.kind === "teamspace" || e.kind === "team") && !(e.level === "full" && !state.isFull);
   const today = new Date().toISOString().slice(0, 10);
   const direct = Boolean(e.shareId && e.from.kind === "direct");
+  const [why, setWhy] = useState<string | null>(null);
+  const [whyOff, setWhyOff] = useState(false);
+  // "Why can they see this?": for people who can manage access; the server refuses anyone else and then nothing shows.
+  const askWhy = async () => {
+    const r = await explainAccess(state.pageId, e.id);
+    if (r.ok) setWhy(r.data);
+    else setWhyOff(true);
+  };
   return (
     <li className="flex flex-wrap items-center gap-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-hover">
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm text-ink">{e.name}</span>
         <span className="truncate text-xs text-ink-3">{[fromLabel(e), e.sub, e.expiresAt ? `Ends ${shortDay(e.expiresAt)}` : ""].filter(Boolean).join(" · ")}</span>
       </div>
+      {e.kind === "user" && (state.isFull || state.isOwner) && !whyOff ? (
+        <button type="button" title="Why can they see this?" aria-label={`Why can ${e.name} see this?`} className="grid size-6 shrink-0 place-items-center rounded-xs text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink pointer-coarse:size-11" onClick={() => (why ? setWhy(null) : void askWhy())}>
+          ?
+        </button>
+      ) : null}
+      {why ? <p className="basis-full text-xs text-ink-2">{why}</p> : null}
       {editable && direct && canExpire(e.level) && !e.expiresAt && !ending ? (
         <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink" onClick={() => setEnding(true)}>
           Set end date
@@ -418,7 +456,7 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
             const v = ev.target.value;
             if (v === "remove") run(() => setShare(state.pageId, e.shareId!, null));
             else if (e.shareId && e.from.kind === "direct") run(() => setShare(state.pageId, e.shareId!, v as Level));
-            else run(() => invite(state.pageId, { principals: [{ kind: e.kind as "user" | "teamspace", id: e.id }], level: v as Level }));
+            else run(() => invite(state.pageId, { principals: [{ kind: e.kind as "user" | "teamspace" | "team", id: e.id }], level: v as Level }));
           }}
         >
           {rolesFor(state, e.level).map((l) => (
@@ -537,7 +575,7 @@ export function ShareButton({ pageId, compact }: { pageId: string; compact?: boo
   const where = sum?.general === "link" ? "Anyone with the link" : sum?.general === "workspace" ? "Anyone in the workspace" : "Restricted";
   const who = sum ? `${sum.people} ${sum.people === 1 ? "person has" : "people have"} access` : "";
   return (
-    <RP.Root open={open} onOpenChange={(o) => (setOpen(o), o || load())}>
+    <RP.Root open={open} onOpenChange={(o) => (setOpen(o), o || (load(), window.dispatchEvent(new Event("pbs:audience-changed"))))}>
       <RP.Trigger asChild>
         {compact ? (
           <IconButton noTooltip label={sum ? `Share. ${where}. ${who}.` : "Share"} icon={<IconShare size={20} />} className="size-11" />
