@@ -128,7 +128,9 @@ test("view as client equals the real client and never shows more than the previe
     // --- subjects: a member, a plain guest, an unknown id and another organisation's client are all "nothing"
     const plain = await person(A.id, "plain", "guest");
     const foreign = await person(B.id, "foreign", "guest", { clientCompanyId: (await db.insert(clientCompanies).values({ workspaceId: B.id, name: "ZZ Other" }).returning())[0].id });
-    for (const id of [editor.id, plain.id, foreign.id, "00000000-0000-4000-8000-000000000000"]) await gone(P.previewPage(owner, { userId: id }, shared.id));
+    // Aman 22 Dec: guest = client, so a guest without a company (plain) is a valid subject now.
+    void plain;
+    for (const id of [editor.id, foreign.id, "00000000-0000-4000-8000-000000000000"]) await gone(P.previewPage(owner, { userId: id }, shared.id));
     // --- draft: a company and a planned share; the previewer only sees what they may open
     const draft = await P.previewPage(owner, { companyId: co.id, pageIds: [shared.id] }, shared.id);
     assert.ok(draft && draft.blocks[1] === "Not shared with you" && !JSON.stringify(draft).includes("INTERNAL-ONLY"));

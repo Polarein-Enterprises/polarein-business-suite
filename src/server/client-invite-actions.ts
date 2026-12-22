@@ -25,7 +25,7 @@ const MAX_CLIENT_INVITES_PER_DAY = 50;
 const input = z.object({
   email: z.string().max(320),
   name: plainName(80, "Enter a name.").optional(),
-  company: z.union([z.object({ id: z.uuid() }), z.object({ name: plainName(80, "Give the company a name.") })]),
+  company: z.union([z.object({ id: z.uuid() }), z.object({ name: plainName(80, "Give the company a name.") })]).optional(), // Aman 22 Dec: the company is optional
   pages: z
     .array(z.object({ pageId: z.uuid(), level: z.enum(LEVELS), includeSubpages: z.boolean().optional(), clientActions: z.array(z.enum(["comment", "approve", "forms"])).max(3).optional() }))
     .max(20)
@@ -64,8 +64,10 @@ export async function addClient(raw: z.input<typeof input>) {
       const [existing] = await tx.select({ active: users.active, removedAt: users.removedAt }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.email, email)));
       if (existing) return { status: existing.removedAt || !existing.active ? ("deactivated" as const) : ("member" as const) };
 
-      let companyId: string;
-      if ("id" in v.company) {
+      let companyId: string | null = null;
+      if (!v.company) {
+        // no company: a plain guest, which is a client all the same
+      } else if ("id" in v.company) {
         const [c] = await tx.select({ id: clientCompanies.id }).from(clientCompanies).where(and(eq(clientCompanies.id, v.company.id), eq(clientCompanies.workspaceId, user.workspaceId)));
         if (!c) throw new AppError("NOT_FOUND", "That company isn't available.");
         companyId = c.id;

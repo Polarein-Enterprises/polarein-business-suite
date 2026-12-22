@@ -124,7 +124,7 @@ test("a client sees only the scoped rows and fields; export and approve follow t
     // The scope can't be set to leak: hidden types, unknown fields, loose filters, a non-client, a non-Full member.
     for (const bad of [{ ...scope, fieldIds: [title.id, rel.id] }, { ...scope, fieldIds: [title.id, form.id] }, { ...scope, fieldIds: [title.id, "00000000-0000-4000-8000-000000000000"] }, { ...scope, fieldIds: [] }, { ...scope, allowApproveProp: status.id }, { ...scope, extraFilter: { op: "and" as const, children: [{ propId: status.id, op: "is" as const }] } }, { ...scope, extraFilter: { op: "and" as const, children: [{ propId: rel.id, op: "is_not" as const, value: "x" }] } }])
       await assert.rejects(V.updateClientViewScope(owner, share, bad as never));
-    await rejects(V.shareViewWithClient(owner, view.id, { userId: plain.id }, scope), /only be shared with clients/);
+    // Aman 22 Dec: guest = client: a guest without a company is a client too, so a view may be shared with them (was refused).
     await rejects(V.shareViewWithClient(owner, view.id, { userId: outsider.id }, scope), /only be shared with clients/);
     await rejects(V.shareViewWithClient(member, view.id, { userId: a1.id }, { ...scope, extraFilter: empty }), /Full access|edit|view/i);
     await rejects(V.shareViewWithClient(a1, view.id, { userId: a2.id }, scope), /Clients can't share/);

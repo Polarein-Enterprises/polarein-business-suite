@@ -74,12 +74,12 @@ export async function getPageAudienceSummary(user: CurrentUser, pageId: string):
     ? await db
         .select({ company: clientCompanies.name, n: sql<number>`count(distinct ${users.id})::int` })
         .from(users)
-        .innerJoin(clientCompanies, and(eq(clientCompanies.id, users.clientCompanyId), eq(clientCompanies.workspaceId, user.workspaceId)))
+        .leftJoin(clientCompanies, and(eq(clientCompanies.id, users.clientCompanyId), eq(clientCompanies.workspaceId, user.workspaceId)))
         .where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.role, "guest"), eq(users.active, true), isNull(users.removedAt)))
         .groupBy(clientCompanies.name)
         .orderBy(clientCompanies.name)
     : [];
-  return { clients: clients.map((c) => ({ company: c.company, count: c.n })), groups: teamRows.filter((t) => t.kind === "members").length, publicLink: !!link };
+  return { clients: clients.map((c) => ({ company: c.company ?? "No company", count: c.n })), groups: teamRows.filter((t) => t.kind === "members").length, publicLink: !!link };
 }
 
 /**

@@ -26,7 +26,7 @@ export async function grantableUsers(actor: CurrentUser, userIds: string[], leve
     if (!atLeast(sec.clientMaxLevel, level)) throw new AppError("VALIDATION", `Guests can have at most ${sec.clientMaxLevel === "view" ? "Viewer" : sec.clientMaxLevel === "comment" ? "Commenter" : "Editor"} access in this organisation.`);
   }
   // 7.6 Q9: a client (a guest with a client company) never gets more than Comment, whatever the organisation's maximum says.
-  if (rows.some((r) => r.role === "guest" && r.clientCompanyId) && !atLeast("comment", level)) throw new AppError("VALIDATION", CLIENT_MAX);
+  if (rows.some((r) => r.role === "guest") && !atLeast("comment", level)) throw new AppError("VALIDATION", CLIENT_MAX);
   return rows;
 }
 
@@ -56,7 +56,7 @@ export async function grantableTeams(actor: CurrentUser, teamIds: string[], leve
     const sec = await orgSecurity(actor.workspaceId);
     if (!canShareWithClients(sec, actor.role)) throw new AppError("FORBIDDEN", "Your organisation doesn't let you share with guests (Settings ▸ Security).");
     if (!atLeast(sec.clientMaxLevel, level)) throw new AppError("VALIDATION", `Guests can have at most ${sec.clientMaxLevel === "view" ? "Viewer" : sec.clientMaxLevel === "comment" ? "Commenter" : "Editor"} access in this organisation.`);
-    if ((rows.some((r) => r.kind === "clients") || guests.some((g) => g.company)) && !atLeast("comment", level)) throw new AppError("VALIDATION", CLIENT_MAX);
+    if ((rows.some((r) => r.kind === "clients") || guests.length) && !atLeast("comment", level)) throw new AppError("VALIDATION", CLIENT_MAX);
   }
   return rows;
 }

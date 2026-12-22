@@ -119,8 +119,8 @@ test("close-out: hidden rules survive a save, client sorts, guest in a members t
     // 4. UI flags: built-in roles unchanged; a Member with a custom role gets them.
     const flags = async (u: typeof owner) => ({
       teams: (await getOrgPeople(u as never)).canManageTeams,
-      sidebar: (await getSidebar(u as never)).teamspaces.find((t) => t.id === ts.id)?.canManage,
-      overview: (await getTeamspaceOverview(u as never, ts.id)).canManage,
+      sidebar: (await getSidebar(u as never)).teamspaces.find((t) => t.id === ts.id)?.canManageSettings, // Aman 22 Dec: settings flag (capability or owner)
+      overview: (await getTeamspaceOverview(u as never, ts.id)).canManageSettings,
     });
     assert.deepEqual(await flags(owner), { teams: true, sidebar: true, overview: true });
     assert.deepEqual(await flags(admin), { teams: true, sidebar: true, overview: true });
@@ -131,6 +131,9 @@ test("close-out: hidden rules survive a save, client sorts, guest in a members t
     const [role] = await db.insert(orgRoles).values({ workspaceId: ws.id, name: "Ops", capabilities: ["manage_teams", "manage_teamspace_settings"] }).returning();
     await db.update(users).set({ customRoleId: role.id }).where(eq(users.id, member.id));
     assert.deepEqual(await flags({ ...member }), { teams: true, sidebar: true, overview: true }, "custom role adds both");
+    // Aman 22 Dec: the capability never opens the people controls (the server refuses it there), so canManage / canManagePeople stay false.
+    assert.equal((await getTeamspaceOverview({ ...member } as never, ts.id)).canManagePeople, false);
+    assert.equal((await getTeamspaceOverview({ ...member } as never, ts.id)).canManage, false);
     const guest = await flags(client).catch(() => null);
     if (guest) assert.deepEqual([guest.teams, guest.sidebar], [false, false]);
   } finally {

@@ -174,7 +174,7 @@ export async function listClientViewShares(user: CurrentUser, viewId: string) {
     .leftJoin(teams, eq(teams.id, viewShares.teamId))
     .where(and(eq(viewShares.viewId, viewId), eq(viewShares.workspaceId, user.workspaceId)));
   const [clients, groups] = await Promise.all([
-    db.select({ id: users.id, name: users.name, company: clientCompanies.name }).from(users).innerJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId)).where(and(eq(users.workspaceId, user.workspaceId), eq(users.role, "guest"), eq(users.active, true))),
+    db.select({ id: users.id, name: users.name, company: clientCompanies.name }).from(users).leftJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId)).where(and(eq(users.workspaceId, user.workspaceId), eq(users.role, "guest"), eq(users.active, true))),
     db.select({ id: teams.id, name: teams.name }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), eq(teams.kind, "clients"))),
   ]);
   return {

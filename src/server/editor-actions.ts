@@ -40,19 +40,19 @@ export async function listNotifications() {
   const user = await getCurrentUser();
   const n = schema.notifications;
   const rows = await db
-    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: n.pageId, pageTitle: schema.pages.title, pageIcon: schema.pages.iconEmoji, actorId: n.actorId, actorName: schema.users.name, detail: n.detail })
+    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, pageIcon: schema.pages.iconEmoji, actorId: n.actorId, actorName: schema.users.name, detail: n.detail })
     .from(n)
-    .innerJoin(schema.pages, eq(schema.pages.id, n.pageId))
+    .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
     .where(and(eq(n.userId, user.id), isNull(schema.pages.deletedAt)))
     .orderBy(desc(n.createdAt))
     .limit(200);
   if (!isClient(user)) return rows;
   // 7.6: a client keeps only the items whose page they can still open (a share may have ended since). One batched check.
-  const ids = [...new Set(rows.map((r) => r.pageId))];
+  const ids = [...new Set(rows.map((r) => r.pageId).filter(Boolean))]; // a notice with no page (a teamspace request) never reaches a client
   const pg = ids.length ? await db.select({ id: schema.pages.id, parentId: schema.pages.parentId, teamspaceId: schema.pages.teamspaceId, ownerId: schema.pages.ownerId, kind: schema.pages.kind, accessRestricted: schema.pages.accessRestricted }).from(schema.pages).where(inArray(schema.pages.id, ids)) : [];
   const levels = await pageLevels(user, pg);
-  return rows.filter((r) => levels.get(r.pageId));
+  return rows.filter((r) => r.pageId && levels.get(r.pageId));
 }
 
 const ids = z.array(z.uuid()).max(500);

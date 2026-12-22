@@ -92,7 +92,7 @@ function sharesFor(user: CurrentUser, tsIds: string[], pageIds?: string[], works
   const myTeams = sql`${s.teamId} in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id where tm.user_id = ${user.id} and t.workspace_id = ${user.workspaceId})`;
   const mine = or(eq(s.userId, user.id), tsIds.length ? inArray(s.teamspaceId, tsIds) : undefined, myTeams, workspace ? eq(s.workspaceWide, true) : undefined)!;
   return db
-    .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, teamId: s.teamId, level: s.level, workspaceWide: s.workspaceWide })
+    .select({ pageId: s.pageId, userId: s.userId, teamspaceId: s.teamspaceId, teamId: s.teamId, level: s.level, workspaceWide: s.workspaceWide, clientActions: s.clientActions })
     .from(s)
     .where(and(pageIds ? inArray(s.pageId, pageIds) : undefined, mine, shareLive()));
 }
@@ -139,11 +139,14 @@ async function teamspaceBase(user: CurrentUser, role: TeamspaceRole | null, memb
  * of theirs, capped at the client maximum and Comment (Q9). No teamspace role, "anyone in the workspace", inherited
  * share or link, and never a table or a row. Trashed pages give nothing. Kept apart from the member path on purpose.
  */
-async function clientClamp(user: CurrentUser, shared: (Level | null)[]) {
-  const top = shared.reduce<Level | null>((m, l) => maxLevel(m, l), null);
+async function clientClamp(user: CurrentUser, shared: { level: Level; clientActions: string[] | null }[]) {
+  const top = shared.reduce<Level | null>((m, r) => maxLevel(m, r.level), null);
   if (!top) return null;
   const { orgSecurity } = await import("./org-security");
-  return clientLevel(top, (await orgSecurity(user.workspaceId)).clientMaxLevel);
+  const max = (await orgSecurity(user.workspaceId)).clientMaxLevel;
+  // Aman 22 Dec (PRD AC-7): a client comments when the share's "comment" box is ticked, not because of its level.
+  const canComment = shared.some((r) => r.clientActions?.includes("comment")) && atLeast(max, "comment");
+  return canComment ? "comment" : clientLevel("view", max);
 }
 
 /** The person's level on a page in their workspace (live or in Trash) and where it comes from; null level = no access. Once per render per page (cache). */
@@ -153,7 +156,7 @@ export const pageAccess = cache(async function pageAccess(user: CurrentUser, pag
   if (isClient(user)) {
     const [parent] = page.parentId ? await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId)) : [];
     const isTableOrRow = page.kind === "database" || parent?.kind === "database";
-    const level = page.deletedAt || isTableOrRow ? null : await clientClamp(user, (await sharesFor(user, [], [pageId], false)).map((r) => r.level));
+    const level = page.deletedAt || isTableOrRow ? null : await clientClamp(user, await sharesFor(user, [], [pageId], false));
     const owner = page.teamspaceId ? (page.pageOwnerId ?? page.createdBy) : page.ownerId;
     const source: "direct" | null = level ? "direct" : null;
     return { page, role: null, level, source, fromPageId: level ? pageId : undefined, editorsCanShare: page.editorsCanShare, viewersCanDownload: page.viewersCanDownload, canShare: false, canDownload: canDownload(level, page.viewersCanDownload), ownerId: owner, isOwner: false };
@@ -189,7 +192,7 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
     const out = new Map<string, Level | null>();
     for (const r of rows) {
       const none = r.deletedAt || r.kind === "database" || (r.parentId && kinds.get(r.parentId) === "database");
-      out.set(r.id, none ? null : await clientClamp(user, given.filter((g) => g.pageId === r.id).map((g) => g.level)));
+      out.set(r.id, none ? null : await clientClamp(user, given.filter((g) => g.pageId === r.id)));
     }
     return out;
   }
@@ -343,8 +346,8 @@ export async function getSidebar(user: CurrentUser) {
   const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, canEdit: atLeast(levels.get(p.id), "edit"), parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
   const shared = open.filter((p) => !inSidebar(p) && direct.get(p.id) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
   return {
-    /** `canManage`: rename, change icon, settings (teamspace owner, or organisation owner/admin). */
-    teamspaces: tsRows.map(({ role, ...t }) => ({ ...t, canManage: canManageTeamspace(user.role, role) || capManage, canEdit: canEdit(role) })),
+    /** `canManage`/`canManagePeople`: teamspace owner, or organisation owner/admin. `canManageSettings`: the same, or the manage_teamspace_settings capability. */
+    teamspaces: tsRows.map(({ role, ...t }) => ({ ...t, canManage: canManageTeamspace(user.role, role), canManageSettings: canManageTeamspace(user.role, role) || capManage, canManagePeople: canManageTeamspace(user.role, role), canEdit: canEdit(role) })),
     pages: list,
     meId: user.id,
     /** Organisation owner/admin: may archive a teamspace (updateOrgTeamspace). */
@@ -394,7 +397,10 @@ export async function getTeamspaceOverview(user: CurrentUser, teamspaceId: strin
   return {
     teamspace,
     /** I may change its name, icon, access and people (teamspace owner, or organisation owner/admin). */
-    canManage: canManageTeamspace(user.role, members.find((m) => m.userId === user.id)?.role) || capManage,
+    canManage: canManageTeamspace(user.role, members.find((m) => m.userId === user.id)?.role),
+    // Aman 22 Dec: settings follow the custom-role capability too; people controls never do (the server refuses a capability holder there).
+    canManageSettings: canManageTeamspace(user.role, members.find((m) => m.userId === user.id)?.role) || capManage,
+    canManagePeople: canManageTeamspace(user.role, members.find((m) => m.userId === user.id)?.role),
     /** The organisation's teams, for "Add a team" in Add people. */
     teams,
     members,

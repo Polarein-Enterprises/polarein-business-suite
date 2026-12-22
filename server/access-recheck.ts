@@ -69,7 +69,7 @@ export async function recheck(sql: Sql, conns: Conn[], cap = 500): Promise<Map<C
     // A member document (its name is the bare page id) is never open to a client: someone made a client since they connected.
     if (!clientOf.has(c.userId)) {
       const [u] = await sql<{ role: string; client_company_id: string | null }[]>`select role, client_company_id from users where id = ${c.userId}`.catch(() => []);
-      clientOf.set(c.userId, u?.role === "guest" && u.client_company_id !== null);
+      clientOf.set(c.userId, u?.role === "guest");
     }
     if (clientOf.get(c.userId)) {
       out.set(c, "close");

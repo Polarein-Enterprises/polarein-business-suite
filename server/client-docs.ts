@@ -16,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export async function isClientUser(sql: Sql, userId: string): Promise<boolean> {
   if (!UUID.test(userId)) return true;
   const [u] = await sql<{ role: string; client_company_id: string | null }[]>`select role, client_company_id from users where id = ${userId}`;
-  return !u || (u.role === "guest" && u.client_company_id !== null);
+  return !u || u.role === "guest";
 }
 
 /** The pages (of `ids`) this client may open: a live share on exactly that page, for them or a group of theirs; never a table or a row. */
@@ -37,7 +37,7 @@ async function inputFor(sql: Sql, state: Uint8Array | null, userId: string): Pro
   const need = needsOf(state);
   const authors = [...need.authors].filter((a) => UUID.test(a));
   const [clients, open] = await Promise.all([
-    authors.length ? sql<{ id: string }[]>`select id from users where id = any(${authors}::uuid[]) and role = 'guest' and client_company_id is not null` : [],
+    authors.length ? sql<{ id: string }[]>`select id from users where id = any(${authors}::uuid[]) and role = 'guest'` : [],
     openPagesOf(sql, userId, [...need.pageRefs]),
   ]);
   // A comment by someone who isn't a person (a "visitor:" name from a public link) is never a member's: treat it as a client's.

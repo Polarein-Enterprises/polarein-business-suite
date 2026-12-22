@@ -10,7 +10,7 @@
 import { hasUnsafeLink } from "@/lib/safe-url";
 import { DefaultThreadStoreAuth } from "@blocknote/core/comments";
 import { YjsThreadStore } from "@blocknote/core/yjs";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import * as Y from "yjs";
 import { atLeast, isClient } from "@/lib/access";
@@ -68,7 +68,7 @@ export type ClientCommentOp = z.input<typeof op>;
 
 /** The ids of everyone in the organisation who is a client (small: used to tell a thread another client started). */
 async function clientIdsOf(workspaceId: string): Promise<Set<string>> {
-  const rows = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.workspaceId, workspaceId), eq(schema.users.role, "guest"), isNotNull(schema.users.clientCompanyId)));
+  const rows = await db.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.workspaceId, workspaceId), eq(schema.users.role, "guest")));
   return new Set(rows.map((r) => r.id));
 }
 

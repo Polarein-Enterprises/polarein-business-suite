@@ -106,10 +106,10 @@ test("a workspace-wide share is one more principal: it adds to what a person has
   assert.equal(effectiveAccess({ chain: [node("p", [["ws", "edit"]], { restricted: true })], base: "edit", keepsBase: false }).level, "edit");
 });
 
-test("a client is a guest with a client company; nobody else is", () => {
+test("a client is any guest, company or not (Aman 22 Dec); nobody else is", () => {
   assert.equal(isClient({ role: "guest", clientCompanyId: "c1" }), true);
-  assert.equal(isClient({ role: "guest", clientCompanyId: null }), false);
-  assert.equal(isClient({ role: "guest" }), false);
+  assert.equal(isClient({ role: "guest", clientCompanyId: null }), true);
+  assert.equal(isClient({ role: "guest" }), true);
   assert.equal(isClient({ role: "member", clientCompanyId: "c1" }), false);
 });
 

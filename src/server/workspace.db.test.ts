@@ -60,7 +60,7 @@ test("against the database: home lists hide restricted, other-teamspace, trashed
     assert.equal((await recentlyVisited(me, 1)).length, 1);
     assert.equal((await recentlyVisited(me))[0].title, "open");
     // A guest in the one teamspace: the open page, not the restricted one.
-    assert.deepEqual(titles(await recentlyVisited(guest)), ["open"]);
+    assert.deepEqual(titles(await recentlyVisited(guest)), []); // Aman 22 Dec: guest = client, a teamspace gives a guest nothing
   } finally {
     const ids = (await db.select({ id: pages.id }).from(pages).where(eq(pages.workspaceId, ws.id))).map((r) => r.id);
     if (ids.length) {

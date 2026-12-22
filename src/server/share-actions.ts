@@ -273,7 +273,7 @@ export async function invite(
     if (shareCount + fresh > MAX_SHARES_PER_PAGE) throw new AppError("LIMIT", `A page can be shared with at most ${MAX_SHARES_PER_PAGE} people and groups.`);
 
     // Client shares: the people (a guest with a company) and clients teams that get the client actions and, if asked, the subpages.
-    const clientUsers = okUsers.filter((u) => u.role === "guest" && u.clientCompanyId);
+    const clientUsers = okUsers.filter((u) => u.role === "guest");
     const clientTeams = okTeams.filter((t) => t.kind === "clients");
     const hasClient = clientUsers.length + clientTeams.length > 0;
     const actions = hasClient ? [...new Set(v.clientActions)] : [];
@@ -377,8 +377,8 @@ export async function setShare(pageId: string, shareId: string, newLevel: Level 
 /** A share to a client (a guest with a client company) or to a clients team. */
 async function isClientShare(share: { userId: string | null; teamId: string | null }) {
   if (share.userId) {
-    const [u] = await db.select({ c: users.clientCompanyId }).from(users).where(eq(users.id, share.userId));
-    return Boolean(u?.c);
+    const [u] = await db.select({ r: users.role }).from(users).where(eq(users.id, share.userId));
+    return u?.r === "guest";
   }
   if (share.teamId) {
     const [t] = await db.select({ k: teams.kind }).from(teams).where(eq(teams.id, share.teamId));
@@ -594,6 +594,9 @@ function rateLimited(key: string) {
   return false;
 }
 
+/** PRD AC-12 (Aman 22 Dec): a public link is view only, so visitors cannot comment. */
+const PUBLIC_VIEW_ONLY = true as boolean;
+
 /** A visitor's comment through a "Can comment" link, on the page or on one block. */
 export async function visitorComment(token: string, input: { name: string; text: string; blockId?: string | null; quote?: string | null }) {
   return run(async () => {
@@ -606,7 +609,7 @@ export async function visitorComment(token: string, input: { name: string; text:
       })
       .parse(input);
     const link = await liveLink(null, z.string().max(64).parse(token));
-    if (!link || link.level === "view") throw new AppError("FORBIDDEN", "This link no longer takes comments.");
+    if (!link || link.level === "view" || PUBLIC_VIEW_ONLY) throw new AppError("FORBIDDEN", "This link no longer takes comments."); // PRD AC-12 (Aman 22 Dec): a public link is view only
     const h = await headers();
     const ip = clientIp(h) ?? "local"; // a forged X-Forwarded-For counts only behind our own proxy (TRUST_PROXY)
     if (rateLimited(`${ip}|${link.token}`)) throw new AppError("CONFLICT", "Too many comments. Try again in a minute.");

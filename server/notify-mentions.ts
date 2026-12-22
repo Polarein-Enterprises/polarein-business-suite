@@ -60,7 +60,7 @@ async function clientSafe(sql: postgres.Sql, pageId: string, doc: Y.Doc, found: 
     }
   });
   const who = [...new Set([...found.map((m) => m.userId), ...starters.values()])].filter((x) => /^[0-9a-f-]{36}$/.test(x));
-  const clients = new Set((await sql<{ id: string }[]>`select id::text as id from users where id::text = any(${who}) and role = 'guest' and client_company_id is not null`).map((r) => r.id));
+  const clients = new Set((await sql<{ id: string }[]>`select id::text as id from users where id::text = any(${who}) and role = 'guest'`).map((r) => r.id));
   if (![...found.map((m) => m.userId)].some((u) => clients.has(u))) return found;
   const shared = new Set(
     (await sql<{ id: string }[]>`

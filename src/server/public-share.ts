@@ -4,12 +4,9 @@ import "server-only";
  * read checks the link is live (not revoked, not expired) and the page is not in Trash.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { textOf } from "@/lib/db-props";
 import { readPageOptions } from "@/lib/page-options";
 import { threadsOf, visitorName } from "@/lib/threads";
 import { stateToBlocksHTML } from "./blocknote";
-import { getProps } from "./databases";
-import { hiddenForAudience, withoutHidden } from "./hidden-props";
 import { headers } from "next/headers";
 import { clientIp } from "@/lib/forms";
 import { db, schema } from "./db";
@@ -61,6 +58,8 @@ async function rewriteLinks(html: string, token: string) {
     .replace(new RegExp(`(src|href)="(?:https?://[^"/]+)?/api/files/(${UUID})"`, "g"), (_, attr: string, id: string) => `${attr}="/s/${token}/f/${id}"`);
 }
 
+const NOTE: Record<string, string> = { linkedView: "This table isn't available in public links.", board: "This table isn't available in public links.", inlineTable: "This table isn't available in public links.", meeting_list: "Meetings aren't available in public links." };
+
 /** Everything the public page renders, or null when the link doesn't work (revoked, expired, unknown, page in Trash). */
 export async function loadPublicPage(token: string) {
   // Every failure takes the same one lookup, a malformed token included, so timing doesn't tell the cases apart.
@@ -72,42 +71,29 @@ export async function loadPublicPage(token: string) {
     .leftJoin(pageDocs, eq(pageDocs.pageId, pages.id))
     .where(eq(pages.id, link.pageId));
   if (!page) return null;
-  const threads = threadsOf(page.state).filter((t) => !t.resolved);
+  // Aman 22 Dec: a public page shows only comments on threads marked "For client" (PRD AC-12 says none at all; this is his one exception).
+  const threads = threadsOf(page.state).filter((t) => !t.resolved && t.metadata?.client === true);
   const ids = [...new Set(threads.flatMap((t) => t.comments.map((c) => c.userId)).filter((u) => /^[0-9a-f-]{36}$/.test(u)))];
   const names = new Map(ids.length ? (await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, u.name]) : []);
   const author = (u: string) => (visitorName(u) ? `${visitorName(u)} (visitor)` : (names.get(u) ?? "Someone"));
 
-  let table: { columns: string[]; rows: string[][] } | null = null;
+  let table = null as { columns: string[]; rows: string[][] } | null; // never filled: PRD AC-12 shows no table rows
   let blocks: { id: string; type: string; html: string }[] = [];
   if (page.kind === "database") {
-    // A row's person cells hold user ids; show names.
-    // 7.6 AC-25: a public link is read by someone signed out: columns hidden from guests never reach it.
-    const hidden = await hiddenForAudience("guest", link.workspaceId, page.id);
-    const [allProps, rows, people] = await Promise.all([
-      getProps(page.id),
-      db.select({ title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, page.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`),
-      db.select({ id: users.id, name: users.name }).from(users).where(eq(users.workspaceId, link.workspaceId)),
-    ]);
-    const props = withoutHidden(allProps, hidden);
-    const person = new Map(people.map((p) => [p.id, p.name]));
-    table = {
-      columns: props.map((p) => p.name),
-      rows: rows.map((r) =>
-        props.map((p) => {
-          const v = (r.props ?? {})[p.id];
-          if (p.type === "title") return r.title || "Untitled";
-          if (p.type === "person") return (Array.isArray(v) ? v : v ? [v] : []).map((id) => person.get(String(id)) ?? "").filter(Boolean).join(", ");
-          return textOf(p, v);
-        }),
-      ),
-    };
+    // PRD AC-12: a public page shows no table rows. Nothing of the table loads.
+    blocks = [{ id: "table-note", type: "paragraph", html: "<p>This table isn't available in public links.</p>" }];
   } else {
-    blocks = await Promise.all((await stateToBlocksHTML(page.state)).map(async (b) => ({ ...b, html: await rewriteLinks(b.html, link.token) })));
+    blocks = await Promise.all(
+      (await stateToBlocksHTML(page.state)).map(async (b) =>
+        // PRD AC-12: table views and meeting lists give a plain note; nothing from them loads.
+        NOTE[b.type] ? { ...b, html: `<p>${NOTE[b.type]}</p>` } : { ...b, html: await rewriteLinks(b.html, link.token) },
+      ),
+    );
   }
   return {
     token: link.token,
-    // Signed-out visitors never edit: an Editor link gives them Commenter (signed-in members edit in the app).
-    level: (link.level === "view" ? "view" : "comment") as "view" | "comment",
+    // PRD AC-12: a public link gives view only (signed-in members with an Editor link edit in the app).
+    level: "view" as "view" | "comment",
     page: { title: page.title, iconEmoji: page.iconEmoji, coverUrl: page.coverUrl?.startsWith("/api/files/") ? `/s/${link.token}/f/${page.coverUrl.slice(11)}` : page.coverUrl, coverPosition: page.coverPosition, heroPos: readPageOptions(page.pageOptions).heroPos ?? null, kind: page.kind },
     blocks,
     table,

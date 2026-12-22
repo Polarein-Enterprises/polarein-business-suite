@@ -82,7 +82,7 @@ test("teamspace join: open join, closed ask and answer, private invisible, guest
     assert.equal((await J.requestTeamspaceAccess(closed.id, "again")).ok, false);
     const [rq] = await db.select().from(teamspaceJoinRequests).where(and(eq(teamspaceJoinRequests.teamspaceId, closed.id), eq(teamspaceJoinRequests.userId, second.id)));
     const notes = await db.select().from(notifications).where(and(eq(notifications.sourceId, `tsreq:${rq.id}`)));
-    assert.deepEqual(notes.map((n) => [n.userId, n.kind, n.pageId]), [[owner.id, "teamspace_request", page.id]]);
+    assert.deepEqual(notes.map((n) => [n.userId, n.kind, n.pageId]), [[owner.id, "teamspace_request", null]]);
     assert.equal((await db.select().from(teamspaceMembers).where(eq(teamspaceMembers.userId, second.id))).length, 0);
 
     // Only a manager answers; a plain member gets the same words as a missing request.

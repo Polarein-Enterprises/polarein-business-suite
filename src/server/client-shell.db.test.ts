@@ -110,7 +110,7 @@ test("client shell, comments and existence", { skip, timeout: 120_000 }, async (
     assert.equal((r1 as { ok: boolean }).ok, false);
     // members and plain guests are exactly as before (the open question stays open)
     assert.deepEqual(Object.keys((await accessGate(member, child.id)) ?? {}).sort(), ["ownerName", "requested"]);
-    assert.notEqual(await accessGate(plain, child.id), null);
+    assert.equal(await accessGate(plain, child.id), null, "Aman 22 Dec: guest = client: a guest without a company is told nothing either");
 
     // --- the client's collab copy, from page_docs
     const doc = new Y.Doc();
@@ -147,7 +147,7 @@ test("client shell, comments and existence", { skip, timeout: 120_000 }, async (
     // the member document is for members only; a client is a client
     assert.equal(await cd.isClientUser(sql, ca.id), true);
     assert.equal(await cd.isClientUser(sql, member.id), false);
-    assert.equal(await cd.isClientUser(sql, plain.id), false, "a guest with no company is not a client");
+    assert.equal(await cd.isClientUser(sql, plain.id), true, "Aman 22 Dec: guest = client: a guest with no company is a client too");
     assert.equal(await cd.isClientUser(sql, missing), true, "an unknown person is treated as a client");
     assert.equal(await cd.clientStillAllowed(sql, ca.id, shared.id), true);
     assert.equal(await cd.clientStillAllowed(sql, ca.id, child.id), false, "no inherited share");

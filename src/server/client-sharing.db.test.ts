@@ -158,7 +158,7 @@ test("sharing with teams and clients, include subpages, Add client, companies", 
     const gone = await addClient({ email: `new-${tag}@example.com`, company: { id: crypto.randomUUID() } });
     assert.equal(bad.ok, false);
     assert.deepEqual(bad, gone);
-    const add = await addClient({ email: `  New-${tag}@Example.com `, name: "ZZ New", company: { id: acme.id }, pages: [{ pageId: page.id, level: "comment", includeSubpages: true }, { pageId: page.id, level: "edit" }] });
+    const add = await addClient({ email: `  New-${tag}@Example.com `, name: "ZZ New", company: { id: acme.id }, pages: [{ pageId: page.id, level: "comment", includeSubpages: true, clientActions: ["comment"] }, { pageId: page.id, level: "edit" }] });
     assert.ok(add.ok && add.data.status === "invited", JSON.stringify(add));
     if (add.ok) assert.deepEqual(add.data.pages.map((p) => p.ok), [true, false]);
     assert.equal(links.at(-1), `new-${tag}@example.com`);

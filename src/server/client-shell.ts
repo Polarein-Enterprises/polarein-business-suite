@@ -4,7 +4,7 @@ import "server-only";
  * table or a row, never trashed, not expired) and the table views shared with them (/cv/<view share id>), newest first.
  * "Shared with" is the person or a group of theirs. Everything is filtered to their organisation. Members never call this.
  */
-import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import * as Y from "yjs";
 import { isClient } from "@/lib/access";
 import { deriveClientState, needsOf } from "@/lib/client-doc";
@@ -96,7 +96,7 @@ export async function clientMayOpenFile(user: CurrentUser, page: { id: string; c
   const need = needsOf(row.state);
   const authors = [...need.authors].filter((a) => /^[0-9a-f-]{36}$/.test(a));
   const [clients, nav] = await Promise.all([
-    authors.length ? db.select({ id: users.id }).from(users).where(and(inArray(users.id, authors), eq(users.role, "guest"), isNotNull(users.clientCompanyId))) : [],
+    authors.length ? db.select({ id: users.id }).from(users).where(and(inArray(users.id, authors), eq(users.role, "guest"))) : [],
     listClientNav(user),
   ]);
   const clientIds = new Set([...clients.map((c) => c.id), ...[...need.authors].filter((a) => !/^[0-9a-f-]{36}$/.test(a))]);

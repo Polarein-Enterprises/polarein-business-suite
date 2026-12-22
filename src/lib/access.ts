@@ -25,7 +25,7 @@ export const atLeast = (have: Level | null | undefined, need: Level) => rank(hav
 export const maxLevel = (a: Level | null | undefined, b: Level | null | undefined): Level | null => (rank(a) >= rank(b) ? (a ?? null) : (b ?? null));
 
 /** 7.6 AC-6 (Q1): a client is a guest that belongs to a client company. Guests without a company keep the member-and-guest rules. */
-export const isClient = (u: { role: OrgRole; clientCompanyId?: string | null }) => u.role === "guest" && !!u.clientCompanyId;
+export const isClient = (u: { role: OrgRole; clientCompanyId?: string | null }) => u.role === "guest"; // Aman 22 Dec: every guest is a client; a company is only a label
 /** 7.6 AC-6 (Q9): a client's level on a page they were given directly: the share's level, never above the organisation's client maximum or Comment. */
 export function clientLevel(shared: Level | null | undefined, clientMax: Level): Level | null {
   if (!shared) return null;

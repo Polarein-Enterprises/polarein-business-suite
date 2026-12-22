@@ -393,7 +393,8 @@ export const notifications = pgTable(
     workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
-    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    /** Null for a notice with no page (a teamspace request to a teamspace with no pages); its link is detail.href. */
+    pageId: uuid("page_id").references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
     kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited">(),
     sourceId: text("source_id").notNull(),

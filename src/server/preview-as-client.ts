@@ -109,7 +109,7 @@ export async function previewPage(previewer: CurrentUser, s: Subject, pageId: st
   const need = needsOf(state);
   const authors = [...need.authors].filter((a) => UUID.test(a));
   const clients = authors.length ? await db.select({ id: users.id, clientCompanyId: users.clientCompanyId, role: users.role }).from(users).where(inArray(users.id, authors)) : [];
-  const clientIds = new Set<string>([...clients.filter((c) => c.role === "guest" && c.clientCompanyId).map((c) => c.id), ...[...need.authors].filter((a) => !UUID.test(a))]);
+  const clientIds = new Set<string>([...clients.filter((c) => c.role === "guest").map((c) => c.id), ...[...need.authors].filter((a) => !UUID.test(a))]);
   // Links only open for pages the previewer can also open, so the preview never teaches them a title they cannot see.
   const refsOpen = new Set<string>();
   for (const id of need.pageRefs) if (open.has(id) && (await previewerSees(previewer, id))) refsOpen.add(id);
@@ -152,7 +152,7 @@ export async function previewTargets(previewer: CurrentUser, pageId: string) {
   const ids = [...new Set([...shares.map((x) => x.userId).filter((x): x is string => Boolean(x)), ...viaTeam.map((x) => x.userId)])];
   const [clients, companies] = await Promise.all([
     ids.length
-      ? db.select({ id: users.id, name: users.name, company: clientCompanies.name }).from(users).innerJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId)).where(and(inArray(users.id, ids), eq(users.workspaceId, previewer.workspaceId), eq(users.active, true), isNull(users.removedAt), eq(users.role, "guest"))).orderBy(users.name)
+      ? db.select({ id: users.id, name: users.name, company: clientCompanies.name }).from(users).leftJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId)).where(and(inArray(users.id, ids), eq(users.workspaceId, previewer.workspaceId), eq(users.active, true), isNull(users.removedAt), eq(users.role, "guest"))).orderBy(users.name)
       : [],
     db.select({ id: clientCompanies.id, name: clientCompanies.name }).from(clientCompanies).where(eq(clientCompanies.workspaceId, previewer.workspaceId)).orderBy(clientCompanies.name),
   ]);

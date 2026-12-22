@@ -86,7 +86,7 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     for (const o of ORG) for (const t of TS) {
       const u = who[`${o}/${t}`];
       let [p, r, c] = base[t];
-      if (o === "guest") [p, r, c] = [p === "full" || p === "edit" ? "comment" : p, null, null]; // capped at the client maximum, Full not kept
+      if (o === "guest") [p, r, c] = [null, null, null]; // Aman 22 Dec: guest = client: exact shares only, no teamspace level at all
       eq_([await level(u, plain), await level(u, locked), await level(u, child)], [p, r, c], `${o}/${t}: plain, restricted, child of restricted`);
       // A row follows its table; a row can't stop inheriting.
       eq_([await level(u, table), await level(u, row)], [p, p], `${o}/${t}: table and row`);
@@ -126,18 +126,21 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     eq_(await both(plain), ["view", null], "user share view (member); a guest without a share has nothing");
     await unshare(s.id);
     s = await share(plain.id, { userId: g0.id }, "edit");
-    // PIN: a guest's direct share is NOT capped at the client maximum on pages (only teamspace and link levels are).
-    eq_(await both(plain), [null, "edit"], "user share edit on a guest is not capped");
+    // Aman 22 Dec: guest = client: a guest's direct share is a client share: capped at Comment, and it comments only when the share's "comment" box is ticked.
+    eq_(await both(plain), [null, "view"], "Aman 22 Dec: guest = client: user share edit on a guest without the comment box reads as view");
+    await unshare(s.id);
+    s = await db.insert(pageShares).values({ pageId: plain.id, userId: g0.id, level: "edit", createdBy: root.id, clientActions: ["comment"] }).returning().then((r) => r[0]);
+    eq_(await both(plain), [null, "comment"], "Aman 22 Dec: guest = client: user share edit on a guest with the comment box is capped at Comment");
     await unshare(s.id);
     s = await share(plain.id, { teamspaceId: ts2.id }, "comment");
     eq_(await both(plain), [null, null], "teamspace share: nobody in that teamspace yet");
     await join(ts2.id, m0.id, "member");
     await join(ts2.id, g0.id, "member");
-    eq_(await both(plain), ["comment", "comment"], "teamspace share reaches its members, guests too");
+    eq_(await both(plain), ["comment", null], "teamspace share reaches its members; Aman 22 Dec: guest = client: a guest gets nothing from a teamspace");
     await unshare(s.id);
     s = await share(plain.id, { workspaceWide: true }, "view");
     eq_(await both(plain), ["view", null], "workspace-wide share: members yes, guests no");
-    eq_(await level(who["guest/member"], plain), "comment", "guest in the teamspace keeps its capped role under a view workspace share");
+    eq_(await level(who["guest/member"], plain), null, "Aman 22 Dec: guest = client: a guest in the teamspace gets nothing from it under a view workspace share");
     await unshare(s.id);
     s = await share(plain.id, { userId: m0.id }, "edit", new Date(Date.now() - 1000));
     eq_(await both(plain), [null, null], "an expired share is ignored");
@@ -168,10 +171,10 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     await unshare(s.id);
 
     // ---- 5. guest/client cap --------------------------------------------------------------------------------------
-    for (const [max, want] of [["view", "view"], ["comment", "comment"], ["edit", "edit"]] as const)
+    for (const max of ["view", "comment", "edit"] as const)
       for (const t of ["member", "owner"] as const) {
         await security({ clientMaxLevel: max });
-        eq_(await level(who[`guest/${t}`], plain), want, `guest ${t} in a teamspace, clientMaxLevel=${max}`);
+        eq_(await level(who[`guest/${t}`], plain), null, `Aman 22 Dec: guest = client: guest ${t} in a teamspace gets nothing, clientMaxLevel=${max}`);
       }
     await security({});
     await assert.rejects(P.requireTeamspace(who["guest/member"], ts.id, "edit"), /view this teamspace but not edit/);
@@ -186,7 +189,7 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     eq_(await both(plain), [null, null], "a live link gives nothing until it is opened with its token");
     await redeem(l.id, m0.id);
     await redeem(l.id, g0.id);
-    eq_(await both(plain), ["edit", "comment"], "redeemed edit link: member edit, guest capped at the client maximum");
+    eq_(await both(plain), ["edit", null], "redeemed edit link: member edit; Aman 22 Dec: guest = client: a guest is a client and gets nothing from a link");
     await security({ allowGuests: false });
     eq_(await both(plain), ["edit", null], "guests off: link gives a guest nothing");
     await security({ publicLinks: false });
@@ -300,10 +303,10 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     // ---- 11. access gate and Request access: what a person with NO access can learn (PINS, both look like leaks) ----
     // accessGate (the "You need access" screen) and requestAccess answer for any page id in the workspace, a guest included.
     const gate = await accessGate(g0, plain.id);
-    eq_(gate, { ownerName: root.name, requested: false }, "PIN: LEAK: accessGate tells a guest with no access that the page exists, and who owns it (the creator for a teamspace page)");
+    eq_(gate, null, "Aman 22 Dec: guest = client: accessGate tells a guest nothing about a page they have no share on");
     const owned = await mk({ title: "owned by root", pageOwnerId: root.id });
     eq_(owned.pageOwnerId, root.id, "setup");
-    eq_(await accessGate(g0, owned.id), { ownerName: root.name, requested: false }, "PIN: LEAK: accessGate gives a guest the page owner's name");
+    eq_(await accessGate(g0, owned.id), null, "Aman 22 Dec: guest = client: accessGate gives a guest no owner name");
     eq_(await accessGate(g0, "00000000-0000-4000-8000-000000000000"), null, "accessGate: a missing id is null (so existence is distinguishable)");
     eq_(await accessGate(bMember, owned.id), null, "accessGate: another organisation's page is null");
     await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, owned.id));
@@ -311,16 +314,15 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     await db.update(pages).set({ deletedAt: null }).where(eq(pages.id, owned.id));
     me = g0;
     const asked = await requestAccess(owned.id, "please");
-    eq_(asked.ok, true, "PIN: LEAK: a guest's Request access on an existing page succeeds");
-    eq_((await accessGate(g0, owned.id))?.requested, true, "the gate then shows the pending request");
-    eq_(await requestAccess(owned.id, "again").then((r) => r.ok === false && r.error), "You've already asked for access. You'll be told when someone answers.", "a second request is refused");
-    eq_(await requestAccess("00000000-0000-4000-8000-000000000000", "hi").then((r) => r.ok === false && r.error), "This page doesn't exist.", "PIN: LEAK: a missing id answers differently from an existing one");
+    eq_(asked.ok, false, "Aman 22 Dec: guest = client: a guest's Request access fails");
+    eq_(await requestAccess(owned.id, "again").then((r) => r.ok === false && r.error), "This page doesn't exist.", "Aman 22 Dec: guest = client: and answers as a missing page");
+    eq_(await requestAccess("00000000-0000-4000-8000-000000000000", "hi").then((r) => r.ok === false && r.error), "This page doesn't exist.", "a missing id answers the same");
     me = m0;
     eq_(await requestAccess(plain.id, "x").then((r) => r.ok === false && r.error), false, "(a member without access can ask too)");
 
     // ---- 12. 7.6 phase 2: team shares, teamspace member level, clients (new data only; sections 1 to 11 are untouched) ----
-    const sh = (pageId: string, p: Partial<typeof pageShares.$inferInsert>, lv: "view" | "comment" | "edit" | "full") =>
-      db.insert(pageShares).values({ pageId, level: lv, createdBy: root.id, ...p }).returning().then((r) => r[0]);
+    const sh = (pageId: string, p: Partial<typeof pageShares.$inferInsert>, lv: "view" | "comment" | "edit" | "full", clientActions: ("comment" | "approve" | "forms")[] = []) =>
+      db.insert(pageShares).values({ pageId, level: lv, createdBy: root.id, clientActions, ...p }).returning().then((r) => r[0]);
     const agree = async (u: typeof root, pg: { id: string }, want: Lv, what: string) => {
       eq_(await level(u, pg), want, `${what}: pageAccess`);
       eq_((await levelsOf(u))[pg.id], want, `${what}: pageLevels agrees`);
@@ -383,8 +385,8 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     await join(ts.id, cl.id, "member"); // a client in a teamspace gets nothing from it
     await join(ts.id, plainGuest.id, "member");
     await agree(cl, plain, null, "client in a teamspace: no teamspace level");
-    await agree(plainGuest, plain, "comment", "plain guest in the same teamspace: unchanged (capped teamspace level)");
-    const cs = await sh(plain.id, { userId: cl.id }, "edit");
+    await agree(plainGuest, plain, null, "Aman 22 Dec: guest = client: a guest without a company in the same teamspace gets no teamspace level either");
+    const cs = await sh(plain.id, { userId: cl.id }, "edit", ["comment"]);
     await agree(cl, plain, "comment", "client's direct share is capped at Comment");
     eq_(await level(cl2, plain), null, "a second client of the company sees nothing");
     await agree(cl, kid, null, "a subpage of a shared page is invisible to a client");
@@ -422,9 +424,9 @@ test("access regression: today's answers for pageAccess, pageLevels, requirePage
     eq_(await P.requirePage(cl, kid.id, "view").then(() => "ok", (e) => `${e.code}: ${e.message}`), `NOT_FOUND: ${NOT_FOUND}`, "an unshared page answers a client like a missing one");
     await db.delete(pageShares).where(eq(pageShares.id, cs.id));
     await agree(cl, plain, null, "share removed: nothing");
-    // plain guest, direct share: pin 3 untouched
-    const pg = await sh(plain.id, { userId: plainGuest.id }, "edit");
-    await agree(plainGuest, plain, "edit", "plain guest's direct share is still not capped (pin 3)");
+    // Aman 22 Dec: guest = client: pin 3 changed: a guest without a company is capped like a client
+    const pg = await sh(plain.id, { userId: plainGuest.id }, "edit", ["comment"]);
+    await agree(plainGuest, plain, "comment", "Aman 22 Dec: guest = client: pin 3: plain guest's direct share is capped at Comment, like a client's");
     await db.delete(pageShares).where(eq(pageShares.id, pg.id));
   } finally {
     const ids = (await db.select({ id: pages.id }).from(pages).where(inArray(pages.workspaceId, [A.id, B.id]))).map((r) => r.id);

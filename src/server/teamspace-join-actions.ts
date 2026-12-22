@@ -120,13 +120,12 @@ export async function requestTeamspaceAccess(teamspaceId: string, message = "") 
       const [req] = await tx.insert(teamspaceJoinRequests).values({ teamspaceId: t.id, userId: user.id, message: text }).onConflictDoNothing().returning({ id: teamspaceJoinRequests.id });
       if (!req) throw new AppError("CONFLICT", "You've already asked. You'll be told when an owner answers.");
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "teamspace.request", targetType: "teamspace", targetId: t.id, targetLabel: t.name, detail: { requestId: req.id } });
-      // The owners; with none, the organisation's owners and admins. An Inbox row hangs off a page (notifications.page_id), so the teamspace's first page carries it.
-      const [anchor] = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.teamspaceId, t.id), isNull(pages.deletedAt))).orderBy(asc(pages.createdAt)).limit(1);
+      // The owners; with none, the organisation's owners and admins. Aman 22 Dec: the notice needs no page (notifications.page_id may be null), so a teamspace with no pages still reaches its owners.
       const owners = await tx.select({ id: users.id }).from(teamspaceMembers).innerJoin(users, eq(users.id, teamspaceMembers.userId)).where(and(eq(teamspaceMembers.teamspaceId, t.id), eq(teamspaceMembers.role, "owner"), eq(users.active, true), isNull(users.removedAt)));
       const to = owners.length ? owners : await tx.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, user.workspaceId), inArray(users.role, ["owner", "admin"]), eq(users.active, true), isNull(users.removedAt)));
-      if (anchor && to.length) {
+      if (to.length) {
         const detail = { subject: `${user.name} is asking to join the teamspace ${t.name}`, message: text, label: "Teamspace request", requestId: req.id, href: `/t/${t.id}` };
-        await tx.insert(notifications).values(to.map((o) => ({ workspaceId: user.workspaceId, userId: o.id, actorId: user.id, pageId: anchor.id, kind: "teamspace_request" as const, sourceId: `tsreq:${req.id}`, detail: detail as never })));
+        await tx.insert(notifications).values(to.map((o) => ({ workspaceId: user.workspaceId, userId: o.id, actorId: user.id, pageId: null, kind: "teamspace_request" as const, sourceId: `tsreq:${req.id}`, detail: detail as never })));
       }
       return { asked: to.length };
     });
@@ -156,7 +155,7 @@ export async function resolveTeamspaceRequest(requestId: string, grant: boolean)
       await tx.update(teamspaceJoinRequests).set({ status: g ? "granted" : "dismissed", handledBy: user.id, handledAt: new Date() }).where(eq(teamspaceJoinRequests.id, req.id));
       // Clears the notice from every owner's Inbox, and tells the person on a grant (a notice with no requestId, so no buttons).
       const cleared = await tx.update(notifications).set({ readAt: sql`coalesce(${notifications.readAt}, now())`, archivedAt: sql`coalesce(${notifications.archivedAt}, now())` }).where(and(eq(notifications.kind, "teamspace_request"), eq(notifications.sourceId, `tsreq:${req.id}`))).returning({ pageId: notifications.pageId });
-      if (g && cleared[0]) await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: req.userId, actorId: user.id, pageId: cleared[0].pageId, kind: "teamspace_request", sourceId: `tsgrant:${req.id}`, detail: { subject: `${user.name} added you to the teamspace ${req.name}`, label: "Teamspace", href: `/t/${req.teamspaceId}` } as never }).onConflictDoNothing();
+      if (g && cleared[0]) await tx.insert(notifications).values({ workspaceId: user.workspaceId, userId: req.userId, actorId: user.id, pageId: cleared[0].pageId ?? null, kind: "teamspace_request", sourceId: `tsgrant:${req.id}`, detail: { subject: `${user.name} added you to the teamspace ${req.name}`, label: "Teamspace", href: `/t/${req.teamspaceId}` } as never }).onConflictDoNothing();
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: g ? "teamspace.request.grant" : "teamspace.request.dismiss", targetType: "teamspace", targetId: req.teamspaceId, targetLabel: req.name, detail: { requestId: req.id, userId: req.userId } });
     });
   });
