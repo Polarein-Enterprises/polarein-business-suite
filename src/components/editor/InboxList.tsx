@@ -11,17 +11,19 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconArchive, IconCheck, IconClock, IconDocument, IconEye, IconMeetings, IconMessage, IconShare, IconUndo, IconUnread } from "@/components/ui/icons";
 import { Kbd } from "@/components/ui/Kbd";
-import { dayGroups, INBOX_TABS, inboxHref, inboxSentence, inTab, isGoogleNotice, type InboxDetail, type InboxTab } from "@/lib/inbox";
+import { dayGroups, INBOX_EXTRA_TABS, INBOX_TABS, inboxHref, inboxSentence, inTab, isGoogleNotice, type InboxDetail, type InboxTab } from "@/lib/inbox";
 import { useMotionTokens } from "@/lib/motion";
 import { timeAgo } from "@/lib/teamspace";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
+import { completeReview } from "@/server/inbox-actions";
+import type { NotifyCategory } from "@/lib/notify/categories";
 import { acceptSuggestion, dismissSuggestion, respondRsvp } from "@/server/meeting-actions";
 import { resolveRequest } from "@/server/access-actions";
 import { resolveTeamspaceRequest } from "@/server/teamspace-join-actions";
 import type { Level } from "@/lib/access";
 import { Avatar } from "@/components/ui/Avatar";
 
-type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail };
+type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail; /* 7.7 (listInbox): absent on rows from the old list */ category?: NotifyCategory; groupCount?: number; reviewState?: "open" | "approved" | "changes_requested" | "cancelled" | null; params?: { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" } };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
 
 // The server renders (and hydrates) day groups in the team's zone, then the browser's own takes over.
@@ -34,7 +36,13 @@ const EMPTY: Record<InboxTab, [string, string]> = {
   mentions: ["No mentions", "When someone @mentions you on a page or in a comment, it shows up here."],
   sent: ["Nothing sent to you", "Pages, rows and comments people send or show you land here."],
   archived: ["Nothing archived", "Archive a notification (E) to clear it from your Inbox."],
+  assignment: ["Nothing assigned to you", "Tasks people assign you land here."],
+  review: ["No reviews waiting", "Pages people ask you to review land here."],
+  comment: ["No comments", "Comments on pages you follow land here."],
+  other: ["Nothing else", "Reminders, meetings, updates and system notices land here."],
 };
+const TAB_ORDER: InboxTab[] = ["all", "unread", "mentions", "assignment", "review", "comment", "other", "sent", "archived"];
+const TABS = TAB_ORDER.map((id) => [...INBOX_TABS, ...INBOX_EXTRA_TABS].find((t) => t.id === id)!);
 
 export function InboxList({ items }: { items: Item[] }) {
   const [, start] = useTransition();
@@ -110,7 +118,7 @@ export function InboxList({ items }: { items: Item[] }) {
       </header>
 
       <div role="tablist" aria-label="Show" className="-mx-1 flex items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line [scrollbar-width:none]">
-        {INBOX_TABS.map((t) => {
+        {TABS.map((t) => {
           const on = tab === t.id;
           return (
             <button
@@ -178,9 +186,21 @@ export function InboxList({ items }: { items: Item[] }) {
 function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n: number; rowRef: (el: HTMLAnchorElement | null) => void; onFocus: () => void; onOpen: () => void; onRead: () => void; onArchive: () => void }) {
   const s = inboxSentence(i);
   const unread = !i.readAt;
+  // Swipe left to archive on a touch screen: only a clear, mostly horizontal swipe counts, so scrolling and taps are untouched.
+  const from = useRef<{ x: number; y: number } | null>(null);
   const ago = <span suppressHydrationWarning>{/* relative to the reader's clock */}{timeAgo(new Date(i.createdAt))}</span>;
   return (
-    <li style={{ "--i": Math.min(n, 8) } as React.CSSProperties} className="enter group relative flex flex-wrap items-start">
+    <li
+      style={{ "--i": Math.min(n, 8) } as React.CSSProperties}
+      className="enter group relative flex flex-wrap items-start"
+      onTouchStart={(e) => void (from.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
+      onTouchEnd={(e) => {
+        const f = from.current;
+        from.current = null;
+        const t = e.changedTouches[0];
+        if (f && !i.archivedAt && f.x - t.clientX > 96 && Math.abs(t.clientY - f.y) < 24) onArchive();
+      }}
+    >
       <Link
         ref={rowRef}
         href={inboxHref(i)}
@@ -215,11 +235,41 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
         <IconButton size="sm" label={unread ? "Mark as read" : "Mark as unread"} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
         <IconButton size="sm" label={i.archivedAt ? "Move to Inbox" : "Archive"} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
       </div>
+      {i.kind === "review" && i.reviewState && !i.archivedAt ? <ReviewReply id={i.id} state={i.reviewState} onAnswered={onOpen} /> : null}
       {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
       {i.kind === "meeting" && i.detail?.suggestion && !i.archivedAt ? <SuggestionReply itemId={i.detail.suggestion} /> : null}
       {i.kind === "access_request" && i.detail?.requestId && !i.archivedAt ? <AccessReply requestId={i.detail.requestId} /> : null}
       {i.kind === "teamspace_request" && i.detail?.requestId && !i.archivedAt ? <TeamspaceReply requestId={i.detail.requestId} /> : null}
     </li>
+  );
+}
+
+/** 7.7 SN-14: a review request is answered right in the Inbox: Approve or Ask for changes (completeReview). */
+function ReviewReply({ id, state, onAnswered }: { id: string; state: "open" | "approved" | "changes_requested" | "cancelled"; onAnswered: () => void }) {
+  const [done, setDone] = useState<string | null>(state === "approved" ? "Approved" : state === "changes_requested" ? "Asked for changes" : state === "cancelled" ? "Cancelled" : null);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (outcome: "approved" | "changes_requested") => {
+    setError(null);
+    try {
+      await completeReview(id, outcome);
+      setDone(outcome === "approved" ? "Approved" : "Asked for changes");
+      onAnswered();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send your answer.");
+    }
+  };
+  return (
+    <div role="group" aria-label="Answer the review request" className="flex basis-full flex-wrap items-center gap-2 pr-3 pb-2.5 pl-[60px]">
+      {done ? (
+        <span role="status" className="text-sm text-ink-3">{done}</span>
+      ) : (
+        <>
+          <Button size="sm" variant="secondary" className="pointer-coarse:h-11" onClick={() => void go("approved")}>Approve</Button>
+          <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={() => void go("changes_requested")}>Ask for changes</Button>
+        </>
+      )}
+      {error ? <span role="alert" className="text-sm text-danger-ink">{error}</span> : null}
+    </div>
   );
 }
 

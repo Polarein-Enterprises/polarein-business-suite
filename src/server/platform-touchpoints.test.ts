@@ -18,7 +18,12 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/lib/inbox.ts": "phase 6: inboxSentence words a 7.7 row from its stored event (sentence), and inTab adds the category tabs (categoryOf, inCategoryTab); old rows take the old paths",
   "src/components/editor/InboxList.tsx": "phase 6: category tabs, folded and review rows (completeReview) beside the built tabs",
   "src/app/(app)/inbox/page.tsx": "phase 6: reads listInbox, which returns listNotifications' rows plus category, count and review state",
+  "server/collab.ts": "phase 11a: notifyComments after notifyMentions in the store hook, and the search, notify, push, email, digest and API purge loops started at the end, each in its own catch",
   "src/server/relations.ts": "phase 9b: attachFormOrigins also labels rows an API token made (page_origins source 'api'), via getApiAttribution",
+  "src/components/shell/Shell.tsx": "phase 11b: mounts UnreadTitle once, the unread count in the tab title",
+  "src/components/page/PageView.tsx": "phase 11b: the follow bell and Request review (PageFollow) in the page header",
+  "src/components/settings/ConnectedApps.tsx": "phase 11b: the Claude connector panel and my connected apps (ConnectorPanel)",
+  "src/app/(app)/settings/[[...section]]/page.tsx": "phase 11b: Notifications page adds NotificationSettings (push devices, categories, digest, Following) below the built settings",
 };
 
 /** Repo-relative paths, no extension, that belong to 7.7. */
@@ -28,7 +33,8 @@ export const SEVEN_SEVEN: RegExp[] = [
   /^src\/server\/(notify|search-actions|follow-actions|push-actions|notification-prefs-actions|mail-transport-shared|platform-settings|inbox-actions|api-token-actions|mcp-grant-actions)$/,
   /^server\/(search-index|notify-events|notify-comments|push-send|email-send|api-purge|webhooks-deliver)$/,
   /^src\/components\/(search|settings\/api)\//,
-  /^src\/components\/settings\/(McpGrants|ConnectorPanel|PushDevices)$/,
+  /^src\/components\/settings\/(McpGrants|ConnectorPanel|PushDevices|NotificationSettings)$/,
+  /^src\/components\/page-tools\/PageFollow$/,
   /^src\/components\/shell\/UnreadTitle$/,
   /^src\/app\/(\(app\)\/search|\(app\)\/settings\/organisation\/api|api\/v1|mcp|oauth|\.well-known|api\/notifications\/stream|sw\.js|unsubscribe)(\/|$)/,
   /^scripts\/(perf-search|make-vapid)$/,
