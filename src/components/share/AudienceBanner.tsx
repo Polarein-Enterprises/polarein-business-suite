@@ -2,7 +2,7 @@
 
 /*
  * 7.6 AC-16: "Visible outside the firm: Vareeka Jewels (2 people). Public link on." Shown to people who can open the page, never to
- * clients (the server returns nothing for them). Click opens Share. Reads on load and again when the tab is focused.
+ * clients (the server returns nothing for them). Click opens Share. Reads on load, when the tab is focused, and when the Share popover closes (pbs:audience-changed).
  */
 import { useCallback, useEffect, useState } from "react";
 import { OPEN_SHARE_EVENT } from "@/components/share/SharePopover";
@@ -23,7 +23,11 @@ export function useAudience(pageId: string) {
   useEffect(() => {
     load();
     window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
+    window.addEventListener("pbs:audience-changed", load); // the Share popover fires this when it closes
+    return () => {
+      window.removeEventListener("focus", load);
+      window.removeEventListener("pbs:audience-changed", load);
+    };
   }, [load]);
   return a;
 }
