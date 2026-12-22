@@ -10,9 +10,13 @@ import { listAudit, type AuditRow } from "@/server/security-actions";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { selectClass } from "./autosave";
-import { auditLabel } from "@/lib/audit-labels";
+import { AUDIT_LABELS, auditLabel } from "@/lib/audit-labels";
 
-const label = auditLabel;
+/** The action in the reader's language; a code this build doesn't know reads as words. */
+function useActionLabel() {
+  const t = useTranslations("labels.auditAction");
+  return (a: string) => (a in AUDIT_LABELS ? t(a.replace(/\./g, "_")) : auditLabel(a));
+}
 const th = "h-8 px-2 text-left text-xs font-medium text-ink-3";
 /** The browser's own locale and zone: what these dates were printed in before. */
 const here = () => Intl.DateTimeFormat().resolvedOptions();
@@ -21,6 +25,7 @@ type Page = Awaited<ReturnType<typeof listAudit>>;
 
 export function OrgAudit({ first, filters }: { first: Page; filters: { people: { id: string; name: string }[]; actions: string[] } }) {
   const t = useTranslations("settings.org_audit");
+  const label = useActionLabel();
   const [rows, setRows] = useState(first.rows);
   const [next, setNext] = useState(first.next);
   const [actorId, setActorId] = useState("");
@@ -135,6 +140,7 @@ export function OrgAudit({ first, filters }: { first: Page; filters: { people: {
 
 function Row({ r }: { r: AuditRow }) {
   const t = useTranslations("settings.org_audit");
+  const label = useActionLabel();
   const loc = useUserLocale();
   const detail = Object.keys(r.detail).length ? JSON.stringify(r.detail, null, 2) : null;
   return (

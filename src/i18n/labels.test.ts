@@ -1,4 +1,5 @@
 /* 7.8 GP-14: the drawn names of fixed lists read as their src/lib English. */
+import { AUDIT_LABELS } from "../lib/audit-labels";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -34,4 +35,8 @@ test("component, cover, graph and template names match theirs", () => {
   assert.deepEqual(labels.cover, Object.fromEntries(COVER_GALLERY.map((c) => [c.id, c.label])));
   assert.deepEqual(labels.pageTemplate, Object.fromEntries(BUILTIN_PAGE_TEMPLATES.map((x) => [x.key, x.name])));
   assert.deepEqual(labels.tableTemplate, Object.fromEntries(BUILTIN_TEMPLATES.map((x) => [x.key, x.name])));
+});
+
+test("admin-log action names match theirs", () => {
+  assert.deepEqual(load("labels").auditAction, Object.fromEntries(Object.entries(AUDIT_LABELS).map(([k, v]) => [k.replace(/\./g, "_"), v])));
 });
