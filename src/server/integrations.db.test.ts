@@ -10,6 +10,10 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { eq, inArray } from "drizzle-orm";
 
+// These tests describe a server with no Google keys of its own; the real .env now holds PBS's Google client (22 Dec 2026).
+delete process.env.GOOGLE_CLIENT_ID;
+delete process.env.GOOGLE_CLIENT_SECRET;
+
 const skip = !process.env.DATABASE_URL;
 const SECRET = "test-not-real-abcdef123456";
 
