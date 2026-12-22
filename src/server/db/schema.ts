@@ -31,6 +31,7 @@ import type { Definition } from "@/lib/db-templates";
 import type { HeroPos, PageOptions } from "@/lib/page-options";
 import type { TemplatePage } from "@/lib/page-templates";
 
+const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 const bytea = customType<{ data: Uint8Array }>({ dataType: () => "bytea" });
 /** Fractional sort key (fractional-indexing); compared byte-wise so keys sort the same everywhere. */
 const sortKey = (name: string) => text(name).notNull().$type<string>();
@@ -396,7 +397,7 @@ export const notifications = pgTable(
     /** Null for a notice with no page (a teamspace request to a teamspace with no pages); its link is detail.href. */
     pageId: uuid("page_id").references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited" | "comment" | "assignment" | "review" | "update" | "system" | "form" | "reminder_view">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
@@ -404,8 +405,30 @@ export const notifications = pgTable(
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** For sent_to_you and show: what was sent (src/lib/send.ts NotificationDetail). */
     detail: jsonb("detail").$type<{ subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string }>(),
+    /* 7.7 (SN-5 to SN-14): all null or defaulted, so an insert the old way is unchanged. Null category = derive from kind; null delivery_state = not evaluated yet. */
+    updatedAt: updatedAt(),
+    category: text("category").$type<"mention" | "assignment" | "review" | "comment" | "reminder" | "meeting" | "update" | "system">(),
+    actorLabel: text("actor_label"),
+    params: jsonb("params").notNull().default(sql`'{}'::jsonb`).$type<Record<string, unknown>>(),
+    groupKey: text("group_key"),
+    groupCount: integer("group_count").notNull().default(1),
+    isDirected: boolean("is_directed").notNull().default(false),
+    reviewState: text("review_state").$type<"open" | "approved" | "changes_requested" | "cancelled">(),
+    deliveryState: text("delivery_state").$type<"evaluated" | "skipped">(),
+    pushState: text("push_state").$type<"none" | "pending" | "sent" | "skipped" | "failed">(),
+    pushAfter: timestamp("push_after", { withTimezone: true }),
+    emailState: text("email_state").$type<"none" | "pending" | "sent" | "skipped" | "failed">(),
+    emailDueAt: timestamp("email_due_at", { withTimezone: true }),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.sourceId] }), index("notifications_inbox").on(t.userId, t.createdAt)],
+  (t) => [
+    primaryKey({ columns: [t.userId, t.sourceId] }),
+    index("notifications_inbox").on(t.userId, t.createdAt),
+    index("notifications_unread_user").on(t.userId).where(sql`${t.readAt} is null and ${t.archivedAt} is null`),
+    index("notifications_group_open").on(t.groupKey, t.userId).where(sql`${t.readAt} is null`),
+    index("notifications_push_due").on(t.pushAfter).where(sql`${t.pushState} = 'pending'`),
+    index("notifications_email_due").on(t.emailDueAt).where(sql`${t.emailState} = 'pending'`),
+    index("notifications_unevaluated").on(t.createdAt).where(sql`${t.deliveryState} is null`),
+  ],
 );
 
 /* 7.1 WS-18 proofing ---------------------------------------------------- */
@@ -1954,3 +1977,297 @@ export const teamspaceJoinRequests = pgTable(
   ],
 );
 /* end 7.6 */
+
+/* 7.7 Search, notifications and API (docs/migrations/7.7-platform.sql). The migration holds the CHECK constraints. */
+const wsRef = () => uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" });
+
+/** SN-1/2/4: a derived, rebuildable copy for search. Hidden-property text is kept apart (owners and admins only). */
+export const searchDocuments = pgTable(
+  "search_documents",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    entityType: text("entity_type").notNull().$type<"page" | "row" | "file">(),
+    entityId: uuid("entity_id").notNull(),
+    pageId: uuid("page_id"),
+    teamspaceId: uuid("teamspace_id"),
+    tableId: uuid("table_id"),
+    title: text("title").notNull().default(""),
+    titleNorm: text("title_norm").notNull().default(""),
+    bodyText: text("body_text").notNull().default(""),
+    bodyHiddenText: text("body_hidden_text").notNull().default(""),
+    sections: jsonb("sections").notNull().default(sql`'[]'::jsonb`).$type<unknown[]>(),
+    tsv: tsvector("tsv"),
+    tsvHidden: tsvector("tsv_hidden"),
+    sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+    sourceVersion: text("source_version"),
+    sourceEditorId: uuid("source_editor_id"),
+    indexedAt: timestamp("indexed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("search_documents_entity").on(t.entityType, t.entityId),
+    index("search_documents_ws_teamspace").on(t.workspaceId, t.teamspaceId),
+    index("search_documents_tsv").using("gin", t.tsv),
+    index("search_documents_tsv_hidden").using("gin", t.tsvHidden),
+    index("search_documents_title_trgm").using("gin", sql`${t.titleNorm} gin_trgm_ops`),
+  ],
+);
+
+export const searchIndexState = pgTable("search_index_state", {
+  id: id(),
+  workspaceId: wsRef().unique(),
+  status: text("status").notNull().default("idle").$type<"idle" | "running" | "failed">(),
+  total: integer("total").notNull().default(0),
+  done: integer("done").notNull().default(0),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  error: text("error"),
+});
+
+/** SN-6/7/13: one row per person; created on first read with the PRD defaults. */
+export const notificationPreferences = pgTable("notification_preferences", {
+  id: id(),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  categories: jsonb("categories").notNull().default(sql`'{}'::jsonb`).$type<Record<string, { push?: boolean; email?: boolean }>>(),
+  emailDelayMinutes: integer("email_delay_minutes").notNull().default(30),
+  digestEnabled: boolean("digest_enabled").notNull().default(false),
+  digestHour: smallint("digest_hour").notNull().default(8),
+  digestWeekdaysOnly: boolean("digest_weekdays_only").notNull().default(false),
+  pushHideTitles: boolean("push_hide_titles").notNull().default(false),
+  lastDigestAt: timestamp("last_digest_at", { withTimezone: true }),
+  digestUnsubEpoch: integer("digest_unsub_epoch").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    /** Sealed with secret-box; never the plain auth secret. */
+    authSealed: text("auth_sealed").notNull(),
+    deviceLabel: text("device_label"),
+    userAgent: text("user_agent"),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    failureCount: integer("failure_count").notNull().default(0),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("push_subscriptions_user").on(t.userId).where(sql`${t.revokedAt} is null`)],
+);
+
+/** SN-8. */
+export const follows = pgTable(
+  "follows",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    mode: text("mode").notNull().default("following").$type<"following" | "not_following" | "muted">(),
+    reason: text("reason").notNull().default("manual").$type<"manual" | "creator" | "commenter" | "assigned">(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("follows_user_page").on(t.userId, t.pageId), index("follows_page").on(t.pageId).where(sql`${t.mode} = 'following'`)],
+);
+
+/** SN-8/14: last seen people per person property of a row; baselined silently on first sight. */
+export const rowPersonState = pgTable(
+  "row_person_state",
+  {
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    propId: uuid("prop_id").notNull(),
+    userIds: uuid("user_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.pageId, t.propId] })],
+);
+
+/** SN-7/10/12: organisation switches (the PRD's integration_settings). */
+export const platformSettings = pgTable("platform_settings", {
+  id: id(),
+  workspaceId: wsRef().unique(),
+  apiEnabled: boolean("api_enabled").notNull().default(true),
+  mcpEnabled: boolean("mcp_enabled").notNull().default(false),
+  mcpAllowWrite: boolean("mcp_allow_write").notNull().default(true),
+  defaultTokenExpiryDays: integer("default_token_expiry_days").notNull().default(90),
+  defaultEmailDelayMinutes: integer("default_email_delay_minutes").notNull().default(30),
+  emailEnabled: boolean("email_enabled").notNull().default(true),
+  maxUploadMb: integer("max_upload_mb").notNull().default(25),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** SN-11: no column holds a secret; token_hash is SHA-256 of the whole secret. */
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    name: text("name").notNull(),
+    description: text("description"),
+    tokenPrefix: text("token_prefix").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    mode: text("mode").notNull().default("read").$type<"read" | "write">(),
+    status: text("status").notNull().default("active").$type<"active" | "paused" | "revoked">(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    ownerId: uuid("owner_id").notNull().references(() => users.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    rateLimitPerMin: integer("rate_limit_per_min").notNull().default(120),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    lastUsedIp: text("last_used_ip"),
+    useCount: bigint("use_count", { mode: "number" }).notNull().default(0),
+    pauseReason: text("pause_reason"),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("api_tokens_ws_name_live").on(t.workspaceId, sql`lower(${t.name})`).where(sql`${t.status} <> 'revoked'`),
+    index("api_tokens_owner").on(t.ownerId),
+  ],
+);
+
+/** A token with no scope row reaches nothing. Exactly one of table_id and teamspace_id is set. */
+export const apiTokenScopes = pgTable(
+  "api_token_scopes",
+  {
+    id: id(),
+    tokenId: uuid("token_id").notNull().references(() => apiTokens.id, { onDelete: "cascade" }),
+    scopeType: text("scope_type").notNull().$type<"table" | "teamspace">(),
+    tableId: uuid("table_id").references(() => pages.id, { onDelete: "cascade" }),
+    teamspaceId: uuid("teamspace_id").references(() => teamspaces.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("api_token_scopes_table").on(t.tokenId, t.tableId).where(sql`${t.tableId} is not null`),
+    uniqueIndex("api_token_scopes_teamspace").on(t.tokenId, t.teamspaceId).where(sql`${t.teamspaceId} is not null`),
+  ],
+);
+
+/** SN-12: public clients only (no client secret exists). */
+export const mcpOauthClients = pgTable("mcp_oauth_clients", {
+  id: id(),
+  clientId: text("client_id").notNull().unique(),
+  clientName: text("client_name").notNull().default(""),
+  redirectUris: text("redirect_uris").array().notNull().default(sql`'{}'::text[]`),
+  scope: text("scope").notNull().default("read"),
+  registeredIp: text("registered_ip"),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** SN-12: every secret column is a SHA-256 hash; scopes always contains "read". */
+export const mcpGrants = pgTable(
+  "mcp_grants",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull().references(() => mcpOauthClients.clientId),
+    scopes: text("scopes").array().notNull().default(sql`'{read}'::text[]`).$type<("read" | "write")[]>(),
+    resource: text("resource"),
+    status: text("status").notNull().default("pending").$type<"pending" | "active" | "revoked">(),
+    codeHash: text("code_hash"),
+    codeChallenge: text("code_challenge"),
+    redirectUri: text("redirect_uri"),
+    codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
+    accessHash: text("access_hash"),
+    accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }),
+    refreshHash: text("refresh_hash"),
+    refreshExpiresAt: timestamp("refresh_expires_at", { withTimezone: true }),
+    prevRefreshHash: text("prev_refresh_hash"),
+    label: text("label"),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    useCount: bigint("use_count", { mode: "number" }).notNull().default(0),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+    revokeReason: text("revoke_reason"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("mcp_grants_code_hash").on(t.codeHash).where(sql`${t.codeHash} is not null`),
+    uniqueIndex("mcp_grants_access_hash").on(t.accessHash).where(sql`${t.accessHash} is not null`),
+    uniqueIndex("mcp_grants_refresh_hash").on(t.refreshHash).where(sql`${t.refreshHash} is not null`),
+    uniqueIndex("mcp_grants_prev_refresh_hash").on(t.prevRefreshHash).where(sql`${t.prevRefreshHash} is not null`),
+    index("mcp_grants_user").on(t.userId),
+  ],
+);
+
+/** SN-12: the pending authorisation a consent page confirms; single use, bound to the signed-in person. */
+export const oauthConsents = pgTable(
+  "oauth_consents",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull().references(() => mcpOauthClients.clientId),
+    redirectUri: text("redirect_uri").notNull(),
+    codeChallenge: text("code_challenge").notNull(),
+    state: text("state"),
+    resource: text("resource"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull().default(sql`now() + interval '10 minutes'`),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("oauth_consents_expires").on(t.expiresAt)],
+);
+
+/** SN-10/11/12: no bodies, no arguments, no cell values, no headers. A 90-day purge loop trims it. */
+export const apiCallLog = pgTable(
+  "api_call_log",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    source: text("source").notNull().$type<"api" | "mcp">(),
+    tokenId: uuid("token_id").references(() => apiTokens.id, { onDelete: "set null" }),
+    grantId: uuid("grant_id").references(() => mcpGrants.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    operation: text("operation"),
+    method: text("method"),
+    path: text("path"),
+    statusCode: integer("status_code"),
+    errorCode: text("error_code"),
+    isWrite: boolean("is_write").notNull().default(false),
+    targetType: text("target_type"),
+    targetIds: uuid("target_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    requestBytes: integer("request_bytes"),
+    responseBytes: integer("response_bytes"),
+    durationMs: integer("duration_ms"),
+    ip: text("ip"),
+    idempotencyKey: text("idempotency_key"),
+    resultRef: jsonb("result_ref").$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("api_call_log_idem").on(t.tokenId, t.idempotencyKey).where(sql`${t.idempotencyKey} is not null`),
+    index("api_call_log_ws_created").on(t.workspaceId, t.createdAt),
+  ],
+);
+
+/** SN-10: replay answer kept 24 hours; fingerprint is SHA-256 of method, path and body. */
+export const apiIdempotency = pgTable(
+  "api_idempotency",
+  {
+    tokenId: uuid("token_id").notNull().references(() => apiTokens.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    status: text("status").notNull().default("running").$type<"running" | "done">(),
+    responseStatus: integer("response_status"),
+    responseBody: jsonb("response_body"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.tokenId, t.key] })],
+);
+/* end 7.7 */
