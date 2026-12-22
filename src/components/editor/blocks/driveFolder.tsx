@@ -60,7 +60,7 @@ function RowMenu({ item, canAdd, onAdd }: { item: DriveItem; canAdd: boolean; on
 function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view: View; canAdd: boolean; onOpen: (i: DriveItem) => void; onAdd: (i: DriveItem) => void }) {
   if (!items.length) return <p className="px-3 py-6 text-center text-sm text-ink-3">Nothing here</p>;
   return (
-    <ul className={view === "grid" ? "grid grid-cols-2 gap-2 p-2 sm:grid-cols-3 lg:grid-cols-4" : "divide-y divide-line"}>
+    <ul className={view === "grid" ? "grid grid-cols-1 gap-2 p-2 sm:grid-cols-3 lg:grid-cols-4" : "divide-y divide-line"}>
       {items.map((i) => {
         const url = openInGoogle(i.webViewLink, null);
         const body = (
@@ -162,7 +162,7 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-canvas">
       <div className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1">
-        <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+        <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto max-[767px]:basis-full">
           <ServiceLogo id="google_drive" size={16} decorative className="mx-1 shrink-0" />
           {crumbs.map((c, i) => (
             <span key={c.id || "root"} className="flex shrink-0 items-center">
@@ -171,8 +171,8 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
             </span>
           ))}
         </nav>
-        <Segmented size="sm" label="Sort" value={sort} onChange={onSort} options={[{ value: "name", label: "Name" }, { value: "modified", label: "Modified" }]} />
-        <Segmented size="sm" label="View" value={view} onChange={onView} options={[{ value: "list", label: "List" }, { value: "grid", label: "Grid" }]} />
+        <Segmented size="sm" className="max-[767px]:*:h-11" label="Sort" value={sort} onChange={onSort} options={[{ value: "name", label: "Name" }, { value: "modified", label: "Modified" }]} />
+        <Segmented size="sm" className="max-[767px]:*:h-11" label="View" value={view} onChange={onView} options={[{ value: "list", label: "List" }, { value: "grid", label: "Grid" }]} />
         <Tooltip content="Refresh">
           <button type="button" aria-label="Refresh" className={small} onClick={() => void load({ fresh: true })}><IconRefresh size={16} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} /></button>
         </Tooltip>

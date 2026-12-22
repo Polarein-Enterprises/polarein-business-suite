@@ -57,7 +57,7 @@ export function DriveRow({ it, mode, onOpen, onSelect }: { it: DriveItem; mode: 
         <span className="w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{date(it.modifiedAt)}</span>
       </button>
       {selectable && !(mode === "any" && it.isFolder) ? (
-        <Button size="sm" variant="secondary" className="max-[767px]:h-11" onClick={() => onSelect(it)}>
+        <Button size="sm" variant="secondary" className="max-[767px]:h-11 max-[767px]:mr-1" onClick={() => onSelect(it)}>
           Select
         </Button>
       ) : null}
@@ -114,6 +114,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
       setProblem(null);
       setQ("");
       setSearching(null);
+      setNaming(null);
       setDef(null);
       setDenied(null);
       if ((pageId || teamspaceId) && api.resolve) void api.resolve({ pageId, teamspaceId }).then((d) => alive && d.ok && setDef(d.data));
@@ -222,7 +223,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
           {def ? (
             <button type="button" className={side} onClick={() => void jump(def)} title={`${def.name}${def.source === "teamspace" ? ", the teamspace's folder" : def.source === "recent" ? ", your latest folder" : ", this page's folder"}`}>
               <FolderIcon />
-              <span className="min-w-0 flex-1 truncate">Jump to default folder</span>
+              <span className="min-w-0 flex-1 truncate">Default folder</span>
             </button>
           ) : null}
           {(roots?.recent.length ?? 0) > 0 ? (
@@ -258,7 +259,12 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <IconSearch size={16} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
-              <Input aria-label="Search Drive" placeholder="Search" className="pl-8!" value={q} onChange={(e) => (setQ(e.target.value), setSearching(e.target.value ? (s) => s ?? { everywhere: false } : null))} />
+              <Input aria-label="Search Drive" placeholder="Search" className="pl-8!" value={q} onChange={(e) => {
+                setQ(e.target.value);
+                if (e.target.value) return setSearching((s) => s ?? { everywhere: false });
+                setSearching(null);
+                if (here) void loadFolder(here);
+              }} />
             </div>
             <select aria-label="Sort" className={selectAutoClass} value={sort} onChange={(e) => (localStorage.setItem(SORT_KEY, e.target.value), setSort(e.target.value as "name" | "modified"))}>
               <option value="name">Name</option>
@@ -282,13 +288,12 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
               ))}
             </ol>
           ) : searching ? (
-            <div className="flex items-center gap-2 text-sm text-ink-3">
-              <span>{searching.everywhere ? "All of Drive" : "This folder"}</span>
-              {!searching.everywhere ? (
-                <button type="button" className="rounded-xs px-1 text-ink-2 underline-offset-2 hover:text-ink hover:underline" onClick={() => setSearching({ everywhere: true })}>
-                  Search all of Drive
+            <div role="group" aria-label="Search where" className="flex items-center gap-1 text-sm">
+              {([false, true] as const).map((ev) => (
+                <button key={String(ev)} type="button" aria-pressed={searching.everywhere === ev} className="rounded-sm px-2 py-1 text-ink-3 hover:bg-hover hover:text-ink aria-pressed:bg-active aria-pressed:font-medium aria-pressed:text-ink max-[767px]:min-h-11" onClick={() => setSearching({ everywhere: ev })}>
+                  {ev ? "Search all of Drive" : "This folder"}
                 </button>
-              ) : null}
+              ))}
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto rounded-sm border border-line" role="list" aria-label="Files and folders" aria-busy={busy}>

@@ -162,7 +162,7 @@ export function DriveCardView({ linkId, pageId, className }: { linkId: string; p
     );
   }
   return (
-    <div className={cx(shell, "flex-wrap", className)} data-state={card.state}>
+    <div className={cx(shell, "sm:flex-wrap", className)} data-state={card.state}>
       <Name muted />
       {card.state === "external" ? (
         card.openUrl ? (

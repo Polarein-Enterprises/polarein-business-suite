@@ -51,7 +51,10 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
   const [slow, setSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
-  useEffect(() => () => void (alive.current = false), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -131,7 +134,7 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
         </div>
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm text-ink-2">Show on page as</span>
-          <Segmented label="Show on page as" value={display} onChange={setDisplay} options={[{ value: "card", label: "Card" }, { value: "preview", label: "Preview" }]} />
+          <Segmented className="max-[767px]:*:h-11" label="Show on page as" value={display} onChange={setDisplay} options={[{ value: "card", label: "Card" }, { value: "preview", label: "Preview" }]} />
         </div>
         <label className="flex min-h-11 items-center gap-2 text-sm text-ink min-[768px]:min-h-6">
           <input type="checkbox" className={checkClass} checked={openAfter} onChange={(e) => setOpenAfter(e.target.checked)} /> Open it in Google after creating

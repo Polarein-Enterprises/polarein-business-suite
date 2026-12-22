@@ -367,7 +367,7 @@ export function slashItems(editor: PageEditor, { noDatabase = false, pageId }: {
         title: `Google ${KIND_LABEL[k]}`,
         subtext: on ? `A new blank Google ${KIND_LABEL[k]}, made in Drive` : SAVE_OFF_HINT,
         aliases: [`google ${KIND_LABEL[k].toLowerCase()}`, k === "doc" ? "gdoc" : k === "sheet" ? "gsheet" : "gslides"],
-        icon: <ServiceLogo id="google_drive" size={16} decorative />,
+        icon: <ServiceLogo id="google_drive" size={16} decorative className={on ? undefined : "opacity-40 grayscale"} />,
         onItemClick: () => {
           if (!on) return;
           const ref = editor.getTextCursorPosition().block;

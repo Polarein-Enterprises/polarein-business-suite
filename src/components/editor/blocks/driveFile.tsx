@@ -43,13 +43,13 @@ function DriveFileView({ linkId, editable, display, height, onCopied, onLink, on
         <div className="flex items-center gap-1.5 max-sm:flex-col max-sm:items-stretch">
           <Shown linkId={linkId} pageId={pageId} display={display} height={height} onHeight={onHeight} />
           {editable && canShow ? (
-            <Button size="sm" variant="ghost" className="max-[767px]:h-11 sm:opacity-0 sm:group-hover/drive:opacity-100 sm:focus-visible:opacity-100" onClick={() => onDisplay(display === "card" ? (isImage ? "inline" : "preview") : "card")}>
+            <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => onDisplay(display === "card" ? (isImage ? "inline" : "preview") : "card")}>
               {display === "card" ? (isImage ? "Show image" : "Show preview") : "Card"}
             </Button>
           ) : null}
-          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} exportKind={exportKind} className="max-[767px]:h-11 sm:opacity-0 sm:group-hover/drive:opacity-100 sm:focus-visible:opacity-100" onDone={(v) => onCopied(v.fileId, card?.name ?? "", !!exportKind)} /> : null}
+          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} exportKind={exportKind} className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onDone={(v) => onCopied(v.fileId, card?.name ?? "", !!exportKind)} /> : null}
           {picker ? (
-            <Button size="sm" variant="ghost" className="max-[767px]:h-11 sm:opacity-0 sm:group-hover/drive:opacity-100 sm:focus-visible:opacity-100" onClick={() => setPicking(true)}>
+            <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => setPicking(true)}>
               Change file
             </Button>
           ) : null}
