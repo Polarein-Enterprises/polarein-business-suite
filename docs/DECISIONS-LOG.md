@@ -108,6 +108,7 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **The clean-up pass** before the notes uses the organisation's own Claude key, the same as the notes do. Without a key it is skipped. The app allows only a short list of edits: punctuation, removing fillers and doubled words, and correcting a misheard name from the hints. Any other change is thrown away and the line stays as Whisper wrote it. The engine's own words are always kept.
 - **Hinglish uses Apex**, a free Whisper model made for Hinglish (Apache 2.0). It writes in Roman script. Other languages use large-v3-turbo. If Apex isn't installed, turbo does Hinglish too. Settings > Meetings says which one is in use.
 - **Unsent audio on a device** belongs to the person who recorded it, is deleted after 7 days, and sign-out warns about it.
+- **Old meetings that were stuck** for more than a day are transcribed after the update, but their notes wait for a press on "Write notes", so the update alone spends nothing on Claude.
 - **With a Groq key**, Hinglish still stays on Apex; Groq takes the other languages.
 - **Groq's free service** stays off until a key is put in `.env`. When it is on, meeting audio goes to Groq; when it is off, audio never leaves the server.
 - **Audio pieces refused by the server** (a recording that was already closed) stay on the device, with "Download the audio".

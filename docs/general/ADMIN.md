@@ -16,7 +16,7 @@ The whole path was rehearsed on 22 Dec with made-up data (20,000 pages) on Postg
 - **Meetings shared with guests** are closed to them until someone shares the meeting again.
 - **Meeting attendees** can open the meeting's notes page from search and links, with the right they already had in the notes editor on the meeting screen (attendees edit, viewers read).
 - **Public links to tables and rows** stop working. Links to pages stay.
-- **Meetings stuck since 17 Dec:** those without audio become "failed" or "Not recorded". Those that still have audio are transcribed, and their notes are written with the organisation's Claude key, which costs money.
+- **Meetings stuck since 17 Dec:** those without audio become "failed" or "Not recorded". Those that still have audio are transcribed. Their notes are only written, with the organisation's Claude key, when someone presses **Write notes**.
 
 ### The steps
 
