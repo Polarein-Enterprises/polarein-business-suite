@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
+import { isAutomations } from "./test-support/automations-paths";
 import { missingStrings } from "../../scripts/i18n-inventory";
 import { isGeneral } from "./test-support/general-paths";
 
@@ -80,7 +81,7 @@ test("only the allowlisted earlier-module files import a 7.8 module", () => {
   for (const dir of ["src", "server", "scripts"]) {
     for (const file of walk(join(root, dir))) {
       const rel = relative(root, file);
-      if (isGeneral(noExt(rel))) continue; // 7.8's own files may import each other
+      if (isGeneral(noExt(rel)) || isAutomations(noExt(rel))) continue; // 7.8's own files may import each other; 7.9 is later and may use 7.8
       const hits = generalImports(root, file, readFileSync(file, "utf8"));
       if (hits.length) found.set(rel, hits);
     }

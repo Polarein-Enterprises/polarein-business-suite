@@ -1,13 +1,14 @@
 /*
  * 7.8 GP-1: writes docs/migrations/7.8-rls.sql from the export manifest and the foreign keys of the database named by
  * DATABASE_URL (a fresh one with every migration applied). The file is checked in; rls.db.test.ts fails when it falls
- * behind. A migration that adds a table later writes that table's grant and policy itself.
+ * behind. A migration that adds a table later writes that table's grant and policy itself (7.9-automations.sql also
+ * replaces pbs_cross_references() with one that reads the foreign keys from the catalog).
  *   DATABASE_URL=postgres://localhost:5432/pbs_scratch pnpm exec tsx scripts/make-rls.ts
  */
 import { writeFileSync } from "node:fs";
 import postgres from "postgres";
 import { GLOBAL_GRANTS } from "../src/server/db/rls-grants";
-import { MANIFEST } from "../src/server/general/manifest";
+import { AUTOMATION_TABLES, MANIFEST } from "../src/server/general/manifest";
 
 const sql = postgres(process.env.DATABASE_URL!, { max: 1 });
 const keys = await sql<{ t: string; target: string; cols: string[]; refs: string[] }[]>`
@@ -17,7 +18,8 @@ const keys = await sql<{ t: string; target: string; cols: string[]; refs: string
   from pg_constraint c where c.contype = 'f' and c.connamespace = 'public'::regnamespace`;
 await sql.end();
 
-const scoped = MANIFEST.filter((r) => r.scope !== "global");
+// Tables added by a later migration bring their own grants and policies.
+const scoped = MANIFEST.filter((r) => r.scope !== "global" && !AUTOMATION_TABLES.has(r.table));
 const isScoped = new Set(scoped.map((r) => r.table));
 const sees = new Map<string, string>(); // function name -> definition
 const policies: string[] = [];

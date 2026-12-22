@@ -173,6 +173,17 @@ export async function importWorkspace({ url, archive, log = console.log }: { url
         where delivery_state is null or push_state = 'pending' or email_state = 'pending'`;
       await tx`update reminders set sent_at = now() where sent_at is null and remind_at <= now()`;
       await tx`update database_forms set opens_at = null, opens_repeat = null where opens_at <= now()`;
+      // 7.9: a restored server starts quiet. Date rules don't look back, unfinished firings and runs don't carry on (the old
+      // server may still be doing them), and nothing is connected, sending or scheduled until someone turns it on again.
+      await tx`update alert_rules set checked_at = now()`;
+      await tx`update alert_rule_fires set delivered_at = now() where delivered_at is null`;
+      await tx`update workflow_runs set status = 'cancelled', finished_at = coalesce(finished_at, now()) where status in ('running', 'waiting')`;
+      await tx`update workflow_steps set status = 'skipped', next_at = null, resume_at = null where status in ('queued', 'running', 'waiting')`;
+      await tx`update connections set status = 'disconnected' where status <> 'disconnected'`;
+      await tx`update webhook_endpoints set status = 'paused' where status <> 'paused'`;
+      await tx`update workflows set status = 'paused' where status = 'active'`;
+      await tx`update workflows set next_run_at = null where next_run_at is not null`;
+      await tx`delete from outbox_events`; // setting each page's parent above is a "new row" to the trigger
       await tx`delete from sessions`;
       await tx`delete from login_tokens`;
       await tx`insert into setup_state (status, current_step, workspace_id, completed_at) values ('complete', 'finish', ${m.workspaceId}, now())

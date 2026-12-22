@@ -44,6 +44,7 @@ export const ORDER = [
   "7.8-general.sql",
   "7.8-checks.sql",
   "7.8-rls.sql",
+  "7.9-automations.sql",
 ];
 
 export type Options = {

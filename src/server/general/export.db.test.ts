@@ -81,6 +81,9 @@ const VALUES: Record<string, Record<string, unknown>> = {
   view_shares: { team_id: null },
   page_shares: { teamspace_id: null, team_id: null, scope: "user", level: "view" },
   object_links: { teamspace_id: null, kind: "user" },
+  workflows: { status: "active" },
+  alert_rules: { channels: ["inbox"] },
+  connector_events: { endpoint_id: null },
 };
 
 type Column = { table_name: string; column_name: string; data_type: string; udt_name: string; is_nullable: string; column_default: string | null; max: number | null };
@@ -90,7 +93,7 @@ type Seeded = { secrets: string[]; ids: Record<string, Record<string, unknown>>;
 async function seed(sql: Sql, tag: string): Promise<Seeded> {
   const columns = await sql<Column[]>`
     select table_name, column_name, data_type, udt_name, is_nullable, column_default, character_maximum_length as max
-    from information_schema.columns where table_schema = current_schema() and is_generated = 'NEVER' order by ordinal_position`;
+    from information_schema.columns where table_schema = current_schema() and is_generated = 'NEVER' and is_identity = 'NO' order by ordinal_position`;
   const fks = await sql<{ tbl: string; col: string; ref: string; refcol: string }[]>`
     select c.conrelid::regclass::text as tbl, a.attname as col, c.confrelid::regclass::text as ref, f.attname as refcol
     from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
@@ -120,6 +123,8 @@ async function seed(sql: Sql, tag: string): Promise<Seeded> {
         if (rule.secret?.[c.column_name]) out.secrets.push(value as string);
       }
       else if (fk) value = rule.defer?.includes(c.column_name) ? undefined : out.ids[fk.ref]?.[fk.refcol];
+      // 7.9: outbox_events and row_change_log carry the organisation without a foreign key.
+      else if (c.column_name === "workspace_id") value = out.ids.workspaces?.id;
       else if (c.data_type === "USER-DEFINED") value = enums.get(c.udt_name);
       else if (inCheck !== undefined && c.data_type === "text") value = c.column_default === null && c.is_nullable === "NO" ? inCheck : undefined;
       else if (hidden && ["text", "character varying"].includes(c.data_type)) {
@@ -410,6 +415,9 @@ test("export, download, import and purge", { skip, timeout: 240_000 }, async () 
           if (t === "reminders") delete r.sent_at;
           if (t === "database_forms") (delete r.opens_at, delete r.opens_repeat);
           if (t === "workspace_exports") delete r.updated_at;
+          // 7.9: a restored server starts quiet (asserted below).
+          const quietened = { alert_rules: ["checked_at"], alert_rule_fires: ["delivered_at"], connections: ["status"], webhook_endpoints: ["status"], workflows: ["status", "next_run_at"], workflow_runs: ["status", "finished_at"], workflow_steps: ["status", "next_at", "resume_at"] }[t];
+          for (const k of quietened ?? []) delete r[k];
           return JSON.stringify(r);
         }).sort(),
       ]),
@@ -422,6 +430,17 @@ test("export, download, import and purge", { skip, timeout: 240_000 }, async () 
   assert.deepEqual(await tree(dir("uploads-b")), sent, "every file, by checksum");
   assert.equal((await b`select 1 from notifications where push_state = 'pending' or email_state = 'pending' or delivery_state is null`).length, 0);
   assert.equal((await b`select 1 from reminders where sent_at is null`).length, 0);
+  // 7.9: seeded with an active rule, connection, endpoint and workflow, a running run and a queued step.
+  const [loud] = await b`select
+    (select count(*) from alert_rules where checked_at < now() - interval '1 minute')
+    + (select count(*) from alert_rule_fires where delivered_at is null)
+    + (select count(*) from connections where status <> 'disconnected')
+    + (select count(*) from webhook_endpoints where status <> 'paused')
+    + (select count(*) from workflows where status = 'active' or next_run_at is not null)
+    + (select count(*) from workflow_runs where status in ('running', 'waiting'))
+    + (select count(*) from workflow_steps where status in ('queued', 'running', 'waiting'))
+    + (select count(*) from outbox_events) as n`;
+  assert.equal(Number(loud!.n), 0, "nothing of 7.9 sends or runs because of an import");
   assert.equal((await b`select 1 from sessions`).length, 0);
   assert.equal((await b`select status from setup_state`)[0].status, "complete");
   for (const [t, c] of [["share_links", "token"], ["database_forms", "token"], ["invitations", "token_hash"]]) {

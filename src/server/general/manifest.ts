@@ -162,6 +162,27 @@ export const MANIFEST: TableRule[] = [
   via("onboarding_state", "user_id", "users"),
   ws("workspace_exports", { excluded: "the export jobs themselves", secret: { token_hash: "download token hash" } }),
 
+  /* 7.9 */
+  ws("alert_rules", { userJson: ["trigger_config", "filter", "recipients"], plain: ["template_key"] }),
+  ws("alert_rule_fires", { plain: ["fire_key"] }),
+  ws("alert_rule_mutes"),
+  ws("connections", {
+    secret: { token_hash: "address or agent token hash" },
+    drop: { external_id: "names the outside account: a restored connection is connected again" },
+    plain: ["connector_key"],
+    userJson: ["config", "reach"],
+  }),
+  ws("connection_secrets", { excluded: "the outside services' tokens and signing secrets", secret: { sealed: "sealed tokens" } }),
+  ws("webhook_endpoints", { secret: { token_hash: "address token hash", sealed_secret: "sealed signing secret" } }),
+  ws("connector_events", { plain: ["endpoint_id"] }),
+  ws("webhook_deliveries", { excluded: "delivery queue: a restored row would send again", plain: ["endpoint_id"] }),
+  ws("workflows", { defer: ["published_version_id"], plain: ["trigger_kind"], userJson: ["draft", "trigger_config"] }),
+  ws("workflow_versions", { userJson: ["graph"] }),
+  ws("workflow_runs", { plain: ["trigger_key"], userJson: ["context"] }),
+  ws("workflow_steps", { userJson: ["input", "output"] }),
+  ws("outbox_events", { excluded: "event queue: a restored event would alert again" }),
+  ws("row_change_log"),
+
   /* Installation-wide */
   global("sessions", "signed-in browsers", { secret: { id: "hash of the session cookie" } }),
   global("login_tokens", "one-time sign-in links", { secret: { id: "hash of the sign-in token" } }),
@@ -172,6 +193,12 @@ export const MANIFEST: TableRule[] = [
   global("service_heartbeats", "process health"),
   global("schema_migrations", "migrations run on this database"),
 ];
+
+/** 7.9 tables: their grants and policies are in 7.9-automations.sql, so scripts/make-rls.ts leaves them out of 7.8-rls.sql. */
+export const AUTOMATION_TABLES = new Set([
+  "alert_rules", "alert_rule_fires", "alert_rule_mutes", "connections", "connection_secrets", "webhook_endpoints", "connector_events",
+  "webhook_deliveries", "workflows", "workflow_versions", "workflow_runs", "workflow_steps", "outbox_events", "row_change_log",
+]);
 
 /** A column name that has to be listed under `secret` or `plain`. */
 export const SECRET_NAME = /token(?!s)|secret|passw|sealed|hash|sha\d|p256dh|^auth|endpoint|embedding|credential|cookie|challenge|verifier|salt|nonce|otp|^watch_|api_?key|private|(^|_)key$/;

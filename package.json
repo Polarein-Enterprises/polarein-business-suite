@@ -40,6 +40,7 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@sentry/nextjs": "^11.27.0",
     "@sentry/node": "^11.27.0",
+    "@xyflow/react": "^13.1.0",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
     "fractional-indexing": "^4.0.0",

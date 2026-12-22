@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
+import { isAutomations } from "./test-support/automations-paths";
 
 export const TOUCHPOINTS: Record<string, string> = {
   "src/server/general/general-settings-actions.ts": "7.8 GP-12: saves the upload limit where 7.7 stores it (updatePlatformSettings), the one stored value",
@@ -83,7 +84,7 @@ test("only the allowlisted earlier-module files import a 7.7 module", () => {
   for (const dir of ["src", "server", "scripts"]) {
     for (const file of walk(join(root, dir))) {
       const rel = relative(root, file);
-      if (isSevenSeven(noExt(rel))) continue; // 7.7's own files may import each other
+      if (isSevenSeven(noExt(rel)) || isAutomations(noExt(rel))) continue; // 7.7's own files may import each other; 7.9 is later and may use 7.7
       const hits = sevenSevenImports(root, file, readFileSync(file, "utf8"));
       if (hits.length) found.set(rel, hits);
     }
