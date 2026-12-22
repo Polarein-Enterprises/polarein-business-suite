@@ -35,7 +35,8 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **Public links:** none on tables or rows, and 60 requests a minute per address (PRD). Switching public links off stops them all; switching them on again brings the old ones back, because the PRD says "stops", not "deletes".
 - **Guests** can no longer open a teamspace's overview or see the workspace's lists of people, teams and templates.
 - **One role for guests and clients:** a teamspace gives a guest nothing (no reading, writing or listing), guests create no pages, and a team share reaches a guest only through a clients group.
-- **A meeting's notes page:** members open and edit it as before. It closes to a member only when their share of the meeting has ended or leaves out the action items (the page lists them); they then see the summary and key points on the meeting screen. A guest opens it, read-only, only when shown the action items, the transcript and the attendee names. Moving and deleting the page work as before.
+- **A meeting's notes page:** a member named on the meeting (owner, attendee, share) opens and edits it at their level, and never gets less than the page rules (teamspace, whole workspace, link) already gave. It closes to a member only when their share of the meeting has ended, or it leaves out the action items (which the page lists); they then see the summary and key points on the meeting screen. The download and copy buttons (Markdown, Word) follow the same rule, and so do subpages' inheritance from that share and the line quoted in the Inbox. A guest opens the page, read-only, only when shown the action items, the transcript and the attendee names. Moving, trashing and restoring follow the ordinary page rule, so anyone who may edit the page may file it, except someone whose share has ended.
+- **A task made from an action item** quotes the transcript line only when the person sending it may read the transcript.
 - **Guests and old shares:** for guests only (members' shares are unchanged), a share made before they counted as a guest shows them nothing until it is shared again, then with the client defaults. A guest is never treated as the owner of anything; an admin takes such a meeting over.
 - **Clients teams** hold only guests, and only admins change them.
 
@@ -157,3 +158,8 @@ A button went only where the other way to do the same thing is on screen at the 
 - **While an outgoing webhook is paused, new events are not kept for it.** What was already waiting is kept for a day, then marked failed with the reason.
 - **A webhook acts as the person who last saved it.** That person needs full access to the table, now and later.
 - **The title can't be the field that finds an existing row** for an incoming webhook; it has to be a column.
+
+## A tap that opens a menu no longer presses what appears under the finger (phone)
+
+- **Why it happened:** a menu opens when the finger goes down, the bottom sheet slides up under it, and the lift (or the click the browser makes from it) landed on whatever was there by then: a menu item, or the dim backdrop behind the drawer.
+- **Decision:** one app-wide rule (`src/lib/press-guard.ts`, mounted in the root layout) instead of a change in each of the menus: the release and click of the press that opened a menu, popover or list count only on the control that was pressed. With a mouse, pressing the button, dragging to an item and letting go still picks it.
