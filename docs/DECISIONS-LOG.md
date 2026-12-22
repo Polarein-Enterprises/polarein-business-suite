@@ -149,3 +149,11 @@ A button went only where the other way to do the same thing is on screen at the 
 ## Order of work (23 Dec 2026)
 
 - **7.9 started at about 3 am with the parts no open fix touches** (connections, Slack, webhooks), while the last fixes to 7.1 to 7.8 were still being finished. Aman asked for the fixes first; waiting for the very last one would only have left a finished agent idle.
+
+## 7.9: Slack and webhooks (23 Dec 2026)
+
+- **Slack asks for one permission more than the PRD lists** (`channels:read`), because without it the app can't show the channels to choose from. Private channels aren't listed.
+- **Each signed call from another app counts once,** even if someone copies it and sends it again under a new number.
+- **While an outgoing webhook is paused, new events are not kept for it.** What was already waiting is kept for a day, then marked failed with the reason.
+- **A webhook acts as the person who last saved it.** That person needs full access to the table, now and later.
+- **The title can't be the field that finds an existing row** for an incoming webhook; it has to be a column.
