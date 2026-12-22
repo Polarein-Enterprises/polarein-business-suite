@@ -1,0 +1,101 @@
+{
+  "role": { "owner": "Owner", "admin": "Admin", "member": "Member", "guest": "Guest" },
+  "state": { "pending": "Pending", "accepted": "Accepted", "expired": "Expired", "revoked": "Cancelled" },
+  "filter": { "pending": "Pending", "accepted": "Accepted", "expired": "Expired", "revoked": "Cancelled", "all": "All" },
+  "empty": {
+    "pending": "No pending invitations.",
+    "accepted": "No accepted invitations.",
+    "expired": "No expired invitations.",
+    "revoked": "No cancelled invitations.",
+    "all": "No invitations yet."
+  },
+  "column": { "email": "Email", "role": "Role", "teamspaces": "Teamspaces", "invitedBy": "Invited by", "state": "State", "expiry": "Expiry" },
+  "list": {
+    "label": "Invitations",
+    "search": "Search invitations",
+    "invite": "Invite people",
+    "filter": "Show",
+    "loading": "Loading invitations",
+    "loadFailed": "The invitations didn't load.",
+    "actionFailed": "That didn't work. Try again.",
+    "retry": "Try again",
+    "noMatch": "No invitations match “{query}”.",
+    "more": "Show more ({count} left)",
+    "formerMember": "A former member",
+    "notEmailed": "Not emailed",
+    "emailFailed": "Email failed"
+  },
+  "action": {
+    "edit": "Edit",
+    "resend": "Resend",
+    "copy": "Copy link",
+    "copyHint": "Makes a new link. The old one stops working.",
+    "cancel": "Cancel invitation",
+    "again": "Invite again"
+  },
+  "actionFor": {
+    "edit": "Edit the invitation for {email}",
+    "resend": "Resend to {email}",
+    "copy": "Copy link for {email}: makes a new link and ends the old one",
+    "cancel": "Cancel invitation for {email}",
+    "again": "Invite again: {email}"
+  },
+  "notice": {
+    "resent": "Sent again to {email}.",
+    "copied": "Link copied. The old link no longer works.",
+    "newLink": "Copy this new link. The old one no longer works.",
+    "cancelled": "Invitation for {email} cancelled."
+  },
+  "emailOff": "Email isn't set up. Copy the link and send it yourself.",
+  "emailFailed": "The email didn't send. Copy the link and send it yourself.",
+  "link": { "copy": "Copy", "copied": "Copied", "for": "Invitation link for {email}" },
+  "cancel": { "title": "Cancel the invitation for {email}?", "keep": "Keep it", "confirm": "Cancel invitation" },
+  "form": {
+    "title": "Invite people",
+    "editTitle": "Edit invitation for {email}",
+    "emails": "Emails",
+    "emailsExample": "name@company.com, Priya '<'priya@company.com>",
+    "role": "Role",
+    "teamspaces": "Teamspaces",
+    "default": "Default",
+    "defaultTeamspace": "Default teamspace: everyone joins it.",
+    "message": "Message",
+    "send": "Send invitations",
+    "save": "Save",
+    "cancel": "Cancel"
+  },
+  "result": {
+    "title": "{count, plural, =0 {No one was invited} one {Invited {count} person} other {Invited {count} people}}",
+    "more": "Invite more",
+    "done": "Done",
+    "status": {
+      "invited": "Invited",
+      "member": "Already a member",
+      "pending": "Already invited",
+      "deactivated": "Deactivated; reactivate in Members",
+      "invalid": "Not a valid email",
+      "invalid_email": "Not a valid email",
+      "wrong_domain": "Wrong domain",
+      "duplicate": "Listed twice",
+      "bad_name": "Name has characters that aren't allowed",
+      "name_too_long": "Name is too long",
+      "malformed": "Couldn't read this"
+    }
+  },
+  "landing": {
+    "title": "Join {organisation}",
+    "sender": "{name} invited you",
+    "address": "Sign in as {email}",
+    "signedInAs": "You're signed in as {email}",
+    "otherAddress": "This invitation is for a different address.",
+    "switch": "Switch account",
+    "accept": "Accept invitation",
+    "joined": "You've joined {organisation}",
+    "open": "Open",
+    "invalid": "This invitation can't be used",
+    "askAgain": "Ask the person who invited you for a new one.",
+    "goToApp": "Go to PBS",
+    "slowDown": "Too many tries. Wait a minute.",
+    "failed": "That didn't work. Try again."
+  }
+}
