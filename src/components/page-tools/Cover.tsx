@@ -12,6 +12,7 @@
  * back below. On the cover the text turns dark or light by the cover's tone; uploads get a soft scrim.
  * ponytail: no Unsplash tab; it needs an API key and a server proxy. Add it with those.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP, Tabs } from "radix-ui";
 import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -69,6 +70,7 @@ function moveInGrid(e: KeyboardEvent<HTMLElement>) {
 
 /** Gallery and Upload (file, drop, paste or link) in a popover opened from `trigger`. `value` is the current cover, ticked. `pageId` files an upload under the page. */
 export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { pageId?: string; value?: string | null; trigger: ReactNode; onPick: (url: string) => void; onRemove?: () => void }) {
+  const t = useTranslations("page.cover");
   const [open, setOpen] = useState(false);
   const pick = (url: string) => {
     onPick(url);
@@ -93,25 +95,25 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
         >
           <Tabs.Root defaultValue="gallery">
             <div className="flex items-center justify-between gap-2 border-b border-line">
-              <Tabs.List aria-label="Cover source" className="flex gap-3">
-                <Tabs.Trigger value="gallery" className={tabClass}>Gallery</Tabs.Trigger>
-                <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>
+              <Tabs.List aria-label={t("source")} className="flex gap-3">
+                <Tabs.Trigger value="gallery" className={tabClass}>{t("gallery")}</Tabs.Trigger>
+                <Tabs.Trigger value="upload" className={tabClass}>{t("upload")}</Tabs.Trigger>
               </Tabs.List>
               <div className="flex gap-1">
                 <button type="button" onClick={() => pick(randomGalleryCover(value))} className="my-0.5 h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-                  Random
+                  {t("random")}
                 </button>
                 {onRemove ? (
                   <button type="button" onClick={() => (onRemove(), setOpen(false))} className="my-0.5 h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-                    Remove
+                    {t("remove")}
                   </button>
                 ) : null}
               </div>
             </div>
             <Tabs.Content value="gallery" onKeyDown={moveInGrid} className="flex max-h-[min(440px,60dvh)] flex-col gap-4 overflow-y-auto pt-3 pb-1 outline-none">
-              {COVER_GROUPS.map(({ group, label }) => (
-                <section key={group} aria-label={label} className="flex flex-col gap-2">
-                  <h3 className="text-xs font-medium text-ink-3">{label}</h3>
+              {COVER_GROUPS.map(({ group }) => (
+                <section key={group} aria-label={t(`group.${group}`)} className="flex flex-col gap-2">
+                  <h3 className="text-xs font-medium text-ink-3">{t(`group.${group}`)}</h3>
                   <div className="grid grid-cols-3 gap-2">
                     {COVER_GALLERY.filter((c) => c.group === group).map((c) => (
                       <button
@@ -119,7 +121,7 @@ export function CoverPicker({ pageId, value, trigger, onPick, onRemove }: { page
                         type="button"
                         data-cover-tile
                         tabIndex={c.id === tabStop ? 0 : -1}
-                        aria-label={`${c.label} cover`}
+                        aria-label={t("tile", { name: c.label })}
                         aria-pressed={c.id === selected}
                         title={c.label}
                         onClick={() => pick(`gallery:${c.id}`)}
@@ -166,6 +168,7 @@ export function PageCover({
   slotRef?: (el: HTMLDivElement | null) => void;
   heroControls?: ReactNode;
 }) {
+  const t = useTranslations("page.cover");
   const [draft, setDraft] = useState<number | null>(null);
   const drag = useRef<{ y: number; start: number } | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -201,7 +204,7 @@ export function PageCover({
       {gallery ? null : <img src={cover.url} alt="" draggable={false} referrerPolicy="no-referrer" className="size-full object-cover" style={{ objectPosition: `center ${position}%` }} />}
       {/* Pale covers ease into the black page below. */}
       {gallery?.light ? <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-linear-to-b from-transparent to-black/25" /> : null}
-      {repositioning ? <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-sm text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.6)]">Drag the image up or down</p> : null}
+      {repositioning ? <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-sm text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.6)]">{t("dragImage")}</p> : null}
       {locked ? null : (
         <div
           className={cx(
@@ -216,18 +219,18 @@ export function PageCover({
           {repositioning ? (
             <>
               <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
-                Cancel
+                {t("cancel")}
               </Button>
               <Button size="sm" variant="primary" onClick={() => (onChange({ coverPosition: draft }), setDraft(null))}>
-                Save position
+                {t("savePosition")}
               </Button>
             </>
           ) : (
             <>
-              <CoverPicker pageId={pageId} value={cover.url} onPick={(url) => onChange({ coverUrl: url })} onRemove={() => onChange({ coverUrl: null })} trigger={<Button size="sm" variant="ghost">Change cover</Button>} />
+              <CoverPicker pageId={pageId} value={cover.url} onPick={(url) => onChange({ coverUrl: url })} onRemove={() => onChange({ coverUrl: null })} trigger={<Button size="sm" variant="ghost">{t("change")}</Button>} />
               {gallery ? null : (
                 <Button size="sm" variant="ghost" onClick={() => setDraft(cover.position)}>
-                  Reposition
+                  {t("reposition")}
                 </Button>
               )}
               {heroControls}
@@ -312,6 +315,7 @@ export function CoverHero({
   onCoverClassName?: string;
   children: ReactNode;
 }) {
+  const t = useTranslations("page.cover");
   const swallowClick = useRef(false);
   const [ghost, setGhost] = useState<{ rect: Rect; guides: Lines } | null>(null);
   const onCover = Boolean(slot && cover && pos);
@@ -380,8 +384,8 @@ export function CoverHero({
         <button
           type="button"
           data-hero-drag
-          aria-label={pos ? "Move the title on the cover. Arrow keys nudge it; drag it off the cover to put it back below." : "Put the title on the cover. Drag to place it."}
-          title={pos ? "Drag to move; drop below the cover to put it back" : "Drag onto the cover"}
+          aria-label={pos ? t("moveTitle") : t("putTitle")}
+          title={pos ? t("moveTitleHint") : t("putTitleHint")}
           onClick={() => (pos ? undefined : onChange({ x: 0, y: 100, align: "left" }))}
           onKeyDown={nudge}
           className="absolute top-1 right-0 z-10 grid size-6 max-sm:-top-1.5 max-sm:-right-4 max-sm:size-11 cursor-grab touch-none place-items-center rounded-sm text-ink-4 opacity-0 transition-[opacity,color,background-color] group-hover/hero:opacity-100 hover:bg-hover hover:text-ink-2 focus-visible:opacity-100 active:cursor-grabbing pointer-coarse:opacity-100 min-[768px]:right-auto min-[768px]:-left-7"
@@ -412,20 +416,21 @@ export function CoverHero({
 
 /** The hero's buttons in the cover's hover bar: align, shadow, and back below the cover. */
 export function HeroControls({ pos, onChange }: { pos: HeroPos; onChange: (pos: HeroPos | null) => void }) {
+  const t = useTranslations("page.cover");
   const on = "bg-active text-ink";
   return (
-    <div role="group" aria-label="Title on the cover" className="flex flex-wrap items-center gap-0.5 border-l border-line pl-1.5 max-sm:flex-nowrap">
+    <div role="group" aria-label={t("titleOnCover")} className="flex flex-wrap items-center gap-0.5 border-l border-line pl-1.5 max-sm:flex-nowrap">
       {/* Phones keep the bar to one row, which scrolls sideways (PageCover). */}
       {(["left", "center", "right"] as const).map((a) => (
         <Button key={a} size="sm" variant="ghost" aria-pressed={pos.align === a} className={cx("sm:max-[767px]:hidden", pos.align === a && on)} onClick={() => onChange({ ...pos, align: a, x: ALIGN_X[a] })}>
-          {a === "left" ? "Left" : a === "center" ? "Centre" : "Right"}
+          {a === "left" ? t("left") : a === "center" ? t("centre") : t("right")}
         </Button>
       ))}
       <Button size="sm" variant="ghost" aria-pressed={Boolean(pos.shadow)} className={cx("sm:max-[767px]:hidden", pos.shadow && on)} onClick={() => onChange(pos.shadow ? { x: pos.x, y: pos.y, align: pos.align } : { ...pos, shadow: true })}>
-        Shadow
+        {t("shadow")}
       </Button>
       <Button size="sm" variant="ghost" onClick={() => onChange(null)}>
-        Move below cover
+        {t("moveBelow")}
       </Button>
     </div>
   );
@@ -452,6 +457,7 @@ export function TeamspaceCover({
   actions?: ReactNode;
   children: ReactNode;
 }) {
+  const t = useTranslations("page.cover");
   const [cover, setCover] = useState<CoverValue>({ url, position });
   const [hero, setHero] = useState(titlePos);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -477,7 +483,7 @@ export function TeamspaceCover({
       ) : canEdit ? (
         <div className="-mb-2 flex h-7 opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
           <Button variant="ghost" size="sm" className="-ml-2.5" onClick={() => void change({ coverUrl: randomGalleryCover() })}>
-            Add cover
+            {t("add")}
           </Button>
         </div>
       ) : null}

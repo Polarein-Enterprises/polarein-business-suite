@@ -10,6 +10,7 @@
  * last-writer-wins on the whole prop (commit() re-reads the latest items first, so it's only a true
  * race that loses a change). Move items into a Y.Map per item if that ever matters.
  */
+import { useTranslations } from "next-intl";
 import { createReactBlockSpec } from "@blocknote/react";
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { IconDocument } from "@/components/ui/icons";
@@ -47,8 +48,9 @@ function bounds(rs: Rect[]): Rect {
   const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y));
   return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
 }
-const label = (i: BoardItem) =>
-  i.kind === "image" ? `Image ${i.name ?? ""}`.trim() : i.kind === "file" ? `File ${i.name ?? ""}. Press Enter to open.` : `Text: ${i.text || "empty"}. Press Enter to edit.`;
+/** `t` is "page.board". */
+const label = (i: BoardItem, t: ReturnType<typeof useTranslations>) =>
+  i.kind === "image" ? t("imageItem", { name: i.name ?? "" }).trim() : i.kind === "file" ? t("fileItem", { name: i.name ?? "" }) : t("textItem", { text: i.text || t("emptyWord") });
 const openUrl = (url?: string) => url && window.open(url, "_blank", "noopener");
 
 // `last` keeps the latest drag result: pointerup can arrive before React renders the last move.
@@ -65,6 +67,7 @@ type BoardEditor = {
 };
 
 function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
+  const t = useTranslations("page.board");
   const saved = useMemo(() => parseItems(block.props.items), [block.props.items]);
   const [draft, setDraft] = useState<BoardItem[] | null>(null); // local while dragging; props on pointerup
   const [draftHeight, setDraftHeight] = useState<number | null>(null);
@@ -113,16 +116,16 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
     for (const [n, file] of files.entries()) {
       setUploading((c) => c + 1);
       try {
-        if (!editor.uploadFile) throw new Error("Uploads aren't available here.");
+        if (!editor.uploadFile) throw new Error(t("unavailable"));
         const isImage = file.type.startsWith("image/");
         const dims = isImage ? await createImageBitmap(file).then((b) => { const d = { w: b.width, h: b.height }; b.close(); return d; }, () => ({ w: 200, h: 150 })) : null;
         const url = safeHref(await editor.uploadFile(file, block.id));
-        if (!url) throw new Error("Couldn't upload the file. Try again.");
+        if (!url) throw new Error(t("uploadAgain"));
         const s = dims ? Math.min(1, 240 / dims.w, 240 / dims.h) : 1;
         const size = dims ? { w: Math.max(MIN, Math.round(dims.w * s)), h: Math.max(MIN, Math.round(dims.h * s)) } : { w: 200, h: 40 };
         place({ kind: dims ? "image" : "file", ...size, url, name: file.name }, at && { x: at.x + n * 16, y: at.y + n * 16 });
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Couldn't upload the file.");
+        setError(e instanceof Error ? e.message : t("uploadFailed"));
       } finally {
         setUploading((c) => c - 1);
       }
@@ -241,11 +244,11 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setSelected([])}
     >
       <div className="pbs-board-bar">
-        <button type="button" onClick={addText}>Text</button>
-        <button type="button" onClick={() => imageInput.current?.click()}>Image</button>
-        <button type="button" onClick={() => fileInput.current?.click()}>File</button>
+        <button type="button" onClick={addText}>{t("text")}</button>
+        <button type="button" onClick={() => imageInput.current?.click()}>{t("image")}</button>
+        <button type="button" onClick={() => fileInput.current?.click()}>{t("file")}</button>
         <span role="status" className="pbs-board-status">
-          {uploading ? "Uploading…" : error}
+          {uploading ? t("uploading") : error}
         </span>
         <input ref={imageInput} type="file" accept="image/*" multiple hidden onChange={(e) => (addFiles(files(e.target.files)), (e.target.value = ""))} />
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => (addFiles(files(e.target.files)), (e.target.value = ""))} />
@@ -253,7 +256,7 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
       <div
         ref={area}
         role="group"
-        aria-label={`Board with ${items.length} ${items.length === 1 ? "item" : "items"}. Drop or paste files here. Arrow keys move the selected items; Delete removes them.`}
+        aria-label={t("label", { count: items.length })}
         tabIndex={0}
         className="pbs-board-area"
         style={{ height }}
@@ -286,7 +289,7 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
               {editing === it.id ? (
                 <textarea
                   autoFocus
-                  aria-label="Text"
+                  aria-label={t("text")}
                   defaultValue={it.text}
                   onBlur={(e) => finishEdit(it.id, e.currentTarget)}
                   onKeyDown={(e) => {
@@ -298,7 +301,7 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
                 <button
                   type="button"
                   data-item={it.id}
-                  aria-label={label(it)}
+                  aria-label={label(it, t)}
                   aria-pressed={sel}
                   onPointerDown={(e) => onItemPointerDown(e, it)}
                   onFocus={(e) => !sel && e.currentTarget.matches(":focus-visible") && setSelected([it.id])}
@@ -315,11 +318,11 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
                   ) : it.kind === "file" ? (
                     <span className="pbs-board-file">
                       <IconDocument />
-                      <span>{it.name || "File"}</span>
+                      <span>{it.name || t("file")}</span>
                     </span>
                   ) : (
                     <span className="pbs-board-text" data-empty={!it.text || undefined}>
-                      {it.text || "Empty text"}
+                      {it.text || t("emptyText")}
                     </span>
                   )}
                 </button>

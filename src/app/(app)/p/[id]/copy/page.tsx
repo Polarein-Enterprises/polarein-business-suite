@@ -4,6 +4,7 @@
  */
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { CopyScreen } from "@/components/share/MakeCopy";
 import { NoAccess } from "@/components/share/RequestAccess";
 import { accessGate } from "@/server/access-gate";
@@ -19,17 +20,18 @@ export default async function CopyPage({ params }: { params: Promise<{ id: strin
     const gate = await accessGate(user, id);
     return gate ? <NoAccess pageId={id} ownerName={gate.ownerName} requested={gate.requested} /> : notFound();
   }
-  const title = a.page.title || "Untitled";
+  const t = await getTranslations("page.route");
+  const title = a.page.title || t("untitled");
   return (
     <div className="mx-auto flex w-full max-w-[460px] flex-col gap-4 px-4 py-16">
-      <h1 className="text-xl font-semibold text-ink">Make a copy of “{title}”?</h1>
+      <h1 className="text-xl font-semibold text-ink">{t("copyHeading", { title })}</h1>
       {a.canDownload && !a.page.deletedAt ? (
         <CopyScreen pageId={id} />
       ) : (
-        <p className="text-base text-ink-2">{a.page.deletedAt ? "This page is in Trash." : NOT_ALLOWED_DOWNLOAD}</p>
+        <p className="text-base text-ink-2">{a.page.deletedAt ? t("inTrash") : NOT_ALLOWED_DOWNLOAD}</p>
       )}
       <Link href={`/p/${id}`} className="text-sm text-ink-3 hover:text-ink hover:underline">
-        Back to the page
+        {t("back")}
       </Link>
     </div>
   );

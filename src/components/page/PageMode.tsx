@@ -8,6 +8,7 @@
  * by CSS); globals.css hides the elements marked data-edit-only (fade, space kept) and the table chrome.
  * Outside a provider (a row peek, a dashboard widget) editing is true, so those follow their own read-only props.
  */
+import { useTranslations } from "next-intl";
 import { motion, useReducedMotion } from "motion/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -116,6 +117,7 @@ function caretAt(x: number, y: number): { node: Node; offset: number } | null {
 export function PageModeToggle() {
   const { editing, canEdit, toggle } = usePageMode();
   const reduced = useReducedMotion();
+  const t = useTranslations("page.mode");
   if (!canEdit) return null;
   const seg = (on: boolean, icon: ReactNode) => (
     <span className={cx("relative grid size-6 place-items-center transition-colors duration-200", on ? "text-ink" : "text-ink-3")}>
@@ -132,12 +134,12 @@ export function PageModeToggle() {
     </span>
   );
   return (
-    <Tooltip content={editing ? "View" : "Edit (or double-click)"} shortcut="E">
+    <Tooltip content={editing ? t("view") : t("edit")} shortcut="E">
       <button
         type="button"
         role="switch"
         aria-checked={editing}
-        aria-label="Edit mode"
+        aria-label={t("label")}
         onClick={toggle}
         // Touch: the 30px switch keeps its look; the ::after stretches its hit area to 44px.
         className="flex items-center rounded-sm border border-line p-0.5 transition-colors hover:border-line-strong focus-visible:outline-1 focus-visible:outline-(--accent-mark) pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2"

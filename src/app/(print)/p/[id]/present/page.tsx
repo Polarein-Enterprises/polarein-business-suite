@@ -3,6 +3,7 @@
  * the arrow keys move between them (src/components/page/Present.tsx). Body: BlockNote's HTML export per block.
  */
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { Present } from "@/components/page/Present";
 import { stateToBlocksHTML } from "@/server/blocknote";
 import { pageSubtree } from "@/server/page-data";
@@ -17,11 +18,13 @@ export default async function PresentPage({ params }: { params: Promise<{ id: st
   const [self] = await pageSubtree(page.id, false);
   // BlockNote's exporter escapes the text; this is the same HTML the print view and public links show.
   const blocks = await stateToBlocksHTML(self?.state);
-  return <Present page={{ id: page.id, title: page.title || "Untitled", iconEmoji: page.iconEmoji }} blocks={blocks} />;
+  const t = await getTranslations("page.route");
+  return <Present page={{ id: page.id, title: page.title || t("untitled"), iconEmoji: page.iconEmoji }} blocks={blocks} />;
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const page = await requirePage(await getCurrentUser(), id, "view").catch(() => null);
-  return { title: page ? `Present: ${page.title || "Untitled"}` : "Not found" };
+  const t = await getTranslations("page.route");
+  return { title: page ? t("present", { title: page.title || t("untitled") }) : t("notFound") };
 }
