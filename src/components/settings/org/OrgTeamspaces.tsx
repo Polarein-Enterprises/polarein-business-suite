@@ -9,7 +9,7 @@
 import Link from "next/link";
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { Fragment, useState, useTransition, type ReactNode } from "react";
 import type { OrgTeamspace } from "@/server/org";
 import { setTeamspaceDefault, updateOrgTeamspace } from "@/server/org-actions";
 import { NewTeamspace } from "@/components/shell/Shell";
@@ -29,15 +29,30 @@ type Patch = Parameters<typeof updateOrgTeamspace>[1];
 type Result = { ok: true; message?: string } | { ok: false; error: string };
 const created = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
-export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }: { teamspaces: OrgTeamspace[]; canManage: boolean; canCreate: boolean; memberCount: number }) {
+/** 7.8 GP-9: what the owners' and admins' view adds to this screen (TeamspaceAdmin.tsx). Without it, nothing changes. */
+export type TeamspaceAdminSlots = {
+  filter: (t: OrgTeamspace) => boolean;
+  toolbar: ReactNode;
+  /** Shown when the filter leaves no live teamspace. */
+  empty: ReactNode;
+  selectAll: (rows: OrgTeamspace[]) => ReactNode;
+  select: (t: OrgTeamspace) => ReactNode;
+  pagesHead: ReactNode;
+  pages: (t: OrgTeamspace) => ReactNode;
+  owners: (t: OrgTeamspace) => ReactNode;
+  actions: (t: OrgTeamspace) => ReactNode;
+};
+
+export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount, admin }: { teamspaces: OrgTeamspace[]; canManage: boolean; canCreate: boolean; memberCount: number; admin?: TeamspaceAdminSlots }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
   const [renaming, setRenaming] = useState<OrgTeamspace | null>(null);
   const [renameError, setRenameError] = useState<string>();
   const [defaulting, setDefaulting] = useState<OrgTeamspace | null>(null);
-  const live = teamspaces.filter((t) => !t.archived);
-  const archived = teamspaces.filter((t) => t.archived);
+  const shown = admin ? teamspaces.filter(admin.filter) : teamspaces;
+  const live = shown.filter((t) => !t.archived);
+  const archived = shown.filter((t) => t.archived);
 
   const act = (fn: () => Promise<Result>, onOk?: () => void, onError = setError) =>
     start(async () => {
@@ -51,13 +66,16 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
 
   const th = "h-8 px-2 text-left text-xs font-medium text-ink-3";
   const table = (rows: OrgTeamspace[]) => (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[640px] border-collapse text-sm" aria-busy={pending || undefined}>
+    // relative: the screen-reader "Actions" header must scroll with the table, not widen the page on phones.
+    <div className="relative overflow-x-auto">
+      <table className={cx("w-full border-collapse text-sm", "min-w-[640px]", admin && "[&_td]:px-1.5 [&_th]:px-1.5")} aria-busy={pending || undefined}>
         <thead>
           <tr className="border-b border-line">
+            {admin ? <th scope="col" className={cx(th, "w-8")}>{admin.selectAll(rows)}</th> : null}
             <th scope="col" className={th}>Name</th>
             <th scope="col" className={th}>Owners</th>
             <th scope="col" className={cx(th, "text-right")}>Members</th>
+            {admin ? <th scope="col" className={cx(th, "text-right")}>{admin.pagesHead}</th> : null}
             <th scope="col" className={th}>Access</th>
             <th scope="col" className={th}>Default</th>
             <th scope="col" className={th}>Created</th>
@@ -70,8 +88,10 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
           {rows.map((t) => {
             const canOpen = !t.archived && (t.isMember || t.visibility === "open");
             return (
-              <tr key={t.id} className={cx("h-10 border-b border-line-faint", t.archived && "text-ink-3")}>
-                <td className="max-w-56 px-2">
+              <Fragment key={t.id}>
+              <tr className={cx("h-10", !admin && "border-b border-line-faint", t.archived && "text-ink-3")}>
+                {admin ? <td className="px-2">{admin.select(t)}</td> : null}
+                <td className={cx("px-2", admin ? "max-w-44" : "max-w-56")}>
                   <span className={cx("flex min-w-0 items-center gap-2", t.archived && "opacity-60")}>
                     <TeamspaceIcon
                       emoji={t.iconEmoji}
@@ -90,8 +110,10 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
                 </td>
                 <td className="max-w-40 truncate px-2 text-ink-2" title={t.owners.join(", ") || undefined}>
                   {t.owners.join(", ") || "—"}
+                  {admin?.owners(t)}
                 </td>
                 <td className="num px-2 text-right text-ink-2">{t.members}</td>
+                {admin ? <td className="num px-2 text-right text-ink-2">{admin.pages(t)}</td> : null}
                 <td className="px-2 text-ink-2">{VISIBILITY[t.visibility as Visibility] ?? t.visibility}</td>
                 <td className="px-2">
                   {canManage && !t.archived ? (
@@ -108,7 +130,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
                 <td className="num px-2 whitespace-nowrap text-ink-2">{created.format(new Date(t.createdAt))}</td>
                 <td className="px-1 text-right">
                   {canManage || canOpen ? (
-                    <ItemMenu item="tr" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
+                    <ItemMenu item="tr" trigger={<IconButton label={`Actions for ${t.name}`} noTooltip size="sm" className="align-middle pointer-coarse:size-11" icon={<IconMore size={16} />} />} className={`${menuClass} shadow-md`}>
                           {canOpen ? (
                             <DM.Item className={itemClass} onSelect={() => router.push(`/t/${t.id}`)}>
                               Open
@@ -149,6 +171,15 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
                   ) : null}
                 </td>
               </tr>
+              {admin ? (
+                <tr className="border-b border-line-faint">
+                  <td />
+                  <td colSpan={8} className="pb-1">
+                    <span className="flex flex-wrap items-center gap-x-1">{admin.actions(t)}</span>
+                  </td>
+                </tr>
+              ) : null}
+              </Fragment>
             );
           })}
         </tbody>
@@ -160,7 +191,7 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
 
   return (
     <section aria-label="Teamspaces" className="flex flex-col gap-4">
-      {live.length || archived.length ? (
+      {teamspaces.length ? (
         <div className="flex items-end justify-between gap-4">
           <p className="text-sm text-ink-3">
             {canManage ? "New and reactivated members join every default teamspace." : "Open teamspaces and the ones you’re in."}
@@ -175,8 +206,12 @@ export function OrgTeamspaces({ teamspaces, canManage, canCreate, memberCount }:
         </p>
       ) : null}
 
+      {admin?.toolbar}
+
       {live.length ? (
         table(live)
+      ) : admin && teamspaces.some((t) => !t.archived) ? (
+        admin.empty
       ) : (
         <div className="flex flex-col items-start gap-3 border-t border-line py-6">
           <p className="text-sm text-ink-3">No teamspaces yet.</p>

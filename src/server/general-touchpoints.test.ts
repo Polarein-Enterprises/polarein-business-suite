@@ -31,6 +31,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/app/api/auth/google/callback/route.ts": "GP-3: the first owner claim while the server is being set up",
   "src/app/layout.tsx": "GP-14: the language provider around the app",
   "server/collab.ts": "GP-2, 4, 6, 12: starts the 7.8 background jobs",
+  "src/app/(app)/settings/organisation/teamspaces/page.tsx": "GP-9: owners and admins get the teamspace administration view",
 };
 
 const noExt = (p: string) => p.replace(/\.(tsx?|jsx?|mjs)$/, "");
