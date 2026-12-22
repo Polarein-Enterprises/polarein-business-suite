@@ -234,6 +234,9 @@ test("Copy to app: bytes are downloaded and checked, the Drive file is untouched
     const { linkDriveItem } = await import("./drive-links");
     w.d.add({ id: "doc1", bytes: Buffer.from("pdf-bytes"), name: "Plan", mime: "application/vnd.google-apps.document" });
     const { linkId } = await linkDriveItem(w.U, "doc1", w.deps);
+    await assert.rejects(copyFileToApp(w.U, { linkId, pageId: w.page.id }, w.deps), (e: { code?: string }) => e.code === "NOT_FOUND", "a link the page doesn't hold can't be copied through it");
+    const { attachLinkToPage } = await import("./drive-links");
+    await attachLinkToPage(linkId, w.page.id, w.U.workspaceId);
     const c = await copyFileToApp(w.U, { linkId, pageId: w.page.id, format: "office" }, w.deps);
     const nf = await w.row(c.fileId);
     assert.equal(nf.name, "Plan.docx");
@@ -241,6 +244,27 @@ test("Copy to app: bytes are downloaded and checked, the Drive file is untouched
     const m2 = await w.run(c.moveId);
     assert.equal(m2.status, "done");
     assert.equal((await w.row(c.fileId)).storage, "app");
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("Copy to app stores the sniffed type: a file declared PDF that holds HTML is not shown inline", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { copyFileToApp } = await import("./drive-moves");
+    const { isInline } = await import("../../lib/files");
+    w.d.add({ id: "evil1", bytes: Buffer.from("<html><script>alert(1)</script></html>"), name: "a.pdf", mime: "application/pdf" });
+    w.d.add({ id: "real1", bytes: Buffer.from("%PDF-1.4 real"), name: "b.pdf", mime: "application/pdf" });
+    const mk = async (driveFileId: string, name: string) => (await w.db.insert(w.schema.files).values({ workspaceId: w.U.workspaceId, pageId: w.page.id, name, mime: "application/pdf", size: 0, storage: "drive", driveFileId, createdBy: w.U.id }).returning())[0];
+    const evil = await mk("evil1", "a.pdf");
+    const real = await mk("real1", "b.pdf");
+    assert.equal((await w.run((await copyFileToApp(w.U, { fileId: evil.id }, w.deps)).moveId)).status, "done");
+    const e = await w.row(evil.id);
+    assert.equal(isInline(e.mime), false, `stored as ${e.mime}`);
+    assert.equal(e.mime, "application/octet-stream");
+    assert.equal((await w.run((await copyFileToApp(w.U, { fileId: real.id }, w.deps)).moveId)).status, "done");
+    assert.equal((await w.row(real.id)).mime, "application/pdf");
   } finally {
     await w.cleanup();
   }

@@ -25,6 +25,8 @@ class Cancelled extends Error {}
 const asked = new Map<string, { answer: Promise<Dest>; until: number }>();
 
 async function chooseDestination(pageId: string): Promise<Dest> {
+  const { googleConnected } = await import("@/components/drive/google-connected"); // never connected: straight to the app, no server round trip
+  if (!(await googleConnected())) return { kind: "app" };
   const known = asked.get(pageId);
   if (known && known.until > Date.now()) return known.answer;
   const answer = (async (): Promise<Dest> => {

@@ -41,6 +41,7 @@ import dynamic from "next/dynamic";
 
 const ImportSpreadsheetDialog = dynamic(() => import("@/components/database/ImportSpreadsheetDialog").then((m) => m.ImportSpreadsheetDialog), { ssr: false });
 const DrivePicker = dynamic(() => import("@/components/drive/DrivePicker").then((m) => m.DrivePicker), { ssr: false });
+import { googleConnected, useGoogleConnected } from "@/components/drive/google-connected";
 import { clearDriveFolder, getPageDriveFolder, setPageDriveFolder, type OwnFolder } from "@/server/drive-folder-actions";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Destinations, type Destination } from "./Destinations";
@@ -192,6 +193,7 @@ export function PageMenu({
   const router = useRouter();
   const [dialog, setDialog] = useState<null | "move" | "import" | "csv" | "template" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
+  const googleOn = useGoogleConnected(); // no Google connection: no Drive entries, no Drive call
   const [drivePick, setDrivePick] = useState(false);
   const [ownDrive, setOwnDrive] = useState<OwnFolder>(null); // this page's own Drive folder (GW-5), read when the menu opens
   useEffect(() => {
@@ -317,7 +319,7 @@ export function PageMenu({
     { icon: null, label: "HTML", note: ".zip with subpages and images; opens offline", run: () => (location.href = `/api/pages/${page.id}/export?format=html`) /* 5B */ },
   ];
   const template = item({ icon: <IconPage size={15} />, label: "Save as template", run: () => setDialog("template") });
-  const driveRows = canEdit ? (
+  const driveRows = canEdit && googleOn ? (
     <>
       {item({ icon: <ServiceLogo id="google_drive" size={16} decorative />, label: "Use as this page's Drive folder", run: () => setDrivePick(true) })}
       {ownDrive
@@ -351,7 +353,7 @@ export function PageMenu({
         onOpenChange={(o) => {
           if (!o) return;
           setWords(wordCount());
-          if (canEdit) void getPageDriveFolder(page.id).then((r) => r.ok && setOwnDrive(r.data));
+          if (canEdit) void googleConnected().then(async (on) => { const r = on ? await getPageDriveFolder(page.id) : null; if (r?.ok) setOwnDrive(r.data); });
         }}
       >
         <DM.Trigger asChild>

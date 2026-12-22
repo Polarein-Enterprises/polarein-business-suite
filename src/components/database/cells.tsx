@@ -512,6 +512,15 @@ function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: 
 // Drive files: lazy, so Drive code (and its server actions) never load with every table, and cells.tsx gains no import cycle.
 const DriveCardView = lazy(() => import("@/components/drive/DriveCards").then((m) => ({ default: m.DriveCardView })));
 const DriveAddPicker = lazy(() => import("@/components/drive/DriveCards").then((m) => ({ default: m.DriveAddPicker })));
+const useGoogleConnected = () => {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void import("@/components/drive/google-connected").then((m) => m.googleConnected()).then((v) => alive && setOn(v));
+    return () => void (alive = false);
+  }, []);
+  return on;
+};
 const NewGoogleFileDialog = lazy(() => import("@/components/drive/NewGoogleFileDialog").then((m) => ({ default: m.NewGoogleFileDialog })));
 
 function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
@@ -520,11 +529,12 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
   const [error, setError] = useState<string | null>(null);
   const [drive, setDrive] = useState(false);
   const [making, setMaking] = useState(false);
+  const googleOn = useGoogleConnected();
   const [canSave, setCanSave] = useState(true); // "Allow saving to Drive" off: New Google file is greyed
   useEffect(() => {
-    if (!open || !rowId) return;
+    if (!open || !rowId || !googleOn) return;
     void import("@/server/drive-create-actions").then((m) => m.canSaveToDrive()).then((r) => r.ok && setCanSave(r.data)).catch(() => {});
-  }, [open, rowId]);
+  }, [open, rowId, googleOn]);
   const input = useRef<HTMLInputElement>(null);
   const files = Array.isArray(value) ? (value as FileValue[]) : [];
   const max = prop.config?.files?.max ?? 100;
@@ -567,12 +577,12 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
       <button type="button" className={pickItem} disabled={busy || (max > 1 && files.length >= max)} onClick={() => input.current?.click()}>
         <IconUpload size={14} /> {busy ? "Uploading…" : files.length && max === 1 ? "Replace file" : "Upload a file"}
       </button>
-      {rowId ? (
+      {rowId && googleOn ? (
         <button type="button" className={pickItem} disabled={max > 1 && files.length >= max} onClick={() => setDrive(true)}>
           <ServiceLogo id="google_drive" size={16} decorative /> Add from Drive
         </button>
       ) : null}
-      {rowId ? (
+      {rowId && googleOn ? (
         <button type="button" className={pickItem} disabled={!canSave || (max > 1 && files.length >= max)} title={canSave ? undefined : "Allow saving to Drive"} onClick={() => setMaking(true)}>
           <ServiceLogo id="google_drive" size={16} decorative /> New Google file
         </button>

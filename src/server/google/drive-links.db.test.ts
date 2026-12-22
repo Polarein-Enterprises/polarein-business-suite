@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 const req = createRequire(import.meta.url);
 const so = req.resolve("server-only");
@@ -252,15 +252,15 @@ test("a link id resolves only through a page that holds it and that the viewer c
     // a guest on a page they aren't shared on gets nothing; on the shared page they get the name card
     assert.deepEqual(await resolveDriveLinks(w.U(w.cy), [linkId], { pageId: priv.id }, w.deps), []);
     assert.equal((await resolveDriveLinks(w.U(w.cy), [linkId], { pageId: w.page.id }, w.deps)).length, 1);
-    // a page the viewer can open but that doesn't hold the link (a read-only viewer: no legacy attach)
+    // a page the viewer can open but that doesn't hold the link (no row)
     assert.deepEqual(await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: other.id }, w.deps), []);
     await assert.rejects(requestDriveAccess(w.U(w.bo), other.id, linkId, null, w.deps), (e: { code?: string }) => e.code === "NOT_FOUND");
-    // legacy: an editor's first read attaches a link that has no row yet, but only one the page really holds
+    // an editor can't adopt a link id the page doesn't hold, and a link recorded in page props or body is not enough without a row
     await w.db.insert(w.schema.pageShares).values({ pageId: other.id, userId: w.ana.id, level: "edit", createdBy: w.dee.id });
-    assert.deepEqual(await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: other.id }, w.deps), [], "an editor can't adopt a link id the page doesn't hold");
     await w.db.update(w.schema.pages).set({ props: { files: [{ name: "Plan", type: "drive", linkId }] } }).where(eq(w.schema.pages.id, other.id));
-    assert.equal((await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: other.id }, w.deps)).length, 1);
-    assert.equal((await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: other.id }, w.deps)).length, 1, "now recorded for that page");
+    assert.deepEqual(await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: other.id }, w.deps), [], "no legacy adoption");
+    await attachLinkToPage(linkId, other.id, w.ws.id);
+    assert.equal((await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: other.id }, w.deps)).length, 1, "a recorded row resolves");
   } finally {
     await w.cleanup();
   }
@@ -280,6 +280,36 @@ test("the linker has left: the page's owner is told instead, and the request is 
     assert.equal(r.to, "dee", "dee owns the page");
     assert.equal((await w.db.select().from(notifications).where(eq(notifications.userId, w.dee.id))).length, 1);
     assert.equal((await w.db.select().from(driveAccessRequests).where(eq(driveAccessRequests.linkId, linkId)))[0].status, "no_recipient");
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test("access requests: 20 a day per person, and a linker who can't open the page is replaced by its owner", { skip, timeout: 120_000 }, async () => {
+  const w = await world();
+  try {
+    const { requestDriveAccess, attachLinkToPage } = await import("./drive-links");
+    const { driveAccessRequests, users } = w.schema;
+    await w.conn(w.ana, w.ws.id);
+    await w.conn(w.bo, w.ws.id);
+    // linker loses access: bo links, is then removed from the page... use ana as linker and drop ana's share
+    w.d.add({ id: "ABCDEFGHIJ1", name: "Budget", acl: ["tok-ana"] });
+    const { linkId } = await w.link("ABCDEFGHIJ1");
+    await w.db.delete(w.schema.pageShares).where(and(eq(w.schema.pageShares.pageId, w.page.id), eq(w.schema.pageShares.userId, w.ana.id)));
+    const r = await requestDriveAccess(w.U(w.bo), w.page.id, linkId, null, w.deps);
+    assert.equal(r.to, "dee", "the linker can no longer open the page, so the owner is told");
+    assert.equal((await w.db.select().from(driveAccessRequests).where(eq(driveAccessRequests.linkId, linkId)))[0].status, "no_recipient");
+    // 19 more requests (other links), then the 21st is refused
+    for (let i = 0; i < 19; i++) {
+      const id = `ABCDEFGHIK${String(i).padStart(2, "0")}`;
+      w.d.add({ id, name: `F${i}`, acl: ["tok-ana"] });
+      const l = await w.link(id);
+      await requestDriveAccess(w.U(w.bo), w.page.id, l.linkId, null, w.deps);
+    }
+    w.d.add({ id: "ABCDEFGHIZ99", name: "Last", acl: ["tok-ana"] });
+    const last = await w.link("ABCDEFGHIZ99");
+    await assert.rejects(requestDriveAccess(w.U(w.bo), w.page.id, last.linkId, null, w.deps), (e: { code?: string }) => e.code === "LIMIT");
+    void attachLinkToPage; void users;
   } finally {
     await w.cleanup();
   }

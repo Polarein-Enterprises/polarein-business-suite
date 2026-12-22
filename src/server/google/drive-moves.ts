@@ -18,12 +18,12 @@ import { mkdir, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { MAX_UPLOAD_BYTES } from "../../lib/files";
+import { MAX_UPLOAD_BYTES, resolveMime } from "../../lib/files";
 import { db, schema } from "../db";
 import { storageKeyFor, uploadDir } from "../upload-paths";
 import { invalidateFolder } from "./drive-list";
 import { driveFailure, driveJson, driveRequest, DriveError, type DriveDeps } from "./drive-client";
-import { attachLinkToPage, linkDriveItem } from "./drive-links";
+import { attachLinkToPage, linkDriveItem, linkIdsOnPage } from "./drive-links";
 import { DriveUploadMismatch, uploadToDrive } from "./drive-upload";
 
 const { fileMoves: moves, files, driveFileLinks: links, users, pages, notifications } = schema;
@@ -87,7 +87,10 @@ export async function copyFileToApp(user: Actor, input: { fileId?: string; linkI
     if (file.storage !== "drive" || !file.driveFileId) throw new DriveError("VALIDATION", "This file is already in the app.");
     driveId = file.driveFileId;
   } else {
-    const [l] = input.linkId ? await db.select().from(links).where(and(eq(links.id, input.linkId), eq(links.workspaceId, user.workspaceId))) : [];
+    // The link must be on the page the caller has edit access to, or any link id could be copied through any page.
+    const linkId = input.linkId;
+    const onPage = !!linkId && !!input.pageId && (await linkIdsOnPage(user, input.pageId, [linkId])).length > 0;
+    const [l] = onPage && linkId ? await db.select().from(links).where(and(eq(links.id, linkId), eq(links.workspaceId, user.workspaceId))) : [];
     if (!l || l.kind !== "file") throw new DriveError("NOT_FOUND", "That Drive file isn't available.");
     driveId = l.driveFileId;
   }
@@ -291,8 +294,10 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
   const out = createWriteStream(part, { flags: "w" });
   const md5 = createHash("md5");
   let n = 0;
+  let head = Buffer.alloc(0); // first bytes, to sniff the real type (the 7.1 rule: a disguised file is never shown inline)
   try {
     for await (const c of Readable.fromWeb(res.body as never) as AsyncIterable<Buffer>) {
+      if (head.length < 256) head = Buffer.concat([head, c.subarray(0, 256 - head.length)]);
       n += c.length;
       if (n > MAX_UPLOAD_BYTES) throw tooBig(n);
       md5.update(c);
@@ -315,7 +320,7 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
     await db.transaction(async (tx) => {
       const done = await tx.update(moves).set({ status: "done", bytesDone: n, bytesTotal: n, sourceDriveFileId: driveId, finishedAt: new Date(), updatedAt: new Date() }).where(and(eq(moves.id, m.id), eq(moves.status, "running"))).returning({ id: moves.id });
       if (!done.length) throw new Cancelled();
-      await tx.update(files).set({ storage: "app", storageKey: key, size: n, driveFileId: null, driveLinkId: null }).where(eq(files.id, file.id));
+      await tx.update(files).set({ storage: "app", storageKey: key, size: n, mime: native ? file.mime : resolveMime(head, meta.body.mimeType), driveFileId: null, driveLinkId: null }).where(eq(files.id, file.id));
     });
   } catch (e) {
     await unlink(path.join(uploadDir(), key)).catch(() => {});

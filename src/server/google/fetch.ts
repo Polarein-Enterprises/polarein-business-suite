@@ -36,8 +36,19 @@ export type GoogleFetchConfig = { backoffMs: readonly number[]; unavailable: (wh
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const markExpired = (ctx: PlatformCtx) => markConnectionBroken({ userId: ctx.userId }, "unauthorized");
 
+/** The bearer token goes only to Google's own API and content hosts, never to an address Google (or anyone) sent us. */
+export function isGoogleHost(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && /\.(googleapis|googleusercontent)\.com$/.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** `url` is a full https://www.googleapis.com/ address. JSON bodies: pass `json`. */
 export async function googleFetch(ctx: PlatformCtx, url: string, init: Omit<RequestInit, "body"> & { json?: unknown; body?: BodyInit }, deps: GoogleFetchDeps, cfg: GoogleFetchConfig): Promise<Response> {
+  if (!isGoogleHost(url)) throw new Error("Google tokens are only sent to Google's own hosts.");
   const f = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? defaultSleep;
   const tries = cfg.backoffMs.length + 1;

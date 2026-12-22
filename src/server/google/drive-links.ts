@@ -4,7 +4,7 @@
  * details (driveCard). The link is never a copy and never changes who can open the file in Google. Google not answering fails
  * closed: the card shows the name only. No "server-only": tests load it.
  */
-import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { driveCard, openInGoogle, previewKindOf, FOLDER_MIME, SHORTCUT_MIME, type DriveCard, type DriveLinkFacts } from "../../lib/drive";
 import { googleCaps } from "../../lib/google-scopes";
@@ -17,6 +17,7 @@ const OPEN_MS = 5 * 60_000;
 const CLOSED_MS = 60_000;
 const META_MS = 10 * 60_000;
 const DAY = 24 * 3600_000;
+const MAX_REQUESTS_PER_DAY = 20; // per person, across all files, on top of one per file per day
 const FILE_FIELDS = "id,name,mimeType,size,modifiedTime,webViewLink,driveId,shortcutDetails,trashed";
 const CHECK_FIELDS = "id,name,mimeType,size,modifiedTime,webViewLink,driveId,trashed,capabilities(canEdit,canComment,canAddChildren)";
 
@@ -43,8 +44,6 @@ export async function attachLinkToPage(linkId: string, pageId: string, workspace
 
 /**
  * The ids among `linkIds` this viewer may be shown on `pageId`: none unless they can open the page, then only links recorded for it.
- * A link made before drive_link_pages existed (in a page body) has no row yet: an editor of the page gets it attached on the spot;
- * a viewer who can only read gets nothing for it (not_found, no name).
  */
 export async function linkIdsOnPage(user: LinkUser, pageId: string, linkIds: string[]): Promise<string[]> {
   if (!z.uuid().safeParse(pageId).success || !linkIds.length) return [];
@@ -55,19 +54,6 @@ export async function linkIdsOnPage(user: LinkUser, pageId: string, linkIds: str
     return [];
   }
   const have = new Set((await db.select({ id: schema.driveLinkPages.linkId }).from(schema.driveLinkPages).where(and(eq(schema.driveLinkPages.pageId, pageId), inArray(schema.driveLinkPages.linkId, linkIds)))).map((r) => r.id));
-  const missing = linkIds.filter((id) => !have.has(id));
-  if (missing.length) {
-    const canEdit = await requirePage(user as never, pageId, "edit").then(() => true, () => false);
-    if (canEdit) {
-      // Only a link this page really holds (in its body or a row's cells); an editor of some page can't adopt any link id they learn.
-      const onPage = sql`(exists (select 1 from page_docs d where d.page_id = ${pageId} and position(convert_to(${links.id}::text, 'UTF8') in d.state) > 0) or exists (select 1 from pages p where p.id = ${pageId} and p.props::text like '%' || ${links.id}::text || '%'))`;
-      const real = await db.select({ id: links.id }).from(links).where(and(eq(links.workspaceId, user.workspaceId), inArray(links.id, missing), onPage));
-      for (const r of real) {
-        await attachLinkToPage(r.id, pageId, user.workspaceId);
-        have.add(r.id);
-      }
-    }
-  }
   return linkIds.filter((id) => have.has(id));
 }
 
@@ -231,12 +217,16 @@ export async function requestDriveAccess(user: LinkUser, pageId: string, linkId:
   const googleUrl = openInGoogle(link.webViewLink, null);
   const [prev] = await db.select({ id: requests.id, to: users.name }).from(requests).leftJoin(users, eq(users.id, requests.notifiedUserId)).where(and(eq(requests.linkId, linkId), eq(requests.requesterUserId, user.id), gt(requests.createdAt, new Date(now.getTime() - DAY)))).limit(1);
   if (prev) return { already: true, to: prev.to, googleUrl };
+  const [{ n: today }] = await db.select({ n: count() }).from(requests).where(and(eq(requests.requesterUserId, user.id), gt(requests.createdAt, new Date(now.getTime() - DAY))));
+  if (today >= MAX_REQUESTS_PER_DAY) throw new DriveError("LIMIT", "You've asked for access a lot today. Try again tomorrow.");
   const conn = await myConnection(user.id);
   if (conn?.status === "connected" && googleCaps(conn.scopes).driveRead) {
     const a = await checkDriveAccess(ctxOf(user), conn.id, link.driveFileId, { force: true }, deps, now);
     if (a.state === "open") throw new DriveError("CONFLICT", "You can already open this file.");
   }
-  const [linker] = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.id, link.firstLinkedBy), eq(users.active, true), isNull(users.removedAt)));
+  const [linkerRow] = await db.select().from(users).where(and(eq(users.id, link.firstLinkedBy), eq(users.active, true), isNull(users.removedAt)));
+  // A linker who can no longer open the page is treated like one who has left: the page's owner is told instead.
+  const linker = linkerRow && (await requirePage(linkerRow, pageId, "view").then(() => true, () => false)) ? linkerRow : null;
   const owner = linker ? null : (await pageAccess(user as never, pageId))?.ownerId;
   const notified = linker?.id ?? owner ?? null;
   const [req] = await db.insert(requests).values({ linkId, pageId: page.id, requesterUserId: user.id, notifiedUserId: notified, message: message?.trim().slice(0, 300) || null, status: linker ? "sent" : "no_recipient" }).returning();

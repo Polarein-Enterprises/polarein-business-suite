@@ -11,6 +11,7 @@ import { createFileBlockConfig, fileParse } from "@blocknote/core";
 import { createReactBlockSpec, FileBlockWrapper } from "@blocknote/react";
 import { useEffect } from "react";
 import { MoveToDriveButton } from "@/components/drive/FileMoveMenu";
+import { useGoogleConnected } from "@/components/drive/google-connected";
 import { isOwnFileUrl, safeHref, safeMediaUrl } from "@/lib/safe-url";
 import { driveSaved } from "@/lib/upload-client";
 
@@ -39,6 +40,11 @@ function SwapToDrive({ fileId, swap }: { fileId: string | null; swap: (linkId: s
   return null;
 }
 
+/** "Move to Drive" only for people who connected Google; everyone else sees the file block exactly as before. */
+function MoveToDriveIfConnected(props: Parameters<typeof MoveToDriveButton>[0]) {
+  return useGoogleConnected() ? <MoveToDriveButton {...props} /> : null;
+}
+
 export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
   render: (props) => {
     const { name } = props.block.props;
@@ -53,7 +59,7 @@ export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
         {k === "audio" ? <audio src={url} controls contentEditable={false} /> : null}
         {props.editor.isEditable && ownFileId(url ?? "") ? (
           <div contentEditable={false}>
-            <MoveToDriveButton
+            <MoveToDriveIfConnected
               fileId={ownFileId(url ?? "")!}
               onDone={(v) => v.driveLinkId && props.editor.updateBlock(props.block, { type: "drive_file", props: { linkId: v.driveLinkId, name } } as never)} // the block id stays, so its comments stay
             />
