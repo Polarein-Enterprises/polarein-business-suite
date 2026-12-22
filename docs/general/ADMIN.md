@@ -4,20 +4,26 @@ Only the owner runs these. Nothing here has been run on the live server. Aman mu
 
 ## 1. Update the existing server (the Mac with `pbs-*` containers)
 
-1. **Back up first.** Take a database dump and keep a copy of the uploads. Check the free disk space.
-2. **Record the migrations that are already applied.** On the existing database, the 7.7 migrations are already in place, so mark them as applied without running them:
-   ```bash
-   pnpm exec tsx --env-file-if-exists=.env scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
-   ```
-   This is the `migrate` script in `package.json` with the flag added. Run it against the live database only with Aman's yes.
-3. **Apply the 7.8 migrations:**
-   ```bash
-   pnpm migrate
-   ```
-   This runs `docs/migrations/7.8-general.sql` and then `7.8-checks.sql`. The runner records each file. It refuses to start if a file in its order list is missing.
-4. **Only then** start an image with 7.8 in it (see `docs/HANDOFF.md` §8 for the rebuild steps).
+The live database is the one in the `pbs-db-1` container. **Don't run `pnpm migrate` on the Mac for this:** `DATABASE_URL` in `.env` points at the old Homebrew copy, so it would change the wrong database. The commands below run inside a `web` container, which uses the live one.
 
-The runner has a `--dry-run` flag that lists what would be applied and writes nothing. Use it first.
+1. **Back up first**, and keep a copy of `uploads/`:
+   ```bash
+   docker exec pbs-db-1 pg_dump -U pbs -Fc pbs > ~/.local/share/pbs/backups/pbs-before-7.8-$(date +%Y%m%d-%H%M).dump
+   ```
+2. **Build the 7.8 image and tag it `latest`**, but don't restart `web` or `collab` yet (`docs/HANDOFF.md` §8, steps 1 to 4).
+3. **Record the migrations the database already has.** 7.7 and everything before it were applied by hand; this only notes them and runs nothing:
+   ```bash
+   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
+   ```
+4. **See what is left.** It must list exactly `7.8-general.sql` and `7.8-checks.sql`:
+   ```bash
+   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts --dry-run
+   ```
+5. **Apply them:**
+   ```bash
+   docker compose run --rm --no-deps -T web pnpm exec tsx scripts/migrate.ts
+   ```
+6. **Only then** restart `web` and `collab` from the new image (`docs/HANDOFF.md` §8, step 5).
 
 ## 2. A new dedicated server
 

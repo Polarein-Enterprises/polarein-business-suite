@@ -43,7 +43,7 @@ Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers a
 - **Q10 Trash retention:** choices 7, 30, 90 and 365 days, default Never.
 - **Q11 Google domain:** optional and empty. When set, it limits new member and admin invitations only, never existing sign-ins.
 - **Q12 purge of deleted workspaces:** off (`PBS_PURGE`) until Aman says yes.
-- **Q13 `next-intl`:** added (`ca8d097`). The licence check of its dependency tree was not confirmed here.
+- **Q13 `next-intl`:** added (`ca8d097`). It is MIT, and what it brings in is MIT or BSD.
 - **Q14 language sweep:** done last, as separate commits. **Answered by Aman, 22 Dec: "Yes, do it last".**
 - **Q15 first-admin claim:** sign in with Google in the wizard, one branch in the callback. Not proven live.
 - **Q16 Ubuntu test server:** none was available. Install scripts were tried only in a throw-away project. The real run is an owner step.
@@ -63,9 +63,9 @@ Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers a
 - An overdue invitation for someone who already has an account in another organisation on the same server is marked accepted. This can hint that the account exists.
 - About ten large stalled uploads can hold the public upload allowance for a while.
 - The owner's export notice reuses the notification kind `client_invited`.
-- Email-link sign-in from an invitation ends on Home, not on the welcome flow.
+- Email-link sign-in from an invitation ends on Home (which opens the welcome when it is due), not on the invitation page.
 - `deploy/polarein` has no import command. Import is `scripts/import-workspace.ts`, run on the server.
-- `PBS_PURGE` reaches the containers through `env_file: ../.env` in `deploy/compose.dedicated.yaml`. The Mac's `compose.yaml` was not checked for this.
+- `PBS_PURGE` reaches the containers through `env_file: ../.env` in `deploy/compose.dedicated.yaml`. The Mac's `compose.yaml` also passes `.env` on.
 
 ## Not proven
 
@@ -74,4 +74,4 @@ Defaults from `docs/spec/7.8-build-plan.md` §9, one line each. Aman's answers a
 - Keyboard-only use of the new screens.
 - Live page editing with the language sweep in place.
 - Live audio and background jobs in the isolation suite.
-- The 93 isolation cases: some have no successful control, so a pass for them proves less than it should.
+- 93 of the 587 isolation cases have no successful control, so a pass for them proves less. Each has its reason in `isolation-cases.ts`.
