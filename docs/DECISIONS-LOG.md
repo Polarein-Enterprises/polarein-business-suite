@@ -85,3 +85,11 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 - **"Past 7 days" means today and the 6 days before it.** It used to count 8 days.
 - **On phones a table opens as a list of rows**, with a List / Grid switch (Aman, 18 Dec). The PRD says every view; only the table view does this.
 - **The last shared tab can't be deleted.**
+
+## Tables: import and size (23 Dec 2026)
+
+- **Import skips a line that has a wrong value or no title** (PRD TB-12) and offers the skipped lines as a download. Before, it added the row with that cell empty.
+- **Import takes up to 50,000 rows** (was 5,000).
+- **Duplicating a table copies its forms** as drafts, with new links and no answers (PRD TB-1).
+- **On tables over 2,000 rows**, adding a formula or changing a column's type fills in step by step, so other people can keep working.
+- **Row changes in one organisation wait their turn** (one lock per organisation). Measured with 30 people each making one edit a second: 95 of 100 edits finish within 0.25 seconds. If all 30 edit without any pause, it is up to about 1 second.
