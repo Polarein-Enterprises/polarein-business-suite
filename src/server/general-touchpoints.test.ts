@@ -35,6 +35,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/app/(app)/settings/organisation/defaults/page.tsx": "GP-12: the stored choices and their words for the editor",
   "src/app/(app)/settings/organisation/general/page.tsx": "GP-12: the organisation's defaults on General",
   "server/collab.ts": "GP-2, 4, 6, 12: starts the 7.8 background jobs",
+  "src/app/(app)/layout.tsx": "GP-8: mounts the tour and tips for people with a welcome still open",
   "src/app/(app)/settings/organisation/teamspaces/page.tsx": "GP-9: owners and admins get the teamspace administration view",
 };
 

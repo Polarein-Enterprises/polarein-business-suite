@@ -24,6 +24,9 @@ import type { OrgRole } from "@/lib/org";
 import { deletesOn } from "@/lib/org-lifecycle";
 import { InviteDialogHost } from "@/components/settings/org/InviteDialog";
 import { canInvite as canInviteBy, readSecurity } from "@/lib/org-security";
+import { AppProviders } from "@/i18n/AppProviders";
+import { WelcomeLayer } from "@/components/welcome/WelcomeLayer";
+import { welcomeState } from "@/server/general/welcome";
 
 /** The account menu’s links into this workspace: the PBS Bugs "Report a bug" form and the "PBS — Home" page, when they exist. */
 async function accountLinks(workspaceId: string) {
@@ -53,7 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   await connection();
   const user = await getCurrentUser();
   const email = (await getSignedInEmail()) ?? user.email;
-  const [memberSidebar, recent, ws, workspaces, me, links, mayCreateOrg] = await Promise.all([getSidebar(user), recentItems(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email)]);
+  const [memberSidebar, recent, ws, workspaces, me, links, mayCreateOrg, welcome] = await Promise.all([getSidebar(user), recentItems(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email), getBaseUser().then((m) => (m && m.role !== "guest" ? welcomeState(m) : null))]);
   // 7.6 AC-14: a client's shell lists only what is shared with them: no teamspaces, favourites or colleagues' emails.
   const sidebar = isClient(user) ? { ...memberSidebar, teamspaces: [], pages: [], favorites: [], shared: [], people: (await clientPeople(user)).map((p) => ({ ...p, jobTitle: null, email: "" })), client: await listClientNav(user) } : memberSidebar;
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
@@ -63,9 +66,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const account = { email, currentId: me?.workspaceId ?? user.workspaceId, role, canInvite, canCreateOrg: mayCreateOrg.ok, workspaces, ...links };
   const googleConnect = me ? await googleConnectMode(me.workspaceId, me.id, me.role) : null;
   // Pending deletion (only its owners get here): one screen with Cancel deletion instead of the app.
-  if (ws?.deletedAt) return <DeletedOrgScreen name={ws.name} deletesOn={deletesOn(ws.deletedAt)} account={account} />;
+  if (ws?.deletedAt)
+    return (
+      <AppProviders>
+        <DeletedOrgScreen name={ws.name} deletesOn={deletesOn(ws.deletedAt)} account={account} />
+      </AppProviders>
+    );
   return (
-    <>
+    <AppProviders>
       {/* Appearance settings (workspace defaults, then the person's own) as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
       <style id="pbs-appearance" dangerouslySetInnerHTML={{ __html: toCssText(toCssVars(resolveSettings(DEFAULTS, ws?.settings, user.settings))) }} />
       <SettingsShortcut />
@@ -79,6 +87,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <RouteEnter>{children}</RouteEnter>
         </Shell>
       </OfflineUser>
-    </>
+      {/* 7.8 GP-8: the tour and tips, only for people with a welcome still open or tips to show. */}
+      {welcome && (welcome.tips.show || (welcome.step === "tour" && welcome.status !== "completed" && welcome.status !== "skipped")) ? <WelcomeLayer /> : null}
+    </AppProviders>
   );
 }
