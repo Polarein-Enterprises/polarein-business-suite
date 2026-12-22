@@ -7,7 +7,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { MeetingError } from "../meetings/core";
 import type { PlatformCtx } from "../meetings/platforms";
-import { calendarFetch, GoogleReconnect } from "./google";
+import { calendarFetch, GoogleReconnect, INTERACTIVE_BACKOFF_MS } from "./google";
 import { ownerCtx, type PushDeps } from "./push";
 
 const { calendarPushCalendars, calendarSources, calendarPushItems, userConnections, users } = schema;
@@ -26,8 +26,11 @@ async function myGoogle(u: Actor) {
   return { id: c.id, ctx, email: (c.accountEmail ?? u.email).toLowerCase() };
 }
 
+/** An Admin is waiting: fail soon. The nightly sharing check passes the long back-off itself (server/calendar-push.ts). */
+const quick = (d?: PushDeps) => ({ backoffMs: INTERACTIVE_BACKOFF_MS, ...d?.google });
+
 async function gcall(ctx: PlatformCtx, path: string, init: Parameters<typeof calendarFetch>[2], d?: PushDeps) {
-  const res = await calendarFetch(ctx, path, init, d?.google);
+  const res = await calendarFetch(ctx, path, init, quick(d));
   if (!res.ok && res.status !== 404 && res.status !== 410) {
     const msg = ((await res.json().catch(() => null)) as { error?: { message?: string } } | null)?.error?.message;
     throw new MeetingError("VALIDATION", msg ? `Google said: ${msg}` : `Google refused (${res.status}).`);
@@ -81,13 +84,13 @@ export async function createPushCalendar(u: Actor, input: PushCalendarInput, d?:
   requireAdminActor(u);
   const g = await myGoogle(u);
   const tz = ((await db.execute<{ tz: string | null }>(sql`select settings ->> 'workspace.timezone' as tz from workspaces where id = ${u.workspaceId}`))[0]?.tz) || "Asia/Kolkata";
-  const res = await gcall(g.ctx, "/calendars", { method: "POST", json: { summary: input.name, timeZone: tz } }, d);
+  const res = await gcall(g.ctx, "/calendars", { method: "POST", json: { summary: input.name, timeZone: tz } }, { ...d, google: { ...d?.google, backoffMs: [] } });
   const created = (await res.json()) as { id?: string };
   if (!created.id) throw new MeetingError("VALIDATION", "Google did not create the calendar.");
   try {
     for (const r of await wanted(u, input.shareMode, input.emails, g.email)) await gcall(g.ctx, `${acl(created.id)}?sendNotifications=false`, { method: "POST", json: r }, d);
   } catch (e) {
-    await calendarFetch(g.ctx, `/calendars/${encodeURIComponent(created.id)}`, { method: "DELETE" }, d?.google).catch(() => null); // no half-shared calendar left behind
+    await calendarFetch(g.ctx, `/calendars/${encodeURIComponent(created.id)}`, { method: "DELETE" }, quick(d)).catch(() => null); // no half-shared calendar left behind
     throw e;
   }
   const [row] = await db.insert(calendarPushCalendars).values({ workspaceId: u.workspaceId, name: input.name, googleId: created.id, ownerConnectionId: g.id, timeZone: tz, shareMode: input.shareMode, sharedWithEmails: input.shareMode === "people" ? input.emails.map((e) => e.toLowerCase()) : [], createdBy: u.id }).returning();
@@ -119,7 +122,7 @@ export async function takeOverPushCalendar(u: Actor, id: string, d?: PushDeps) {
   requireAdminActor(u);
   const cal = await load(u, id);
   const g = await myGoogle(u);
-  const res = await calendarFetch(g.ctx, `/calendars/${encodeURIComponent(cal.googleId)}`, { method: "PATCH", json: { summary: cal.name } }, d?.google);
+  const res = await calendarFetch(g.ctx, `/calendars/${encodeURIComponent(cal.googleId)}`, { method: "PATCH", json: { summary: cal.name } }, quick(d));
   if (!res.ok) throw new MeetingError("FORBIDDEN", "You can't write to this calendar in Google. Ask the person who made it to share it with you as an editor.");
   await db.update(calendarPushCalendars).set({ ownerConnectionId: g.id, status: "active", statusReason: null, lastReconciledAt: null, updatedAt: new Date() }).where(eq(calendarPushCalendars.id, id));
   await db.update(calendarSources).set({ pushStatus: "active", pushStatusReason: null, updatedAt: new Date() }).where(and(eq(calendarSources.pushCalendarId, id), eq(calendarSources.pushStatus, "paused"), eq(calendarSources.pushEnabled, true)));

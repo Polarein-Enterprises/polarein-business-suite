@@ -11,7 +11,7 @@ import { resolveTimezone } from "../../lib/calendar/tz";
 import { db, schema } from "../db";
 import { workspaceMeta } from "../meetings/core";
 import type { CalendarUser } from "./action";
-import { calendarFetch } from "./google";
+import { calendarFetch, INTERACTIVE_BACKOFF_MS } from "./google";
 import { canSendMail, ctxOf, zoneOf, type EventDeps } from "./events";
 
 const { users, calendarWorkingHours: wh, calendarPrefs: prefs, googleCalendars: gc } = schema;
@@ -37,7 +37,7 @@ const MAX_SPAN_MS = 8 * 86_400_000;
 type Answer = { calendars?: Record<string, { busy?: { start: string; end: string }[]; errors?: unknown[] }> };
 async function query(u: CalendarUser, emails: string[], from: number, to: number, deps: EventDeps): Promise<Record<string, Availability>> {
   if (!emails.length) return {};
-  const r = await calendarFetch(ctxOf(u), "/freeBusy", { method: "POST", json: { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), items: emails.map((id) => ({ id })) } }, deps.cf);
+  const r = await calendarFetch(ctxOf(u), "/freeBusy", { method: "POST", json: { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), items: emails.map((id) => ({ id })) } }, { backoffMs: INTERACTIVE_BACKOFF_MS, ...deps.cf });
   const j = r.ok ? ((await r.json().catch(() => null)) as Answer | null) : null;
   return Object.fromEntries(
     emails.map((e) => {

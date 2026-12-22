@@ -12,7 +12,7 @@ import { pollMinutes, WINDOW_DAYS_AHEAD, WINDOW_DAYS_BACK, webhookUrl } from "..
 import { assertStrongSecret } from "../../lib/secret-check";
 import { db, schema } from "../db";
 import type { PlatformCtx } from "../meetings/platforms";
-import { BACKOFF_MS, calendarFetch, GoogleReconnect, GoogleUnavailable, MAX_TRIES, type CalendarFetchDeps } from "./google";
+import { BACKOFF_MS, calendarFetch, GoogleReconnect, GoogleUnavailable, type CalendarFetchDeps } from "./google";
 import { translator } from "../../i18n/translator";
 import { localesFor } from "../recipient-words";
 import { setWorkspace } from "../db/tenant";
@@ -42,7 +42,8 @@ async function loadOwner(userId: string): Promise<{ ctx: PlatformCtx; conn: Conn
 
 const RATE_REASONS = ["rateLimitExceeded", "userRateLimitExceeded"];
 async function googleJson(ctx: PlatformCtx, path: string, deps: SyncDeps, init: Parameters<typeof calendarFetch>[2] = {}): Promise<{ status: number; body: Record<string, unknown> }> {
-  for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+  const waits = deps.backoffMs ?? BACKOFF_MS;
+  for (let attempt = 0; attempt <= waits.length; attempt++) {
     const res = await calendarFetch(ctx, path, init, deps);
     const text = await res.text();
     let body: Record<string, unknown> = {};
@@ -53,7 +54,7 @@ async function googleJson(ctx: PlatformCtx, path: string, deps: SyncDeps, init: 
     }
     const reasons = ((body.error as { errors?: { reason?: string }[] } | undefined)?.errors ?? []).map((e) => e.reason ?? "");
     if (res.status === 403 && reasons.some((r) => RATE_REASONS.includes(r))) {
-      if (attempt < BACKOFF_MS.length) await sleepOf(deps)(BACKOFF_MS[attempt]);
+      if (attempt < waits.length) await sleepOf(deps)(waits[attempt]);
       continue;
     }
     return { status: res.status, body };

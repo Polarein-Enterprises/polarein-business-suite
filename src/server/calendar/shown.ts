@@ -3,6 +3,7 @@
  * caller's own user id (and workspace), so nobody reads or changes another person's rows, whatever id the client sends.
  * No "server-only": the DB test imports this file directly.
  */
+import { INTERACTIVE_BACKOFF_MS } from "./google";
 import * as sync from "./sync";
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -29,11 +30,13 @@ export type SyncDeps = {
   stopWatch: (cal: CalendarRow) => Promise<void>;
   syncList: (person: Person) => Promise<void>;
 };
+// Every one of these is a person waiting on the side panel: fail soon, the background poll catches up.
+const quick = { backoffMs: INTERACTIVE_BACKOFF_MS };
 export const defaultSyncDeps: SyncDeps = {
-  fullSync: async (cal) => void (await sync.syncCalendarEvents(cal.id, { full: true })),
-  startWatch: async (cal) => void (await sync.startCalendarWatch(cal.id)),
-  stopWatch: (cal) => sync.stopCalendarWatch(cal.id),
-  syncList: async (person) => void (await sync.syncCalendarList(person.id)),
+  fullSync: async (cal) => void (await sync.syncCalendarEvents(cal.id, { full: true }, quick)),
+  startWatch: async (cal) => void (await sync.startCalendarWatch(cal.id, quick)),
+  stopWatch: (cal) => sync.stopCalendarWatch(cal.id, quick),
+  syncList: async (person) => void (await sync.syncCalendarList(person.id, quick)),
 };
 
 export const shownPatch = z

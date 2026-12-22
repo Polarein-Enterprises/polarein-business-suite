@@ -257,14 +257,16 @@ export async function updateCalendarPrefs(user: User, raw: unknown): Promise<Cal
 /* Refresh ------------------------------------------------------------------------------------------------- */
 
 /** The one Refresh (decision 12): re-reads the calendar list, then each shown calendar's events (incremental). */
-export async function syncNow(user: User): Promise<void> {
+export async function syncNow(user: User, deps: import("./sync").SyncDeps = {}): Promise<void> {
   const sync = await import("./sync"); // loaded lazily: it pulls in the Google client, which unit tests never need
-  await sync.syncCalendarList(user.id);
+  const { INTERACTIVE_BACKOFF_MS } = await import("./google");
+  const quick = { backoffMs: INTERACTIVE_BACKOFF_MS, ...deps }; // a person is waiting
+  await sync.syncCalendarList(user.id, quick);
   const shown = await db
     .select({ id: schema.googleCalendars.id })
     .from(schema.googleCalendars)
     .where(and(eq(schema.googleCalendars.userId, user.id), eq(schema.googleCalendars.isShown, true), isNull(schema.googleCalendars.deletedAt)));
-  for (const c of shown) await sync.syncCalendarEvents(c.id, { full: false });
+  for (const c of shown) await sync.syncCalendarEvents(c.id, { full: false }, quick);
 }
 
 export async function refreshCalendarNow(user: User): Promise<{ refreshedAt: string }> {

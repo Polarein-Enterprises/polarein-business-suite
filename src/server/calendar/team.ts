@@ -11,7 +11,7 @@ import { MAX_TEAM_PEOPLE } from "../../lib/calendar/config";
 import type { Range } from "../../lib/calendar/contracts";
 import { db, schema } from "../db";
 import { MeetingError, type User } from "../meetings/core";
-import { calendarFetch, type CalendarFetchDeps } from "./google";
+import { calendarFetch, type CalendarFetchDeps, INTERACTIVE_BACKOFF_MS } from "./google";
 
 const { users, teamspaces, teamspaceMembers } = schema;
 
@@ -102,14 +102,15 @@ async function googleDay(user: Viewer, person: { id: string; email: string }, ra
   const ctx = { workspaceId: user.workspaceId, userId: user.id, email: user.email };
   const cal = person.id === user.id ? "primary" : encodeURIComponent(person.email);
   const q = new URLSearchParams({ timeMin: range.from, timeMax: range.to, singleEvents: "true", orderBy: "startTime", maxResults: "250", timeZone: zone });
-  const res = await calendarFetch(ctx, `/calendars/${cal}/events?${q}`, {}, deps);
+  const quick = { backoffMs: INTERACTIVE_BACKOFF_MS, ...deps };
+  const res = await calendarFetch(ctx, `/calendars/${cal}/events?${q}`, {}, quick);
   if (res.ok) {
     const body = (await res.json()) as { items?: GEvent[] };
     return { items: (body.items ?? []).map((e) => eventItem(person.id, e)).filter((x): x is CalendarItemData => x !== null) };
   }
   if (person.id === user.id) return { items: [], note: "Couldn't read your calendar." };
   // Google shares no details (403/404): ask for free/busy, which Google may still answer for this person.
-  const fb = await calendarFetch(ctx, "/freeBusy", { method: "POST", json: { timeMin: range.from, timeMax: range.to, timeZone: zone, items: [{ id: person.email }] } }, deps);
+  const fb = await calendarFetch(ctx, "/freeBusy", { method: "POST", json: { timeMin: range.from, timeMax: range.to, timeZone: zone, items: [{ id: person.email }] } }, quick);
   if (!fb.ok) return { items: [], note: "Their calendar isn't shared with you." };
   const data = (await fb.json()) as { calendars?: Record<string, { busy?: { start: string; end: string }[]; errors?: unknown[] }> };
   const c = data.calendars?.[person.email] ?? Object.values(data.calendars ?? {})[0];

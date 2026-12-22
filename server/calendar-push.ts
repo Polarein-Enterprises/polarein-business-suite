@@ -41,7 +41,7 @@ export function createPushLoop(deps: PushDeps = {}) {
         const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(t));
         if (!NIGHT_HOURS.includes(hour)) continue;
       }
-      await (await import("../src/server/calendar/push-calendars")).reconcilePushAcl(cal.id, deps).catch((e) => console.error("[calendar-push] sharing", e instanceof Error ? e.message : e));
+      await (await import("../src/server/calendar/push-calendars")).reconcilePushAcl(cal.id, { ...deps, google: { backoffMs: (await import("../src/server/calendar/google")).BACKOFF_MS, ...deps?.google } }).catch((e) => console.error("[calendar-push] sharing", e instanceof Error ? e.message : e));
       await reconcilePushCalendar(cal.id, deps);
       return;
     }

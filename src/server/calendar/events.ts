@@ -182,8 +182,12 @@ const defaultSend = (deps: EventDeps) => async (ctx: PlatformCtx, raw: string): 
 
 /** One REQUEST (new or updated) or CANCEL mail to the guests, from the organiser's own Gmail. Returns a warning, never throws. */
 async function mailGuests(u: CalendarUser, e: GEvent, method: Invite["method"], timeZone: string, deps: EventDeps, to_?: string[]): Promise<string | undefined> {
-  const to = to_ ?? (e.attendees ?? []).filter((a) => !a.self && !a.organizer && !a.resource).map((a) => a.email);
+  const to = [...new Set((to_ ?? (e.attendees ?? []).filter((a) => !a.self && !a.organizer && !a.resource).map((a) => a.email)).map((a) => a.toLowerCase()))];
   if (!to.length || !e.start || !e.end) return undefined;
+  // The event of a PBS meeting follows that meeting's "Email invitations" choice.
+  const ids = [e.id, e.recurringEventId].filter((x): x is string => Boolean(x));
+  const own = await db.select({ options: schema.meetings.options }).from(schema.meetings).where(and(eq(schema.meetings.workspaceId, u.workspaceId), inArray(schema.meetings.externalEventId, ids)));
+  if (own.length && !own.some((m) => m.options.emailInvites === true)) return undefined;
   const conn = await ownConnection(u);
   if (!conn?.scopes.includes(GMAIL_SEND_SCOPE)) return "Guests weren't emailed. Reconnect Google to send invitations from your email.";
   const at = (t: NonNullable<GEvent["start"]>) => (t.dateTime ? new Date(t.dateTime) : new Date(`${t.date}T00:00:00Z`));

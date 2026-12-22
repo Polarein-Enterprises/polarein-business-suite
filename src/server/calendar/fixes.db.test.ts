@@ -262,3 +262,50 @@ test("a demoted admin loses the editor right on a shared calendar; the owner and
   await x.push.reconcilePushAcl(row.id, { google: { fetch: fetchAcl, token: ready, sleep: async () => {} } });
   assert.deepEqual(removed.sort(), ["d", "r"]);
 });
+
+test("free/busy, team, shared calendars and Refresh fail soon too; a new shared calendar is asked for once", { skip, timeout: 60_000 }, async () => {
+  const me = await person("quick", "admin");
+  const mate = await person("quick-mate");
+  const fb = await import("./freebusy");
+  const team = await import("./team");
+  const waits: number[] = [];
+  const calls: string[] = [];
+  const down = { token: ready, sleep: async (ms: number) => void waits.push(ms), fetch: (async (url: string | URL, init?: RequestInit) => (calls.push(`${init?.method ?? "GET"} ${new URL(String(url)).pathname}`), new Response("{}", { status: 503 }))) as typeof fetch };
+  const soon = async (label: string, run: () => Promise<unknown>) => {
+    waits.length = 0;
+    calls.length = 0;
+    await run().catch(() => undefined);
+    assert.ok(calls.length > 0, `${label} asked Google`);
+    assert.ok(waits.every((w) => w <= 1500), `${label} waited ${waits}`);
+  };
+  await soon("free/busy", () => fb.getFreeBusy(me.user, [], "2026-12-21T00:00:00Z", "2026-12-22T00:00:00Z", { cf: down }));
+  await soon("find a time", () => fb.findSlots(me.user, [], 30, "2026-12-21T00:00:00Z", { cf: down }));
+  team.clearTeamCache();
+  await soon("team", () => team.teamDay(me.user, { date: "2026-12-21", personIds: [mate.user.id], zone: "Asia/Kolkata", fresh: true }, { google: down, tableItems: async () => ({ items: [] }) }));
+  await soon("refresh", () => x.range.syncNow(me.user, down));
+  const [row] = await x.db.insert(x.schema.calendarPushCalendars).values({ workspaceId: ws.id, name: "ZZ quick", googleId: "quick@g", ownerConnectionId: me.conn.id, timeZone: "Asia/Kolkata", shareMode: "people", sharedWithEmails: [], createdBy: me.user.id }).returning();
+  await soon("rename", () => x.push.updatePushCalendar(me.user, row.id, { name: "ZZ new" }, { google: down }));
+  await soon("take over", () => x.push.takeOverPushCalendar(me.user, row.id, { google: down }));
+  await soon("create", () => x.push.createPushCalendar(me.user, { name: "ZZ made", shareMode: "people", emails: [] }, { google: down }));
+  assert.deepEqual(calls, ["POST /calendar/v3/calendars"], "a lost answer may already have made it");
+});
+
+test("one save mails nobody twice, and a PBS meeting's event follows its Email invitations choice", { skip, timeout: 60_000 }, async () => {
+  const me = await person("choice");
+  const g = google();
+  const to = (raw: string) => /^To: (.*)$/m.exec(Buffer.from(raw, "base64url").toString())![1].trim().split(", ");
+  const save = async (invites: boolean | undefined) => {
+    const s = await series(g, me.cal, me.user);
+    if (invites !== undefined) await meeting(me.user, "ZZ planned", "2026-12-10T04:30:00Z", { externalEventId: s.master, options: invites ? { emailInvites: true } : {} });
+    await x.ev.updateEvent(me.user, s.ref, { guests: ["a@example.com", "c@example.com", "C@example.com"], when: { allDay: false, start: "2026-12-17T12:00:00+05:30", end: "2026-12-17T12:30:00+05:30" } }, "all", undefined, g.deps);
+    return g.mails.map(to);
+  };
+  for (const choice of [undefined, true]) {
+    const sent = await save(choice);
+    assert.equal(sent.length, 2, "one invitation, one cancellation");
+    const all = sent.flat();
+    assert.equal(new Set(all).size, all.length, `nobody twice: ${all}`);
+    assert.deepEqual(all.sort(), ["a@example.com", "b@example.com", "c@example.com"]);
+  }
+  assert.deepEqual(await save(false), [], "Email invitations off: nothing is sent");
+});
