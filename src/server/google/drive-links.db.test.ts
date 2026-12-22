@@ -36,7 +36,7 @@ async function world() {
   const conn = async (u: { id: string; email: string }, workspaceId: string, o: { status?: "connected" | "expired"; scopes?: string[] } = {}) =>
     (await db.insert(schema.userConnections).values({ workspaceId, userId: u.id, provider: "google", accountEmail: u.email, scopes: o.scopes ?? READ, accessSealed: seal("at"), refreshSealed: seal("rt"), expiresAt: new Date(Date.now() + 3600_000), status: o.status ?? "connected" }).returning())[0];
   const [page] = await db.insert(schema.pages).values({ workspaceId: ws.id, ownerId: dee.id, createdBy: dee.id, position: "a0", title: "ZZ page" }).returning();
-  await db.insert(schema.pageShares).values([{ pageId: page.id, userId: ana.id, level: "edit", createdBy: dee.id }, { pageId: page.id, userId: bo.id, level: "view", createdBy: dee.id }]);
+  await db.insert(schema.pageShares).values([{ pageId: page.id, userId: ana.id, level: "edit", createdBy: dee.id }, { pageId: page.id, userId: bo.id, level: "view", createdBy: dee.id }, { pageId: page.id, userId: cy.id, level: "view", createdBy: dee.id }]);
   const d = fakeDrive();
   const tokens: Record<string, string> = { [ana.id]: "tok-ana", [bo.id]: "tok-bo", [dee.id]: "tok-dee", [cy.id]: "tok-cy" };
   const deps = { fetch: d.fetch, sleep: async () => {}, token: async (c: { userId: string }) => ({ ok: true as const, token: tokens[c.userId] ?? "tok-x" }) };
@@ -53,7 +53,13 @@ async function world() {
     await db.delete(schema.users).where(inArray(schema.users.workspaceId, wss));
     await db.delete(schema.workspaces).where(inArray(schema.workspaces.id, wss));
   };
-  return { db, schema, ws, ws2, ana, bo, dee, cy, other, conn, page, d, deps, U, cleanup, FOLDER, SHORTCUT };
+  const link = async (driveId: string) => {
+    const { linkDriveItem, attachLinkToPage } = await import("./drive-links");
+    const r = await linkDriveItem({ id: ana.id, workspaceId: ana.workspaceId, email: ana.email, role: ana.role }, driveId, deps);
+    await attachLinkToPage(r.linkId, page.id, ws.id); // as the link action does
+    return r;
+  };
+  return { link, db, schema, ws, ws2, ana, bo, dee, cy, other, conn, page, d, deps, U, cleanup, FOLDER, SHORTCUT };
 }
 
 test("linking: only files you can open, shortcuts resolve to their target, one row per file", { skip, timeout: 60_000 }, async () => {
@@ -65,18 +71,18 @@ test("linking: only files you can open, shortcuts resolve to their target, one r
     w.d.add({ id: "SECRETFILE1", name: "Hidden", acl: ["tok-bo"] });
     w.d.add({ id: "TRASHEDFIL1", name: "Old", acl: "*", trashed: true });
     w.d.add({ id: "SHORTCUT001", name: "Shortcut", mimeType: w.SHORTCUT, acl: "*", shortcutTo: "ABCDEFGHIJ1" });
-    const a = await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    const a = await w.link("ABCDEFGHIJ1");
     assert.equal(a.card.state, "open");
     assert.equal(a.card.name, "Festive launch");
-    await assert.rejects(linkDriveItem(w.U(w.ana), "SECRETFILE1", w.deps), (e: { code?: string; message: string }) => e.code === "VALIDATION" && /only link files you can open/.test(e.message));
-    await assert.rejects(linkDriveItem(w.U(w.ana), "TRASHEDFIL1", w.deps), (e: { code?: string }) => e.code === "VALIDATION");
-    const viaShortcut = await linkDriveItem(w.U(w.ana), "SHORTCUT001", w.deps);
+    await assert.rejects(w.link("SECRETFILE1"), (e: { code?: string; message: string }) => e.code === "VALIDATION" && /only link files you can open/.test(e.message));
+    await assert.rejects(w.link("TRASHEDFIL1"), (e: { code?: string }) => e.code === "VALIDATION");
+    const viaShortcut = await w.link("SHORTCUT001");
     assert.equal(viaShortcut.linkId, a.linkId, "the target, not the shortcut");
     await assert.rejects(linkDriveItem(w.U(w.cy), "ABCDEFGHIJ1", w.deps), (e: { code?: string }) => e.code === "FORBIDDEN");
     assert.equal((await w.db.select().from(w.schema.driveFileLinks).where(eq(w.schema.driveFileLinks.workspaceId, w.ws.id))).length, 1);
     // a rename in Google reaches the stored name the next time someone who can open it links it
     w.d.files.get("ABCDEFGHIJ1")!.name = "Festive launch v2";
-    await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    await w.link("ABCDEFGHIJ1");
     assert.equal((await w.db.select().from(w.schema.driveFileLinks).where(eq(w.schema.driveFileLinks.id, a.linkId)))[0].name, "Festive launch v2");
   } finally {
     await w.cleanup();
@@ -91,13 +97,13 @@ test("each viewer sees what Google lets THEM see: details only when open, names 
     await w.conn(w.bo, w.ws.id);
     await w.conn(w.dee, w.ws.id);
     w.d.add({ id: "ABCDEFGHIJ1", name: "Budget plan", mimeType: "application/vnd.google-apps.spreadsheet", acl: ["tok-ana"], size: "999" });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    const { linkId } = await w.link("ABCDEFGHIJ1");
     w.d.seen.length = 0;
-    const [ana] = await resolveDriveLinks(w.U(w.ana), [linkId], {}, w.deps);
+    const [ana] = await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: w.page.id }, w.deps);
     assert.equal(ana.state, "open");
     assert.equal(ana.open?.previewKind, "sheet");
     assert.match(ana.open?.openUrl ?? "", /authuser=ana-/);
-    const [bo] = await resolveDriveLinks(w.U(w.bo), [linkId], {}, w.deps);
+    const [bo] = await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id }, w.deps);
     assert.equal(bo.state, "no_access");
     assert.deepEqual(Object.keys(bo).sort(), ["linkId", "name", "request", "state"]);
     const wire = JSON.stringify(bo);
@@ -105,9 +111,9 @@ test("each viewer sees what Google lets THEM see: details only when open, names 
     assert.ok(w.d.seen.some((s) => s.auth === "Bearer tok-bo") && w.d.seen.every((s) => s.auth !== "Bearer tok-ana"), "bo's check used bo's token only");
     // the trashed state is name only too
     w.d.add({ id: "TRASHEDFIL1", name: "Gone", acl: "*" });
-    const t = await linkDriveItem(w.U(w.ana), "TRASHEDFIL1", w.deps);
+    const t = await w.link("TRASHEDFIL1");
     w.d.files.get("TRASHEDFIL1")!.trashed = true;
-    const [tr] = await resolveDriveLinks(w.U(w.ana), [t.linkId], { fresh: true }, w.deps);
+    const [tr] = await resolveDriveLinks(w.U(w.ana), [t.linkId], { pageId: w.page.id, fresh: true }, w.deps);
     assert.deepEqual([tr.state, Object.keys(tr).sort().join()], ["trashed", "linkId,name,state"]);
   } finally {
     await w.cleanup();
@@ -121,20 +127,20 @@ test("the access cache: open is kept 5 minutes, closed 60 seconds, 'check again'
     await w.conn(w.ana, w.ws.id);
     await w.conn(w.bo, w.ws.id);
     w.d.add({ id: "ABCDEFGHIJ1", name: "Plan", acl: ["tok-ana"] });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    const { linkId } = await w.link("ABCDEFGHIJ1");
     const t0 = new Date();
     const asked = () => w.d.seen.length;
-    await resolveDriveLinks(w.U(w.bo), [linkId], {}, w.deps, t0);
+    await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id }, w.deps, t0);
     const n1 = asked();
-    await resolveDriveLinks(w.U(w.bo), [linkId], {}, w.deps, new Date(t0.getTime() + 30_000));
+    await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id }, w.deps, new Date(t0.getTime() + 30_000));
     assert.equal(asked(), n1, "closed answer reused inside 60 s");
-    await resolveDriveLinks(w.U(w.bo), [linkId], {}, w.deps, new Date(t0.getTime() + 61_000));
+    await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id }, w.deps, new Date(t0.getTime() + 61_000));
     assert.ok(asked() > n1, "closed answer expired after 60 s");
     // Ana's open answer (saved when she linked) is good for 5 minutes
     const n2 = asked();
-    await resolveDriveLinks(w.U(w.ana), [linkId], {}, w.deps);
+    await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: w.page.id }, w.deps);
     assert.equal(asked(), n2);
-    await resolveDriveLinks(w.U(w.ana), [linkId], { fresh: true }, w.deps);
+    await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: w.page.id, fresh: true }, w.deps);
     assert.ok(asked() > n2, "fresh skips the cache");
   } finally {
     await w.cleanup();
@@ -151,20 +157,20 @@ test("clients get the name and Open in Google, with no call to Google; connectio
     void broken;
     void viewOff;
     w.d.add({ id: "ABCDEFGHIJ1", name: "Plan", acl: "*" });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    const { linkId } = await w.link("ABCDEFGHIJ1");
     w.d.seen.length = 0;
-    const [guest] = await resolveDriveLinks(w.U(w.cy), [linkId], {}, w.deps);
+    const [guest] = await resolveDriveLinks(w.U(w.cy), [linkId], { pageId: w.page.id }, w.deps);
     assert.equal(guest.state, "external");
     assert.match(guest.openUrl ?? "", /^https:\/\/drive\.google\.com\//);
     assert.ok(!/authuser/.test(guest.openUrl ?? ""));
-    const states = await Promise.all([resolveDriveLinks(w.U(w.bo), [linkId], {}, w.deps), resolveDriveLinks(w.U(w.dee), [linkId], {}, w.deps), resolveDriveLinks(w.U(w.other), [linkId], {}, w.deps)]);
+    const states = await Promise.all([resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id }, w.deps), resolveDriveLinks(w.U(w.dee), [linkId], { pageId: w.page.id }, w.deps), resolveDriveLinks(w.U(w.other), [linkId], { pageId: w.page.id }, w.deps)]);
     assert.deepEqual(states.map((s) => s[0]?.state), ["needs_reconnect", "scope_missing", undefined]);
     assert.equal(w.d.seen.length, 0, "no Google call for any of them");
     const eve = await w.conn(w.other, w.ws2.id);
     void eve;
-    assert.deepEqual(await resolveDriveLinks(w.U(w.other), [linkId], {}, w.deps), [], "another workspace's link id gives nothing");
+    assert.deepEqual(await resolveDriveLinks(w.U(w.other), [linkId], { pageId: w.page.id }, w.deps), [], "another workspace's link id gives nothing");
     // a person with no connection at all
-    const [none] = await resolveDriveLinks({ ...w.U(w.cy), role: "member" }, [linkId], {}, w.deps);
+    const [none] = await resolveDriveLinks({ ...w.U(w.cy), role: "member" }, [linkId], { pageId: w.page.id }, w.deps);
     assert.equal(none.state, "not_connected");
   } finally {
     await w.cleanup();
@@ -178,11 +184,11 @@ test("Google not answering fails closed: names only, and the answer is not cache
     await w.conn(w.ana, w.ws.id);
     await w.conn(w.bo, w.ws.id);
     w.d.add({ id: "ABCDEFGHIJ1", name: "Plan", acl: "*" });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    const { linkId } = await w.link("ABCDEFGHIJ1");
     const down = (async () => new Response("{}", { status: 503 })) as unknown as typeof fetch;
-    const [c] = await resolveDriveLinks(w.U(w.bo), [linkId], {}, { ...w.deps, fetch: down });
+    const [c] = await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id }, { ...w.deps, fetch: down });
     assert.deepEqual([c.state, Object.keys(c).sort().join()], ["unavailable", "linkId,name,state"]);
-    const [again] = await resolveDriveLinks(w.U(w.bo), [linkId], {}, w.deps);
+    const [again] = await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id }, w.deps);
     assert.equal(again.state, "open", "the failure was not remembered");
   } finally {
     await w.cleanup();
@@ -197,7 +203,7 @@ test("request access: the linker is told once a day, it settles when the file is
     await w.conn(w.ana, w.ws.id);
     await w.conn(w.bo, w.ws.id);
     w.d.add({ id: "ABCDEFGHIJ1", name: "Budget", acl: ["tok-ana"] });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    const { linkId } = await w.link("ABCDEFGHIJ1");
     const first = await requestDriveAccess(w.U(w.bo), w.page.id, linkId, "  please  ", w.deps);
     assert.deepEqual([first.already, first.to], [false, "ana"]);
     assert.match(first.googleUrl ?? "", /^https:\/\/drive\.google\.com\//);
@@ -208,11 +214,11 @@ test("request access: the linker is told once a day, it settles when the file is
     assert.equal(second.already, true);
     assert.equal((await w.db.select().from(notifications).where(eq(notifications.userId, w.ana.id))).length, 1, "a second press sends nothing");
     // the card remembers who was told
-    const [card] = await resolveDriveLinks(w.U(w.bo), [linkId], { fresh: true }, w.deps);
+    const [card] = await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id, fresh: true }, w.deps);
     assert.deepEqual(card.request, { to: "ana" });
     // the file is shared in Google: Check again opens it, the request settles and bo is told
     w.d.files.get("ABCDEFGHIJ1")!.acl = ["tok-ana", "tok-bo"];
-    const [open] = await resolveDriveLinks(w.U(w.bo), [linkId], { fresh: true }, w.deps);
+    const [open] = await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: w.page.id, fresh: true }, w.deps);
     assert.equal(open.state, "open");
     assert.equal((await w.db.select().from(driveAccessRequests).where(eq(driveAccessRequests.linkId, linkId)))[0].status, "resolved");
     assert.equal((await w.db.select().from(notifications).where(eq(notifications.userId, w.bo.id))).length, 1);
@@ -227,6 +233,37 @@ test("request access: the linker is told once a day, it settles when the file is
   }
 });
 
+test("a link id resolves only through a page that holds it and that the viewer can open", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { linkDriveItem, attachLinkToPage, resolveDriveLinks, requestDriveAccess } = await import("./drive-links");
+    await w.conn(w.ana, w.ws.id);
+    await w.conn(w.bo, w.ws.id);
+    w.d.add({ id: "ABCDEFGHIJ1", name: "Plan", acl: "*" });
+    const { linkId } = await w.link("ABCDEFGHIJ1");
+    await attachLinkToPage(linkId, w.page.id, w.ws.id);
+    const mk = async (title: string, ownerId: string) => (await w.db.insert(w.schema.pages).values({ workspaceId: w.ws.id, ownerId, createdBy: ownerId, position: "a2", title }).returning())[0];
+    const priv = await mk("ZZ private", w.ana.id); // bo and cy can't open it
+    const other = await mk("ZZ other page", w.dee.id); // dee's page, shared with bo, holds no link
+    await w.db.insert(w.schema.pageShares).values({ pageId: other.id, userId: w.bo.id, level: "view", createdBy: w.dee.id });
+    await attachLinkToPage(linkId, priv.id, w.ws.id);
+    // a member who can't open the page gets nothing, not even the name
+    assert.deepEqual(await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: priv.id }, w.deps), []);
+    // a guest on a page they aren't shared on gets nothing; on the shared page they get the name card
+    assert.deepEqual(await resolveDriveLinks(w.U(w.cy), [linkId], { pageId: priv.id }, w.deps), []);
+    assert.equal((await resolveDriveLinks(w.U(w.cy), [linkId], { pageId: w.page.id }, w.deps)).length, 1);
+    // a page the viewer can open but that doesn't hold the link (a read-only viewer: no legacy attach)
+    assert.deepEqual(await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: other.id }, w.deps), []);
+    await assert.rejects(requestDriveAccess(w.U(w.bo), other.id, linkId, null, w.deps), (e: { code?: string }) => e.code === "NOT_FOUND");
+    // legacy: an editor's first read attaches a link that has no row yet; a viewer's doesn't
+    await w.db.insert(w.schema.pageShares).values({ pageId: other.id, userId: w.ana.id, level: "edit", createdBy: w.dee.id });
+    assert.equal((await resolveDriveLinks(w.U(w.ana), [linkId], { pageId: other.id }, w.deps)).length, 1);
+    assert.equal((await resolveDriveLinks(w.U(w.bo), [linkId], { pageId: other.id }, w.deps)).length, 1, "now recorded for that page");
+  } finally {
+    await w.cleanup();
+  }
+});
+
 test("the linker has left: the page's owner is told instead, and the request is kept as no_recipient", { skip, timeout: 60_000 }, async () => {
   const w = await world();
   try {
@@ -235,7 +272,7 @@ test("the linker has left: the page's owner is told instead, and the request is 
     await w.conn(w.ana, w.ws.id);
     await w.conn(w.bo, w.ws.id);
     w.d.add({ id: "ABCDEFGHIJ1", name: "Budget", acl: ["tok-ana"] });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "ABCDEFGHIJ1", w.deps);
+    const { linkId } = await w.link("ABCDEFGHIJ1");
     await w.db.update(users).set({ active: false }).where(eq(users.id, w.ana.id));
     const r = await requestDriveAccess(w.U(w.bo), w.page.id, linkId, null, w.deps);
     assert.equal(r.to, "dee", "dee owns the page");

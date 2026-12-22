@@ -5,6 +5,7 @@
  * closed: the card shows the name only. No "server-only": tests load it.
  */
 import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { z } from "zod";
 import { driveCard, openInGoogle, previewKindOf, FOLDER_MIME, SHORTCUT_MIME, type DriveCard, type DriveLinkFacts } from "../../lib/drive";
 import { googleCaps } from "../../lib/google-scopes";
 import { db, schema } from "../db";
@@ -31,6 +32,41 @@ const addressOf = (r: Raw) => (openInGoogle(r.webViewLink, null) ? r.webViewLink
 async function myConnection(userId: string) {
   const [c] = await db.select({ id: uc.id, status: uc.status, scopes: uc.scopes, email: uc.accountEmail }).from(uc).where(and(eq(uc.userId, userId), eq(uc.provider, "google")));
   return c ?? null;
+}
+
+/* Which page shows a link ------------------------------------------------------------------------------------------ */
+
+/** Records that `pageId` (or a table row's page) holds this link. Link ids resolve only through a page the viewer can open. */
+export async function attachLinkToPage(linkId: string, pageId: string, workspaceId: string): Promise<void> {
+  await db.insert(schema.driveLinkPages).values({ linkId, pageId, workspaceId }).onConflictDoNothing();
+}
+
+/**
+ * The ids among `linkIds` this viewer may be shown on `pageId`: none unless they can open the page, then only links recorded for it.
+ * A link made before drive_link_pages existed (in a page body) has no row yet: an editor of the page gets it attached on the spot;
+ * a viewer who can only read gets nothing for it (not_found, no name).
+ */
+export async function linkIdsOnPage(user: LinkUser, pageId: string, linkIds: string[]): Promise<string[]> {
+  if (!z.uuid().safeParse(pageId).success || !linkIds.length) return [];
+  const { requirePage } = await import("../pages");
+  try {
+    await requirePage(user as never, pageId, "view");
+  } catch {
+    return [];
+  }
+  const have = new Set((await db.select({ id: schema.driveLinkPages.linkId }).from(schema.driveLinkPages).where(and(eq(schema.driveLinkPages.pageId, pageId), inArray(schema.driveLinkPages.linkId, linkIds)))).map((r) => r.id));
+  const missing = linkIds.filter((id) => !have.has(id));
+  if (missing.length) {
+    const canEdit = await requirePage(user as never, pageId, "edit").then(() => true, () => false);
+    if (canEdit) {
+      const real = await db.select({ id: links.id }).from(links).where(and(eq(links.workspaceId, user.workspaceId), inArray(links.id, missing)));
+      for (const r of real) {
+        await attachLinkToPage(r.id, pageId, user.workspaceId);
+        have.add(r.id);
+      }
+    }
+  }
+  return linkIds.filter((id) => have.has(id));
 }
 
 /* Link ----------------------------------------------------------------------------------------------------------- */
@@ -122,12 +158,12 @@ async function pool<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>): P
 }
 
 /**
- * What the viewer sees for each link id (GW-7). Link ids are looked up inside the viewer's own workspace only. A client (guest)
+ * What the viewer sees for each link id (GW-7) on the page `o.pageId`: only links that page holds, and only if the viewer can open it. A client (guest)
  * never gets a Google call: name and "Open in Google" (state `external`). Others: not connected, needs a reconnect, permission
  * missing, or Google's answer for them, five checks at a time. A viewer whose check says open also settles access requests they made.
  */
-export async function resolveDriveLinks(user: LinkUser, linkIds: string[], o: { fresh?: boolean } = {}, deps: DriveDeps = {}, now = new Date()): Promise<DriveCard[]> {
-  const ids = [...new Set(linkIds)].slice(0, 200);
+export async function resolveDriveLinks(user: LinkUser, linkIds: string[], o: { pageId: string; fresh?: boolean }, deps: DriveDeps = {}, now = new Date()): Promise<DriveCard[]> {
+  const ids = await linkIdsOnPage(user, o.pageId, [...new Set(linkIds)].slice(0, 200));
   if (!ids.length) return [];
   const rows = await db.select().from(links).where(and(eq(links.workspaceId, user.workspaceId), inArray(links.id, ids)));
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -188,7 +224,7 @@ export async function requestDriveAccess(user: LinkUser, pageId: string, linkId:
   if (user.role === "guest") throw new DriveError("FORBIDDEN", "Google Drive isn't available to guests.");
   const { requirePage, pageAccess } = await import("../pages");
   const page = await requirePage(user as never, pageId, "view");
-  const [link] = await db.select().from(links).where(and(eq(links.id, linkId), eq(links.workspaceId, user.workspaceId)));
+  const [link] = (await linkIdsOnPage(user, pageId, [linkId])).length ? await db.select().from(links).where(and(eq(links.id, linkId), eq(links.workspaceId, user.workspaceId))) : [];
   if (!link) throw new DriveError("NOT_FOUND", "That file isn't linked here.");
   const googleUrl = openInGoogle(link.webViewLink, null);
   const [prev] = await db.select({ id: requests.id, to: users.name }).from(requests).leftJoin(users, eq(users.id, requests.notifiedUserId)).where(and(eq(requests.linkId, linkId), eq(requests.requesterUserId, user.id), gt(requests.createdAt, new Date(now.getTime() - DAY)))).limit(1);

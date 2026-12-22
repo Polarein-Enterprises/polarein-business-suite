@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { DrivePicker } from "@/components/drive/DrivePicker";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { googleConnectUrl } from "@/lib/drive";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { cx } from "@/components/ui/cx";
 import type { UploadOptions } from "@/server/google/drive-upload-dest";
@@ -28,7 +29,7 @@ function Chooser({ options, onDone }: { options: UploadOptions; onDone: (d: Dest
   const [picking, setPicking] = useState(false);
   const [open, setOpen] = useState(true);
   const close = (d: Destination | null) => (setOpen(false), onDone(d));
-  const go = () => (window.location.href = `/api/connections/google?${new URLSearchParams({ return: window.location.pathname + window.location.search, set: "drive_save" })}`);
+  const go = () => (window.location.href = googleConnectUrl({ set: "drive_save", returnTo: window.location.pathname + window.location.search }));
   const ready = to === "app" || !!folder;
   return (
     <Dialog

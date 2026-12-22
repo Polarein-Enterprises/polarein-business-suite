@@ -16,7 +16,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { IconChevronRight, IconPlus, IconRefresh, IconSearch } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { FileIcon, FolderIcon } from "./drive-icons";
-import { PREVIEW_LABEL, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
+import { googleConnectUrl, PREVIEW_LABEL, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
 import { pickerAncestors, pickerChose, pickerFolder, pickerNewFolder, pickerRoots, pickerSearch } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
 import { resolveDefaultFolder } from "@/server/drive-folder-actions";
@@ -197,7 +197,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
     openItem(r.data);
   };
 
-  const connectUrl = (set: string) => `/api/connections/google?${new URLSearchParams({ return: back, set })}`;
+  const connectUrl = (set: "connect" | "drive_view") => googleConnectUrl({ set, returnTo: back });
   const leftValue = where.kind === "folder" ? (where.trail.length === 1 && where.trail[0].id === roots?.myDrive.id ? "my" : where.trail[0].driveId === null && roots?.sharedDrives.some((d) => d.id === where.trail[0].id) ? `sd:${where.trail[0].id}` : "other") : where.kind;
   const goLeft = (v: string) => {
     if (v === "default" && def) void jump(def);

@@ -6,7 +6,9 @@
  */
 import { z } from "zod";
 import { cleanName, MAX_UPLOAD_BYTES, resolveMime } from "@/lib/files";
-import { capStream, TooLargeError } from "@/lib/forms";
+import { isDriveId } from "@/lib/drive";
+import { capStream } from "@/lib/forms";
+import { isTooLarge } from "@/lib/capped-body";
 import { AppError } from "@/server/pages";
 import { DriveError, type DriveErrorCode } from "@/server/google/drive-client";
 import { UPLOAD_TOO_BIG, uploadFileToDrive } from "@/server/google/drive-upload-dest";
@@ -21,7 +23,7 @@ export async function POST(request: Request) {
   if (user.role === "guest") return fail(403, "Google Drive isn't available to guests.", "FORBIDDEN");
   const q = new URL(request.url).searchParams;
   const pageId = z.uuid().safeParse(q.get("pageId"));
-  const folderId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).safeParse(q.get("folderId"));
+  const folderId = z.string().refine(isDriveId).safeParse(q.get("folderId"));
   const size = Number(request.headers.get("x-pbs-size"));
   if (!pageId.success || !folderId.success || !Number.isInteger(size)) return fail(400, "Choose a file and a folder.", "VALIDATION");
   if (size > MAX_UPLOAD_BYTES) return fail(413, UPLOAD_TOO_BIG, "LIMIT");
@@ -56,7 +58,7 @@ export async function POST(request: Request) {
   } catch (e) {
     if (e instanceof DriveError) return fail(STATUS[e.code], e.message, e.code);
     if (e instanceof AppError) return fail(APP_STATUS[e.code], e.message, e.code);
-    if (e instanceof TooLargeError || (e as { cause?: unknown } | null)?.cause instanceof TooLargeError) return fail(413, UPLOAD_TOO_BIG, "LIMIT");
+    if (isTooLarge(e)) return fail(413, UPLOAD_TOO_BIG, "LIMIT");
     console.error("[drive-upload]", e instanceof Error ? e.message : e);
     return fail(500, "Couldn't save the file to Drive. Try again.");
   }

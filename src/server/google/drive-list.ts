@@ -30,6 +30,10 @@ export function invalidateFolder(folderId: string) {
   for (const k of cache.keys()) if (k.split("|")[1] === `folder:${folderId}`) cache.delete(k);
 }
 export const resetDriveListCache = () => cache.clear();
+/** Drops this person's cached listings (account switch, disconnect, broken connection). */
+export function clearListCacheFor(userId: string) {
+  for (const k of cache.keys()) if (k.startsWith(`${userId}|`)) cache.delete(k);
+}
 
 const logMs = (what: string, started: number) => console.log(`drive_list_ms ${what} ${Math.round(performance.now() - started)}`);
 

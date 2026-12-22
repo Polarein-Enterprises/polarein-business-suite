@@ -108,7 +108,7 @@ async function openMapping(user: FolderUser, m: Mapping, deps: DriveDeps): Promi
     return row;
   });
 }
-const shown = (m: Mapping, source: FolderSource, access: "open" | "no_access", fromPageId: string | null): ResolvedFolder => ({ source, folderId: m.driveFolderId, driveId: m.driveId, name: m.folderName, path: m.folderPath, fromPageId, teamspaceId: m.teamspaceId, access });
+const shown = (m: Mapping, source: FolderSource, access: "open" | "no_access", fromPageId: string | null): ResolvedFolder => ({ source, folderId: m.driveFolderId, driveId: m.driveId, name: m.folderName, path: access === "open" ? m.folderPath : m.folderName, fromPageId, teamspaceId: m.teamspaceId, access });
 
 /** The teamspace's own folder as this person sees it. */
 export async function resolveTeamspaceFolder(user: FolderUser, teamspaceId: string, deps: DriveDeps = {}): Promise<ResolvedFolder | null> {

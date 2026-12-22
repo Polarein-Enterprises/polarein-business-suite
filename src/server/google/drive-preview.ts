@@ -12,7 +12,7 @@ import { resolveDriveLinks, type LinkUser } from "./drive-links";
 export type PreviewAnswer = { state: DriveCardState; url: string | null };
 
 /** The Google viewer address, only for a viewer whose check says `open`. Others get their state and no address. */
-export async function getDrivePreviewUrl(user: LinkUser, linkId: string, o: { fresh?: boolean } = {}, deps: DriveDeps = {}): Promise<PreviewAnswer | null> {
+export async function getDrivePreviewUrl(user: LinkUser, linkId: string, o: { pageId: string; fresh?: boolean }, deps: DriveDeps = {}): Promise<PreviewAnswer | null> {
   const [card] = await resolveDriveLinks(user, [linkId], o, deps);
   if (!card) return null;
   if (card.state !== "open" || !card.open) return { state: card.state, url: null };
@@ -25,8 +25,8 @@ const THUMB_HOST = /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//i;
 /** The headers on every byte answer: nosniff, inline (only ever for the four raster types), private cache for 5 minutes. */
 const bytesHeaders = (type: string) => ({ "Content-Type": type, "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline", "Cache-Control": "private, max-age=300" });
 
-export async function serveDriveContent(user: LinkUser, linkId: string, variant: "full" | "thumb", deps: DriveDeps = {}): Promise<Response> {
-  const [card] = await resolveDriveLinks(user, [linkId], {}, deps);
+export async function serveDriveContent(user: LinkUser, linkId: string, variant: "full" | "thumb", pageId: string, deps: DriveDeps = {}): Promise<Response> {
+  const [card] = await resolveDriveLinks(user, [linkId], { pageId }, deps);
   if (!card) return refuse("not_found", 404);
   if (card.state !== "open") return refuse(card.state, 403); // the state and no bytes, even for a link id that exists
   const [link] = await db.select().from(schema.driveFileLinks).where(and(eq(schema.driveFileLinks.id, linkId), eq(schema.driveFileLinks.workspaceId, user.workspaceId)));
@@ -37,8 +37,8 @@ export async function serveDriveContent(user: LinkUser, linkId: string, variant:
   if (variant === "full" && isInlineImage(link.mimeType) && (link.sizeBytes ?? 0) <= DRIVE_CONTENT_MAX_BYTES) {
     const res = await driveRequest(ctx, `/files/${encodeURIComponent(link.driveFileId)}`, { query: { alt: "media" } }, deps);
     if (gone(res.status)) return refuse("no_access", 403);
-    const len = Number(res.headers.get("content-length") ?? 0);
-    if (res.ok && res.body && len <= DRIVE_CONTENT_MAX_BYTES) return new Response(res.body, { headers: bytesHeaders(link.mimeType.split(";")[0]) });
+    const len = Number(res.headers.get("content-length")); // no length (chunked) is NaN: never streamed whole
+    if (res.ok && res.body && len > 0 && len <= DRIVE_CONTENT_MAX_BYTES) return new Response(res.body, { headers: bytesHeaders(link.mimeType.split(";")[0]) });
     await res.body?.cancel();
   }
   // SVG, HEIC, anything over 25 MB, or a failed stream: Google's own thumbnail, fetched with the viewer's token.

@@ -11,6 +11,7 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { ServiceLogo, type ServiceId } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { googleConnectUrl } from "@/lib/drive";
 import { cx } from "@/components/ui/cx";
 import type { GoogleStatus } from "@/server/google/connection";
 import { disconnectGoogle, disconnectMicrosoft, disconnectWebex } from "@/server/integration-actions";
@@ -60,7 +61,7 @@ export function ConnectedApps({ google, googleReady, others, connect }: Connecte
   const router = useRouter();
   const [pending, start] = useTransition();
   const [note, setNote] = useState<string | null>(connect ? (NOTE[connect] ?? null) : null);
-  const go = (set: "connect" | "drive_view" | "drive_save") => (window.location.href = `/api/connections/google?${new URLSearchParams({ return: BACK, set })}`);
+  const go = (set: "connect" | "drive_view" | "drive_save") => (window.location.href = googleConnectUrl({ set, returnTo: BACK }));
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>, ok: string) =>
     start(async () => {
       const r = await fn();

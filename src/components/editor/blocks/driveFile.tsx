@@ -18,10 +18,10 @@ type Props = { linkId: string; editable: boolean; display: DriveDisplay; height:
 
 /** The card, or (when asked, and only for a viewer whose card is open) a live preview or the image itself. */
 function Shown({ linkId, pageId, display, height, onHeight }: Pick<Props, "linkId" | "display" | "height" | "onHeight"> & { pageId: string | null }) {
-  const { card } = useDriveCard(linkId);
+  const { card } = useDriveCard(linkId, pageId);
   const o = card?.state === "open" ? card.open : undefined;
   if (card && o && display !== "card") {
-    if (o.previewKind === "image") return <DriveImage linkId={linkId} name={card.name} />;
+    if (o.previewKind === "image") return <DriveImage linkId={linkId} pageId={pageId} name={card.name} />;
     if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} />;
   }
   return <DriveCardView linkId={linkId} pageId={pageId} className="flex-1" />;
@@ -29,7 +29,7 @@ function Shown({ linkId, pageId, display, height, onHeight }: Pick<Props, "linkI
 
 function DriveFileView({ linkId, editable, display, height, onCopied, onLink, onDisplay, onHeight }: Props) {
   const pageId = useContext(HostPageContext);
-  const { card } = useDriveCard(linkId);
+  const { card } = useDriveCard(linkId, pageId);
   const isImage = card?.open?.previewKind === "image";
   const canShow = card?.state === "open" && card.open && card.open.previewKind !== "folder" && card.open.previewKind !== "form";
   const copyable = editable && !!pageId && card?.state === "open" && card.open?.kind === "file";

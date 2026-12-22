@@ -163,7 +163,7 @@ const meetingLink = createBlockSpec({ type: "meetingLink", propSchema: { meeting
 const driveFileHTML = (block) => ({ dom: el("p", { "data-pbs-drive": "" }, block.props.name || "Drive file") });
 const driveFolderHTML = (block) => ({ dom: el("p", { "data-pbs-drive": "" }, block.props.name || "Drive folder") });
 const drive_folder = createBlockSpec({ type: "drive_folder", propSchema: { linkId: { default: "" }, name: { default: "" }, view: { default: "list" }, sort: { default: "name" } }, content: "none" }, { render: driveFolderHTML, toExternalHTML: driveFolderHTML });
-const drive_file = createBlockSpec({ type: "drive_file", propSchema: { linkId: { default: "" }, name: { default: "" } }, content: "none" }, { render: driveFileHTML, toExternalHTML: driveFileHTML });
+const drive_file = createBlockSpec({ type: "drive_file", propSchema: { linkId: { default: "" }, name: { default: "" }, display: { default: "card", values: ["card", "preview", "inline"] }, height: { default: 0 } }, content: "none" }, { render: driveFileHTML, toExternalHTML: driveFileHTML });
 /* end 4A */
 /* Page calculations and graphs (src/lib/calc): export as one line of text, from the last result kept in the block. */
 const calcText = (block) => {

@@ -4,12 +4,13 @@
  * organisation admin (checked again inside setDriveFolderMapping); page changes need Edit on the page. Names and ids only.
  */
 import { z } from "zod";
+import { isDriveId } from "@/lib/drive";
 import { driveAction, type DriveResult } from "./google/drive-action";
 import { clearDriveFolderMapping, getDriveFolderMapping, resolveTeamspaceFolder, resolveUploadFolder, setDriveFolderMapping, type FolderScope, type ResolvedFolder } from "./google/drive-folders";
 import { requirePage, requireTeamspace } from "./pages";
 
 const uuid = z.string().uuid();
-const folder = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "That folder isn't valid.") });
+const folder = z.object({ id: z.string().refine(isDriveId, "That folder isn't valid.") });
 export type OwnFolder = { name: string; path: string } | null;
 
 export async function setTeamspaceDriveFolder(input: { teamspaceId: string; folder: { id: string } }): Promise<DriveResult<OwnFolder>> {

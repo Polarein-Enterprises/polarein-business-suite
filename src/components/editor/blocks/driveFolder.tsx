@@ -29,7 +29,7 @@ import { HostPageContext } from "../components/ComponentBlock";
 const DrivePicker = lazy(() => import("@/components/drive/DrivePicker").then((m) => ({ default: m.DrivePicker })));
 type Sort = "name" | "modified";
 type View = "list" | "grid";
-type Query = { linkId: string; subfolderId?: string | null; cursor?: string | null; sort: Sort; fresh?: boolean };
+type Query = { pageId: string; linkId: string; subfolderId?: string | null; cursor?: string | null; sort: Sort; fresh?: boolean };
 export type FolderApi = (q: Query) => Promise<DriveResult<FolderBlockResult>>;
 const REAL: FolderApi = (q) => listFolderBlock(q);
 
@@ -108,7 +108,8 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
   const load = useCallback(async (o: { cursor?: string | null; fresh?: boolean } = {}) => {
     const n = ++seq.current;
     setBusy(true);
-    const r = await api({ linkId, subfolderId: sub, cursor: o.cursor, sort, fresh: o.fresh });
+    if (!pageId) return;
+    const r = await api({ pageId, linkId, subfolderId: sub, cursor: o.cursor, sort, fresh: o.fresh });
     if (n !== seq.current) return; // a newer request replaced this one
     setBusy(false);
     if (!r.ok) return setError(r.error);
@@ -118,7 +119,7 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
     const l: DriveListing | null = r.data.listing;
     setItems((cur) => (o.cursor ? [...cur, ...(l?.items ?? [])] : (l?.items ?? [])));
     setNext(l?.next ?? null);
-  }, [api, linkId, sub, sort]);
+  }, [api, pageId, linkId, sub, sort]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {

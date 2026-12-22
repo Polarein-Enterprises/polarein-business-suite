@@ -196,6 +196,23 @@ test("cancel while finishing rolls back, trashes the Drive copy and keeps the ap
   }
 });
 
+test("cancelling a move whose Drive copy already exists trashes that copy", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { moveFileToDrive, cancelFileMove } = await import("./drive-moves");
+    const f = await w.makeFile();
+    const { moveId } = await moveFileToDrive(w.U, { fileId: f.id, folder: FOLDER }, w.deps);
+    w.d.add({ id: "COPY0000001", bytes: Buffer.alloc(1) });
+    await w.db.update(w.schema.fileMoves).set({ newDriveFileId: "COPY0000001" }).where(eq(w.schema.fileMoves.id, moveId));
+    assert.deepEqual(await cancelFileMove(w.U, moveId, w.deps), { cancelled: true });
+    assert.equal(w.d.files.get("COPY0000001")?.trashed, true);
+    const [m] = await w.db.select().from(w.schema.fileMoves).where(eq(w.schema.fileMoves.id, moveId));
+    assert.deepEqual([m.status, m.newDriveFileId], ["cancelled", null]);
+  } finally {
+    await w.cleanup();
+  }
+});
+
 test("Copy to app: bytes are downloaded and checked, the Drive file is untouched; Docs export as PDF", { skip, timeout: 60_000 }, async () => {
   const w = await world();
   try {

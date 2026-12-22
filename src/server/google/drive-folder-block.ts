@@ -9,7 +9,7 @@ import { isDriveId, type DriveCard, type DriveListing } from "../../lib/drive";
 import { db, schema } from "../db";
 import type { PlatformCtx } from "../meetings/platforms";
 import { driveFailure, driveJson, DriveError, type DriveDeps } from "./drive-client";
-import { listDriveFolder } from "./drive-list";
+import { clearListCacheFor, listDriveFolder } from "./drive-list";
 import { resolveDriveLinks, type LinkUser } from "./drive-links";
 
 export const MAX_DEPTH = 20;
@@ -21,6 +21,11 @@ export type FolderBlockResult = { card: DriveCard; listing: DriveListing | null;
 
 const chains = new Map<string, { at: number; value: FolderCrumb[] }>();
 export const resetFolderChains = () => chains.clear();
+/** Drops everything cached in memory for this person's Drive (listings and folder chains). */
+export function clearDriveCachesFor(userId: string) {
+  clearListCacheFor(userId);
+  for (const k of chains.keys()) if (k.startsWith(`${userId}|`)) chains.delete(k);
+}
 
 /** The folders from just under `rootId` down to `subId`, or VALIDATION when `subId` isn't inside `rootId` (or is deeper than 20 levels). */
 export async function proveInside(ctx: PlatformCtx, rootId: string, subId: string, deps: DriveDeps = {}, now = Date.now()): Promise<FolderCrumb[]> {
@@ -46,11 +51,12 @@ export async function proveInside(ctx: PlatformCtx, rootId: string, subId: strin
 }
 
 /** One page of the linked folder, or of a subfolder inside it, as this viewer. `fresh` skips the 60 s list cache and rechecks access. */
-export async function listFolderBlockItems(user: LinkUser, linkId: string, o: { subfolderId?: string | null; cursor?: string | null; sort?: "name" | "modified"; fresh?: boolean } = {}, deps: DriveDeps = {}, now = new Date()): Promise<FolderBlockResult> {
+export async function listFolderBlockItems(user: LinkUser, linkId: string, o: { pageId: string; subfolderId?: string | null; cursor?: string | null; sort?: "name" | "modified"; fresh?: boolean }, deps: DriveDeps = {}, now = new Date()): Promise<FolderBlockResult> {
+  const [card] = await resolveDriveLinks(user, [linkId], { pageId: o.pageId, fresh: o.fresh }, deps, now);
+  if (!card) throw new DriveError("NOT_FOUND", "That folder isn't linked here."); // not on a page the viewer can open: no name
   const [link] = await db.select().from(schema.driveFileLinks).where(and(eq(schema.driveFileLinks.workspaceId, user.workspaceId), eq(schema.driveFileLinks.id, linkId)));
   if (!link || link.kind !== "folder") throw new DriveError("VALIDATION", "That isn't a linked Drive folder.");
-  const [card] = await resolveDriveLinks(user, [linkId], { fresh: o.fresh }, deps, now);
-  if (!card || card.state !== "open" || user.role === "guest") return { card, listing: null, crumbs: [] }; // name only; never a Google list
+  if (card.state !== "open" || user.role === "guest") return { card, listing: null, crumbs: [] }; // name only; never a Google list
   const ctx: PlatformCtx = { workspaceId: user.workspaceId, userId: user.id, email: user.email };
   const sub = o.subfolderId && o.subfolderId !== link.driveFileId ? o.subfolderId : null;
   const crumbs = sub ? await proveInside(ctx, link.driveFileId, sub, deps, now.getTime()) : [];

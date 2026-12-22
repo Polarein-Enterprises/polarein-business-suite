@@ -1747,6 +1747,18 @@ export const driveAccessRequests = pgTable(
   (t) => [index("drive_access_requests_link").on(t.linkId, t.requesterUserId, t.createdAt.desc())],
 );
 
+/** Which pages hold a Drive link: a link id resolves only for a viewer who can open one of them (docs/migrations/7.5-drive-link-pages.sql). */
+export const driveLinkPages = pgTable(
+  "drive_link_pages",
+  {
+    linkId: uuid("link_id").notNull().references(() => driveFileLinks.id, { onDelete: "cascade" }),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.linkId, t.pageId] }), index("drive_link_pages_page").on(t.pageId)],
+);
+
 /** A teamspace's (or a page's) Drive folder (GW-5). One live row per teamspace and per page. */
 export const driveFolderMappings = pgTable(
   "drive_folder_mappings",

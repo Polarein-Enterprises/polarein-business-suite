@@ -127,11 +127,30 @@ test("explicit disconnect revokes at Google (stub), wipes the calendar cache and
   }
 });
 
-test("startGoogleReconnect only returns same-site paths", async () => {
-  const { startGoogleReconnect } = await import("./connection");
-  for (const bad of ["//evil.example", "https://evil.example", "\\\\evil", "javascript:alert(1)"]) assert.match(startGoogleReconnect(bad), /return=%2F&/, bad);
-  assert.match(startGoogleReconnect("/settings/connected-apps"), /return=%2Fsettings%2Fconnected-apps&set=connect/);
-  assert.match(startGoogleReconnect("/x", "drive_save"), /set=drive_save/);
+test("after an account switch, a Drive listing cached for the old account is not served", { skip, timeout: 60_000 }, async () => {
+  const s = await setup();
+  try {
+    const { saveGoogleConnection } = await import("./connection");
+    const { seal } = await import("../secret-box");
+    const { fakeDrive, FOLDER } = await import("./_fake-drive");
+    const { listDriveFolder, resetDriveListCache } = await import("./drive-list");
+    resetDriveListCache();
+    const d = fakeDrive();
+    d.add({ id: "FOLDER00001", name: "Docs", mimeType: FOLDER });
+    d.add({ id: "FILE0000001", name: "Old.txt", parents: ["FOLDER00001"] });
+    const deps = { fetch: d.fetch, sleep: async () => {}, token: async () => ({ ok: true as const, token: "t" }), scopes: async () => ["https://www.googleapis.com/auth/drive.readonly"] };
+    const names = async () => (await listDriveFolder(s.ctx, "FOLDER00001", {}, deps)).items.map((i) => i.name);
+    assert.deepEqual(await names(), ["Old.txt"]);
+    d.add({ id: "FILE0000002", name: "New.txt", parents: ["FOLDER00001"] });
+    assert.deepEqual(await names(), ["Old.txt"], "cached");
+    const who = { workspaceId: s.ws.id, userId: s.u.id };
+    const grant = (email: string, sub: string) => ({ email, sub, scopes: ["openid"], accessSealed: seal("a"), refreshSealed: seal("r"), expiresAt: new Date(Date.now() + 3600_000) });
+    await saveGoogleConnection(who, grant("ana@example.com", "sub-A"));
+    assert.equal((await saveGoogleConnection(who, grant("bo@example.com", "sub-B"))).switched, true);
+    assert.deepEqual(await names(), ["New.txt", "Old.txt"], "fetched again after the switch");
+  } finally {
+    await s.cleanup();
+  }
 });
 
 test("connecting a different Google account wipes the old account's calendar cache and Drive answers; the same account keeps them", { skip, timeout: 60_000 }, async () => {

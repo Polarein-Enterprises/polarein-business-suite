@@ -71,6 +71,9 @@ export function parseGoogleUrl(raw: string): { kind: "file" | "folder"; id: stri
 /** A value for Drive's `name contains '...'`: backslashes and quotes escaped. */
 export const escapeDriveQuery = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 /** Google ids are opaque but only ever these characters; anything else never reaches a query. */
+/** The address that sends the person through Google and back to `returnTo`. The server checks the return path (safeReturn). */
+export const googleConnectUrl = (o: { set?: "connect" | "drive_view" | "drive_save"; returnTo: string }) => `/api/connections/google?${new URLSearchParams({ return: o.returnTo, set: o.set ?? "connect" })}`;
+
 export const isDriveId = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(s);
 
 /** The address that opens a file in the right Google account (GW-6 edge case). Only https Google addresses; else null. */

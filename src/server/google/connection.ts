@@ -1,6 +1,6 @@
 /*
  * 7.5 GW-2 / GW-14: the person's Google connection (user_connections, provider "google") as the Connected apps page and the
- * Google features see it. PRD names map as: google_connections = user_connections, markConnectionBroken, startGoogleReconnect,
+ * Google features see it. PRD names map as: google_connections = user_connections, markConnectionBroken,
  * revokeGoogleConnection, getMyGoogleStatus (docs/spec/7.5-build-plan.md section 2). Tokens are never read here except to
  * revoke them at Google, and nothing returned from this file holds one. No "server-only": the collab process loads it too.
  * Import rule: this file must not import server/calendar or server/meetings at the top (platforms.ts imports it).
@@ -12,6 +12,7 @@ import { open } from "../secret-box";
 
 const { userConnections: uc, notifications, pages, driveAccessCache } = schema;
 type Fetch = typeof fetch;
+const clearDriveCaches = async (userId: string) => (await import("./drive-folder-block")).clearDriveCachesFor(userId); // dynamic: drive-list reaches this file through fetch.ts
 const WEEK = 7 * 24 * 3600_000;
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 
@@ -52,6 +53,7 @@ export async function markConnectionBroken(by: { connectionId: string } | { user
   const where = "connectionId" in by ? eq(uc.id, by.connectionId) : and(eq(uc.userId, by.userId), eq(uc.provider, "google"));
   const [c] = await db.update(uc).set({ status: "expired", lastError: BROKEN_TEXT[code], lastErrorCode: code, lastErrorAt: now, updatedAt: now }).where(and(where, eq(uc.provider, "google"))).returning();
   if (!c) return;
+  await clearDriveCaches(c.userId);
   await db.delete(driveAccessCache).where(eq(driveAccessCache.connectionId, c.id)); // answers from before Google refused us must not be trusted
   const due = !c.reconnectNotifiedAt || now.getTime() - c.reconnectNotifiedAt.getTime() >= WEEK;
   if (!due) return;
@@ -62,12 +64,6 @@ export async function markConnectionBroken(by: { connectionId: string } | { user
   const sourceId = first ? `calendar-reconnect:${c.id}:${c.connectedAt.getTime()}` : `google-reconnect:${c.id}:${Math.floor(now.getTime() / WEEK)}`;
   await db.insert(notifications).values({ workspaceId: c.workspaceId, userId: c.userId, actorId: null, pageId: page.id, kind: "google_reconnect", sourceId, detail: { subject: "Your Google connection needs to be renewed", message: "Reconnect it in Connected apps", label: "Google", href: "/settings/connected-apps" } as never }).onConflictDoNothing();
   await db.update(uc).set({ reconnectNotifiedAt: now }).where(eq(uc.id, c.id));
-}
-
-/** The address that sends the person through Google again and back to `returnTo` (a same-site path; anything else becomes /). */
-export function startGoogleReconnect(returnTo: string, set: "connect" | "drive_view" | "drive_save" = "connect"): string {
-  const back = /^\/(?!\/)[^\s\\]*$/.test(returnTo) ? returnTo : "/";
-  return `/api/connections/google?${new URLSearchParams({ return: back, set })}`;
 }
 
 /**
@@ -88,6 +84,7 @@ export async function revokeGoogleConnection(workspaceId: string, userId: string
     }
   }
   await db.delete(uc).where(eq(uc.id, c.id));
+  await clearDriveCaches(userId);
   return { revoked: true };
 }
 
@@ -118,6 +115,7 @@ export async function saveGoogleConnection(who: { workspaceId: string; userId: s
   if (old && switched) {
     await (await import("../calendar/sync")).removeCalendarDataForUser(who.userId).catch((e) => console.error("[google] calendar cleanup", e instanceof Error ? e.message : e));
     await db.delete(driveAccessCache).where(eq(driveAccessCache.connectionId, old.id));
+    await clearDriveCaches(who.userId);
   }
   const now = new Date();
   const v = { workspaceId: who.workspaceId, userId: who.userId, provider: "google" as const, accountEmail: g.email, scopes: g.scopes, accessSealed: g.accessSealed, refreshSealed: g.refreshSealed, expiresAt: g.expiresAt, status: "connected" as const, lastError: null, lastErrorCode: null, lastErrorAt: null, reconnectNotifiedAt: null, revokedAt: null, lastUsedAt: now, connectedAt: now, updatedAt: now, ...(g.sub ? { googleSub: g.sub } : {}), ...(switched ? { recentFolders: [] } : {}) };

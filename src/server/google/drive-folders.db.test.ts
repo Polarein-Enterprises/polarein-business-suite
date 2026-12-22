@@ -138,6 +138,22 @@ test("rename drift: stored name, path and teamspace mirror follow Google when th
   }
 });
 
+test("a viewer without access gets the folder's own name as its path, never the ancestor names", { skip, timeout: 60_000 }, async () => {
+  const w = await world();
+  try {
+    const { setDriveFolderMapping, resolveUploadFolder } = await import("./drive-folders");
+    await setDriveFolderMapping(w.U(w.ana), { scope: "teamspace", teamspaceId: w.ts.id }, { id: "TOPFOLDER01" }, w.deps);
+    const mine = await resolveUploadFolder(w.U(w.ana), w.leaf.id, w.deps);
+    assert.match(mine?.path ?? "", /Team/); // the person with access sees the whole path
+    const r = await resolveUploadFolder(w.U(w.bo), w.leaf.id, w.deps);
+    assert.equal(r?.access, "no_access");
+    assert.equal(r?.path, "Top docs");
+    assert.doesNotMatch(JSON.stringify(r), /Team/);
+  } finally {
+    await w.cleanup();
+  }
+});
+
 test("a member without access gets the folder name and no_access; no listing is requested for them", { skip, timeout: 60_000 }, async () => {
   const w = await world();
   try {

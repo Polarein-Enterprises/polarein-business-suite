@@ -4,14 +4,14 @@
  * with the person's own token only (src/server/google/drive-client.ts). Results hold names and ids, never a token.
  */
 import { z } from "zod";
-import type { DriveCard, DriveItem, DriveListing, DriveRoots } from "@/lib/drive";
+import { isDriveId, type DriveCard, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
 import { driveAction, ctxOf, type DriveResult } from "./google/drive-action";
 import { requirePage } from "./pages";
-import { linkDriveItem, requestDriveAccess, resolveDriveLinks, type AccessRequestResult } from "./google/drive-links";
+import { attachLinkToPage, linkDriveItem, requestDriveAccess, resolveDriveLinks, type AccessRequestResult } from "./google/drive-links";
 import { listFolderBlockItems, type FolderBlockResult } from "./google/drive-folder-block";
 import { createDriveFolder, getDriveAncestors, listDriveFolder, listDriveRoots, rememberRecentFolder, searchDrive } from "./google/drive-list";
 
-const id = z.string().regex(/^(?:[A-Za-z0-9_-]{1,100}|shared)$/, "That folder isn't valid.");
+const id = z.string().refine((v) => v === "shared" || isDriveId(v), "That folder isn't valid.");
 const mode = z.enum(["folder", "file", "any"]).default("any");
 
 export async function pickerRoots(): Promise<DriveResult<DriveRoots>> {
@@ -50,18 +50,20 @@ const uuid = z.string().uuid();
 /** Links a Drive file the person can open onto a page (or a table row's page). Needs Edit on that page. */
 export async function linkDriveFile(input: { pageId: string; driveFileId: string }): Promise<DriveResult<{ linkId: string; card: DriveCard }>> {
   return driveAction(async (u) => {
-    const i = z.object({ pageId: uuid, driveFileId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "That file isn't valid.") }).parse(input);
+    const i = z.object({ pageId: uuid, driveFileId: z.string().refine(isDriveId, "That file isn't valid.") }).parse(input);
     await requirePage(u, i.pageId, "edit");
-    return linkDriveItem(u, i.driveFileId);
+    const l = await linkDriveItem(u, i.driveFileId);
+    await attachLinkToPage(l.linkId, i.pageId, u.workspaceId);
+    return l;
   });
 }
 /** What this viewer is shown for each link id (names only unless Google lets them open it). `fresh` is "Check again". */
-export async function resolveLinks(input: { linkIds: string[]; fresh?: boolean }): Promise<DriveResult<DriveCard[]>> {
-  const i = z.object({ linkIds: z.array(uuid).max(200), fresh: z.boolean().optional() }).safeParse(input);
+export async function resolveLinks(input: { pageId: string; linkIds: string[]; fresh?: boolean }): Promise<DriveResult<DriveCard[]>> {
+  const i = z.object({ pageId: uuid, linkIds: z.array(uuid).max(200), fresh: z.boolean().optional() }).safeParse(input);
   if (!i.success) return { ok: false, error: "Those links aren't valid.", code: "VALIDATION" };
   const ids = i.data.linkIds;
   return driveAction(async (u) => {
-    return resolveDriveLinks(u, ids, { fresh: i.data.fresh });
+    return resolveDriveLinks(u, ids, { pageId: i.data.pageId, fresh: i.data.fresh });
   }, { guests: true }); // a client gets the name and "Open in Google", never a Google call
 }
 export async function requestAccess(input: { pageId: string; linkId: string; message?: string | null }): Promise<DriveResult<AccessRequestResult>> {
@@ -74,8 +76,8 @@ export async function requestAccess(input: { pageId: string; linkId: string; mes
 /* Drive folder block (GW-8) ---------------------------------------------------------------------------------- */
 
 /** One page of the folder linked by a `drive_folder` block (or of a subfolder inside it), as this viewer. Clients get the name only. */
-export async function listFolderBlock(input: { linkId: string; subfolderId?: string | null; cursor?: string | null; sort?: "name" | "modified"; fresh?: boolean }): Promise<DriveResult<FolderBlockResult>> {
-  const i = z.object({ linkId: uuid, subfolderId: id.nullish(), cursor: z.string().max(500).nullish(), sort: z.enum(["name", "modified"]).default("name"), fresh: z.boolean().default(false) }).safeParse(input);
+export async function listFolderBlock(input: { pageId: string; linkId: string; subfolderId?: string | null; cursor?: string | null; sort?: "name" | "modified"; fresh?: boolean }): Promise<DriveResult<FolderBlockResult>> {
+  const i = z.object({ pageId: uuid, linkId: uuid, subfolderId: id.nullish(), cursor: z.string().max(500).nullish(), sort: z.enum(["name", "modified"]).default("name"), fresh: z.boolean().default(false) }).safeParse(input);
   if (!i.success) return { ok: false, error: "That folder isn't valid.", code: "VALIDATION" };
   return driveAction((u) => listFolderBlockItems(u, i.data.linkId, i.data), { guests: true });
 }

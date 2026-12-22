@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 const req = createRequire(import.meta.url);
 const so = req.resolve("server-only");
@@ -36,13 +36,23 @@ async function world() {
   const tokens: Record<string, string> = { [ana.id]: "tok-ana", [bo.id]: "tok-bo" };
   const deps = { fetch: d.fetch, sleep: async () => {}, token: async (c: { userId: string }) => ({ ok: true as const, token: tokens[c.userId] ?? "tok-x" }) };
   const U = (x: typeof ana) => ({ id: x.id, workspaceId: x.workspaceId, email: x.email, role: x.role });
+  const [page] = await db.insert(schema.pages).values({ workspaceId: ws.id, ownerId: ana.id, createdBy: ana.id, position: "a0", title: "ZZ page" }).returning();
+  await db.insert(schema.pageShares).values([bo, cy].map((u) => ({ pageId: page.id, userId: u.id, level: "view" as const, createdBy: ana.id })));
+  const link = async (driveId: string) => {
+    const { linkDriveItem, attachLinkToPage } = await import("./drive-links");
+    const r = await linkDriveItem(U(ana), driveId, deps);
+    await attachLinkToPage(r.linkId, page.id, ws.id); // as the link action does
+    return r;
+  };
   const cleanup = async () => {
     await db.delete(schema.driveFileLinks).where(inArray(schema.driveFileLinks.workspaceId, [ws.id]));
     await db.delete(schema.userConnections).where(inArray(schema.userConnections.workspaceId, [ws.id]));
+    await db.delete(schema.pageShares).where(eq(schema.pageShares.pageId, page.id));
+    await db.delete(schema.pages).where(eq(schema.pages.workspaceId, ws.id));
     await db.delete(schema.users).where(inArray(schema.users.workspaceId, [ws.id]));
     await db.delete(schema.workspaces).where(inArray(schema.workspaces.id, [ws.id]));
   };
-  return { d, deps, U, ana, bo, cy, cleanup, FOLDER };
+  return { d, deps, U, ana, bo, cy, cleanup, link, page, FOLDER };
 }
 
 test("a folder block lists the linked folder and subfolders inside it; outside and over-deep ids get VALIDATION", { skip, timeout: 60_000 }, async () => {
@@ -58,21 +68,21 @@ test("a folder block lists the linked folder and subfolders inside it; outside a
     // a chain 25 folders deep under "launch"
     let parent = "launch";
     for (let i = 1; i <= 25; i++) (d.add({ id: `deep${i}`, name: `D${i}`, mimeType: FOLDER, parents: [parent], acl: "*" }), (parent = `deep${i}`));
-    const { linkId } = await linkDriveItem(w.U(w.ana), "launch", w.deps);
+    const { linkId } = await w.link("launch");
 
-    const top = await listFolderBlockItems(w.U(w.ana), linkId, {}, w.deps);
+    const top = await listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id }, w.deps);
     assert.equal(top.card.state, "open");
     assert.deepEqual(top.listing!.items.map((i) => i.name), ["D1", "Photos"]); // folders first; pic1 lives one level down
-    const sub = await listFolderBlockItems(w.U(w.ana), linkId, { subfolderId: "photos" }, w.deps);
+    const sub = await listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id, subfolderId: "photos" }, w.deps);
     assert.deepEqual(sub.listing!.items.map((i) => i.name), ["pic1.png"]);
     assert.deepEqual(sub.crumbs, [{ id: "photos", name: "Photos" }]);
 
-    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, { subfolderId: "elsewhere" }, w.deps), { code: "VALIDATION", message: "That folder isn't inside this one." });
-    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, { subfolderId: "not a drive id!" }, w.deps), { code: "VALIDATION" });
+    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id, subfolderId: "elsewhere" }, w.deps), { code: "VALIDATION", message: "That folder isn't inside this one." });
+    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id, subfolderId: "not a drive id!" }, w.deps), { code: "VALIDATION" });
     // 19 levels below the linked folder is fine (20 hops to meet it); 21 is refused
-    const ok = await listFolderBlockItems(w.U(w.ana), linkId, { subfolderId: "deep19" }, w.deps);
+    const ok = await listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id, subfolderId: "deep19" }, w.deps);
     assert.equal(ok.crumbs.length, 19);
-    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, { subfolderId: "deep25" }, w.deps), { code: "VALIDATION" });
+    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id, subfolderId: "deep25" }, w.deps), { code: "VALIDATION" });
   } finally {
     await w.cleanup();
   }
@@ -88,21 +98,21 @@ test("two people see different rows; a no-access viewer gets the name and no lis
     d.add({ id: "mine", name: "Only Ana", parents: ["shared1"], acl: ["tok-ana"] });
     d.add({ id: "both", name: "Both", parents: ["shared1"], acl: "*" });
     d.add({ id: "anaonly", name: "Ana's folder", mimeType: FOLDER, acl: ["tok-ana"] });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "shared1", w.deps);
-    const a = await listFolderBlockItems(w.U(w.ana), linkId, {}, w.deps);
-    const b = await listFolderBlockItems(w.U(w.bo), linkId, {}, w.deps);
+    const { linkId } = await w.link("shared1");
+    const a = await listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id }, w.deps);
+    const b = await listFolderBlockItems(w.U(w.bo), linkId, { pageId: w.page.id }, w.deps);
     assert.ok(a.listing!.items.some((i) => i.name === "Only Ana"));
     assert.ok(!b.listing!.items.some((i) => i.name === "Only Ana"));
 
-    const { linkId: closed } = await linkDriveItem(w.U(w.ana), "anaonly", w.deps);
-    const n = await listFolderBlockItems(w.U(w.bo), closed, {}, w.deps);
+    const { linkId: closed } = await w.link("anaonly");
+    const n = await listFolderBlockItems(w.U(w.bo), closed, { pageId: w.page.id }, w.deps);
     assert.equal(n.card.state, "no_access");
     assert.equal(n.listing, null);
     assert.deepEqual(Object.keys(n.card).sort(), ["linkId", "name", "request", "state"]);
     const listCalls = () => d.seen.filter((s) => /\/files\?/.test(s.url) && /anaonly/.test(s.url)).length;
     assert.equal(listCalls(), 0, "no list is asked for a folder the viewer can't open");
 
-    const c = await listFolderBlockItems(w.U(w.cy), linkId, {}, w.deps);
+    const c = await listFolderBlockItems(w.U(w.cy), linkId, { pageId: w.page.id }, w.deps);
     assert.equal(c.card.state, "external");
     assert.equal(c.listing, null);
     assert.ok(!d.seen.some((s) => /permissions/.test(s.url)));
@@ -117,8 +127,8 @@ test("a link to a file is refused as a folder block", { skip, timeout: 60_000 },
     const { linkDriveItem } = await import("./drive-links");
     const { listFolderBlockItems } = await import("./drive-folder-block");
     w.d.add({ id: "afile", name: "a.txt", acl: "*" });
-    const { linkId } = await linkDriveItem(w.U(w.ana), "afile", w.deps);
-    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, {}, w.deps), { code: "VALIDATION" });
+    const { linkId } = await w.link("afile");
+    await assert.rejects(() => listFolderBlockItems(w.U(w.ana), linkId, { pageId: w.page.id }, w.deps), { code: "VALIDATION" });
   } finally {
     await w.cleanup();
   }

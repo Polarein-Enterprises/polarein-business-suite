@@ -72,6 +72,13 @@ async function reloadScopes(ctx: PlatformCtx, f: typeof fetch, token: (c: Platfo
   if (j?.scope) await db.update(schema.userConnections).set({ scopes: j.scope.split(" ").filter(Boolean), updatedAt: new Date() }).where(and(eq(schema.userConnections.userId, ctx.userId), eq(schema.userConnections.provider, "google")));
 }
 
+/** This person's Google connection when it is working: what Drive may do, and their recent folders. null when none or needing a reconnect. */
+export async function connectedDriveCaps(userId: string) {
+  const uc = schema.userConnections;
+  const [c] = await db.select({ status: uc.status, scopes: uc.scopes, recent: uc.recentFolders }).from(uc).where(and(eq(uc.userId, userId), eq(uc.provider, "google")));
+  return c?.status === "connected" ? { caps: googleCaps(c.scopes), recent: c.recent } : null;
+}
+
 export type DriveInit = Omit<RequestInit, "body"> & { json?: unknown; body?: BodyInit; query?: Record<string, string | number | boolean | undefined>; /** Default "view"; "save" for anything that creates or changes a file. */ need?: "view" | "save" };
 
 /** One Drive API call as this person. `path` is relative ("/files/abc") or a full https://www.googleapis.com/ address (upload endpoints). Returns the Response for the caller to read; throws DriveError for the failures every caller handles the same way. */

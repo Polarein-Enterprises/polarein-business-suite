@@ -14,7 +14,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconArrowUpRight, IconLink } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { clampPreviewHeight, defaultPreviewHeight, PREVIEW_HEIGHT, PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
+import { clampPreviewHeight, googleConnectUrl, defaultPreviewHeight, PREVIEW_HEIGHT, PREVIEW_LABEL, type DriveCard } from "@/lib/drive";
 import { previewUrl } from "@/server/drive-preview-actions";
 import { linkDriveFile, requestAccess, resolveLinks } from "@/server/drive-actions";
 import type { DriveResult } from "@/server/google/drive-action";
@@ -24,59 +24,64 @@ import type { AccessRequestResult } from "@/server/google/drive-links";
 const DrivePicker = lazy(() => import("./DrivePicker").then((m) => ({ default: m.DrivePicker }))); // the picker loads when first opened
 
 export type DriveApi = {
-  resolve: (linkIds: string[], fresh?: boolean) => Promise<DriveResult<DriveCard[]>>;
+  resolve: (pageId: string, linkIds: string[], fresh?: boolean) => Promise<DriveResult<DriveCard[]>>;
   request: (pageId: string, linkId: string, message: string | null) => Promise<DriveResult<AccessRequestResult>>;
   link: (pageId: string, driveFileId: string) => Promise<DriveResult<{ linkId: string; card: DriveCard }>>;
-  preview: (linkId: string, fresh?: boolean) => Promise<DriveResult<PreviewAnswer | null>>;
+  preview: (pageId: string, linkId: string, fresh?: boolean) => Promise<DriveResult<PreviewAnswer | null>>;
 };
 const REAL: DriveApi = {
-  resolve: (linkIds, fresh) => resolveLinks({ linkIds, fresh }),
+  resolve: (pageId, linkIds, fresh) => resolveLinks({ pageId, linkIds, fresh }),
   request: (pageId, linkId, message) => requestAccess({ pageId, linkId, message }),
   link: (pageId, driveFileId) => linkDriveFile({ pageId, driveFileId }),
-  preview: (linkId, fresh) => previewUrl({ linkId, fresh }),
+  preview: (pageId, linkId, fresh) => previewUrl({ pageId, linkId, fresh }),
 };
 export const DriveApiContext = createContext<DriveApi>(REAL);
 
 /* One store for the page: cards by link id, loaded in batches (a page with 200 links asks for the first 50 at once). ---------- */
-type Store = { cards: Map<string, DriveCard>; failed: Set<string>; listeners: Set<() => void>; queue: Set<string>; timer: ReturnType<typeof setTimeout> | null; version: number };
+type Store = { cards: Map<string, DriveCard>; failed: Set<string>; listeners: Set<() => void>; queue: Map<string, string>; /* link id -> the page that shows it */ timer: ReturnType<typeof setTimeout> | null; version: number };
 const stores = new WeakMap<DriveApi, Store>();
 const storeOf = (api: DriveApi): Store => {
   let s = stores.get(api);
-  if (!s) stores.set(api, (s = { cards: new Map(), failed: new Set(), listeners: new Set(), queue: new Set(), timer: null, version: 0 }));
+  if (!s) stores.set(api, (s = { cards: new Map(), failed: new Set(), listeners: new Set(), queue: new Map(), timer: null, version: 0 }));
   return s;
 };
 const emit = (s: Store) => (s.version++, s.listeners.forEach((l) => l()));
-function load(api: DriveApi, ids: string[], fresh = false) {
+function load(api: DriveApi, ids: string[], pageId: string | null, fresh = false) {
   const s = storeOf(api);
-  for (const id of ids) if (fresh || !s.cards.has(id)) s.queue.add(id);
+  if (!pageId && ids.length) {
+    ids.forEach((id) => s.failed.add(id)); // a link is only shown through a page the viewer can open
+    return emit(s);
+  }
+  for (const id of ids) if (fresh || !s.cards.has(id)) s.queue.set(id, pageId!);
   if (s.timer || !s.queue.size) return;
   s.timer = setTimeout(async () => {
     s.timer = null;
-    const batch = [...s.queue].slice(0, 50);
+    const page = s.queue.values().next().value as string;
+    const batch = [...s.queue].filter(([, p]) => p === page).map(([id]) => id).slice(0, 50);
     batch.forEach((id) => s.queue.delete(id));
-    const r = await api.resolve(batch, fresh);
+    const r = await api.resolve(page, batch, fresh);
     if (r.ok) {
       for (const c of r.data) s.cards.set(c.linkId, c);
       for (const id of batch) if (!r.data.some((c) => c.linkId === id)) s.failed.add(id); // a link this workspace doesn't have
     } else for (const id of batch) s.failed.add(id);
     emit(s);
-    if (s.queue.size) load(api, []);
+    if (s.queue.size) load(api, [], page);
   }, 20);
 }
 /** The card for a link id, or "loading" until the first answer. */
-export function useDriveCard(linkId: string): { card: DriveCard | null; missing: boolean; again: () => void } {
+export function useDriveCard(linkId: string, pageId: string | null): { card: DriveCard | null; missing: boolean; again: () => void } {
   const api = useContext(DriveApiContext);
   const s = storeOf(api);
   const snap = useSyncExternalStore((l) => (s.listeners.add(l), () => void s.listeners.delete(l)), () => s.version, () => 0);
   void snap;
   useEffect(() => {
-    if (linkId) load(api, [linkId]);
-  }, [api, linkId]);
+    if (linkId) load(api, [linkId], pageId);
+  }, [api, linkId, pageId]);
   const again = useCallback(() => {
     s.cards.delete(linkId);
     emit(s);
-    load(api, [linkId], true);
-  }, [api, s, linkId]);
+    load(api, [linkId], pageId, true);
+  }, [api, s, linkId, pageId]);
   return { card: s.cards.get(linkId) ?? null, missing: s.failed.has(linkId), again };
 }
 /** Puts a card the server just returned (after linking) into the store so the block draws at once. */
@@ -89,13 +94,13 @@ export function primeDriveCard(api: DriveApi, card: DriveCard) {
 const bytes = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const here = () => (typeof window === "undefined" ? "/" : window.location.pathname + window.location.search);
-const connectHref = (set: "connect" | "drive_view") => `/api/connections/google?${new URLSearchParams({ return: here(), set })}`;
+const connectHref = (set: "connect" | "drive_view") => googleConnectUrl({ set, returnTo: here() });
 const shell = "flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-canvas px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3";
 const act = "max-[767px]:h-11";
 
 export function DriveCardView({ linkId, pageId, className }: { linkId: string; pageId: string | null; className?: string }) {
   const api = useContext(DriveApiContext);
-  const { card, missing, again } = useDriveCard(linkId);
+  const { card, missing, again } = useDriveCard(linkId, pageId);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -267,14 +272,14 @@ function useEagerSlot(pageId: string | null) {
   }, [pageId]);
   return eager;
 }
-const contentSrc = (linkId: string, thumb = false) => `/api/drive/content/${linkId}${thumb ? "?v=thumb" : ""}`;
+const contentSrc = (linkId: string, pageId: string, thumb = false) => `/api/drive/content/${linkId}?pageId=${pageId}${thumb ? "&v=thumb" : ""}`;
 
 /** A Drive image shown like an uploaded one: the server streams it with this viewer's token (never stored). */
-export function DriveImage({ linkId, name, thumb, className }: { linkId: string; name: string; thumb?: boolean; className?: string }) {
+export function DriveImage({ linkId, pageId, name, thumb, className }: { linkId: string; pageId: string | null; name: string; thumb?: boolean; className?: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <span className="text-sm text-ink-3">{name}</span>;
+  if (failed || !pageId) return <span className="text-sm text-ink-3">{name}</span>;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={contentSrc(linkId, thumb)} alt={name} loading="lazy" className={cx("max-h-[70vh] max-w-full rounded-md", className)} onError={() => setFailed(true)} />;
+  return <img src={contentSrc(linkId, pageId, thumb)} alt={name} loading="lazy" className={cx("max-h-[70vh] max-w-full rounded-md", className)} onError={() => setFailed(true)} />;
 }
 
 /**
@@ -295,15 +300,16 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
   useEffect(() => {
     if (!on || asImage) return;
     let live = true;
-    void api.preview(card.linkId).then((r) => live && setUrl(r.ok && r.data?.state === "open" ? r.data.url : null));
+    if (!pageId) return;
+    void api.preview(pageId, card.linkId).then((r) => live && setUrl(r.ok && r.data?.state === "open" ? r.data.url : null));
     return () => void (live = false);
-  }, [api, card.linkId, on, asImage]);
+  }, [api, card.linkId, pageId, on, asImage]);
   const set = (n: number) => setH(clampPreviewHeight(n));
   return (
     <div className="flex w-full min-w-0 flex-col gap-1.5">
       <div className="relative w-full overflow-hidden rounded-lg border border-line bg-canvas" style={{ height: h }}>
         {asImage ? (
-          <DriveImage linkId={card.linkId} name={card.name} thumb className="size-full max-h-none rounded-none object-contain" />
+          <DriveImage linkId={card.linkId} pageId={pageId} name={card.name} thumb className="size-full max-h-none rounded-none object-contain" />
         ) : !on ? (
           <button type="button" className="flex size-full flex-col items-center justify-center gap-2 text-sm text-ink-2 hover:bg-hover" onClick={() => setClicked(true)}>
             <ServiceLogo id="google_drive" size={24} decorative />

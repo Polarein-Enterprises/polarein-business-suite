@@ -4,9 +4,7 @@
  * kind for the My Drive warning) and the create itself. Edit on the page is required; guests are refused by driveAction.
  */
 import { z } from "zod";
-import { db, schema } from "./db";
-import { eq } from "drizzle-orm";
-import { googleCaps } from "../lib/google-scopes";
+import { connectedDriveCaps } from "./google/drive-client";
 import { driveAction, type DriveResult } from "./google/drive-action";
 import { createGoogleFile } from "./google/drive-create";
 import { resolveTeamspaceFolder, resolveUploadFolder, type ResolvedFolder } from "./google/drive-folders";
@@ -19,8 +17,7 @@ export type NewFileContext = { canSave: boolean; pageTitle: string; folder: Reso
 /** Whether saving to Drive is on (no page needed: the slash menu asks this). */
 export async function canSaveToDrive(): Promise<DriveResult<boolean>> {
   return driveAction(async (u) => {
-    const [c] = await db.select({ scopes: schema.userConnections.scopes, status: schema.userConnections.status }).from(schema.userConnections).where(eq(schema.userConnections.userId, u.id));
-    return !!c && c.status === "connected" && googleCaps(c.scopes).driveWrite;
+    return !!(await connectedDriveCaps(u.id))?.caps.driveWrite;
   });
 }
 
@@ -28,8 +25,7 @@ export async function getNewFileContext(pageId: string): Promise<DriveResult<New
   return driveAction(async (u) => {
     const id = uuid.parse(pageId);
     const page = await requirePage(u, id, "edit");
-    const [c] = await db.select({ scopes: schema.userConnections.scopes, status: schema.userConnections.status }).from(schema.userConnections).where(eq(schema.userConnections.userId, u.id));
-    const canSave = !!c && c.status === "connected" && googleCaps(c.scopes).driveWrite;
+    const canSave = !!(await connectedDriveCaps(u.id))?.caps.driveWrite;
     const folder = canSave ? await resolveUploadFolder(u, id) : null;
     const ts = canSave && page.teamspaceId ? await resolveTeamspaceFolder(u, page.teamspaceId) : null;
     return { canSave, pageTitle: page.title ?? "", folder: folder?.access === "open" ? folder : null, teamspaceShared: ts ? !!ts.driveId : null };

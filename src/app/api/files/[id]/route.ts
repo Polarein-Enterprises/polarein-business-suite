@@ -30,8 +30,8 @@ export async function GET(request: Request, ctx: RouteContext<"/api/files/[id]">
   if (file.storage === "drive") {
     // Saved to Drive (7.5 GW-3): no bytes here. Google decides, with this viewer's own token, and says nothing it did not confirm.
     if (!file.driveLinkId) return notFound();
-    if (file.mime.startsWith("image/")) return serveDriveContent(user, file.driveLinkId, "full");
-    const [card] = await resolveDriveLinks(user, [file.driveLinkId]);
+    if (file.mime.startsWith("image/")) return serveDriveContent(user, file.driveLinkId, "full", file.pageId ?? "");
+    const [card] = await resolveDriveLinks(user, [file.driveLinkId], { pageId: file.pageId ?? "" });
     const to = card?.state === "open" ? card.open?.openUrl : null;
     return to ? Response.redirect(to, 302) : Response.json({ state: card?.state ?? "not_found" }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
   }

@@ -4,6 +4,7 @@
  * no page: its uploader). The work itself runs in the collab process (server/drive-moves.ts).
  */
 import { z } from "zod";
+import { isDriveId } from "@/lib/drive";
 import { cancelFileMove, copyFileToApp, getFileMove, moveFileToDrive, type FileMoveView } from "./google/drive-moves";
 import { driveAction, type DriveResult, type DriveUser } from "./google/drive-action";
 import { AppError, requirePage } from "./pages";
@@ -18,7 +19,7 @@ async function mayEdit(user: DriveUser, fileId: string) {
 
 export async function startMoveToDrive(input: { fileId: string; folder: { id: string; name: string } }): Promise<DriveResult<{ moveId: string }>> {
   return driveAction(async (u) => {
-    const i = z.object({ fileId: uuid, folder: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), name: z.string().max(300) }) }).parse(input);
+    const i = z.object({ fileId: uuid, folder: z.object({ id: z.string().refine(isDriveId), name: z.string().max(300) }) }).parse(input);
     await mayEdit(u, i.fileId);
     return moveFileToDrive(u, i);
   });

@@ -18,14 +18,14 @@ import { fileIdOf, ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
 import { AppError, myTeamspaceIds, pageAccess, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
+import { storageKeyFor, uploadDir } from "./upload-paths";
 
-const uploadDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
 
 /** Low-level file persistence shared by signed-in uploads and public form submissions. */
 export async function saveFileBytes(workspaceId: string, createdBy: string, input: { bytes: Uint8Array; name: string; mime: string; pageId: string | null }, keyPrefix = "") {
   const id = randomUUID();
   const now = new Date();
-  const storageKey = `${keyPrefix}${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${id}`;
+  const storageKey = `${keyPrefix}${storageKeyFor(id, now)}`;
   const full = path.join(uploadDir(), storageKey);
   await mkdir(path.dirname(full), { recursive: true });
   await writeFile(full, input.bytes, { flag: "wx" });

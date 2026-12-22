@@ -7,12 +7,12 @@
  */
 import { and, eq } from "drizzle-orm";
 import { MAX_UPLOAD_BYTES } from "../../lib/files";
-import { googleCaps } from "../../lib/google-scopes";
 import { db, schema } from "../db";
 import { requirePage } from "../pages";
-import { driveJson, driveRequest, DriveError, type DriveDeps } from "./drive-client";
+import { connectedDriveCaps, driveJson, driveRequest, DriveError, type DriveDeps } from "./drive-client";
+import { invalidateFolder } from "./drive-list";
 import { resolveUploadFolder } from "./drive-folders";
-import { linkDriveItem, type LinkUser } from "./drive-links";
+import { attachLinkToPage, linkDriveItem, type LinkUser } from "./drive-links";
 import { DriveUploadMismatch, uploadToDrive, type UploadSource } from "./drive-upload";
 
 type Folder = { id: string; name: string; path: string };
@@ -32,10 +32,9 @@ export const UPLOAD_TOO_BIG = `Files can be up to ${mb} MB.`;
 export async function getUploadDestinationOptions(user: LinkUser, pageId: string, deps: DriveDeps = {}): Promise<UploadOptions> {
   if (user.role === "guest") return APP_ONLY; // clients: the app only, whatever the page (E4)
   await requirePage(user as never, pageId, "edit");
-  const uc = schema.userConnections;
-  const [c] = await db.select({ status: uc.status, scopes: uc.scopes, recent: uc.recentFolders }).from(uc).where(and(eq(uc.userId, user.id), eq(uc.provider, "google")));
-  if (!c || c.status !== "connected") return APP_ONLY;
-  const saveOn = googleCaps(c.scopes).driveWrite;
+  const c = await connectedDriveCaps(user.id);
+  if (!c) return APP_ONLY;
+  const saveOn = c.caps.driveWrite;
   const folder = await resolveUploadFolder(user as never, pageId, deps).catch(() => null);
   const open = saveOn && folder?.access === "open" && folder.source !== "recent";
   return {
@@ -63,7 +62,9 @@ export async function uploadFileToDrive(user: LinkUser, input: DriveUploadInput,
   let created = "";
   try {
     const up = await uploadToDrive(ctx, { name: input.name, mime: input.mime, size: input.size, folderId: input.folderId, source: input.source, onCreated: (id) => void (created = id) }, deps);
+    invalidateFolder(input.folderId);
     const { linkId } = await linkDriveItem(user, up.id, deps);
+    await attachLinkToPage(linkId, input.pageId, user.workspaceId);
     const [row] = await db.insert(schema.files).values({ workspaceId: user.workspaceId, pageId: input.pageId, name: input.name, mime: input.mime, size: input.size, storage: "drive", driveFileId: up.id, driveLinkId: linkId, createdBy: user.id }).returning();
     return { fileId: row.id, url: `/api/files/${row.id}`, linkId, name: row.name, mime: row.mime, size: row.size, folderName: f.body.name ?? "Drive" };
   } catch (e) {

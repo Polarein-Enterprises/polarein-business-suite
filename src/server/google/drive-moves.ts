@@ -20,8 +20,10 @@ import { Readable } from "node:stream";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { MAX_UPLOAD_BYTES } from "../../lib/files";
 import { db, schema } from "../db";
+import { storageKeyFor, uploadDir } from "../upload-paths";
+import { invalidateFolder } from "./drive-list";
 import { driveFailure, driveJson, driveRequest, DriveError, type DriveDeps } from "./drive-client";
-import { linkDriveItem } from "./drive-links";
+import { attachLinkToPage, linkDriveItem } from "./drive-links";
 import { DriveUploadMismatch, uploadToDrive } from "./drive-upload";
 
 const { fileMoves: moves, files, driveFileLinks: links, users, pages, notifications } = schema;
@@ -31,7 +33,6 @@ const ctxOf = (u: Actor) => ({ workspaceId: u.workspaceId, userId: u.id, email: 
 
 export const MAX_ATTEMPTS = 3;
 export const RETRY_AFTER_SECONDS = 30;
-const uploadDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
 const NATIVE = "application/vnd.google-apps.";
 const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
 const tooBig = (n: number) => new DriveError("LIMIT", `This file is ${mb(n)} and the app's limit is ${mb(MAX_UPLOAD_BYTES)}.`);
@@ -126,9 +127,10 @@ export async function getFileMove(user: Pick<Actor, "id" | "workspaceId">, moveI
 }
 
 /** Stops a queued or running move. The worker notices between chunks and cleans up. */
-export async function cancelFileMove(user: Pick<Actor, "id" | "workspaceId">, moveId: string): Promise<{ cancelled: boolean }> {
-  const r = await db.update(moves).set({ status: "cancelled", finishedAt: new Date(), updatedAt: new Date() }).where(and(eq(moves.id, moveId), eq(moves.workspaceId, user.workspaceId), eq(moves.requestedBy, user.id), sql`${moves.status} in ('queued','running')`)).returning({ id: moves.id });
-  return { cancelled: r.length > 0 };
+export async function cancelFileMove(user: Pick<Actor, "id" | "workspaceId">, moveId: string, deps: DriveDeps = {}): Promise<{ cancelled: boolean }> {
+  const [r] = await db.update(moves).set({ status: "cancelled", finishedAt: new Date(), updatedAt: new Date() }).where(and(eq(moves.id, moveId), eq(moves.workspaceId, user.workspaceId), eq(moves.requestedBy, user.id), sql`${moves.status} in ('queued','running')`)).returning();
+  if (r?.direction === "to_drive" && r.newDriveFileId) await trashDriveCopy(r, r.newDriveFileId, deps).catch(() => {}); // a retry that had already uploaded leaves a copy
+  return { cancelled: !!r };
 }
 /* Worker --------------------------------------------------------------------------------------------------------- */
 
@@ -189,7 +191,7 @@ export async function runFileMove(moveId: string, deps: DriveDeps = {}): Promise
 
 /** Leftovers of a cancelled or failed job: a half-written local file; a Drive copy this job made (moved to Google's trash). */
 async function cleanup(m: FileMove, file: typeof files.$inferSelect | undefined, deps: DriveDeps) {
-  if (m.direction === "to_app" && file) await unlink(partialPath(file)).catch(() => {});
+  if (m.direction === "to_app" && file) await unlink(partialPath(m, file)).catch(() => {});
   if (m.direction === "to_drive") {
     const [fresh] = await db.select({ id: moves.newDriveFileId, status: moves.status }).from(moves).where(eq(moves.id, m.id));
     if (fresh?.id && fresh.status !== "done") await trashDriveCopy(m, fresh.id, deps).catch(() => {});
@@ -249,11 +251,13 @@ async function toDrive(m: FileMove, file: typeof files.$inferSelect, who: Actor,
     }
   }
   const { linkId } = await linkDriveItem(who, driveId, deps);
+  if (file.pageId) await attachLinkToPage(linkId, file.pageId, who.workspaceId);
   await db.transaction(async (tx) => {
     const done = await tx.update(moves).set({ status: "done", bytesDone: st.size, finishedAt: new Date(), updatedAt: new Date() }).where(and(eq(moves.id, m.id), eq(moves.status, "running"))).returning({ id: moves.id });
     if (!done.length) throw new Cancelled(); // cancelled while we finished: roll back, cleanup trashes the Drive copy
     await tx.update(files).set({ storage: "drive", driveFileId: driveId, driveLinkId: linkId, storageKey: null }).where(eq(files.id, file.id));
   });
+  invalidateFolder(m.targetFolderId);
   // Only now do the app bytes go, and only if no other file row points at them.
   const [other] = await db.select({ id: files.id }).from(files).where(and(eq(files.storageKey, m.sourceStorageKey), ne(files.id, file.id))).limit(1);
   if (!other) await unlink(full).catch(() => {});
@@ -261,11 +265,9 @@ async function toDrive(m: FileMove, file: typeof files.$inferSelect, who: Actor,
 
 /* To the app ----------------------------------------------------------------------------------------------------- */
 
-const keyFor = (file: { id: string }) => {
-  const d = new Date();
-  return `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${file.id}`;
-};
-const partialPath = (file: { id: string }) => path.join(uploadDir(), `${keyFor(file)}.part`);
+// The key comes from when the move was made, so a retry, the cleanup and the final rename all agree even across a month end.
+const keyFor = (m: FileMove, file: { id: string }) => storageKeyFor(file.id, m.createdAt);
+const partialPath = (m: FileMove, file: { id: string }) => path.join(uploadDir(), `${keyFor(m, file)}.part`);
 
 async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, tick: (n: number) => Promise<void>, deps: DriveDeps) {
   const ctx = ctxOf(who);
@@ -283,7 +285,8 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
     if (res.status === 403 && body.error?.errors?.some((x) => x.reason === "exportSizeLimitExceeded")) throw new Permanent("LIMIT", "Google can export up to 10 MB. Open it in Google and download it from there.");
     throw driveFailure(res.status, body);
   }
-  const part = partialPath(file);
+  const key = keyFor(m, file);
+  const part = partialPath(m, file);
   await mkdir(path.dirname(part), { recursive: true });
   const out = createWriteStream(part, { flags: "w" });
   const md5 = createHash("md5");
@@ -306,7 +309,7 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
     await unlink(part).catch(() => {});
     throw new Permanent("CHECKSUM", "The copy doesn't match the Drive file. Nothing was changed.");
   }
-  const key = keyFor(file);
+  await mkdir(path.dirname(part), { recursive: true });
   await rename(part, path.join(uploadDir(), key));
   try {
     await db.transaction(async (tx) => {

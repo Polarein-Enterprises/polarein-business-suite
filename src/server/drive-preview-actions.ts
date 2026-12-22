@@ -4,9 +4,9 @@ import { z } from "zod";
 import { driveAction, type DriveResult } from "./google/drive-action";
 import { getDrivePreviewUrl, type PreviewAnswer } from "./google/drive-preview";
 
-export async function previewUrl(input: { linkId: string; fresh?: boolean }): Promise<DriveResult<PreviewAnswer | null>> {
+export async function previewUrl(input: { pageId: string; linkId: string; fresh?: boolean }): Promise<DriveResult<PreviewAnswer | null>> {
   return driveAction((u) => {
-    const i = z.object({ linkId: z.string().uuid(), fresh: z.boolean().optional() }).parse(input);
-    return getDrivePreviewUrl(u, i.linkId, { fresh: i.fresh });
+    const i = z.object({ pageId: z.string().uuid(), linkId: z.string().uuid(), fresh: z.boolean().optional() }).parse(input);
+    return getDrivePreviewUrl(u, i.linkId, { pageId: i.pageId, fresh: i.fresh });
   });
 }
