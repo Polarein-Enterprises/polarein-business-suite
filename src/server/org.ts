@@ -12,6 +12,7 @@ import { isInviteEmail, MAX_INVITES, type InviteResult } from "@/lib/org-invite"
 import { readSecurity } from "@/lib/org-security";
 import { hasCapability } from "./capabilities";
 import { db, schema } from "./db";
+import { recordInvitations } from "./general/invitations";
 import type { CurrentUser } from "./session";
 
 type Q = Pick<typeof db, "select">;
@@ -254,6 +255,8 @@ export async function inviteInto(user: Who, input: InviteInput, q: W): Promise<I
   }
   await joinTeamspaces(q, joined, chosen);
   await joinDefaultTeamspaces(user.workspaceId, joined, q);
+  const outside = await recordInvitations(user, joined, { role: input.role, teamspaceIds: chosen }, q); // 7.8 GP-6
+  if (outside) throw new OrgRefusal(outside);
   return results;
 }
 

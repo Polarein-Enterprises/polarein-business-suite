@@ -14,6 +14,7 @@ import { hashToken, isToken, newToken, SESSION_COOKIE, SESSION_DAYS } from "@/li
 import { orgMark } from "@/lib/org";
 import { deletesOn } from "@/lib/org-lifecycle";
 import { db, schema } from "./db";
+import { acceptInvitations } from "./general/invitations";
 import { membershipRows } from "./org-lifecycle";
 
 const { sessions, users, workspaces } = schema;
@@ -31,9 +32,11 @@ export const cookieOptions = (maxAgeSeconds: number) => ({
  * A fresh token every time, so a planted cookie can't be fixed onto the new session. Expired sessions are swept here.
  */
 export async function startSession(email: string) {
+  const allowed = await acceptInvitations(email); // 7.8 GP-6/7: first, while earlier sessions still show they've been here
   const jar = await cookies();
   const old = jar.get(SESSION_COOKIE)?.value;
   if (isToken(old)) await db.delete(sessions).where(eq(sessions.id, hashToken(old)));
+  if (!allowed) return; // their only invitation had expired unused
   await db.delete(sessions).where(lt(sessions.expiresAt, new Date()));
   const token = newToken();
   const h = await headers();

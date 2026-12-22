@@ -14,6 +14,7 @@ import { readSecurity } from "@/lib/org-security";
 import { writeAudit } from "./audit";
 import { plainName, runClient } from "./client-run";
 import { db, schema } from "./db";
+import { recordInvitations } from "./general/invitations";
 import { requireAdmin } from "./org-run";
 import { AppError } from "./pages";
 import { invite } from "./share-actions";
@@ -81,6 +82,7 @@ export async function addClient(raw: z.input<typeof input>) {
       const [row] = await tx.insert(users).values({ workspaceId: user.workspaceId, email, name: v.name ?? email.split("@")[0], role: "guest", clientCompanyId: companyId }).onConflictDoNothing().returning({ id: users.id });
       if (!row) return { status: "member" as const }; // invited by someone else a moment ago
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "client.invite", targetType: "user", targetId: row.id, targetLabel: email, detail: { companyId, pages: v.pages.length } });
+      await recordInvitations(user, [row.id], { role: "guest", teamspaceIds: [] }, tx); // 7.8 GP-6 (guests have no domain limit)
       return { status: "invited" as const, id: row.id };
     });
     if (made.status !== "invited") return { status: made.status, pages: [] };
