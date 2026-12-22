@@ -8,6 +8,7 @@
  * Links go through coverFromLink (https only, SSRF-guarded fetch into uploads); HEIC goes through the upload route,
  * which converts it to JPEG. Both come back as a stored file that is then cropped like any other.
  */
+import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent as RPointerEvent } from "react";
 import { ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
 import { checkUploadSize, uploadFile, uploadLimitMb } from "@/lib/upload-client";
@@ -30,6 +31,7 @@ function Cropper({ src, shape, onCrop, busy }: { src: string; shape: ImageShape;
   const [zoom, setZoom] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 }); // image centre offset from frame centre, px
   const stage = useRef<HTMLDivElement>(null);
+  const t = useTranslations("common.imageUpload");
   const pts = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef(0);
 
@@ -117,7 +119,7 @@ function Cropper({ src, shape, onCrop, busy }: { src: string; shape: ImageShape;
         className="relative max-w-full cursor-grab touch-none select-none overflow-hidden rounded-md bg-field active:cursor-grabbing"
         style={{ width: W, height: H }}
         role="group"
-        aria-label="Drag to reposition the image"
+        aria-label={t("reposition")}
         data-crop-stage={shape}
       >
         {img ? (
@@ -127,12 +129,12 @@ function Cropper({ src, shape, onCrop, busy }: { src: string; shape: ImageShape;
         {shape === "wide" ? null : <div className={cx("pointer-events-none absolute inset-0", shape === "circle" ? "rounded-full" : "rounded-[22%]")} style={{ boxShadow: "0 0 0 999px rgb(0 0 0 / 0.55), inset 0 0 0 1px rgb(255 255 255 / 0.6)" }} />}
       </div>
       <label className="flex w-full items-center gap-2 text-xs text-ink-3">
-        Zoom
-        <input type="range" min={MIN_ZOOM} max={MAX_ZOOM} step={0.01} value={zoom} onChange={(e) => setZ(Number(e.target.value))} aria-label="Zoom" className="flex-1 accent-(--accent-mark)" />
+        {t("zoom")}
+        <input type="range" min={MIN_ZOOM} max={MAX_ZOOM} step={0.01} value={zoom} onChange={(e) => setZ(Number(e.target.value))} aria-label={t("zoom")} className="flex-1 accent-(--accent-mark)" />
         <span className="w-8 text-right tabular-nums">{zoom.toFixed(1)}×</span>
       </label>
       <Button variant="primary" size="sm" onClick={save} disabled={!img || busy} className="w-full">
-        {busy ? "Uploading…" : "Use this image"}
+        {busy ? t("uploading") : t("useImage")}
       </Button>
     </div>
   );
@@ -140,6 +142,7 @@ function Cropper({ src, shape, onCrop, busy }: { src: string; shape: ImageShape;
 
 export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shape: ImageShape; onDone: (url: string) => void; current?: string | null; maxBytes?: number; pageId?: string }) {
   const inputId = useId();
+  const t = useTranslations("common.imageUpload");
   const [src, setSrc] = useState<string | null>(null); // what the crop step shows
   const [link, setLink] = useState("");
   const [error, setError] = useState<string>();
@@ -166,9 +169,9 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
     setError(undefined);
     if (!f) return;
     const heic = isHeic(f);
-    if (!ICON_IMAGE_TYPES.includes(f.type) && !heic) return setError("Use a PNG, JPEG, WebP, GIF or HEIC image. SVG can't be used.");
+    if (!ICON_IMAGE_TYPES.includes(f.type) && !heic) return setError(t("wrongType"));
     // A picker with its own cap (icons, photos) keeps it; otherwise the organisation's upload limit applies.
-    if (maxBytes !== undefined && f.size > maxBytes) return setError(`Images can be up to ${maxBytes / 1024 / 1024} MB.`);
+    if (maxBytes !== undefined && f.size > maxBytes) return setError(t("tooBig", { mb: maxBytes / 1024 / 1024 }));
     if (maxBytes === undefined) {
       try {
         await checkUploadSize(f.size, true);
@@ -181,7 +184,7 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
     try {
       await showStored(await uploadFile(f, pageId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't read that image.");
+      setError(e instanceof Error ? e.message : t("readFailed"));
     } finally {
       setBusy(false);
     }
@@ -189,14 +192,14 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
   const fromLink = async (raw: string) => {
     setError(undefined);
     const l = raw.trim();
-    if (!/^https:\/\//i.test(l)) return setError("Paste an https image link.");
+    if (!/^https:\/\//i.test(l)) return setError(t("httpsLink"));
     setBusy(true);
     try {
       const r = await coverFromLink(l, pageId ?? null);
       if (r.ok) await showStored(r.data);
       else setError(r.error);
     } catch {
-      setError("Couldn't fetch that image. Check the link.");
+      setError(t("fetchFailed"));
     } finally {
       setBusy(false);
     }
@@ -206,7 +209,7 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
     try {
       onDone(await uploadFile(new File([blob], blob.type === "image/jpeg" ? "image.jpg" : "image.png", { type: blob.type }), pageId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't upload the image.");
+      setError(e instanceof Error ? e.message : t("uploadFailed"));
     } finally {
       setBusy(false);
     }
@@ -236,7 +239,7 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
       <div className="flex flex-col gap-3">
         <Cropper src={src} shape={shape} onCrop={upload} busy={busy} />
         <Button variant="ghost" size="sm" onClick={() => (setSrc(null), setError(undefined))} disabled={busy}>
-          Choose a different image
+          {t("chooseDifferent")}
         </Button>
         {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       </div>
@@ -253,22 +256,22 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
       >
         {current ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={current} alt="Current image" className={cx(thumb, "object-cover")} />
+          <img src={current} alt={t("current")} className={cx(thumb, "object-cover")} />
         ) : (
           <span className={cx(thumb, "grid place-items-center border border-line bg-surface text-ink-3")}>
             <IconUpload size={18} />
           </span>
         )}
         <span className="flex flex-col gap-0.5">
-          <span>{busy ? "Working…" : "Choose, drop or paste an image"}</span>
-          <span className="text-xs text-ink-3">PNG, JPEG, WebP, GIF or HEIC, up to {mb} MB. You can crop and zoom next.</span>
+          <span>{busy ? t("working") : t("choose")}</span>
+          <span className="text-xs text-ink-3">{t("formats", { mb })}</span>
         </span>
       </label>
       <input id={inputId} type="file" accept={[...ICON_IMAGE_TYPES, "image/heic", "image/heif", ".heic", ".heif"].join(",")} className="sr-only" onChange={(e) => (void choose(e.target.files?.[0]), (e.target.value = ""))} />
       <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), void fromLink(link))}>
-        <Input type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste link: https://…" aria-label="Image link" className="flex-1" />
+        <Input type="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder={t("linkPlaceholder")} aria-label={t("linkLabel")} className="flex-1" />
         <Button type="submit" size="sm" disabled={busy || !link.trim()}>
-          {busy ? "Fetching…" : "Add"}
+          {busy ? t("fetching") : t("add")}
         </Button>
       </form>
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}

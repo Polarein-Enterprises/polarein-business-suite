@@ -4,6 +4,7 @@
  * Icon picker for teamspaces (and anything else with the same value shape): Emoji, Icons, Upload, plus Remove.
  * Value scheme: src/lib/teamspace-icon.ts. Picking an emoji or icon clears the image, since an image wins.
  */
+import { useTranslations } from "next-intl";
 import { Popover as RP, Tabs } from "radix-ui";
 import { useState, type ReactNode } from "react";
 import { DEFAULT_ICONS, ICON_PREFIX, MAX_ICON_BYTES } from "@/lib/teamspace-icon";
@@ -27,6 +28,7 @@ const cellClass = "grid size-8 place-items-center rounded-sm transition-colors f
 
 /** `open`/`onOpenChange` make it controlled (a menu item opens it); `emojiOnly` hides Icons and Upload (pages keep an emoji only). */
 export function IconPicker({ value, onChange, trigger, align = "start", open: openProp, onOpenChange, emojiOnly = false, noUpload = false }: { value: IconValue; onChange: (v: IconValue) => void; trigger: ReactNode; align?: "start" | "center" | "end"; open?: boolean; onOpenChange?: (o: boolean) => void; emojiOnly?: boolean; /** Emoji and Icons, no Upload (a property's icon). */ noUpload?: boolean }) {
+  const t = useTranslations("common.iconPicker");
   const [own, setOwn] = useState(false);
   const open = openProp ?? own;
   const setOpen = (o: boolean) => (setOwn(o), onOpenChange?.(o));
@@ -44,19 +46,19 @@ export function IconPicker({ value, onChange, trigger, align = "start", open: op
         <RP.Content align={align} sideOffset={6} collisionPadding={12} className="pop-in z-50 w-80 max-w-[calc(100vw-24px)] rounded-md bg-overlay p-3 shadow-md">
           <Tabs.Root defaultValue={value.url ? "upload" : value.emoji?.startsWith(ICON_PREFIX) ? "icons" : "emoji"}>
             <div className="flex items-center justify-between gap-2 border-b border-line">
-              <Tabs.List aria-label="Icon type" className="flex gap-3">
-                <Tabs.Trigger value="emoji" className={tabClass}>Emoji</Tabs.Trigger>
-                {emojiOnly ? null : <Tabs.Trigger value="icons" className={tabClass}>Icons</Tabs.Trigger>}
-                {emojiOnly || noUpload ? null : <Tabs.Trigger value="upload" className={tabClass}>Upload</Tabs.Trigger>}
+              <Tabs.List aria-label={t("iconType")} className="flex gap-3">
+                <Tabs.Trigger value="emoji" className={tabClass}>{t("emoji")}</Tabs.Trigger>
+                {emojiOnly ? null : <Tabs.Trigger value="icons" className={tabClass}>{t("icons")}</Tabs.Trigger>}
+                {emojiOnly || noUpload ? null : <Tabs.Trigger value="upload" className={tabClass}>{t("upload")}</Tabs.Trigger>}
               </Tabs.List>
               {value.emoji || value.url ? (
                 <button type="button" onClick={() => pick({ emoji: null, url: null })} className="h-7 rounded-sm px-2 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-                  Remove
+                  {t("remove")}
                 </button>
               ) : null}
             </div>
             <Tabs.Content value="emoji" className="flex flex-col gap-2 pt-3 outline-none">
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search emoji" aria-label="Search emoji" autoFocus />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("searchEmoji")} aria-label={t("searchEmoji")} autoFocus />
               <div className="grid max-h-56 grid-cols-8 gap-1 overflow-y-auto">
                 {emoji.map((x) => (
                   <button key={x.e} type="button" title={x.words} aria-label={x.words.split(" ")[0]} onClick={() => pick({ emoji: x.e, url: null })} className={cx(cellClass, "text-lg hover:bg-hover")}>
@@ -64,7 +66,7 @@ export function IconPicker({ value, onChange, trigger, align = "start", open: op
                   </button>
                 ))}
               </div>
-              {emoji.length ? null : <p className="py-4 text-center text-sm text-ink-3">No emoji match “{q}”.</p>}
+              {emoji.length ? null : <p className="py-4 text-center text-sm text-ink-3">{t("noMatch", { query: q })}</p>}
             </Tabs.Content>
             <Tabs.Content value="icons" className="pt-3 outline-none">
               <div className="grid max-h-64 grid-cols-8 gap-1 overflow-y-auto">

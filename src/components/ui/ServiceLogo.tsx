@@ -1,3 +1,4 @@
+import { useTranslations } from "next-intl";
 import { useId } from "react";
 import { cx } from "./cx";
 import { IconLink } from "./icons";
@@ -17,7 +18,8 @@ export const SERVICE_LABEL: Record<string, string> = { link: "Other link", phone
 
 export function ServiceLogo({ id, size = 20, decorative, label, className }: { id: ServiceId; size?: ServiceSize; decorative?: boolean; label?: string; className?: string }) {
   const uid = useId().replace(/:/g, "");
-  const name = label ?? SERVICE_LABEL[id];
+  const t = useTranslations("common.serviceLogo");
+  const name = label ?? (id === "link" ? t("otherLink") : id === "phone" ? t("phoneDialIn") : SERVICE_LABEL[id]);
   const a11y = decorative ? { "aria-hidden": true as const } : { role: "img", "aria-label": name, title: name };
   if (id === "link") return <IconLink size={size} className={cx("shrink-0 text-ink-2", className)} {...(decorative ? {} : { label: name })} />;
   if (id === "phone")

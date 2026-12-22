@@ -1,1 +1,80 @@
-{}
+{
+  "atMention": {
+    "people": "People",
+    "you": "You"
+  },
+  "avatarStack": {
+    "label": "{count} attendee{count, plural, one {} other {s}}: {names}{extra, select, none {} other { and {more} more}}"
+  },
+  "datePicker": {
+    "date": "Date",
+    "startDate": "Start date",
+    "endDate": "End date",
+    "time": "Time",
+    "startTime": "Start time",
+    "endTime": "End time",
+    "datePlaceholder": "DD/MM/YYYY",
+    "timePlaceholder": "HH:mm",
+    "today": "Today",
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month",
+    "clear": "Clear",
+    "weekday": {
+      "su": "Su",
+      "mo": "Mo",
+      "tu": "Tu",
+      "we": "We",
+      "th": "Th",
+      "fr": "Fr",
+      "sa": "Sa"
+    }
+  },
+  "dialog": {
+    "close": "Close"
+  },
+  "iconPicker": {
+    "iconType": "Icon type",
+    "emoji": "Emoji",
+    "icons": "Icons",
+    "upload": "Upload",
+    "remove": "Remove",
+    "searchEmoji": "Search emoji",
+    "noMatch": "No emoji match “{query}”."
+  },
+  "imageUpload": {
+    "reposition": "Drag to reposition the image",
+    "zoom": "Zoom",
+    "uploading": "Uploading…",
+    "useImage": "Use this image",
+    "wrongType": "Use a PNG, JPEG, WebP, GIF or HEIC image. SVG can't be used.",
+    "tooBig": "Images can be up to {mb} MB.",
+    "readFailed": "Couldn't read that image.",
+    "httpsLink": "Paste an https image link.",
+    "fetchFailed": "Couldn't fetch that image. Check the link.",
+    "uploadFailed": "Couldn't upload the image.",
+    "chooseDifferent": "Choose a different image",
+    "current": "Current image",
+    "working": "Working…",
+    "choose": "Choose, drop or paste an image",
+    "formats": "PNG, JPEG, WebP, GIF or HEIC, up to {mb} MB. You can crop and zoom next.",
+    "linkPlaceholder": "Paste link: https://…",
+    "linkLabel": "Image link",
+    "fetching": "Fetching…",
+    "add": "Add"
+  },
+  "popover": {
+    "close": "Close",
+    "howCalculated": "How is this calculated?",
+    "asOf": "As of {asOf}"
+  },
+  "serviceLogo": {
+    "otherLink": "Other link",
+    "phoneDialIn": "Phone dial-in"
+  },
+  "skeleton": {
+    "loading": "Loading…"
+  },
+  "undoStatus": {
+    "undo": "Undo"
+  }
+}

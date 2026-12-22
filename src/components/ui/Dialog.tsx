@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { Dialog as RD } from "radix-ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconClose } from "./icons";
@@ -20,6 +21,7 @@ interface BaseProps {
 }
 
 function Header({ title, description }: { title: ReactNode; description?: ReactNode }) {
+  const t = useTranslations("common.dialog");
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex flex-col gap-1">
@@ -29,7 +31,7 @@ function Header({ title, description }: { title: ReactNode; description?: ReactN
         ) : null}
       </div>
       <RD.Close
-        aria-label="Close"
+        aria-label={t("close")}
         className="-mt-1 -mr-2 inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink"
       >
         <IconClose size={16} />

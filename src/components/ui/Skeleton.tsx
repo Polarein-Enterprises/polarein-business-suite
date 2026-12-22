@@ -1,3 +1,4 @@
+import { useTranslations } from "next-intl";
 import type { CSSProperties, ReactNode } from "react";
 import { cx } from "./cx";
 
@@ -8,10 +9,12 @@ import { cx } from "./cx";
  */
 
 /** The container: `aria-busy` plus a visually hidden "Loading…" (`label=""` when a nested group already says it). Wrap every skeleton in one. */
-export function SkeletonGroup({ label = "Loading…", className, style, children }: { label?: string; className?: string; style?: CSSProperties; children: ReactNode }) {
+export function SkeletonGroup({ label, className, style, children }: { label?: string; className?: string; style?: CSSProperties; children: ReactNode }) {
+  const t = useTranslations("common.skeleton");
+  const text = label ?? t("loading");
   return (
     <div aria-busy="true" className={cx("pbs-skel-group", className)} style={style}>
-      {label ? <span className="sr-only">{label}</span> : null}
+      {text ? <span className="sr-only">{text}</span> : null}
       <div aria-hidden className="contents">
         {children}
       </div>
