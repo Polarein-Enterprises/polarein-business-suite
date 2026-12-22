@@ -418,8 +418,8 @@ html[data-accent="mono"] { --accent-text: var(--ink); --accent: var(--ink); --ac
 
   --font-*: initial;
   /* The system stack (San Francisco on Apple devices); Settings ▸ Appearance can swap the family (--font-global). */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
   /*

@@ -18,9 +18,9 @@ import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from "./sidebar";
 
 /** Preset families. The app chrome uses the system stack (San Francisco on Apple devices). Inter and Switzer stay bundled (src/app/fonts.ts) as choices. */
 export const FAMILIES = {
-  system: { label: "System (San Francisco)", stack: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif' },
-  inter: { label: "Inter", stack: 'var(--font-inter), "Inter Variable", Inter, system-ui, -apple-system, sans-serif' },
-  switzer: { label: "Switzer", stack: "var(--font-reckon-sans), ui-sans-serif, system-ui, sans-serif" },
+  system: { label: "System (San Francisco)", stack: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif' },
+  inter: { label: "Inter", stack: 'var(--font-inter), "Inter Variable", Inter, system-ui, -apple-system, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif' },
+  switzer: { label: "Switzer", stack: 'var(--font-reckon-sans), ui-sans-serif, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif' },
   serif: { label: "Serif", stack: 'Georgia, ui-serif, "Times New Roman", serif' },
   mono: { label: "Mono", stack: 'ui-monospace, "SF Mono", Menlo, monospace' },
 } as const;
