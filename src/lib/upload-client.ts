@@ -72,6 +72,16 @@ export async function uploadFile(file: File, pageId?: string, o: { ask?: boolean
   }
 }
 
+/** Straight into a known Drive folder (the folder block's Upload here): no destination question. Returns the file's /api/files url. */
+export async function uploadToDriveFolder(file: File, pageId: string, folder: { id: string; name: string }): Promise<string> {
+  try {
+    return await sendToDrive(file, pageId, { kind: "drive", folderId: folder.id, folderName: folder.name });
+  } catch (e) {
+    notice(e instanceof Error ? e.message : "Couldn't upload the file.");
+    throw e;
+  }
+}
+
 async function sendToDrive(file: File, pageId: string, dest: Extract<Dest, { kind: "drive" }>): Promise<string> {
   if (file.size > MAX_UPLOAD_BYTES) throw new Error(`Files can be up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`); // before any byte is sent
   saving++;

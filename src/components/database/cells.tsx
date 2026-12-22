@@ -512,12 +512,19 @@ function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: 
 // Drive files: lazy, so Drive code (and its server actions) never load with every table, and cells.tsx gains no import cycle.
 const DriveCardView = lazy(() => import("@/components/drive/DriveCards").then((m) => ({ default: m.DriveCardView })));
 const DriveAddPicker = lazy(() => import("@/components/drive/DriveCards").then((m) => ({ default: m.DriveAddPicker })));
+const NewGoogleFileDialog = lazy(() => import("@/components/drive/NewGoogleFileDialog").then((m) => ({ default: m.NewGoogleFileDialog })));
 
 function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [drive, setDrive] = useState(false);
+  const [making, setMaking] = useState(false);
+  const [canSave, setCanSave] = useState(true); // "Allow saving to Drive" off: New Google file is greyed
+  useEffect(() => {
+    if (!open || !rowId) return;
+    void import("@/server/drive-create-actions").then((m) => m.canSaveToDrive()).then((r) => r.ok && setCanSave(r.data)).catch(() => {});
+  }, [open, rowId]);
   const input = useRef<HTMLInputElement>(null);
   const files = Array.isArray(value) ? (value as FileValue[]) : [];
   const max = prop.config?.files?.max ?? 100;
@@ -565,9 +572,19 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
           <ServiceLogo id="google_drive" size={16} decorative /> Add from Drive
         </button>
       ) : null}
+      {rowId ? (
+        <button type="button" className={pickItem} disabled={!canSave || (max > 1 && files.length >= max)} title={canSave ? undefined : "Allow saving to Drive"} onClick={() => setMaking(true)}>
+          <ServiceLogo id="google_drive" size={16} decorative /> New Google file
+        </button>
+      ) : null}
       {drive && rowId ? (
         <Suspense fallback={null}>
           <DriveAddPicker pageId={rowId} open onOpenChange={setDrive} onLinked={({ linkId, card }) => onChange(max === 1 ? [{ name: card.name, type: "drive", linkId }] : [...files, { name: card.name, type: "drive", linkId }])} />
+        </Suspense>
+      ) : null}
+      {making && rowId ? (
+        <Suspense fallback={null}>
+          <NewGoogleFileDialog open onOpenChange={setMaking} pageId={rowId} onCreated={({ linkId, card }) => onChange(max === 1 ? [{ name: card.name, type: "drive", linkId }] : [...files, { name: card.name, type: "drive", linkId }])} />
         </Suspense>
       ) : null}
       {error ? <p role="alert" className="px-2 py-1 text-sm text-danger-ink">{error}</p> : null}

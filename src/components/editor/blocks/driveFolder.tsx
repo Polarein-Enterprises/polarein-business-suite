@@ -9,17 +9,19 @@ import { createReactBlockSpec } from "@blocknote/react";
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { DriveApiContext, DriveCardView, primeDriveCard } from "@/components/drive/DriveCards";
 import { FileIcon, FolderIcon } from "@/components/drive/drive-icons";
-import { KIND_LABEL, NewGoogleFileDialog, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
+import { KIND_LABEL, NewGoogleFileDialog, SAVE_OFF_HINT, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { Button } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
 import { Segmented } from "@/components/ui/Segmented";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
-import { Tooltip } from "@/components/ui/Tooltip";
-import { IconArrowUpRight, IconChevronRight, IconLink, IconMore, IconRefresh } from "@/components/ui/icons";
+import { DisabledReason, Tooltip } from "@/components/ui/Tooltip";
+import { IconArrowUpRight, IconChevronRight, IconLink, IconMore, IconRefresh, IconUpload } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { openInGoogle, type DriveItem, type DriveListing } from "@/lib/drive";
+import { uploadToDriveFolder } from "@/lib/upload-client";
 import { linkDriveFile, listFolderBlock } from "@/server/drive-actions";
+import { uploadDestinationOptions } from "@/server/drive-upload-actions";
 import type { DriveResult } from "@/server/google/drive-action";
 import type { FolderBlockResult, FolderCrumb } from "@/server/google/drive-folder-block";
 import { HostPageContext } from "../components/ComponentBlock";
@@ -96,6 +98,9 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
   const [busy, setBusy] = useState(false);
   const [making, setMaking] = useState<{ kind: NewKind; folder: { id: string; name: string } } | null>(null);
   const [menu, setMenu] = useState(false);
+  const [up, setUp] = useState<{ canDrive: boolean; saveOn: boolean } | null>(null); // guests: canDrive false, so no Upload here
+  const [uploading, setUploading] = useState(false);
+  const pick = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
   const at = useRef(0);
   const sub = trail.length ? trail[trail.length - 1].id : null;
@@ -117,6 +122,9 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
+    if (canAdd && pageId) void uploadDestinationOptions(pageId).then((r) => r.ok && setUp(r.data)).catch(() => {});
+  }, [canAdd, pageId]);
+  useEffect(() => {
     const back = () => document.visibilityState === "visible" && Date.now() - at.current > STALE_MS && void load({ fresh: true });
     document.addEventListener("visibilitychange", back);
     return () => document.removeEventListener("visibilitychange", back);
@@ -131,6 +139,21 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
     );
   if (data.card.state !== "open" || !data.listing) return <DriveCardView linkId={linkId} pageId={pageId} />;
 
+  const uploadHere = async (list: FileList | null) => {
+    const folder = { id: sub ?? open ?? "", name: trail.length ? trail[trail.length - 1].name : data.card.name };
+    if (!list?.length || !pageId || !folder.id) return;
+    setUploading(true);
+    setError(null);
+    try {
+      for (const f of list) await uploadToDriveFolder(f, pageId, folder); // the helper shows the reason (25 MB cap, no access) itself
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't upload the file.");
+    } finally {
+      setUploading(false);
+      if (pick.current) pick.current.value = "";
+      void load({ fresh: true });
+    }
+  };
   const root = data.card.name;
   const open = data.card.open?.driveFileId;
   const googleUrl = openInGoogle(`https://drive.google.com/drive/folders/${sub ?? open ?? ""}`, null);
@@ -160,6 +183,15 @@ export function FolderBody({ linkId, view, sort, pageId, canAdd, onView, onSort,
               </button>
             ))}
           </Popover>
+        ) : null}
+        {up?.canDrive && open ? (
+          <>
+            <input ref={pick} type="file" multiple hidden onChange={(e) => void uploadHere(e.target.files)} />
+            {(() => {
+              const b = <button type="button" aria-label="Upload here" className={cx(small, !up.saveOn && "opacity-50")} disabled={!up.saveOn || uploading} onClick={() => pick.current?.click()}><IconUpload size={16} /></button>;
+              return up.saveOn ? <Tooltip content="Upload here">{b}</Tooltip> : <DisabledReason reason={SAVE_OFF_HINT}>{b}</DisabledReason>;
+            })()}
+          </>
         ) : null}
         {googleUrl ? (
           <Tooltip content="Open in Google">
