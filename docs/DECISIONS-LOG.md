@@ -20,3 +20,10 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 
 - Order (later the same evening): "fix everything and then start 7.9". The faults found in 7.1 to 7.8 are fixed, reviewed and committed before the seven 7.9 server agents start. The 7.9 tables were already finished by then and stay.
 - Transcription ("get a hosting thing yourself, find it and do everything yourself"; review after 9 am on 23 Dec): Claude picks the hosted engine from the comparison and builds it in fully, with a self-run engine that works without any account. No account is opened, no terms are accepted and nothing is paid in Aman's or Polarein's name: that needs his email, phone and card, and the only mailbox reachable from here is the banned one. The engine starts working when its key is added to the server's `.env`.
+
+## Transcription engines (22 Dec 2026)
+
+- **First hosted engine: Soniox** (`stt-async-v6`). Its terms say it does not train on customer audio, it has an India region (on request), takes up to 5 hours per file, separates speakers, accepts names and terms, and was the most accurate in the one independent Hinglish phone-call test that included it. About $0.10 an hour. The figures come from the vendors' pages and published tests, not from our own recordings: that needs a key.
+- **Second hosted engine: ElevenLabs Scribe** (`scribe_v3`). It has the strongest published accuracy, but it trains on customer audio unless the account owner opts out. PBS therefore refuses to use it until the server's `.env` also says the opt-out is done.
+- **Self-run engine:** chosen by measurement (see `docs/meetings/`), because it must work with no account.
+- **Notype** (MIT) was read. It uses hosted Whisper and an AI clean-up step; its clean-up rules, vocabulary use and filter for invented phrases are the parts worth taking, with credit.
