@@ -362,3 +362,5 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **Bug reports.** Bug reports such as "unable to add paragraph" or "can't put a space" are listed only where they state a requirement.
 - **Skipped as questions or one-offs:** cost and balance questions, API-key test commands, "Say OK" tests, usage-limit notices, requests for prompts to other tools, a Mac memory cleanup (15 Dec, 18:36), "how to delete a teamspace" (answered in chat), and stop-all-agents requests (14 Dec, 20:27 and 22:07).
 - **Passwords.** No credential values appear in this file. The API-key exchanges are summarised only as rules.
+
+**7.8 language files (Aman, 22 Dec 2026: "Yes, do it last").** GP-14 moves the text of the existing 7.1 to 7.7 screens into language files inside 7.8, as the last step, in separate commits, with identical English wording and no other change to those screens.
