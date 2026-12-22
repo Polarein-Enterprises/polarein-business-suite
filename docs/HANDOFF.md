@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 22 Dec 2026 (evening). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 22 Dec 2026. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -87,15 +87,18 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.000 22 Dec, evening: 7.5 live, 7.6 done, 7.7 planned (read first)
+### 4.000 22 Dec: 7.5 live, 7.6 merged, 7.7 built (read first)
 
 - **7.5 Google Workspace is merged (PR #41) and live on :3100.** Its four migrations (`7.5-google-connection.sql`, `7.5-drive.sql`, `7.5-drive-rest.sql`, `7.5-drive-link-pages.sql`) are applied to the live DB, after a backup at `/Users/aman/.local/share/pbs/backups/`.
 - **Calendar swipe fixes and the phone Month view and swipe** are in PR #42 and live (commits `3ecd0b5`, `87a4ad9`, `f0e29f2`, `86acf55`).
 - **The Google client was moved to `.env`.** It is no longer entered in the app.
 - **The app is published on the Wi-Fi for phone testing.** It runs with `PBS_BIND=0.0.0.0`, at http://192.168.31.24:3100. Autologin is on. Close it after testing by restarting without `PBS_BIND`.
-- **7.6 Access and clients is built on branch `7.6`**, pushed as `origin/7.6-Access-and-Clients`. Its PR follows. Status: `docs/access/PRD-CHECK.md`; owner steps: `docs/access/ADMIN.md`.
+- **7.6 Access and clients is merged as PR #43 (`78cac07`) and not yet live.** Status: `docs/access/PRD-CHECK.md`; owner steps: `docs/access/ADMIN.md`.
 - **The 7.6 migrations (`7.6-access.sql`, `7.6-notifications-teamspace.sql`) are on the dev DB only.** They are not on the live DB. Aman must say yes before they are applied, after a backup.
-- **7.7 is planned** in `docs/spec/7.7.md`, `docs/spec/7.7-with-decisions.md` and `docs/spec/7.7-build-plan.md`. Not started.
+- **7.7 Search, notifications and API is built on branch `7.7`** (all phases, close-out `7e94f2a`, 105 DB test files pass when run one at a time). Status: `docs/platform/PRD-CHECK.md`; owner steps: `docs/platform/ADMIN.md`; where it lives: `docs/platform/README.md`.
+- **The 7.7 migrations (`7.7-platform.sql`, `7.7-page-origins-api.sql`, `7.7-page-origins-mcp.sql`) are on the dev DB only.** Apply them after the 7.6 ones, after a backup, and only when Aman says yes.
+- **Push needs VAPID keys** in `.env` (`scripts/make-vapid.ts`). Without them push stays off.
+- **The phone Wi-Fi publish (`PBS_BIND=0.0.0.0`) is still on.**
 
 ### 4.00 7.5 Google Workspace: done, audited, merging; 7.6 planned (22 Dec, read first)
 
@@ -399,7 +402,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 ---
 
 ## 5. Plan for the next session (from 22 Dec), in this order
-1. Finish the 7.6 PR and merge; ask Aman before applying 7.6 migrations live; then build 7.7 per `docs/spec/7.7-build-plan.md` with parallel agents.
+1. 7.7 PR and merge after the security review; ask Aman before applying the 7.6 and 7.7 migrations live and before making VAPID keys; then the next module (7.8).
 
 2. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
 3. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.

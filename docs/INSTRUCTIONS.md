@@ -351,6 +351,7 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **22 Dec 2026, in chat (agents):** use parallel agents to finish fast.
 - **22 Dec 2026, in chat (rule):** never change the behaviour of earlier modules (7.1 to 7.5). Every 7.6 change is additive.
 - **22 Dec 2026, in chat (order):** continue with 7.7 after 7.6, per `docs/spec/7.7-build-plan.md`.
+- **22 Dec 2026, in chat (7.7):** "Continue with 7.7 end to end with multiple agents (Aman, 22 Dec)."
 
 ## 14. What was not captured
 
