@@ -1,0 +1,85 @@
+# 7.8 GP-2: one firm's own server. Use deploy/polarein, not this file by hand. Settings are in ../.env (written by install.sh).
+# Only the proxy publishes ports (80, 443): the database, the collab server, live audio and the speech door (8179) stay inside.
+name: pbs-dedicated
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+x-app: &app
+  image: pbs-dedicated
+  restart: unless-stopped
+  logging: *logging
+  env_file: ../.env
+  depends_on:
+    db: { condition: service_healthy }
+  volumes:
+    - ../uploads:/app/uploads
+    - ../data:/app/data
+    - ${PBS_MODELS_DIR:-/var/lib/pbs-models}:/models:ro
+
+x-env: &env
+  NODE_ENV: production
+  DEPLOYMENT: dedicated
+  DATABASE_URL: postgres://pbs:${PBS_DB_PASSWORD:?set PBS_DB_PASSWORD in .env}@db:5432/pbs
+  COLLAB_INTERNAL_URL: ws://collab:1234
+  TRUST_PROXY: "1" # Caddy is the only way in and it overwrites X-Forwarded-For
+  TZ: ${PBS_TZ:-Asia/Kolkata}
+  WHISPER_ENGINE: faster-whisper
+  WHISPER_SERVER_BIN: /usr/local/bin/faster-whisper-server
+  WHISPER_MODEL: /models/faster-whisper/large-v3-turbo
+  WHISPER_BIN: ""
+  WHISPER_SERVER_URL: ""
+  PBS_STT_FAKE: "0"
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: pbs
+      POSTGRES_USER: pbs
+      POSTGRES_PASSWORD: ${PBS_DB_PASSWORD:?set PBS_DB_PASSWORD in .env}
+      TZ: ${PBS_TZ:-Asia/Kolkata}
+      PGTZ: ${PBS_TZ:-Asia/Kolkata}
+    volumes: [pbs-db16:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pbs -d pbs"]
+      interval: 5s
+      retries: 30
+
+  web:
+    <<: *app
+    build: # collab reuses this image, so only web builds
+      context: ..
+      args:
+        # Inlined into the browser bundle: changing the domain needs a rebuild (polarein update).
+        NEXT_PUBLIC_COLLAB_URL: wss://${PBS_DOMAIN:?set PBS_DOMAIN in .env}/collab
+        NEXT_PUBLIC_REALTIME_URL: wss://${PBS_DOMAIN:?set PBS_DOMAIN in .env}
+    command: ["pnpm", "exec", "next", "start", "-p", "3100"]
+    environment: *env
+
+  collab:
+    <<: *app
+    command: ["pnpm", "exec", "tsx", "server/collab.ts"]
+    environment:
+      <<: *env
+      COLLAB_HOST: 0.0.0.0
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    logging: *logging
+    ports: ["80:80", "443:443"]
+    environment:
+      PBS_DOMAIN: ${PBS_DOMAIN:?set PBS_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  pbs-db16:
+  caddy-data:
+  caddy-config:
