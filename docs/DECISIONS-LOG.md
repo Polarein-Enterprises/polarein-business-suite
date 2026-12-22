@@ -98,3 +98,11 @@ Finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one:
 
 - **Handing over a page or a meeting** takes its private subpages along, so the previous owner loses them too. A meeting nested under a handed-over page stays with its own owner.
 - **A pasted copy of an inline table** goes under the page it is pasted on (PRD, `is_inline`). A restricted table stays restricted.
+
+## New transcriber: how it behaves (23 Dec 2026)
+
+- **Names and terms** (attendees, people, clients, the meeting's title and linked pages) are given to Whisper as hints.
+- **The clean-up pass** before the notes uses the organisation's own Claude key, the same as the notes do. Without a key it is skipped. It may not change numbers, amounts, dates or "not", and may not add names. The engine's own words are always kept.
+- **Groq's free service** stays off until a key is put in `.env`. When it is on, meeting audio goes to Groq; when it is off, audio never leaves the server.
+- **Audio pieces refused by the server** (a recording that was already closed) stay on the device, with "Download the audio".
+- **No "Names and terms" list in Settings.** The PRD has none. It would be a small addition. **For Aman to decide.**
