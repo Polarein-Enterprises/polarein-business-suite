@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { DEFAULTS, type SettingKey } from "./appearance";
 import { canManageOrg, type OrgRole } from "./org";
+import { cleanDomain } from "./setup/domain";
 
 /**
  * Date, time and number choices (appearance.ts) where picking the built-in value is a real choice: format.ts prints it,
@@ -22,12 +23,17 @@ export function builtinChoicesToKeep(sent: Record<string, unknown>, inherited: R
 
 /** "" = follow the level above. "en", "hi", "en-XA". */
 const language = z.string().regex(/^([a-z]{2,3}(-[A-Z]{2})?)?$/, "Use a language code like en or hi.");
+/** "" or what cleanDomain accepts: the same rule the setup wizard and the invite check use. */
 const domain = z
   .string()
   .trim()
-  .toLowerCase()
-  .transform((v) => v.replace(/^@/, ""))
-  .pipe(z.string().max(253).regex(/^(([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})?$/, "Use a domain like example.com."));
+  .transform((v, ctx) => {
+    const bare = v.replace(/^@/, "");
+    const clean = bare && cleanDomain(bare);
+    if (clean !== null) return clean;
+    ctx.addIssue({ code: "custom", message: "Use a domain like example.com." });
+    return z.NEVER;
+  });
 const line = (max: number) => z.string().trim().max(max, `Use ${max} characters or fewer.`);
 
 /** Owners and admins set these. */
@@ -85,7 +91,10 @@ export function readGeneralSettings(raw: unknown): GeneralSettings {
   return Object.fromEntries(
     Object.entries(GENERAL_DEFAULTS).map(([k, fallback]) => {
       const r = shape[k].safeParse(stored[k]);
-      return [k, r.success ? r.data : structuredClone(fallback)];
+      if (r.success) return [k, r.data];
+      // A domain limit that can't be read must not switch itself off: kept as it is, it allows nobody (inviteDomainAllows).
+      if (k === "workspace.googleDomain" && stored[k] != null) return [k, typeof stored[k] === "string" ? stored[k] : JSON.stringify(stored[k])];
+      return [k, structuredClone(fallback)];
     }),
   ) as GeneralSettings;
 }

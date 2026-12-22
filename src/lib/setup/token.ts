@@ -30,14 +30,15 @@ export type SetupTokenResult =
   | { ok: false; reason: "wrong"; patch: SetupTokenPatch };
 
 /**
- * 10 wrong tries in a row lock for 15 minutes; while locked even the right token is refused and nothing is
- * counted. After the lock the count starts again. A wrong result must be saved (`patch`) even though it failed.
+ * 10 wrong tries in a row lock for 15 minutes; while locked wrong ones are refused and not counted. The right token
+ * always works, so a stranger's junk tries can't keep the installer out (256 bits: nothing to guess).
+ * After the lock the count starts again. A wrong result must be saved (`patch`) even though it failed.
  */
 export function checkSetupToken(state: SetupTokenState, input: unknown, now: Date): SetupTokenResult {
   if (state.status === "complete" || !state.setupTokenHash) return { ok: false, reason: "unavailable" };
-  if (state.lockedUntil && state.lockedUntil > now) return { ok: false, reason: "locked", retryAt: state.lockedUntil };
   const token = typeof input === "string" && input.length <= 200 ? input.trim() : "";
   if (isToken(token) && safeEqual(hashToken(token), state.setupTokenHash)) return { ok: true, patch: { tokenFailures: 0, lockedUntil: null } };
+  if (state.lockedUntil && state.lockedUntil > now) return { ok: false, reason: "locked", retryAt: state.lockedUntil };
   const failures = (state.lockedUntil ? 0 : state.tokenFailures) + 1;
   const lockedUntil = failures >= TOKEN_MAX_FAILURES ? new Date(now.getTime() + TOKEN_LOCK_MS) : null;
   return { ok: false, reason: "wrong", patch: { tokenFailures: failures, lockedUntil } };

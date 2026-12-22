@@ -98,8 +98,10 @@ test("setup from the printed token to the locked wizard", { skip, timeout: 180_0
   await Promise.all(Array.from({ length: 10 }, () => A.verifySetupToken("nope")));
   assert.equal((await state()).tokenFailures, 10, "parallel guesses are all counted");
   assert.ok((await state()).lockedUntil! > new Date());
-  assert.deepEqual(await A.verifySetupToken(token), { ok: false, error: "Too many wrong tries. Wait 15 minutes." });
+  assert.deepEqual(await A.verifySetupToken("nope"), { ok: false, error: "Too many wrong tries. Wait 15 minutes." });
   assert.equal(jar.has(S.SETUP_COOKIE), false);
+  assert.deepEqual(await A.verifySetupToken(token), { ok: true }, "the right token is not locked out");
+  jar.delete(S.SETUP_COOKIE);
 
   const fresh = await issue(); // a new token also ends the lock
   assert.deepEqual(await A.verifySetupToken(fresh), { ok: true });

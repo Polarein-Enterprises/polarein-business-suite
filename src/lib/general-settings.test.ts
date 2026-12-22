@@ -12,8 +12,9 @@ test("nothing stored is today: Trash never emptied, no Google domain", () => {
 
 test("malformed and old stored values fall back, never throw", () => {
   for (const raw of [null, undefined, 3, "x", [], { email: {}, "tables.currency": "INR" }]) assert.deepEqual(readGeneralSettings(raw), GENERAL_DEFAULTS);
-  const bad = { "workspace.language": "English!", "workspace.languagesOff": "hi", "workspace.googleDomain": "no dot", "workspace.trashDays": 1, "invites.expiryDays": 15, "invites.teamspaceIds": ["x"], "welcome.enabled": "no", "login.message": "a".repeat(281), "support.contact": {}, "general.language": null, "general.hideTips": 1 };
+  const bad = { "workspace.language": "English!", "workspace.languagesOff": "hi", "workspace.trashDays": 1, "invites.expiryDays": 15, "invites.teamspaceIds": ["x"], "welcome.enabled": "no", "login.message": "a".repeat(281), "support.contact": {}, "general.language": null, "general.hideTips": 1 };
   assert.deepEqual(readGeneralSettings(bad), GENERAL_DEFAULTS);
+  assert.equal(readGeneralSettings({ "workspace.googleDomain": "no dot" })["workspace.googleDomain"], "no dot"); // allows nobody, never "no limit"
   assert.equal(readGeneralSettings({ "welcome.enabled": false })["welcome.enabled"], false);
   const a = readGeneralSettings({});
   a["invites.teamspaceIds"].push("x");

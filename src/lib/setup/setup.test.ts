@@ -4,6 +4,7 @@ import { cleanDomain, emailDomain, firstAdminAllowed, inviteDomainAllows } from 
 import { checkSetupToken, newSetupToken, signSetupCookie, verifySetupCookie, TOKEN_LOCK_MS, type SetupTokenState } from "./token";
 import { canMoveSetupStatus, canSaveStep, firmDraftSchema, resumeStep, setupAccess } from "./steps";
 import { canFinishSetup, toFixLater } from "./checks-types";
+import { generalSettingsSchema, readGeneralSettings } from "../general-settings";
 
 const now = new Date("2026-12-22T10:00:00Z");
 const later = (ms: number) => new Date(now.getTime() + ms);
@@ -24,8 +25,10 @@ test("setup token: 256 bits, hash only, ten failures lock", () => {
   }
   assert.equal(state.tokenFailures, 10);
   assert.deepEqual(state.lockedUntil, later(TOKEN_LOCK_MS));
-  const locked = checkSetupToken(state, token, later(TOKEN_LOCK_MS - 1));
+  const locked = checkSetupToken(state, "nope", later(TOKEN_LOCK_MS - 1));
   assert.ok(!locked.ok && locked.reason === "locked");
+  // Junk tries never keep out whoever holds the token.
+  assert.equal(checkSetupToken(state, token, later(TOKEN_LOCK_MS - 1)).ok, true);
   const after = checkSetupToken(state, "nope", later(TOKEN_LOCK_MS));
   assert.ok(!after.ok && after.reason === "wrong" && after.patch.tokenFailures === 1 && after.patch.lockedUntil === null);
   assert.equal(checkSetupToken(state, token, later(TOKEN_LOCK_MS)).ok, true);
@@ -121,4 +124,17 @@ test("wizard access, steps and draft", () => {
   const results = [{ id: "google", title: "Google", status: "passed" }, { id: "smtp", title: "Mail", status: "failed" }] as const;
   assert.equal(canFinishSetup(results), true);
   assert.deepEqual(toFixLater(results).map((r) => r.id), ["smtp"]);
+});
+
+test("a stored domain limit is never silently switched off", () => {
+  const read = (v: unknown) => readGeneralSettings({ "workspace.googleDomain": v })["workspace.googleDomain"];
+  assert.equal(read("@XN--e1afmkfd.XN--p1ai"), "xn--e1afmkfd.xn--p1ai");
+  for (const bad of ["not a domain", "example", ["example.com"], 7]) {
+    assert.notEqual(read(bad), "", String(bad));
+    assert.equal(inviteDomainAllows("x@example.com", read(bad), "member"), false, String(bad));
+  }
+  for (const off of ["", "  ", undefined, null]) assert.equal(read(off), "");
+  assert.equal(generalSettingsSchema.safeParse({ "workspace.googleDomain": "firm.xn--p1ai" }).success, true);
+  assert.equal(generalSettingsSchema.safeParse({ "workspace.googleDomain": "not a domain" }).success, false);
+  assert.equal(generalSettingsSchema.safeParse({ "workspace.googleDomain": "" }).success, true);
 });
