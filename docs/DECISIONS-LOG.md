@@ -255,3 +255,19 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 ## Proposals from the click-through, not built (23 Dec 2026)
 
 - **Deleting a view takes one click,** without a question and without Undo. The PRD for tables asks for neither. Proposal: the same "Undo" for 8 seconds that rows have.
+
+## Who spoke: the new speaker model (23 Dec 2026)
+
+- **Separation uses WeSpeaker ResNet34-LM at threshold 0.8;** voice profiles stay on the old model, so saved profiles stay valid. If the file isn't there, the old setting is used. On 25 public recordings not used for tuning (75 people): time given to the right person 73% → 90%, recordings with the right number of speakers 7 → 19, one person split in two 38 → 9 times, two people merged 8 → 3 times. Excerpts of 2 to 4 minutes, not hour-long meetings.
+- **A voice heard for under 3 seconds joins its neighbour** (was 8 seconds or 5% of the meeting, which erased quiet people).
+- **For Aman to confirm: the model's licence is CC BY 4.0,** outside MIT, Apache, BSD and ISC. It asks for credit, which is in `THIRD_PARTY_NOTICES.md`. WeSpeaker publishes it under its training data's licence; the VoxCeleb authors word theirs as "for research purposes under" CC BY 4.0, and say the copyright of the videos stays with their owners. To drop it, delete the file: PBS then uses the old model.
+- **A voice profile can name someone who wasn't there.** In a test with saved profiles of absent people it happened 3 times in 126 tries (4 with the old setting). Names are only tried for invited people, and anyone can change them. The matching threshold was not changed.
+
+## Page history for people who can only view (23 Dec 2026)
+
+- **View reads page and row history (PRD 7.6 "View reads the page, its files, history and comments"); Restore needs Edit and is not shown without it. Clients don't see "Page history" at all.** Old versions blank the names of pages the reader can't open, and a row's "Changed automatically" list leaves out hidden columns and changes to them alone. Table versions (which restore values) stay edit-only.
+
+## Leaving, and sessions that end (23 Dec 2026)
+
+- **Leaving an organisation by yourself now does the same as being removed by an admin:** voice profile, Google connection, API tokens, connected apps and push devices go. People who left earlier are cleaned up once, when the updated app starts. Anyone who came back is left alone.
+- **A page that is still open closes within about a minute after its sign-in has ended.** Signing in again continues the work, and what was typed in between is kept. A recording stops, keeps its audio on the device and uploads it after signing in.
