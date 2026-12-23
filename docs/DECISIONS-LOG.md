@@ -241,3 +241,4 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 
 - **An approval has no end date.** It waits until someone answers it, or until its workflow has been paused for 90 days.
 - **For Aman to confirm:** owners and admins see titles of pages they can't open in three places: the activity log, the list of sent e-mails (with subject and full text) and "Audio waiting for deletion". It was built that way so that they can supervise. Nothing was changed.
+- **For Aman to confirm:** a page that mentions another page keeps that page's title inside its own text. The screen no longer shows it to someone who can't open the other page, and neither do public pages or client copies. But the browser still receives it with the text, so a technical member could dig it out. Closing that too means rewriting the mentions in every existing page. Not built.
