@@ -11,6 +11,7 @@ import "server-only";
 import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { atLeast } from "@/lib/access";
 import { DEFAULTS, readWorkspaceSettings } from "@/lib/appearance";
+import { withSources } from "@/lib/props/sources";
 import type { Prop, Row } from "@/lib/props/types";
 import { ALL, applyView, groupPath, sliceGroups, type ViewCtx, type ViewGroup, type ViewResult } from "@/lib/views/apply";
 import { monthGrid, monthOf, rowDateSpan, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
@@ -323,18 +324,17 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
   return inFull({ ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length, window, timeZone } as ViewData);
 }
 
-/** Columns whose values are put together when a row is read: a view that looks at one reads every row in full. */
-const BUILT_ON_READ = new Set<Prop["type"]>(["created_by", "subtable", "status_history", "sla", "button"]);
-
-/** The columns this view filters, sorts, groups, totals or searches, when each one's value is stored; else null. */
+/** The columns this view filters, sorts, groups, totals or searches, and those their values come from, when all are stored; else null. */
 async function storedColumns(databaseId: string, spec: ViewSpec, props: Prop[], search: string): Promise<Prop[] | null> {
   const ids = new Set<string>();
   const walk = (g: ViewSpec["filter"]) => g.children.forEach((c) => ("children" in c ? walk(c) : ids.add(c.propId)));
   walk(spec.filter);
   for (const s of spec.sorts) ids.add(s.propId);
   for (const id of [spec.group?.propId, spec.subGroup?.propId, spec.columnTotal?.propId, ...Object.keys(spec.calcs)]) if (id) ids.add(id);
-  const used = search ? props : props.filter((p) => ids.has(p.id));
-  if (used.some((p) => BUILT_ON_READ.has(p.type))) return null;
+  if (search) for (const p of props) ids.add(p.id);
+  const needed = withSources(ids, props);
+  if (!needed) return null;
+  const used = props.filter((p) => needed.has(p.id));
   const onRead = used.some((p) => p.type === "formula" || p.type === "rollup") ? await onReadIds(db, databaseId, props) : new Set<string>();
   return used.some((p) => onRead.has(p.id)) ? null : used;
 }

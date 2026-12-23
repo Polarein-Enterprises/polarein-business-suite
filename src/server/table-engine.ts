@@ -18,6 +18,7 @@ import { principalLevels, type Level } from "@/lib/access";
 import { compile, evaluate, formulaConfig } from "@/lib/formula";
 import type { DefConfig } from "@/lib/db-templates";
 import { REGISTRY, rollupCalcFn, textOf, valueOf } from "@/lib/props/registry";
+import { withSources } from "@/lib/props/sources";
 import type { Prop, PropConfig, Row } from "@/lib/props/types";
 import { deriveTitle, isDerived, parseTemplate, primaryOf } from "@/lib/title";
 import { calculate, compileFilter, type ViewCtx } from "@/lib/views/apply";
@@ -558,18 +559,25 @@ export async function onReadIds(tx: Tx, tableId: string, props: Prop[]): Promise
 }
 
 /**
- * The values these columns read from the rows they link to: a rollup's target column and the columns its filter
- * tests. Null when one of them is a formula, which can read anything.
+ * The values these columns read from the rows they link to: a rollup's target column, the columns its filter tests,
+ * and what those are worked out from. Null (read everything) when one of them isn't simply stored, or a formula here
+ * reads through a relation: that can read anything. `props` carry each relation's `related` columns (withRelated).
  */
-function linkedKeys(columns: Prop[], props: Prop[]): string[] | null {
+function linkedKeys(columns: Prop[], props: (Prop & { related?: Prop[] })[]): string[] | null {
   if (columns.some((p) => isFormula(p) && crossRels(p, props).length)) return null;
   const keys = new Set<string>();
   const walk = (g?: FilterGroup) => g?.children.forEach((c) => ("children" in c ? walk(c) : keys.add(c.propId)));
+  const all = new Set<string>();
   for (const p of columns.filter(isRollup)) {
+    keys.clear();
     keys.add(p.config.rollup!.targetPropId);
     walk(p.config.rollup!.filter as FilterGroup | undefined);
+    const related = props.find((x) => x.id === p.config.rollup!.relationPropId)?.related;
+    const needed = related && withSources(keys, related);
+    if (!needed) return null;
+    for (const k of needed) all.add(k);
   }
-  return [...keys];
+  return [...all];
 }
 
 /**
@@ -582,7 +590,8 @@ export async function withOnRead<R extends Row>(tx: Tx, tableId: string, rows: R
   if (!deferred.size) return rows;
   const relIds = [...new Set(props.filter((p) => deferred.has(p.id)).flatMap((p) => crossRels(p, props)))];
   const zone = ctx.timeZone ?? (await tx.select({ tz: sql<string | null>`${workspaces.settings} ->> 'workspace.timezone'` }).from(pages).innerJoin(workspaces, eq(workspaces.id, pages.workspaceId)).where(eq(pages.id, tableId)))[0]?.tz ?? undefined;
-  const full: EngineCtx = { ...ctx, timeZone: zone, deferred, ...(relIds.length ? { rel: await loadRelCtx(tx, await withRelated(tx, props), relIds, rows.map((r) => r.id), allowed, linkedKeys(props.filter((p) => deferred.has(p.id)), props)) } : {}) };
+  const related = relIds.length ? await withRelated(tx, props) : props;
+  const full: EngineCtx = { ...ctx, timeZone: zone, deferred, ...(relIds.length ? { rel: await loadRelCtx(tx, related, relIds, rows.map((r) => r.id), allowed, linkedKeys(props.filter((p) => deferred.has(p.id)), related)) } : {}) };
   const order = formulaOrder(props);
   return rows.map((r) => ({ ...r, computed: computeRow(r, props, full, undefined, order, "volatile") }));
 }

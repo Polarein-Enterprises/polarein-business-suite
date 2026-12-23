@@ -4,6 +4,7 @@
  * over odd values, for staff and for a guest with a hidden column. Run alone: pnpm exec tsx --env-file=.env --test src/server/views-stored.db.test.ts
  */
 import assert from "node:assert/strict";
+import { eq } from "drizzle-orm";
 import { after, test } from "node:test";
 import * as schema from "./db/schema";
 import { as, load, makeWorld } from "./search/test-world";
@@ -113,6 +114,182 @@ test("a view read in two steps gives what reading every row gives", { skip: !pro
     }
     assert.ok(compared > 150, String(compared));
   } finally {
+    await w.cleanup();
+  }
+});
+
+/*
+ * Every column type the registry has, with and without a column it is worked out from: a type added later fails here
+ * until it has values below.
+ */
+test("every column type: the two-step read gives what reading every row gives", { skip: !process.env.DATABASE_URL, timeout: 900_000 }, async (t) => {
+  const w = await makeWorld();
+  const { db, owner, member } = w;
+  try {
+    const V = load<typeof import("./views")>("views");
+    const spec = load<typeof import("../lib/views/spec")>("../lib/views/spec");
+    const { ALL_TYPES, REGISTRY } = load<typeof import("../lib/props/registry")>("../lib/props/registry");
+    const { compile } = load<typeof import("../lib/formula/index")>("../lib/formula/index");
+    const engine = load<typeof import("./table-engine")>("table-engine");
+    const P = (id: string) => load<typeof import("./databases")>("databases").getProps(id);
+    const options = [{ id: "o1", name: "Zebra", color: "gray", group: "complete" }, { id: "o2", name: "apple", color: "gray", group: "todo" }];
+    const by = { by: owner.id, at: "2026-03-01T00:00:00.000Z" };
+    /** The values a cell of each type may hold; nothing for a type whose value isn't typed into the row. */
+    const values: Record<(typeof ALL_TYPES)[number], readonly unknown[]> = {
+      title: [], text: ["", "abc", "Zed 10", "zed 9"], number: [0, 2, 10, 35, 120], select: ["o1", "o2"], multi_select: [["o1"], ["o2", "o1"]], status: ["o1", "o2"],
+      date: ["2026-03-01", "2026-03-04T10:00", "2099-01-01"], person: [[member.id], [owner.id, member.id]], files: [[{ name: "a.png", url: "https://example.com/a.png" }]], checkbox: [true, false],
+      url: ["https://example.com/a"], email: ["zz@example.com"], phone: ["+91 100 200"], duration: [30, 90], formula: [], relation: [], rollup: [], created_time: [], created_by: [], edited_time: [], edited_by: [], unique_id: [], button: [], subtable: [],
+      rating: [1, 4], progress: [5, 50, 100], currency: [5, { a: 7, c: "USD" }], time: ["09:30", "21:00"], place: [{ address: "Pune" }], verification: [by], approval: [{ state: "approved", ...by }, { state: "rejected", ...by }], sla: [], status_history: [],
+      color: ["#3b82f6"], icon: ["★"], barcode: ["ZZ-1"], signature: [{ url: "/x", name: "n", ...by }], vote: [[member.id], [member.id, owner.id]],
+    };
+
+    const linked = await w.mk({ title: "ZZ linked", kind: "database" });
+    const table = await w.mk({ title: "ZZ types", kind: "database" });
+    await w.share(table.id, member.id, "full");
+    await w.share(linked.id, member.id, "full");
+    let pos = 0;
+    const column = (db_: { id: string }, name: string, type: string, config: object = {}) => w.prop(db_.id, name, type, { position: `a${String(++pos).padStart(4, "0")}`, config, ...(["select", "multi_select", "status"].includes(type) ? { options } : {}) });
+    const formula = async (on: { id: string }, name: string, text: string) => {
+      const p = await column(on, name, "formula");
+      const made = compile(text, (await P(on.id)) as never, p.id);
+      assert.deepEqual(made.errors, [], text);
+      await db.update(schema.databaseProps).set({ config: { formula: made } as never }).where(eq(schema.databaseProps.id, p.id));
+      return p;
+    };
+    /** One column of every type, and the ones that read another. */
+    const build = async (on: { id: string }) => {
+      const c = {} as Record<string, { id: string; type: string }>;
+      for (const type of ALL_TYPES) if (!["title", "formula", "relation", "rollup", "sla", "status_history"].includes(type)) c[type] = await column(on, type, type);
+      c.title = await column(on, "Name", "title");
+      c.formula = await formula(on, "formula", 'prop("number") * 2');
+      c.live = await formula(on, "live", 'if(year(now()) > 2000, prop("number"), 0)');
+      c.sla = await column(on, "sla", "sla", { sla: { from: c.date.id, targetMinutes: 60, riskPct: 80 } });
+      c.slaMade = await column(on, "slaMade", "sla", { sla: { from: "created", targetMinutes: 60, riskPct: 80 } });
+      c.status_history = await column(on, "status_history", "status_history", { statusHistory: { statusPropId: c.status.id } });
+      for (const [name, source] of [["ofNumber", c.number], ["ofCheckbox", c.checkbox], ["ofFormula", c.formula], ["ofLive", c.live]] as const) c[name] = await column(on, name, "progress", { progress: { display: "bar", source: source.id } });
+      return c;
+    };
+    const L = await build(linked);
+    const T = await build(table);
+    const rel = await column(table, "relation", "relation", { relation: { databaseId: linked.id, pairedPropId: null, limit: null } });
+    T.relation = rel;
+    T.rollup = await column(table, "rollup", "rollup", { rollup: { relationPropId: rel.id, targetPropId: L.number.id, fn: "sum", targetType: "number" } });
+    T.ofRollup = await column(table, "ofRollup", "progress", { progress: { display: "bar", source: T.rollup.id } });
+    for (const type of ALL_TYPES) assert.ok(T[type], `no ${type} column`);
+
+    let seed = 23;
+    const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648), Math.floor((seed / 2147483648) * n));
+    const cells = (c: typeof T) =>
+      Object.fromEntries(Object.values(c).flatMap((p) => { const pool = values[p.type as keyof typeof values] ?? []; const derived = Object.keys(c).some((k) => k.startsWith("of") && c[k] === p); return !pool.length || derived || rand(4) === 0 ? [] : [[p.id, pool[rand(pool.length)]]]; }));
+    const make = async (parent: { id: string }, c: typeof T, n: number) => {
+      const out = [];
+      for (let i = 0; i < n; i++) out.push(await w.mk({ title: ["", "a", "b 2", "b 10"][rand(4)], parentId: parent.id, rowNumber: i + 1, position: `a${String(i).padStart(4, "0")}`, props: cells(c), createdBy: rand(2) ? owner.id : member.id, createdAt: new Date(Date.UTC(2026, 1, 1) + rand(9000) * 60_000), lastEditedAt: new Date(Date.UTC(2026, 2, 1) + rand(9000) * 60_000), lastEditedBy: member.id }));
+      return out;
+    };
+    const others = await make(linked, L, 30);
+    const rows = await make(table, T, 40);
+    for (const r of rows) for (const [k, x] of others.entries()) if (rand(10) === 0) await db.insert(schema.rowLinks).values({ propId: rel.id, fromRowId: r.id, toRowId: x.id, position: `a${k}`, createdBy: owner.id });
+    await engine.recompute(db, { id: linked.id, workspaceId: w.A.id }, null);
+    await engine.recompute(db, { id: table.id, workspaceId: w.A.id }, null);
+    // Ages and times in a status are counted to the minute: both reads are given the same minute.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+
+    const props = (await P(table.id)) as never[];
+    const read = (raw: object) => spec.readViewSpec({ ...spec.defaultSpec(), ...raw }, props);
+    const group = (p: { id: string }) => ({ propId: p.id, hideEmpty: false, order: "asc", collapsed: [] });
+    as(member);
+    let compared = 0;
+    const compare = async (label: string, raw: object, search = "") => {
+      const s = read(raw);
+      const want = await V.runView(member as never, table.id, s, { search, ordered: () => {} });
+      const got = await V.runView(member as never, table.id, s, { search });
+      assert.deepEqual(JSON.parse(JSON.stringify(got)), JSON.parse(JSON.stringify(want)), label);
+      compared++;
+    };
+    for (const [name, p] of Object.entries(T)) {
+      const ops = (REGISTRY[p.type as keyof typeof REGISTRY].ops ?? []) as string[];
+      const value = ops.includes("gt") ? { op: "gt", value: 1 } : ["select", "status"].includes(p.type) ? { op: "is", value: "o1" } : ops.includes("contains") ? { op: "contains", value: "a" } : { op: "empty" };
+      const filter = { op: "and", children: [{ propId: p.id, ...value }] };
+      await compare(`${name} filter`, { filter });
+      await compare(`${name} filled`, { filter: { op: "and", children: [{ propId: p.id, op: "not_empty" }] } });
+      await compare(`${name} sort`, { sorts: [{ propId: p.id, dir: "desc" }], loadLimit: 5 });
+      await compare(`${name} group`, { group: group(p), loadLimit: 3 });
+      await compare(`${name} sub-group`, { group: group(T.select), subGroup: group(p) });
+      await compare(`${name} total`, { calcs: { [p.id]: "sum" } });
+      await compare(`${name} count`, { calcs: { [p.id]: "count_unique" } });
+      await compare(`${name} board total`, { type: "board", group: group(T.select), columnTotal: { propId: p.id, fn: "sum" } });
+      await compare(`${name} colour rule`, { colorRules: [{ filter, color: "red", target: "row" }], sorts: [{ propId: T.title.id, dir: "asc" }] });
+      await compare(`${name} top items`, { subItems: "top", sorts: [{ propId: p.id, dir: "asc" }] });
+    }
+    for (const q of ["a", "50", "apple", "pune", "zz"]) await compare(`search ${q}`, {}, q);
+    assert.ok(compared > 400, String(compared));
+  } finally {
+    t.mock.timers.reset();
+    await w.cleanup();
+  }
+});
+
+/*
+ * A rollup worked out on reading loads only some of the linked rows' values. Its answer must be the one stored while
+ * the same rows were open to everyone (worked out from the rows in full).
+ */
+test("a rollup read on the fly gives what the stored one gave, whatever it reads or filters on", { skip: !process.env.DATABASE_URL, timeout: 900_000 }, async (t) => {
+  const w = await makeWorld();
+  const { db, owner } = w;
+  try {
+    const V = load<typeof import("./views")>("views");
+    const spec = load<typeof import("../lib/views/spec")>("../lib/views/spec");
+    const engine = load<typeof import("./table-engine")>("table-engine");
+    const linked = await w.mk({ title: "ZZ linked", kind: "database" });
+    const table = await w.mk({ title: "ZZ rolls", kind: "database" });
+    let pos = 0;
+    const column = (db_: { id: string }, name: string, type: string, config: object = {}) => w.prop(db_.id, name, type, { position: `a${String(++pos).padStart(4, "0")}`, config });
+    await column(linked, "Name", "title");
+    const num = await column(linked, "Num", "number"), done = await column(linked, "Done", "checkbox"), date = await column(linked, "Date", "date"), status = await column(linked, "State", "status");
+    await db.update(schema.databaseProps).set({ options: [{ id: "o1", name: "Open", color: "gray", group: "todo" }] }).where(eq(schema.databaseProps.id, status.id));
+    const targets = {
+      progress: await column(linked, "ofNum", "progress", { progress: { display: "bar", source: num.id } }),
+      progressCheck: await column(linked, "ofDone", "progress", { progress: { display: "bar", source: done.id } }),
+      sla: await column(linked, "Age", "sla", { sla: { from: date.id, targetMinutes: 60, riskPct: 80 } }),
+      status_history: await column(linked, "History", "status_history", { statusHistory: { statusPropId: status.id } }),
+      number: num,
+      date,
+    };
+    await column(table, "Name", "title");
+    const title = (await load<typeof import("./databases")>("databases").getProps(linked.id)).find((p: { type: string }) => p.type === "title")!;
+    const rel = await column(table, "Rel", "relation", { relation: { databaseId: linked.id, pairedPropId: null, limit: null } });
+    const rollups = [];
+    for (const [name, p] of Object.entries(targets)) {
+      const base = { relationPropId: rel.id, targetType: p.type };
+      rollups.push(await column(table, `${name} counted`, "rollup", { rollup: { ...base, targetPropId: p.id, fn: "count_values" } }));
+      if (name !== "sla") rollups.push(await column(table, `${name} shown`, "rollup", { rollup: { ...base, targetPropId: p.id, fn: "show_original" } }));
+      rollups.push(await column(table, `${name} filtered`, "rollup", { rollup: { ...base, targetPropId: title.id, targetType: "title", fn: "show_original", filter: { op: "and", children: [{ propId: p.id, op: "not_empty" }] } } }));
+    }
+    const row = await w.mk({ title: "ZZ row", parentId: table.id, rowNumber: 1 });
+    const others = [];
+    for (let i = 0; i < 4; i++) {
+      const x = await w.mk({ title: `o${i}`, parentId: linked.id, rowNumber: i + 1, props: i === 3 ? {} : { [num.id]: 10 * (i + 1), [done.id]: i !== 1, [date.id]: "2026-03-01", [status.id]: "o1" } });
+      others.push(x);
+      await db.insert(schema.rowLinks).values({ propId: rel.id, fromRowId: row.id, toRowId: x.id, position: `a${i}`, createdBy: owner.id });
+    }
+    await engine.recompute(db, { id: table.id, workspaceId: w.A.id }, null);
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    as(owner);
+    const read = async () => {
+      const props = (await load<typeof import("./databases")>("databases").getProps(table.id)) as never[];
+      const d = await V.runView(owner as never, table.id, spec.readViewSpec(spec.defaultSpec(), props), {});
+      const computed = d.groups[0].rows[0].computed as Record<string, unknown>;
+      return Object.fromEntries(rollups.map((r) => [r.name, computed[r.id] ?? null]));
+    };
+    const stored = await read();
+    assert.equal(stored["progress counted"], 3);
+    assert.ok((await engine.onReadIds(db, table.id, (await load<typeof import("./databases")>("databases").getProps(table.id)) as never)).size === 0);
+    // One linked row closed to some people: the rollups are now worked out on reading (C1).
+    await db.update(schema.pages).set({ accessRestricted: true }).where(eq(schema.pages.id, others[0].id));
+    assert.ok((await engine.onReadIds(db, table.id, (await load<typeof import("./databases")>("databases").getProps(table.id)) as never)).size > 0);
+    assert.deepEqual(await read(), stored);
+  } finally {
+    t.mock.timers.reset();
     await w.cleanup();
   }
 });
