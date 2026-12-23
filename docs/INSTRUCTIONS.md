@@ -37,6 +37,8 @@ This file lists every instruction Aman has given for PBS development beyond the 
 14. [What was not captured](#14-what-was-not-captured)
 15. [Decisions on 18 Dec 2026](#15-decisions-on-18-dec-2026)
 16. [Decisions on 21 Dec 2026](#16-decisions-on-21-dec-2026)
+17. [Decisions on 22 Dec 2026](#17-decisions-on-22-dec-2026-76-access-and-clients)
+18. [Instructions of 22 and 23 Dec 2026](#18-instructions-of-22-and-23-dec-2026)
 
 ---
 
@@ -352,6 +354,20 @@ Claude chose each default below without asking. Aman should confirm or change ea
 - **22 Dec 2026, in chat (rule):** never change the behaviour of earlier modules (7.1 to 7.5). Every 7.6 change is additive.
 - **22 Dec 2026, in chat (order):** continue with 7.7 after 7.6, per `docs/spec/7.7-build-plan.md`.
 - **22 Dec 2026, in chat (7.7):** "Continue with 7.7 end to end with multiple agents (Aman, 22 Dec)."
+
+## 18. Instructions of 22 and 23 Dec 2026
+
+As recorded in `docs/DECISIONS-LOG.md` and `docs/HANDOFF.md`.
+
+- **22 Dec (7.8 and 7.5):** "complete all items from 7.8 and 7.5". Skip Hindi, firm wording, Gmail threads, domain-only sign-in, `/w/{slug}` addresses and support access. Delete all previous app images.
+- **22 Dec (7.9 and testing):** finish 7.9 in the cloud session, then test the whole app from 7.1 to 7.9 as one: every requirement, every button, security, scale, no redundant buttons on a page. Where a PRD statement is wrong, write a better one, build it and record it. Commit at every stage. Push three times: after 7.9, once during testing, once at the end. Then mail a one-page overview.
+- **22 Dec (going live):** "don't put it live. Just test and give me the report."
+- **22 Dec (review):** a senior software engineer agent reviews all work; each finding goes back to the agent that owns the feature, and the fix is checked again.
+- **22 Dec (mail):** never mail from the Double Click Design account.
+- **22 Dec (order):** "fix everything and then start 7.9".
+- **22 Dec (transcription):** "get a hosting thing yourself, find it and do everything yourself", to review after 9 am. Later: "go for free services and use the best models of whisper".
+- **23 Dec (browser):** Playwright with the container's Chromium is allowed on the cloud machine only, only to click through the app.
+- **23 Dec (speed):** "Fix the speed issue".
 
 ## 14. What was not captured
 

@@ -61,7 +61,7 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
 
   return (
     <section className="flex flex-col gap-4" aria-label={t("section")}>
-      {changed ? <p role="status" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{t("changed")}</p> : null}
+      {changed && canWrite ? <p role="status" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{t("changed")}</p> : null}
       {pending ? <p className="flex items-center gap-2 text-sm text-ink-3"><span className="size-2 animate-pulse rounded-full bg-accent" />{t("writing")}</p> : null}
       {tooShort ? <p className="text-sm text-ink-3">{t("tooShort")}</p> : null}
       {s && view.transcript?.stalled ? <p className="text-sm text-warning-ink">{t("stalled")}</p> : null}

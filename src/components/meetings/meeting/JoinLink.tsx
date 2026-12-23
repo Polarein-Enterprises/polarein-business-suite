@@ -69,7 +69,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
 
   if (m.platformStatus === "ready" && m.joinUrl) {
     const url = m.joinUrl;
-    const label = m.platform !== "none" ? t("platformLink", { name: m.platform === "other" ? t("otherLink") : PLATFORM_LABEL[m.platform as PlatformId] }) : t("videoLink");
+    const label = m.platform === "other" ? t("otherLink") : m.platform !== "none" ? t("platformLink", { name: PLATFORM_LABEL[m.platform as PlatformId] }) : t("videoLink");
     return (
       <section aria-label={label} className={card}>
         <div className="flex items-center gap-2">
