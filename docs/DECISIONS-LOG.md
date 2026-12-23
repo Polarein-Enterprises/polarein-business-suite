@@ -255,6 +255,7 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 ## Proposals from the click-through, not built (23 Dec 2026)
 
 - **Deleting a view takes one click,** without a question and without Undo. The PRD for tables asks for neither. Proposal: the same "Undo" for 8 seconds that rows have.
+- **On a phone, the calendar has no list of table sources,** so a table can't be added, hidden or removed there (it can on a computer, and from the table's own menu). The PRD's phone agenda doesn't ask for one. Proposal: put the list in the phone's calendar menu.
 
 ## Who spoke: the new speaker model (23 Dec 2026)
 
