@@ -13,7 +13,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Item | Value |
 |---|---|
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
-| Repo | `Polarein-Enterprises/polarein-business-suite`. **Private: keep it private.** The Switzer font licence requires this. |
+| Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
 | Current branch | `7.9-nwewno`, PR 47 (23 Dec). |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
@@ -181,7 +181,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.0.1 Owner actions (Aman)
 
-1. Make the GitHub repository private (the Switzer font licence needs it).
+1. **Decided 23 Dec:** the GitHub repository stays public.
 2. **Done.** `PBS_DB_PASSWORD` and `PBS_MODELS_DIR` are in the Mac's `.env`.
 3. **Open.** Google Cloud: add the scope `https://www.googleapis.com/auth/calendar` and `gmail.send` to the consent screen. Steps: `docs/calendar/ADMIN.md`.
 4. **Open.** Everyone reconnects Google once (Settings ▸ Keys & connections). Needs step 3 first.

@@ -1111,10 +1111,15 @@ body > .bn-root :is(.mantine-Menu-dropdown, .mantine-Popover-dropdown) {
 }
 /* Block menus and submenus (Colors, Turn into) never grow past the screen: they flip and shift, and scroll when still too tall. */
 .bn-menu-dropdown { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+/* The side menu floats at z 20, under the sticky page header (30): an open block menu, submenus included, goes above it. */
+.bn-container div[style*="--bn-ui-base-z-index"]:has(.bn-drag-handle-menu) { z-index: 31 !important; }
 /* The block menu (drag handle, Mod-/) follows the density's menu row like the app's own menus (DESIGN.md 5C). */
 .pbs-editor .bn-drag-handle-menu .mantine-Menu-item {
   min-height: var(--row-menu);
 }
+@media (pointer: coarse) and (width < 768px) { .pbs-editor .bn-drag-handle-menu .mantine-Menu-item { min-height: 44px; } }
+/* The editing toolbar lies over the bottom of the screen: a tall submenu must end above it, or its last rows can't be reached. */
+@media (pointer: coarse) and (width < 768px) { .bn-menu-dropdown { max-height: calc(100dvh - 80px - env(safe-area-inset-bottom)) !important; overflow-y: auto; } }
 /* Side menu (+ and drag handle): ink-4 at rest, ink-2 on the hover fill. */
 .pbs-editor .bn-side-menu :is(button, .mantine-UnstyledButton-root) {
   color: var(--ink-4);
