@@ -277,3 +277,8 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 - **A table that goes to Trash, or is deleted for good, takes its events out of the shared Google calendar;** restoring it puts them back. The calendar PRD says both "pause" and "remove"; removing was chosen because people outside read that calendar.
 - **"Send to tasks" now makes the same task as "Review tasks",** and refuses a person who can't open the table. Before, it created the task anyway. Only "Review tasks" tells the person in their Inbox.
 - **A notetaker that can't be told to leave is asked again for an hour;** then the meeting says it may still be in the call.
+
+## Speed for very large firms (Aman, 23 Dec 2026: "Fix the speed issue")
+
+- **The sidebar will load branch by branch once a firm has more than about 1,000 pages.** Smaller firms get everything at once, as before.
+- **"Move to" will search on the server when there are many pages.** The rights stay the same in both.
