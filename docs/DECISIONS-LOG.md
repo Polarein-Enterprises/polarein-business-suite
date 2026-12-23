@@ -317,3 +317,5 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 - **Not covered:** titles already built from a title template stay as plain text when the template is removed. Hiding that column afterwards does not rewrite them, so they can still be read there.
 - **Deleting something that affects more than 10 items** asks you to type "delete" first.
 
+- **Table calendar on a phone keeps both "+" (new today) and "New":** they don't make the same row. "+" sets today's date; "New" leaves the date empty.
+- **Organisation danger zone keeps both export places:** the link is inside the Delete organisation dialog, and a scheduled deletion replaces the whole app with its own screen, so the link and the Export row are never usable together.
