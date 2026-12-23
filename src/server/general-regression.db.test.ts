@@ -47,9 +47,11 @@ test("general regression (pure): invite parsing, Google claims, settings visibil
 
   // 7.8 GP-10 added three pages; the ones from before keep their order and who sees them.
   const added = ["invitations", "data", "about"];
-  const seen = (role: "owner" | "admin" | "member" | "guest") => ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s) && canSeeOrgSection(role, s));
+  const added79 = ["connectors", "workflows"]; // 7.9: owners and admins only
+  const seen = (role: "owner" | "admin" | "member" | "guest") => ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s) && !added79.includes(s) && canSeeOrgSection(role, s));
   const all = ["general", "company", "billing", "people", "teamspaces", "meetings", "calendar", "security", "defaults", "email", "search", "keys", "api", "audit", "roles"];
-  eq_(ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s)), all, "organisation pages, in order");
+  eq_(ORG_SECTIONS.map((s) => s[0]).filter((s) => !added.includes(s) && !added79.includes(s)), all, "organisation pages, in order");
+  eq_((["owner", "admin", "member", "guest"] as const).map((r) => added79.filter((s) => canSeeOrgSection(r, s as never))), [added79, added79, [], []], "who sees the 7.9 pages");
   eq_((["owner", "admin", "member", "guest"] as const).map((r) => added.filter((s) => canSeeOrgSection(r, s))), [added, ["invitations", "about"], [], []], "who sees the 7.8 pages");
   eq_(seen("owner"), all, "owner");
   eq_(seen("admin"), all, "admin");

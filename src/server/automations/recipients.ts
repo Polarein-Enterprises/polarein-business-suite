@@ -6,7 +6,6 @@ import type { FilterGroup } from "../../lib/views/spec";
 import { applyView, type ViewCtx } from "../../lib/views/apply";
 import { computedColumns, filterColumns, workedOut } from "../../lib/views/exact";
 import { readViewSpec } from "../../lib/views/spec";
-import { accessNow } from "../access-sql";
 import { db, schema } from "../db";
 import { hiddenForAudience } from "../hidden-props";
 import { limitProblem } from "../limit-problem";
@@ -15,6 +14,7 @@ import { teamIdsOf } from "../meetings/core";
 import { ALLOWED_TYPES, companyRowIds, readRelations, searchNames, strictConditions } from "../row-match";
 import type { RowEvent } from "./events";
 import { judgeRule, type Judge, type Snapshot, type Table } from "./judge";
+import { askEachTime, type RowAccess } from "./row-access";
 import type { AlertRule } from "./rules";
 
 const { alertRuleMutes, clientViewScopes, databaseViews, follows, pages, users, viewShares } = schema;
@@ -42,7 +42,7 @@ export async function currentRow(workspaceId: string, tableId: string, rowId: st
 }
 
 /** The fields a client may see of this row: those of every live share of theirs that shows it. Null: none shows it. */
-async function clientFields(person: { id: string; clientCompanyId: string | null }, table: Table, row: Snapshot): Promise<string[] | null> {
+export async function clientFields(person: { id: string; clientCompanyId: string | null }, table: Table, row: Snapshot): Promise<string[] | null> {
   const teams = await teamIdsOf(person.id);
   const shares = await db
     .select({ scope: clientViewScopes, spec: databaseViews.spec })
@@ -90,7 +90,7 @@ const ids = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((x): x
  * Row membership applies the view filter, extra filter, strict conditions and company mode, through a pure module shared with
  * client-views.ts (no behaviour change there).
  */
-export async function resolveRecipients(rule: RecipientRule, subject: AlertSubject, /** The rule already judged, for a tick that asks many times. */ known?: Judge): Promise<Recipient[]> {
+export async function resolveRecipients(rule: RecipientRule, subject: AlertSubject, /** The rule already judged, for a tick that asks many times. */ known?: Judge, access: RowAccess = askEachTime): Promise<Recipient[]> {
   const judge = known ?? (await judgeRule(rule))?.judge;
   if (!judge) return [];
   const row = await currentRow(rule.workspaceId, rule.tableId, subject.rowId);
@@ -136,8 +136,8 @@ export async function resolveRecipients(rule: RecipientRule, subject: AlertSubje
       if (fieldIds) out.push({ userId: p.id, role: p.role, isClient: true, fieldIds });
       continue;
     }
-    const access = await accessNow(db.$client, p.id, row.id);
-    if (access.personOk && access.pageKnown && !access.trashed && access.level !== null) out.push({ userId: p.id, role: p.role, isClient: false, fieldIds: null });
+    const a = await access(p.id, row.id, rule.tableId);
+    if (a.personOk && a.pageKnown && !a.trashed && a.level !== null) out.push({ userId: p.id, role: p.role, isClient: false, fieldIds: null });
   }
   return out;
 }

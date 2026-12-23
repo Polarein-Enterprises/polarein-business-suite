@@ -11,6 +11,7 @@ import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate, formatRelative } from "@/lib/format";
 import { cancelRun, getRun, listRuns, retryStep } from "@/server/workflow-actions";
 import { treeOf, type Tree } from "./graph";
+import { reach } from "./safe";
 
 type Run = Extract<Awaited<ReturnType<typeof listRuns>>, { ok: true }>["data"][number];
 type Detail = Extract<Awaited<ReturnType<typeof getRun>>, { ok: true }>["data"];
@@ -96,7 +97,7 @@ function RunDetail({ runId, onBack }: { runId: string; onBack: () => void }) {
   }, [load]);
   const act = (fn: () => Promise<{ ok: boolean; error?: string }>) =>
     start(async () => {
-      const r = await fn();
+      const r = await reach(fn(), t("failed"));
       setError(r.ok ? undefined : r.error);
       await load();
     });

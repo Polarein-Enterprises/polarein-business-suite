@@ -45,7 +45,7 @@ export async function saveGithubTables(value: z.input<typeof input>): Promise<vo
     if (!props.get(t.statusPropId)!.options.some((o) => o.id === t.mergedValue)) throw new AppError("VALIDATION", say("error.badColumn"));
   }
   await db.transaction(async (tx) => {
-    await tx.update(c).set({ config: { tables }, reach: { tables: tables.map((t) => t.tableId) }, createdBy: me.id, lastError: null, updatedAt: new Date() }).where(eq(c.id, row.id));
+    await tx.update(c).set({ config: { tables }, reach: { tables: tables.map((t) => t.tableId) }, createdBy: me.id, status: "active", lastError: null, updatedAt: new Date() }).where(eq(c.id, row.id));
     await auditConnection(tx, row, "connector.tables_changed", me.id);
   });
 }

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatRelative } from "@/lib/format";
 import { decideApproval, getApproval } from "@/server/workflow-actions";
+import { reach } from "./safe";
 
 export type Approval = Extract<Awaited<ReturnType<typeof getApproval>>, { ok: true }>["data"];
 
@@ -33,7 +34,7 @@ export function ApprovalView({ approval }: { approval: Approval | null }) {
     );
   const decide = (decision: "approved" | "rejected") =>
     start(async () => {
-      const r = await decideApproval(approval.stepId, decision, approval.version);
+      const r = await reach(decideApproval(approval.stepId, decision, approval.version), t("failed"));
       if (r.ok) return setDone(decision);
       setError(r.error);
       // Changed, or no longer mine: show how it stands now.

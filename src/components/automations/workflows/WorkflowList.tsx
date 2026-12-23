@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, useTransition } from "react";
+import { reach } from "./safe";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { Dialog } from "@/components/ui/Dialog";
@@ -57,7 +58,7 @@ function NewDialog({ onClose }: { onClose: () => void }) {
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
-            const r = await createWorkflow(name);
+            const r = await reach(createWorkflow(name), t("createFailed"));
             if (!r.ok) return setError(r.error);
             router.push(`/settings/organisation/workflows/${r.data.id}`);
           });

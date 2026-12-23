@@ -63,6 +63,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import type { LibraryOption } from "@/server/workspace-options";
 import { safeHref } from "@/lib/safe-url";
 import { useCreatedText, useLibrary } from "./option-library";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -540,6 +541,7 @@ const useGoogleConnected = () => {
 const NewGoogleFileDialog = lazy(() => import("@/components/drive/NewGoogleFileDialog").then((m) => ({ default: m.NewGoogleFileDialog })));
 
 function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
+  const errText = useErrorText();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -564,7 +566,7 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
       for (const f of [...list].slice(0, Math.max(0, max - files.length))) added.push({ name: f.name.slice(0, 255), url: await uploadFile(f, rowId, { ask: true }) });
       onChange(max === 1 ? added.slice(-1) : [...files, ...added]);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     } finally {
       setBusy(false);
       if (input.current) input.current.value = "";

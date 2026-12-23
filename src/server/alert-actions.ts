@@ -4,6 +4,7 @@
  * belongs to its creator alone. Clients have no rules. Every export opens with getCurrentUser and checks the table through
  * requirePage, which also keeps another organisation's ids out.
  */
+import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { atLeast, isClient } from "@/lib/access";
@@ -59,6 +60,10 @@ async function myRule(user: CurrentUser, ruleId: string): Promise<AlertRule> {
 const audit = (tx: Parameters<typeof writeAudit>[0], user: CurrentUser, action: string, rule: Pick<AlertRule, "id" | "tableId" | "name">) =>
   writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action, pageId: rule.tableId, targetType: "alert", targetId: rule.id, targetLabel: rule.name });
 
+/** What an editor changes: a save against an older one is refused. */
+const revisionOf = (r: { name: string; scope: string; triggerKind: string; triggerConfig: unknown; filter: unknown; recipients: unknown; channels: unknown; slackTarget: unknown; messageTemplate: string | null }) =>
+  createHash("sha256").update(JSON.stringify([r.name, r.scope, r.triggerKind, r.triggerConfig, r.filter, r.recipients, r.channels, r.slackTarget, r.messageTemplate])).digest("hex").slice(0, 32);
+
 /** The table's rules as this person sees them: everyone's table rules and their own personal ones. */
 export async function listAlertRules(tableId: string) {
   return run(async () => {
@@ -80,7 +85,7 @@ export async function listAlertRules(tableId: string) {
         const secret = ruleColumns(r as AlertRule, null, table?.props ?? []).some((id) => hidden.has(id));
         const editable = (r.scope === "personal" || manage) && !secret;
         return {
-          id: r.id, name: r.name, scope: r.scope, status: r.status, brokenReason: r.brokenReason, triggerKind: r.triggerKind, templateKey: r.templateKey,
+          id: r.id, revision: revisionOf(r), name: r.name, scope: r.scope, status: r.status, brokenReason: r.brokenReason, triggerKind: r.triggerKind, templateKey: r.templateKey,
           lastFiredAt: r.lastFiredAt?.toISOString() ?? null, muted: muted.has(r.id), editable,
           // Who is told and in what words: only for someone who may change it.
           config: editable ? { triggerConfig: r.triggerConfig, filter: r.filter, recipients: r.recipients, channels: r.channels, slackTarget: r.slackTarget, messageTemplate: r.messageTemplate } : null,
@@ -149,6 +154,9 @@ export async function saveAlertRule(raw: unknown) {
     await onTable(user, input.tableId, input.scope === "table" ? "full" : "view");
     const old = input.id ? await myRule(user, input.id) : null;
     if (old && (old.tableId !== input.tableId || old.scope !== input.scope)) throw new AppError("VALIDATION", "An alert stays on its table, as a table or a personal one.");
+    const changed = (now: typeof old) => input.revision !== undefined && (!now || revisionOf(now) !== input.revision);
+    const CHANGED = "Someone else changed this alert while you had it open. Your changes are still here and were not saved: copy what you need, then open it again.";
+    if (old && changed(old)) throw new AppError("VALIDATION", CHANGED);
     const table = (await loadTable(user.workspaceId, input.tableId))!;
     if (!old && (await rulesOf(user.workspaceId, table.id)).length >= MAX_RULES) throw new AppError("LIMIT", `A table holds at most ${MAX_RULES} alerts.`);
     // A personal rule tells its creator and nobody else, whatever was sent.
@@ -172,6 +180,8 @@ export async function saveAlertRule(raw: unknown) {
     // A date rule looks only at what comes due from now: after a new trigger, and after being paused or broken.
     const restart = !old || old.status !== "active" || JSON.stringify([old.triggerKind, old.triggerConfig]) !== JSON.stringify([values.triggerKind, values.triggerConfig]);
     return db.transaction(async (tx) => {
+      // Again under a lock: two saves at the same moment.
+      if (old && changed((await tx.select().from(alertRules).where(eq(alertRules.id, old.id)).for("update"))[0])) throw new AppError("VALIDATION", CHANGED);
       const set = { ...values, createdBy: next.createdBy, status: "active" as const, brokenReason: null, updatedAt: new Date(), ...(restart ? { checkedAt: new Date() } : {}) };
       const [rule] = old
         ? await tx.update(alertRules).set(set).where(eq(alertRules.id, old.id)).returning()

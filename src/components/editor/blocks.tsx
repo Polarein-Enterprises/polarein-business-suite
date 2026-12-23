@@ -8,14 +8,15 @@ import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, defaultS
 import { createReactBlockSpec, createReactInlineContentSpec } from "@blocknote/react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { browserToday } from "@/components/drive/app-text";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate, type UserLocale } from "@/lib/format";
 import { IconPicker } from "@/components/ui/IconPicker";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { isAllowedEmbedSrc, toEmbed, videoRef } from "@/lib/embeds";
-import type { EditorDirectory } from "@/server/editor-actions";
+import { DirectoryContext } from "./directory";
+import { useLivePage } from "./live-page";
 import { boardBlock } from "../page/Board";
 import { componentBlock } from "./components/ComponentBlock";
 import { playProps, VideoEmbed, videoBlock } from "./VideoBlocks";
@@ -38,9 +39,7 @@ import { calcBlock } from "./calc/CalcBlock";
 import { graphBlock } from "./calc/GraphBlock";
 import { inlineTableBlock, linkedViewBlock } from "./blocks/tableBlock"; // 4B
 
-/* Directory: people and pages for mention chips, provided by the Editor ---------------------------- */
-
-export const DirectoryContext = createContext<EditorDirectory | null>(null);
+export { DirectoryContext };
 
 /* Callout ------------------------------------------------------------------------------------------- */
 
@@ -216,13 +215,13 @@ function DateChip({ value, onChange }: { value: string; onChange: (iso: string) 
 
 function PageChip({ id, label }: { id: string; label: string }) {
   const t = useTranslations("editor.mention");
-  const dir = useContext(DirectoryContext);
-  const page = dir?.pages.find((p) => p.id === id);
+  const page = useLivePage(id);
   // 7.6 AC-14: a page a client can't open arrives with no id and no title ("Not shared with you"): a grey chip, nothing to open.
   if (!id) return <span className="pbs-mention opacity-60" data-kind="page" contentEditable={false}>{label || t("notShared")}</span>;
+  if (!page) return <span className="pbs-mention opacity-60" data-kind="page" contentEditable={false}>{page === null ? t("cantOpen") : "…"}</span>;
   return (
     <Link href={`/p/${id}`} className="pbs-mention" data-kind="page" contentEditable={false} draggable={false}>
-      {page?.iconEmoji ?? "📄"} {page ? page.title || t("untitled") : label || t("cantOpen")}
+      {page.iconEmoji ?? "📄"} {page.title || t("untitled")}
     </Link>
   );
 }

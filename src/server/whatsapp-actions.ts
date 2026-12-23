@@ -49,7 +49,8 @@ export async function connectWhatsapp(value: z.input<typeof input>): Promise<{ i
   try {
     ({ id } = await createConnection({
       workspaceId: me.workspaceId, key: "whatsapp", name: "WhatsApp Business", createdBy: me.id, externalId: v.phoneNumberId, tokenHash: hashAddress(token),
-      secrets: { accessToken: v.accessToken, appSecret: v.appSecret, verifyToken }, reach: { tables: [v.tableId] }, config,
+      // The access token is not kept: nothing reads it after the check above.
+      secrets: { appSecret: v.appSecret, verifyToken }, reach: { tables: [v.tableId] }, config,
     }));
   } catch (e) {
     // connections_external: another organisation has this number. (The driver's error is on `cause`.)

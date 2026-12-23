@@ -11,7 +11,7 @@ import { IconPage } from "@/components/ui/icons";
 import { canEdit } from "@/lib/teamspace-roles";
 import { AppError, getTeamspaceOverview } from "@/server/pages";
 import { getReckonSync } from "@/server/reckon";
-import { getTableProgress } from "@/server/teamspace-progress";
+import { progressFor } from "@/server/teamspace-progress";
 import { TableSummary } from "@/components/teamspace/TableProgress";
 import { getCurrentUser } from "@/server/session";
 import { TeamspaceMeetings } from "@/components/meetings/list/TeamspaceMeetings";
@@ -40,10 +40,10 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
   const status = tw(`statuses.${ts.status}`);
   const editable = canEdit(members.find((m) => m.userId === me.id)?.role);
   // Progress source: a table in this teamspace, else Reckon, else the hand-entered % (src/server/teamspace-progress.ts).
-  const table = ts.progressTable ? await getTableProgress(ts.progressTable) : null;
+  const table = ts.progressTable ? await progressFor(me, ts.progressTable) : null;
   const reckon = !table && ts.reckonProject ? await getReckonSync(ts.reckonProject) : null;
   const modules = table?.ok ? table.progress.modules : reckon?.ok ? reckon.progress.milestones : null;
-  const [meetings, { timeZone }, taskTable] = await Promise.all([listMeetings(me, { teamspaceId: ts.id, limit: 10 }), workspaceMeta(me.workspaceId), taskTableOf(ts.id)]);
+  const [meetings, { timeZone }, taskTable] = await Promise.all([listMeetings(me, { teamspaceId: ts.id, limit: 10 }), workspaceMeta(me.workspaceId), taskTableOf(ts.id, me)]);
   const details: [string, string | null][] = [
     [t("project"), ts.project],
     [t("client"), ts.client],

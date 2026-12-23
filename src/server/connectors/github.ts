@@ -5,7 +5,7 @@
  * again at that moment. No "server-only" import.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { translator } from "../../i18n/translator";
 import { cappedBytes, isTooLarge } from "../../lib/capped-body";
 import { RowWriteError, writeRow } from "../automations/rows";
@@ -47,7 +47,11 @@ export async function saveGithubInstall(user: { id: string; workspaceId: string 
         await tx.update(c).set({ status: "active", name: cut(found.account, 200), lastError: null, updatedAt: new Date() }).where(eq(c.id, same.id));
         await auditConnection(tx, same, "connector.reconnected", user.id);
       });
-    else await createConnection({ workspaceId: user.workspaceId, key: "github", name: found.account, createdBy: user.id, externalId: found.id, reach: { tables: [] }, config: { tables: [] } });
+    else {
+      // Installed again: the table rules of the last connection come along (access is still checked at every merge).
+      const [last] = await db.select({ config: c.config, reach: c.reach }).from(c).where(and(eq(c.workspaceId, user.workspaceId), eq(c.connectorKey, "github"))).orderBy(desc(c.createdAt)).limit(1);
+      await createConnection({ workspaceId: user.workspaceId, key: "github", name: found.account, createdBy: user.id, externalId: found.id, reach: last?.reach ?? { tables: [] }, config: last?.config ?? { tables: [] } });
+    }
   } catch (e) {
     // Claimed by another organisation in the same moment: the unique index decides.
     if (((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === "23505") return "taken";
@@ -157,11 +161,14 @@ async function merged(connection: Connection, payload: Payload): Promise<number>
   }
   // A branch or title is anyone's to write (an outsider's fork too): it counts only from someone who can push here.
   let chosen = found;
+  let unasked = false;
   if (found.some((f) => !f.linked)) {
     const login = typeof pr.user?.login === "string" ? pr.user.login : "";
-    if (!(await canWrite(connection.externalId!, repo!.full_name as string, login))) {
+    const writer = await canWrite(connection.externalId!, repo!.full_name as string, login);
+    if (!writer) {
       chosen = found.filter((f) => f.linked);
-      await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: say("log.notWriter") });
+      unasked = writer === null;
+      if (!unasked) await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: say("log.notWriter") });
     }
   }
   chosen.sort((a, b) => Number(b.linked) - Number(a.linked));
@@ -192,6 +199,8 @@ async function merged(connection: Connection, payload: Payload): Promise<number>
       await fail(e.message);
     }
   }
+  // GitHub couldn't be asked who may write: not a "no". The delivery fails and can be sent again; rows already moved stay.
+  if (unasked) throw new Error("GitHub could not be asked");
   // One good table must not say all is well while another is stuck.
   if (moved && !stuck && !failed) await markOk(connection.id);
   return moved;

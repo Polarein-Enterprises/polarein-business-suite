@@ -22,6 +22,7 @@ const ALLOWED: Record<string, [calls: number, why: string]> = {
   "src/server/connectors/inbound.ts": [1, "whose inbound connector address is this (a hashed token; a deleted organisation or disconnected connection answers nothing)"],
   "src/server/connectors/github.ts": [2, "which organisation holds this GitHub installation: before claiming one, and for a signed webhook"],
   "src/server/connectors/webhooks-in.ts": [1, "whose incoming webhook address is this"],
+  "src/server/connectors/whatsapp.ts": [1, "the collab process at start: every organisation's WhatsApp connection, to remove an access token saved earlier (each then rewritten inside its organisation)"],
   "src/server/dashboard-actions.ts": [2, "refuses another organisation's table or view, so it must see them"],
   "src/server/database-actions.ts": [1, "refuses a rollup target that is some other table's column, so it must see them all"],
   "src/server/files.ts": [1, "the switcher shows the logos of my other organisations"],

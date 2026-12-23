@@ -280,6 +280,7 @@ const SPEECH = [
   "diarization/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
   "diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
   "vad/silero_vad.onnx",
+  "diarization/wespeaker_en_voxceleb_resnet34_LM.onnx",
   ...["config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json", "model.bin"].map((f) => `faster-whisper/large-v3-turbo/${f}`),
 ];
 function fakeSpeech(s: ReturnType<typeof server>) {
@@ -353,7 +354,7 @@ test("speech models: a broken download continues; half a model never gets the mo
   assert.equal(downloads(s).length, 1);
   assert.match(downloads(s)[0], / -C - .*model\.bin$/);
   assert.deepEqual(inPlace(s), SPEECH);
-  assert.equal(readFileSync(s.at(`zz models/${SPEECH[7]}`), "utf8"), `made-up ${SPEECH[7]}`);
+  assert.equal(readFileSync(s.at(`zz models/${SPEECH.at(-1)}`), "utf8"), `made-up ${SPEECH.at(-1)}`);
 });
 
 test("speech models: wrong content is not kept; no space downloads nothing; a failed download does not fail the install or update", () => {

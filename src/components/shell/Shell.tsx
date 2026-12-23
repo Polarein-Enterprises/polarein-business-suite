@@ -25,7 +25,7 @@ import type { ClientNav } from "@/server/client-shell";
 import { ClientNavList } from "./ClientNavList";
 import { ClientShellContext } from "./ClientContext";
 /** 7.6 AC-14: a client's sidebar carries `client` (their shares); every other person's does not. */
-type Sidebar = MemberSidebar & { client?: ClientNav };
+type Sidebar = Omit<MemberSidebar, "people"> & { client?: ClientNav };
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";

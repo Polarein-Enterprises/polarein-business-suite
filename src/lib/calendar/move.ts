@@ -3,6 +3,7 @@
  * workspace zone ("2026-12-15" or "2026-12-15T14:00", src/lib/props/registry.ts); the grid speaks instants in the viewer's zone and
  * all-day dates. Nothing here touches the database, so move.test.ts covers every rule.
  */
+import { refusalDigest } from "../refusal";
 import type { MoveInput } from "./contracts";
 import { zonedToUtc } from "../reminders";
 
@@ -11,6 +12,7 @@ export type Span = { start: Point; end: Point | null };
 export type ItemTimes = { start: string; end?: string; allDay: boolean };
 
 export class MoveError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
   constructor(public code: "VALIDATION" | "CONFLICT", message: string) {
     super(message);
   }

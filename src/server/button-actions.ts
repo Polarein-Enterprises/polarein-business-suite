@@ -4,6 +4,7 @@
  * 4B Button execution (server-side steps: add_row, edit_rows). Client-only UI steps (confirm,
  * insert_blocks, open_url) are validated via zod in src/lib/buttons.ts and run on the client in order.
  */
+import { ownSentence } from "@/lib/refusal";
 import { and, eq, isNull } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
@@ -112,7 +113,7 @@ export async function runButtonActions(input: {
             const clean = await withoutOutsiders(user.workspaceId, prop.type, cleanValue(prop as Prop, resolved));
             if (clean !== null) cells[prop.id] = clean;
           } catch (e) {
-            throw new AppError("VALIDATION", `${prop.name}: ${(e as Error).message}`);
+            throw new AppError("VALIDATION", `${prop.name}: ${ownSentence(e)}`);
           }
         }
 
@@ -187,7 +188,7 @@ export async function runButtonActions(input: {
               if (clean === null) delete nextProps[prop.id];
               else nextProps[prop.id] = clean;
             } catch (e) {
-              throw new AppError("VALIDATION", `${prop.name}: ${(e as Error).message}`);
+              throw new AppError("VALIDATION", `${prop.name}: ${ownSentence(e)}`);
             }
           }
           await db.transaction(async (tx) => {

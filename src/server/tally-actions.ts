@@ -32,6 +32,8 @@ const input = z.strictObject({
   everyMinutes: z.number().int().min(15).max(1440),
   groups: z.array(z.string().trim().min(1).max(200)).min(1).max(100).default(DEFAULT_GROUPS),
   tables: z.strictObject({ ledgers: table.optional(), bills: table.optional(), receipts: table.optional() }),
+  /** The admin has seen how many amounts are held back and lets them go to 0. */
+  confirmHeld: z.boolean().optional(),
 });
 
 /** Checks every chosen table and column as this person, and returns what is stored. */
@@ -45,7 +47,8 @@ async function checked(me: { id: string; workspaceId: string }, value: unknown):
     if (Object.keys(t.fields).some((f) => !Object.hasOwn(TALLY_FIELDS[kind], f)) || new Set([t.keyPropId, ...targets]).size !== targets.length + 1) throw new AppError("VALIDATION", say("error.badColumn"));
     await requireColumns(me, t.tableId, [[t.keyPropId, ["text"]], ...Object.entries(t.fields).map(([f, propId]): [string, string[]] => [propId, TALLY_FIELDS[kind][f]!])]);
   }
-  return parsed.data;
+  const { confirmHeld: _, ...config } = parsed.data;
+  return config;
 }
 const reach = (config: TallyConfig) => ({ tables: [...new Set(TALLY_KINDS.flatMap((k) => config.tables[k]?.tableId ?? []))] });
 const address = () => resolveAppOrigin("localhost:3100") ?? "";
@@ -70,9 +73,13 @@ export async function updateTally(connectionId: string, value: z.input<typeof in
   const me = await requireTallyAdmin();
   const row = await requireTally(me.workspaceId, connectionId);
   const config = await checked(me, value);
+  const before = row.config as TallyConfig;
+  // Only the confirmation lets the held amounts through, for a day. Any other save leaves them waiting, and flagged.
+  const confirmed = value.confirmHeld === true && Boolean(before.held);
+  const waiting = confirmed ? undefined : before.held;
+  const allowSettleUntil = confirmed ? new Date(Date.now() + 86_400_000).toISOString() : before.allowSettleUntil;
   await db.transaction(async (tx) => {
-    // Saving also lets through, for a day, the amounts that were held back from going to 0.
-    await tx.update(c).set({ name: config.company, config: { ...config, allowSettleUntil: new Date(Date.now() + 86_400_000).toISOString() }, reach: reach(config), createdBy: me.id, lastError: null, updatedAt: new Date() }).where(eq(c.id, row.id));
+    await tx.update(c).set({ name: config.company, config: { ...config, allowSettleUntil, held: waiting }, reach: reach(config), createdBy: me.id, ...(waiting ? {} : { status: "active", lastError: null }), updatedAt: new Date() }).where(eq(c.id, row.id));
     await auditConnection(tx, row, "connector.tables_changed", me.id);
   });
 }

@@ -13,7 +13,7 @@ import { db, schema } from "./db";
 import { setNotificationsArchived, setNotificationsRead } from "./editor-actions";
 import { completeReview as complete } from "./follow-actions";
 import { unreadCount } from "./notify/stream";
-import { visibleNotices } from "./notify/visible";
+import { COUNT_CAP, firstVisible, visibleNotices } from "./notify/visible";
 import { getCurrentUser, type CurrentUser } from "./session";
 
 /** The few `params` the Inbox reads to word a row: the event, the page title and a review outcome. Nothing else leaves the server. */
@@ -31,12 +31,12 @@ const listInput = z
 export type InboxQuery = z.input<typeof listInput>;
 
 /**
- * Every item of mine I may see now, in list order, with only what access, the tabs and the counts read: the titles, names and
- * details are loaded for the page shown (`full`), not for thousands of items.
+ * Every item of mine in list order, with only what access, the tabs and the counts read; whether I may see each is asked
+ * afterwards (firstVisible), of as few as the answer needs. Titles, names and details are loaded for the page shown (`full`).
  */
 async function index(user: CurrentUser) {
   const n = schema.notifications;
-  // ponytail: reads all my rows (purged after 90 and 30 days) so today's access applies before the page is cut; page in SQL if inboxes pass tens of thousands.
+  // ponytail: reads all my rows (purged after 90 and 30 days); page in SQL if inboxes pass hundreds of thousands.
   const rows = await db
     .select({
       id: n.id, kind: n.kind, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`,
@@ -47,9 +47,12 @@ async function index(user: CurrentUser) {
     })
     .from(n)
     .where(eq(n.userId, user.id));
-  return (await visibleNotices(user, rows))
+  return rows
     .map((r) => ({
       id: r.id,
+      pageId: r.pageId,
+      params: r.params,
+      detail: r.detail,
       kind: r.kind,
       category: (r.category ?? categoryOf(r.kind)) as NotifyCategory,
       readAt: r.readAt?.toISOString() ?? null,
@@ -116,7 +119,7 @@ export async function listInbox(query: InboxQuery = {}) {
   const { tab, cursor, limit } = listInput.parse(query);
   const all = await index(user);
   const list = all.filter((i) => inTab(i, tab));
-  const rest = cursor ? list.filter((i) => key(i) < cursor) : list;
+  const rest = await firstVisible(user, cursor ? list.filter((i) => key(i) < cursor) : list, limit + 1);
   const shown = rest.slice(0, limit);
   const items = await full(user, shown.map((i) => i.id));
   const live = all.filter((i) => !i.archivedAt);
@@ -124,10 +127,11 @@ export async function listInbox(query: InboxQuery = {}) {
     tab,
     items,
     nextCursor: rest.length > shown.length ? key(shown[shown.length - 1]) : null,
-    total: live.length,
-    unread: live.filter((i) => !i.readAt).length,
-    tabUnread: list.filter((i) => !i.readAt).length,
-    reviews: live.filter((i) => i.reviewState === "open").length,
+    // Each count stops at COUNT_CAP: the screen shows "99+", or only asks whether there is any.
+    total: (await firstVisible(user, live, COUNT_CAP)).length,
+    unread: (await firstVisible(user, live.filter((i) => !i.readAt), COUNT_CAP)).length,
+    tabUnread: (await firstVisible(user, list.filter((i) => !i.readAt), COUNT_CAP)).length,
+    reviews: (await firstVisible(user, live.filter((i) => i.reviewState === "open"), COUNT_CAP)).length,
   };
 }
 export type InboxPage = Awaited<ReturnType<typeof listInbox>>;
@@ -162,7 +166,7 @@ export async function markNotificationsRead(ids: string[] | null, options?: { al
   const user = await getCurrentUser();
   if (!options?.all) return void (await setNotificationsRead(ids, true));
   const tab = listInput.shape.tab.parse(options.category);
-  const unread = (await index(user)).filter((i) => !i.readAt && inTab(i, tab)).map((i) => i.id);
+  const unread = (await visibleNotices(user, (await index(user)).filter((i) => !i.readAt && inTab(i, tab)))).map((i) => i.id);
   const n = schema.notifications;
   if (unread.length) await db.update(n).set({ readAt: new Date() }).where(and(eq(n.userId, user.id), inArray(n.id, unread), isNull(n.readAt)));
   revalidatePath("/inbox");

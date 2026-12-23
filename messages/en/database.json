@@ -669,7 +669,7 @@
     "edit": "Edit template",
     "new": "New template",
     "title": "Row templates",
-    "draftDescription": "New rows from this template start with these values. Me and the date choices fill in when the row is made.",
+    "draftDescription": "New rows from this template start with these values. Me and Today fill in when the row is made.",
     "listDescription": "Templates for new rows in this table. Pick one from New ▾.",
     "delete": "Delete",
     "back": "Back",

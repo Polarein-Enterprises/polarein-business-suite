@@ -591,6 +591,7 @@
     "quoted": "“{text}”",
     "beforeMeeting": "Before the meeting",
     "openTask": "Open task",
+        "taskCreated": "Task created",
     "removed": "Task removed",
     "restore": "Restore",
     "dismiss": "Dismiss",

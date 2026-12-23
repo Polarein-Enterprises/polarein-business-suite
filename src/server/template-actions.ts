@@ -7,6 +7,7 @@
  * - addRowFrom: the "New" button. A template's defaults, then the group's values ("+ New" under a group).
  * - setCells: many cells at once (paste, fill down, clear), each cleaned again here; bad cells are reported.
  */
+import { ownSentence } from "@/lib/refusal";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
@@ -78,7 +79,7 @@ async function checkDefaults(workspaceId: string, databaseId: string, raw: Recor
       const c = await withoutOutsiders(workspaceId, p.type, cleanValue(p, v));
       if (c !== null) out[id] = c;
     } catch (e) {
-      throw new AppError("VALIDATION", `${p.name}: ${(e as Error).message}`);
+      throw new AppError("VALIDATION", `${p.name}: ${ownSentence(e)}`);
     }
   }
   return out;

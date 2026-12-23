@@ -23,7 +23,7 @@ export function summaryOf(t: Words, step: Step, options: Options, rules: Words):
       return String(c.title || t("editor.setUp"));
     case "update_row": {
       const trigger = options.tables.flatMap((x) => x.props);
-      const names = Object.keys((c.values as object) ?? {}).map((id) => trigger.find((p) => p.id === id)?.name);
+      const names = Object.keys((c.values as object) ?? {}).map((id) => trigger.find((p) => p.id === id)?.name ?? t("step.deletedColumn"));
       return join(c.title ? t("step.rowTitle") : null, ...names) || t("editor.setUp");
     }
     case "create_row":

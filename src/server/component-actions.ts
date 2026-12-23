@@ -5,6 +5,7 @@
  * viewer only the tables they can open, and charts never count rows they couldn't. Writes need "edit" and
  * the same cleanValue check as the table itself.
  */
+import { ownSentence } from "@/lib/refusal";
 import { isClient } from "@/lib/access";
 import { hiddenPropIds, stripValues } from "./hidden-props";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -202,7 +203,7 @@ export async function addComponentRow(tableId: string, input: { title?: string; 
         const clean = await withoutOutsiders(user.workspaceId, prop.type, cleanValue(prop, resolveToken(raw, user.id, v.today)));
         if (clean !== null) cells[prop.id] = clean;
       } catch (e) {
-        throw new AppError("VALIDATION", `${prop.name}: ${(e as Error).message}`);
+        throw new AppError("VALIDATION", `${prop.name}: ${ownSentence(e)}`);
       }
     }
     const position = generateKeyBetween(await lastSiblingPosition(table, table.id), null);

@@ -8,7 +8,7 @@ import "server-only";
  * ponytail: loads every live row of the table per query (one indexed scan, filters in memory); past ~50k rows
  * push filters and sorts into SQL with JSONB expression indexes (the PRD's JSONB rule).
  */
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { atLeast } from "@/lib/access";
 import { DEFAULTS, readWorkspaceSettings } from "@/lib/appearance";
 import type { Prop, Row } from "@/lib/props/types";
@@ -23,6 +23,8 @@ import { getProps, workspacePeople } from "./databases";
 import { hiddenPropIds, mergeHiddenRules, stripHidden, withoutHidden } from "./hidden-props";
 import { AppError, pageAccess } from "./pages";
 import { attachLinks, withReadValues } from "./relations";
+import { INDEX_FROM_ROWS, noteViewFields, viewPlan } from "./views-sql";
+import { isClient } from "@/lib/access";
 import type { CurrentUser } from "./session";
 
 const { pages, databaseViews, recurrences } = schema;
@@ -122,7 +124,7 @@ export async function brokenCounter(databaseId: string, props: Pick<Prop, "id">[
 }
 
 /** Every live row of a table with its stored results and auto-property values. */
-export async function loadRows(databaseId: string, opts?: { covers?: boolean; limit?: number }): Promise<TableRow[]> {
+export async function loadRows(databaseId: string, opts?: { covers?: boolean; limit?: number; where?: SQL; order?: SQL[] }): Promise<TableRow[]> {
   const base = db
     .select({
       id: pages.id,
@@ -141,8 +143,8 @@ export async function loadRows(databaseId: string, opts?: { covers?: boolean; li
     })
     .from(pages)
     .leftJoin(recurrences, and(eq(recurrences.rowId, pages.id), sql`${recurrences.pausedReason} is distinct from ${STOPPED}`))
-    .where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)))
-    .orderBy(sql`${pages.position} collate "C"`);
+    .where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt), opts?.where))
+    .orderBy(...(opts?.order ?? []), sql`${pages.position} collate "C"`);
   const rows = opts?.limit ? await base.limit(opts.limit) : await base;
   return rows.map((r) => ({
     id: r.id,
@@ -223,6 +225,30 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
       calcs: {},
       groups: [{ key: ALL, label: "", count: total, calcs: {}, rows }],
     } as ViewData;
+  }
+
+  // The same view worked out by the database, where every column it filters or sorts gives the same answer there
+  // (views-sql.ts). Never for a client, whose views carry their own limits, and not for anything grouped or totalled.
+  const plan =
+    !opts.ordered && !isClient(user) && (spec.type === "table" || spec.type === "list") && !search && !spec.group && !spec.subGroup && !hasCalc && !hasColorRules && opts.groupKey === undefined && !hasSelfRelation && spec.subItems !== "nested" && spec.subItems !== "top"
+      ? viewPlan(spec, props, { me: user.id, timeZone, weekStart: WEEK_START, now: new Date() })
+      : null;
+  if (plan) {
+    const odd = plan.odd.length ? sql.join(plan.odd, sql` or `) : sql`false`;
+    const [counted] = await db
+      .select({ total: sql<number>`count(*)::int`, matched: sql<number>`(count(*) filter (where ${plan.where}))::int`, odd: sql<boolean>`coalesce(bool_or(${odd}), false)` })
+      .from(pages)
+      .where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)));
+    if (!counted.odd) {
+      // Never holds up or fails the view.
+      if (counted.total > INDEX_FROM_ROWS) void noteViewFields(db, user.workspaceId, databaseId, timeZone, plan.fields).catch((e) => console.warn("[view-indexes] use not noted:", e instanceof Error ? e.message : e));
+      const [storedPage, people] = await Promise.all([loadRows(databaseId, { covers: false, limit: opts.shown?.[ALL] ?? spec.loadLimit, where: plan.where, order: plan.order }), have?.people ?? workspacePeople(user)]);
+      const stored = stripHidden(storedPage, hidden);
+      const rowTitles = await attachLinks(user, props, stored);
+      const ctx: ViewCtx = { me: user.id, databaseId, timeZone, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
+      const rows = await withReadValues(user, databaseId, stored, props, people, ctx.now);
+      return { total: counted.matched, all: counted.total, timeZone, calcs: {}, groups: [{ key: ALL, label: "", count: counted.matched, calcs: {}, rows }] } as ViewData;
+    }
   }
 
   const [storedAll, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);

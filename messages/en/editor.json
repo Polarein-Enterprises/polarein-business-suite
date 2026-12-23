@@ -105,7 +105,8 @@
     "openGoogle": "Open in Google",
     "showMore": "Show more",
     "add": "Add a folder from Drive",
-    "none": "No Drive folder"
+    "none": "No Drive folder",
+    "height": "Folder height"
   },
   "equation": {
     "unreadable": "Can't read this equation.",
@@ -316,7 +317,8 @@
     "delete": "Delete",
     "proof": "Open proofing",
     "showToolbar": "Show toolbar",
-    "previewPictures": "Show previews as pictures"
+    "previewPictures": "Show previews as pictures",
+    "changeFolder": "Change folder"
   },
   "toolbar": {
     "label": "Editing",

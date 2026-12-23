@@ -151,7 +151,7 @@ const inlineEquation = createInlineContentSpec(
 );
 const linkToPageHTML = (block) => {
   const { pageId, title } = block.props;
-  return { dom: /^[0-9a-f-]{36}$/.test(pageId) ? el("p", {}, el("a", { href: `/p/${pageId}` }, title || "Untitled")) : el("span") };
+  return { dom: /^[0-9a-f-]{36}$/.test(pageId) ? el("p", {}, el("a", { href: `/p/${pageId}` }, title || "Untitled")) : title ? el("p", {}, title) : el("span") }; // a blanked link still says why
 };
 const linkToPage = createBlockSpec({ type: "linkToPage", propSchema: { pageId: { default: "" }, title: { default: "" } }, content: "none" }, { render: linkToPageHTML, toExternalHTML: linkToPageHTML });
 const meetingLinkHTML = (block) => {

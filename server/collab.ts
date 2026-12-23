@@ -184,6 +184,7 @@ start("heartbeat", async () => (await import("./heartbeat")).startHeartbeat(sql)
 start("invitation-expiry", async () => (await import("./invitation-expiry")).startInvitationExpiry());
 start("export-jobs", async () => (await import("./export-jobs")).startExportJobs(sql));
 start("workspace-purge", async () => (await import("./export-jobs")).startWorkspacePurge(sql));
+start("view-indexes", async () => (await import("./view-indexes")).startViewIndexes(sql)); // 7.2: indexes for large tables' filtered and sorted fields (server/view-indexes.ts)
 start("table-work", async () => (await import("./table-work")).startTableWork()); // 7.2: finishes cut-off work on big tables (server/table-work.ts)
 start("automations", async () => (await import("./automations")).startAutomations()); // 7.9: row events, alerts, webhooks, workflows
 start("removed-voices", async () => {
@@ -193,4 +194,5 @@ start("removed-voices", async () => {
   setInterval(() => void dropRemovedVoices().catch((e) => console.error("[voice-removed]", (e as Error).name)), 86_400_000).unref();
 });
 start("connector-inbox", async () => (await import("./connector-inbox")).startConnectorInbox()); // 7.9: incoming calls and WhatsApp messages (server/connector-inbox.ts)
+start("whatsapp-token", async () => (await import("../src/server/connectors/whatsapp")).dropStoredAccessTokens()); // 7.9: access tokens saved earlier are removed
 start("trash-retention", async () => (await import("./trash-retention")).startTrashRetention());

@@ -9,7 +9,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { getPage, getSidebar } from "./pages";
+import { getPage, getSidebar, openPageIds } from "./pages";
 import { getCurrentUser } from "./session";
 
 /**
@@ -29,13 +29,17 @@ export async function getEditorDirectory() {
 }
 export type EditorDirectory = Awaited<ReturnType<typeof getEditorDirectory>>;
 
-/** Live titles for page chips, for pages I can see. Unknown or hidden ids are left out. */
-export async function getPageTitles(ids: string[]) {
+/**
+ * What a page chip may say, for each id asked: the page's live title and icon when I can open it (rows and meetings
+ * included), else that it is closed to me. The title written into the chip is never the answer.
+ */
+export async function getPageTitles(ids: string[]): Promise<Record<string, { title: string; iconEmoji: string | null } | { closed: true }>> {
   const v = z.array(z.uuid()).max(200).parse(ids);
   if (!v.length) return {};
-  const { pages } = await getSidebar(await getCurrentUser());
-  const want = new Set(v);
-  return Object.fromEntries(pages.filter((p) => want.has(p.id)).map((p) => [p.id, { title: p.title, iconEmoji: p.iconEmoji }]));
+  const open = await openPageIds(await getCurrentUser(), v);
+  const rows = open.size ? await db.select({ id: schema.pages.id, title: schema.pages.title, iconEmoji: schema.pages.iconEmoji }).from(schema.pages).where(inArray(schema.pages.id, [...open])) : [];
+  const by = new Map(rows.map((r) => [r.id, { title: r.title, iconEmoji: r.iconEmoji }]));
+  return Object.fromEntries(v.map((id) => [id, by.get(id) ?? { closed: true as const }]));
 }
 
 const ids = z.array(z.uuid()).max(500);

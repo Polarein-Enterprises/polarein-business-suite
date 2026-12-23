@@ -85,6 +85,8 @@ export type ReadyMadeKey = (typeof READY_MADE_KEYS)[number];
 const ruleBase = {
   /** Set when editing. */
   id: id.optional(),
+  /** What the editor opened: a save over someone else's later change is refused. */
+  revision: z.string().max(64).optional(),
   tableId: id,
   name: z.string().trim().min(1, "Name the alert.").max(120),
   scope: z.enum(RULE_SCOPES),

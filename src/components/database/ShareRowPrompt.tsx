@@ -9,7 +9,7 @@ import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
-import { peopleWhoCantOpen } from "@/server/row-assign-actions";
+import { alertSharedAssignees, peopleWhoCantOpen } from "@/server/row-assign-actions";
 import { invite } from "@/server/share-actions";
 
 const EVENT = "pbs:row-assigned";
@@ -35,6 +35,7 @@ export function ShareRowPrompt() {
   const share = () =>
     start(async () => {
       const r = await invite(ask!.rowId, { principals: ask!.people.map((p) => ({ kind: "user" as const, id: p.id })), level: "edit" });
+      if (r.ok) await alertSharedAssignees(ask!.rowId, ask!.people.map((p) => p.id));
       setAsk(null);
       toast.show(r.ok ? t("rowShared") : r.error);
     });

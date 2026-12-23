@@ -307,6 +307,39 @@ export function DriveImage({ linkId, pageId, name, thumb, className }: { linkId:
   return <img src={contentSrc(linkId, pageId, thumb)} alt={name} loading="lazy" className={cx("max-h-[70vh] max-w-full rounded-md", className)} onError={() => setFailed(true)} />;
 }
 
+/** A block's bottom edge: drag, or the arrow keys, sets its height between 200 and 1,200 px (GW-8, GW-9). */
+export function HeightHandle({ label, value, onChange, onCommit }: { label: string; value: number; onChange: (n: number) => void; onCommit?: (n: number) => void }) {
+  const drag = useRef<{ y: number; h: number; now: number } | null>(null);
+  return (
+    <div
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-orientation="vertical"
+      aria-valuemin={PREVIEW_HEIGHT.min}
+      aria-valuemax={PREVIEW_HEIGHT.max}
+      aria-valuenow={value}
+      className="-mt-1 flex h-3 cursor-ns-resize touch-none items-center justify-center max-[767px]:h-11"
+      onPointerDown={(e) => ((drag.current = { y: e.clientY, h: value, now: value }), e.currentTarget.setPointerCapture(e.pointerId))}
+      onPointerMove={(e) => drag.current && onChange((drag.current.now = clampPreviewHeight(drag.current.h + e.clientY - drag.current.y)))}
+      onPointerUp={() => {
+        if (drag.current && drag.current.now !== drag.current.h) onCommit?.(drag.current.now);
+        drag.current = null;
+      }}
+      onKeyDown={(e) => {
+        const d = e.key === "ArrowDown" ? 40 : e.key === "ArrowUp" ? -40 : 0;
+        if (!d) return;
+        e.preventDefault();
+        const n = clampPreviewHeight(value + d);
+        onChange(n);
+        onCommit?.(n);
+      }}
+    >
+      <span className="h-1 w-10 rounded-full bg-line-strong" />
+    </div>
+  );
+}
+
 /**
  * Google's own viewer for an open file, in a sandboxed frame. Only rendered for a viewer whose card is `open`, and the address
  * itself comes from the server only for them. The first 3 per page load alone; the rest wait for a click.
@@ -322,7 +355,6 @@ export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { 
   const pictures = usePreviewPictures();
   const still = asImage || pictures;
   const [h, setH] = useState(() => clampPreviewHeight(height, defaultPreviewHeight(o.previewKind)));
-  const drag = useRef<{ y: number; h: number } | null>(null);
   const on = eager || clicked;
   useEffect(() => setH(clampPreviewHeight(height, defaultPreviewHeight(o.previewKind))), [height, o.previewKind]);
   useEffect(() => {
@@ -332,7 +364,6 @@ export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { 
     void api.preview(pageId, card.linkId).then((r) => live && setUrl(r.ok && r.data?.state === "open" ? r.data.url : null));
     return () => void (live = false);
   }, [api, card.linkId, pageId, on, still]);
-  const set = (n: number) => setH(clampPreviewHeight(n));
   return (
     <div className="flex w-full min-w-0 flex-col gap-1.5">
       <div className="relative w-full overflow-hidden rounded-lg border border-line bg-canvas" style={{ height: h }}>
@@ -350,27 +381,7 @@ export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { 
           <Skeleton className="size-full" />
         )}
       </div>
-      {(
-        <div
-          role="slider"
-          tabIndex={0}
-          aria-label={t("height")}
-          aria-orientation="vertical"
-          aria-valuemin={PREVIEW_HEIGHT.min}
-          aria-valuemax={PREVIEW_HEIGHT.max}
-          aria-valuenow={h}
-          className="-mt-1 flex h-3 cursor-ns-resize touch-none items-center justify-center max-[767px]:h-11"
-          onPointerDown={(e) => ((drag.current = { y: e.clientY, h }), e.currentTarget.setPointerCapture(e.pointerId))}
-          onPointerMove={(e) => drag.current && set(drag.current.h + e.clientY - drag.current.y)}
-          onPointerUp={() => ((drag.current = null), onHeight?.(h))}
-          onKeyDown={(e) => {
-            const d = e.key === "ArrowDown" ? 40 : e.key === "ArrowUp" ? -40 : 0;
-            if (d) (e.preventDefault(), set(h + d), onHeight?.(clampPreviewHeight(h + d)));
-          }}
-        >
-          <span className="h-1 w-10 rounded-full bg-line-strong" />
-        </div>
-      )}
+      <HeightHandle label={t("height")} value={h} onChange={setH} onCommit={onHeight} />
       <div className="flex flex-wrap items-center gap-1 text-xs text-ink-3">
         {o.openUrl ? (
           <Tooltip content={t("notLoading")}>

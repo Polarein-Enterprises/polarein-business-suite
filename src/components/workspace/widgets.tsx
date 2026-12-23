@@ -68,7 +68,7 @@ export function useMounted() {
   return m;
 }
 
-export function Section({ title, count, action, children }: { title: string; count?: number; action?: ReactNode; children: ReactNode }) {
+export function Section({ title, count, action, children }: { title: string; count?: number | string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
   const f = useContext(FrameCtx);
   return (
@@ -531,7 +531,7 @@ export function Inbox({ data }: { data: HomeData }) {
   return (
     <Section
       title={th("builtin.inbox.name")}
-      count={unread}
+      count={unread > 99 ? "99+" : unread}
       action={
         <Link href="/inbox" className={HEADER_LINK}>
           {ti("open")}
@@ -542,7 +542,7 @@ export function Inbox({ data }: { data: HomeData }) {
         <Empty>{ti("none")}</Empty>
       ) : (
         <>
-          <p className="num pb-2 text-sm text-ink-3">{unread ? ti("unread", { count: unread }) : ti("allRead")}</p>
+          <p className="num pb-2 text-sm text-ink-3">{unread > 99 ? ti("unreadMany") : unread ? ti("unread", { count: unread }) : ti("allRead")}</p>
           <ul className="">
             {latest.map((n) => (
               <li key={n.id} className="border-b border-line">

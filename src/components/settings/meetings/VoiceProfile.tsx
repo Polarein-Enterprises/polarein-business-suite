@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Section } from "../org/autosave";
+import { errorText } from "@/lib/refusal";
 
 type Profile = { status: "pending" | "ready" | "failed"; error: string | null; consentedAt: string | Date | null; updatedAt: string | Date };
 const SECONDS = 30;
@@ -180,7 +181,7 @@ function Enrol({ consentText, onDone, onCancel }: { consentText: string; onDone:
       if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? t("couldntSave"));
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("couldntSave"));
+      setError(errorText(e, t("couldntSave")));
       setPhase("review");
     }
   }

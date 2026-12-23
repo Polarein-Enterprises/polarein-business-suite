@@ -27,7 +27,7 @@ export type TallyTable = { tableId: string; keyPropId: string; fields: Record<st
  * `groups`: the ledger groups an admin listed; a ledger of any other is refused (the agent has its own tick list).
  * `allowSettleUntil`: an admin saved the setup, so a large batch of paid bills goes through until then.
  */
-export type TallyConfig = { company: string; everyMinutes: number; groups: string[]; allowSettleUntil?: string; tables: Partial<Record<TallyKind, TallyTable>> };
+export type TallyConfig = { company: string; everyMinutes: number; groups: string[]; allowSettleUntil?: string; /** Amounts waiting for an admin to let them go to 0. */ held?: number; tables: Partial<Record<TallyKind, TallyTable>> };
 export const AGENT_VERSION = 1;
 
 const MAX_BODY = 1024 * 1024;
@@ -86,7 +86,7 @@ async function receive(connection: Connection, request: Request): Promise<Respon
     return answer(409, { ok: false, error: sentence });
   };
   // Another company open in Tally must never overwrite this one's rows.
-  if (parsed.data.company !== config.company) return refuse(say("log.otherCompany"));
+  if (parsed.data.company.trim().toLowerCase() !== config.company.trim().toLowerCase()) return refuse(say("log.otherCompany"));
   const target = config.tables[kind];
   if (!target) return refuse(say("log.kindNotChosen"));
   const user = await runsAs(connection, target.tableId);
@@ -142,8 +142,9 @@ async function receive(connection: Connection, request: Request): Promise<Respon
   // More than half of a table's amounts in a day, however it is split, waits for an admin: a fault or a stolen token looks like this.
   const allowed = Date.parse(config.allowSettleUntil ?? "") > Date.now();
   const tooMany = (more: number) => !allowed && more > 0 && more + today > Math.max(5, (live.length + today) / 2);
-  const hold = async () => {
+  const hold = async (waiting: number) => {
     const sentence = say("log.settleHeld");
+    await db.update(schema.connections).set({ config: sql`${schema.connections.config} || jsonb_build_object('held', ${waiting}::int)` }).where(eq(schema.connections.id, connection.id));
     await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: sentence });
     await markFailed(connection.id, sentence, { revoked: true });
     return sentence;
@@ -154,7 +155,7 @@ async function receive(connection: Connection, request: Request): Promise<Respon
   if (tooMany(toZero.length)) {
     for (const [lower] of toZero) items.delete(lower);
     count.held = toZero.length;
-    await hold();
+    await hold(toZero.length);
   }
 
   for (const [lower, it] of items) {
@@ -191,7 +192,7 @@ async function receive(connection: Connection, request: Request): Promise<Respon
     gone = gone.filter((r) => !zeroed.includes(r.id));
     if (tooMany(zeroed.length + gone.length)) {
       // A settle says only this, so it is refused outright; cancellations are counted as held.
-      const sentence = await hold();
+      const sentence = await hold(count.held + gone.length);
       if (settling) return answer(409, { ok: false, error: sentence });
       count.held += gone.length;
     } else {

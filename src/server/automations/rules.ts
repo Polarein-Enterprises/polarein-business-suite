@@ -22,6 +22,7 @@ import { deliverAlert, type AlertMessage } from "./deliver";
 import type { RowEvent, RowSnapshot } from "./events";
 import { judgeRule, type Judge, type Person, type Shared, type Snapshot } from "./judge";
 import { resolveRecipients, type AlertSubject, type Recipient } from "./recipients";
+import { rowAccess, type RowAccess } from "./row-access";
 
 const { alertRules, alertRuleFires, pages, users, workspaces } = schema;
 const say = translator(undefined, "events");
@@ -326,8 +327,8 @@ const toldSlack = (ids: string[]) => async () => {
   await db.update(alertRuleFires).set({ slackTold: true }).where(inArray(alertRuleFires.id, ids));
 };
 
-async function send(rule: AlertRule, fires: Fire[]) {
-  const base = { workspaceId: rule.workspaceId, name: rule.name, slackTarget: rule.slackTarget ?? null, template: rule.messageTemplate, ruleId: rule.id, createdBy: rule.createdBy } satisfies Partial<AlertMessage>;
+async function send(rule: AlertRule, fires: Fire[], access: RowAccess) {
+  const base = { workspaceId: rule.workspaceId, name: rule.name, slackTarget: rule.slackTarget ?? null, template: rule.messageTemplate, ruleId: rule.id, createdBy: rule.createdBy, access } satisfies Partial<AlertMessage>;
   const judged = await judgeRule(rule);
   if (!judged?.judge) return; // table in Trash, or values still being worked out: the firings wait
   const people = new Map<string, Recipient[]>();
@@ -337,11 +338,11 @@ async function send(rule: AlertRule, fires: Fire[]) {
   const keep = (e: unknown) => void (failed ??= e);
   for (const f of fires) {
     // A channel post needs no recipient, but still a row the creator can open and, per plan, only while they can.
-    const a = await accessNow(db.$client, rule.createdBy, f.rowId);
+    const a = await access(rule.createdBy, f.rowId, rule.tableId);
     if (!a.pageKnown || a.trashed) await finish(rule, [f.id], say("alertNote.noRow"));
     else if (a.level === null) await finish(rule, [f.id], say("alertNote.creatorCantOpen"));
     else {
-      await resolveRecipients(rule, subjectOf(rule, f), judged.judge).then((to) => (people.set(f.id, to), sendable.push(f)), keep);
+      await resolveRecipients(rule, subjectOf(rule, f), judged.judge, access).then((to) => (people.set(f.id, to), sendable.push(f)), keep);
     }
   }
   const due = (f: Fire) => people.get(f.id)!.filter((r) => !f.told.includes(r.userId));
@@ -400,7 +401,7 @@ async function send(rule: AlertRule, fires: Fire[]) {
 }
 
 /** One rule's waiting firings, under a lock so two processes never send them at once. A crash drops the lock with the connection. */
-async function deliverRule(ruleId: string, now: Date): Promise<number> {
+async function deliverRule(ruleId: string, now: Date, access: RowAccess): Promise<number> {
   const lock = await db.$client.reserve();
   try {
     const [got] = await lock<{ ok: boolean }[]>`select pg_try_advisory_lock(hashtextextended(${`alert-deliver:${ruleId}`}, 0)) as ok`;
@@ -429,7 +430,7 @@ async function deliverRule(ruleId: string, now: Date): Promise<number> {
         if (more) return 0;
       }
       try {
-        await send(rule, fires);
+        await send(rule, fires, access);
       } catch (e) {
         const old = (await waiting()).filter((f) => now.getTime() - f.firedAt.getTime() > GIVE_UP_MS);
         await finish(rule, old.map((f) => f.id), say("alertNote.gaveUp"));
@@ -470,6 +471,8 @@ export async function deliverFiringsTick(now: Date = new Date()): Promise<void> 
   const live = new Set(waiting.flatMap((r) => [r.rule_id, r.workspace_id]));
   for (const id of served.keys()) if (!live.has(id)) served.delete(id);
   let left = PER_TICK;
+  // Each person's access is read once per table in this tick.
+  const access = new Map<string, RowAccess>();
   const had = new Set<string>();
   while (orgs.length) {
     const org = orgs.shift()!;
@@ -478,7 +481,7 @@ export async function deliverFiringsTick(now: Date = new Date()): Promise<void> 
     const rule = queues.get(org)!.shift()!;
     served.set(org, ++turn);
     served.set(rule, turn);
-    left -= await withWorkspace(org, () => deliverRule(rule, now)).catch((e) => {
+    left -= await withWorkspace(org, () => deliverRule(rule, now, (access.get(org) ?? access.set(org, rowAccess()).get(org)!))).catch((e) => {
       console.error("[alerts]", rule, (e as Error).message);
       return 1;
     });

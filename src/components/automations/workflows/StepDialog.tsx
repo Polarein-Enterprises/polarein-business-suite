@@ -92,6 +92,7 @@ function StepFields({ type, config, onChange, table: started, options }: { type:
       <>
         <Select label={t("startsWhen")} value={kind} onChange={(k) => start(k, tableId)} options={WORKFLOW_TRIGGER_KINDS.map((k) => ({ id: k, name: triggers(k) }))} />
         {kind && kind !== "schedule" ? <Select label={t("table")} value={tableId} onChange={(id) => start(kind, id)} options={tables} /> : null}
+        {kind && kind !== "schedule" && options.moreTables ? <p className="text-sm text-ink-3">{t("moreTables", { count: options.moreTables })}</p> : null}
         {kind === "enters_view" && own ? <Select label={t("view")} value={str("viewId")} onChange={(viewId) => set({ viewId })} options={own.views} /> : null}
         {kind === "form_submitted" && own ? <Select label={t("form")} value={str("formId")} onChange={(formId) => set({ formId })} options={own.forms} /> : null}
         {kind === "webhook" && own ? <Select label={t("webhook")} value={str("endpointId")} onChange={(endpointId) => set({ endpointId })} options={own.incoming} /> : null}
@@ -255,7 +256,19 @@ function StepFields({ type, config, onChange, table: started, options }: { type:
               <legend className="mb-2 text-xs font-medium text-ink-3">{t("values")}</legend>
               {Object.keys(values).map((id) => {
                 const column = target.props.find((p) => p.id === id);
-                if (!column) return null;
+                const remove = () => {
+                  const next = { ...values };
+                  delete next[id];
+                  set({ values: next });
+                };
+                // A column deleted since the step was set up stays visible, so it can be taken out.
+                if (!column)
+                  return (
+                    <div key={id} className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm text-danger-ink">{t("deletedColumn")}</span>
+                      <IconButton className="max-sm:size-11" label={t("removeDeleted")} icon={<IconClose size={14} />} onClick={remove} />
+                    </div>
+                  );
                 return (
                   <div key={id} className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="w-32 shrink-0 truncate text-sm text-ink max-sm:w-full">{column.name}</span>
@@ -266,11 +279,7 @@ function StepFields({ type, config, onChange, table: started, options }: { type:
                       className="max-sm:size-11"
                       label={t("removeColumn", { column: column.name })}
                       icon={<IconClose size={14} />}
-                      onClick={() => {
-                        const next = { ...values };
-                        delete next[id];
-                        set({ values: next });
-                      }}
+                      onClick={remove}
                     />
                   </div>
                 );

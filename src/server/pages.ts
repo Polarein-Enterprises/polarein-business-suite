@@ -531,7 +531,15 @@ export const getPage = cache(async function getPage(user: CurrentUser, pageId: s
   // A parent the reader can't open is left out: its title is not theirs to see.
   const openCrumbs = await openPageIds(user, [...ancestors].map((a) => a.id));
   const [home] = page.teamspaceId
-    ? await db.select({ name: teamspaces.name, iconEmoji: teamspaces.iconEmoji, iconUrl: teamspaces.iconUrl }).from(teamspaces).where(eq(teamspaces.id, page.teamspaceId))
+    ? await db
+        // A private teamspace is not named to someone outside it: a page shared out of it has no home in the breadcrumb.
+        .select({
+          name: access.role ? teamspaces.name : sql<string>`case when ${teamspaces.visibility} = 'private' then '' else ${teamspaces.name} end`,
+          iconEmoji: access.role ? teamspaces.iconEmoji : sql<string | null>`case when ${teamspaces.visibility} = 'private' then null else ${teamspaces.iconEmoji} end`,
+          iconUrl: access.role ? teamspaces.iconUrl : sql<string | null>`case when ${teamspaces.visibility} = 'private' then null else ${teamspaces.iconUrl} end`,
+        })
+        .from(teamspaces)
+        .where(eq(teamspaces.id, page.teamspaceId))
     : [{ name: "My pages", iconEmoji: null, iconUrl: null }];
   const [fav] = await db.select({ p: favorites.pageId }).from(favorites).where(and(eq(favorites.userId, user.id), eq(favorites.pageId, pageId)));
   return {

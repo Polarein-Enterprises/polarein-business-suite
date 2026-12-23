@@ -27,7 +27,7 @@ const DAY = 86_400_000;
 const INGEST = "/api/connectors/tally/ingest";
 const DEFAULT_GROUPS = ["Sundry Debtors", "Sundry Creditors"];
 // Polarein refuses these too (src/lib/automations/connector-fields.ts).
-export const STAFF = /\b(salar(y|ies)|wages?|payroll|pay[\s-]?slips?|stipends?|remunerations?|bonus(es)?|provident|epf|esic|esi\s+(payable|contribution|fund)|staff|employees?|imprest|drawings?)\b/i;
+export const STAFF = /(?<![a-z0-9])(salar(y|ies)|wages?|payroll|pay[\s_-]?slips?|stipends?|remunerations?|bonus(es)?|provident|labou?r|epf|esic|(e\.?s\.?i|p\.?f)\.?[\s_-]+(payable|contribution|fund)|staff|employees?|imprest|drawings?)(?![a-z0-9])/i;
 
 const escapeXml = (s) => String(s).replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const decodeXml = (s) =>

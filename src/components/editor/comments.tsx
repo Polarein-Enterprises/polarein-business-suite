@@ -42,6 +42,7 @@ import { ClientShellContext } from "@/components/shell/ClientContext";
 import { commentSchema, DirectoryContext } from "./blocks";
 import { mentionItems } from "./menus";
 import { openSend } from "@/components/share/SendDialog";
+import { errorText } from "@/lib/refusal";
 
 /** A monochrome initials avatar as a data URL (BlockNote's comment cards want an image). */
 export function avatarFor(name: string) {
@@ -167,7 +168,7 @@ export function AttachButton({ editor, pageId }: { editor: BlockNoteEditor<any, 
             editor.insertBlocks([block as never, { type: "paragraph" } as never], doc[doc.length - 1], "after");
             setState({ busy: false });
           } catch (err) {
-            setState({ busy: false, error: err instanceof Error ? err.message : t("uploadFailed") });
+            setState({ busy: false, error: errorText(err, t("uploadFailed")) });
           }
         }}
       />

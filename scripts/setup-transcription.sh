@@ -16,6 +16,10 @@ EMB_FILE="3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 EMB_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${EMB_FILE}"
 EMB_SHA="f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498"
 
+WHO_FILE="wespeaker_en_voxceleb_resnet34_LM.onnx" # tells voices apart; CC BY 4.0 (THIRD_PARTY_NOTICES.md)
+WHO_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${WHO_FILE}"
+WHO_SHA="ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
+
 MODELS="${PBS_MODELS:-$HOME/.local/share/pbs}"
 PREFIX="${PBS_PREFIX:-$HOME/.local}"
 VAD_FILE="silero_vad.onnx"  # Silero VAD, MIT
@@ -62,6 +66,7 @@ esac
 fetch "$WHISPER_MODEL_URL" "$MODELS/whisper/$WHISPER_MODEL_FILE" "$WHISPER_MODEL_SHA"
 fetch "$VAD_URL" "$MODELS/vad/$VAD_FILE" "$VAD_SHA"
 fetch "$EMB_URL" "$MODELS/diarization/$EMB_FILE" "$EMB_SHA"
+fetch "$WHO_URL" "$MODELS/diarization/$WHO_FILE" "$WHO_SHA"
 if [ ! -f "$MODELS/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx" ]; then
   fetch "$SEG_URL" "$MODELS/diarization/seg.tar.bz2" "$SEG_SHA"
   tar -xjf "$MODELS/diarization/seg.tar.bz2" -C "$MODELS/diarization" && rm "$MODELS/diarization/seg.tar.bz2"
@@ -87,5 +92,6 @@ WHISPER_SERVER_BIN=$WHISPER_SERVER_BIN
 WHISPER_MODEL=$MODELS/whisper/$WHISPER_MODEL_FILE
 SHERPA_SEGMENTATION_MODEL=$MODELS/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx
 SHERPA_EMBEDDING_MODEL=$MODELS/diarization/$EMB_FILE
+SHERPA_DIARIZE_MODEL=$MODELS/diarization/$WHO_FILE
 SHERPA_VAD_MODEL=$MODELS/vad/$VAD_FILE
 OUT

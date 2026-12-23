@@ -448,12 +448,18 @@ const itemPatch = z.object({
 
 export async function listActionItems(user: User, meetingId: string) {
   await requireMeeting(user, meetingId, "view", "action_items");
-  return db
+  const rows = await db
     .select({ item: meetingActionItems, taskTitle: pages.title, taskDeleted: pages.deletedAt })
     .from(meetingActionItems)
     .leftJoin(pages, eq(pages.id, meetingActionItems.taskRowId))
     .where(eq(meetingActionItems.meetingId, meetingId))
     .orderBy(sql`${meetingActionItems.position} collate "C"`);
+  // The task made from an item is named and linked only to someone who may open it; that it was made still shows.
+  const { openPageIds } = await import("../pages");
+  const open = await openPageIds(user as never, rows.flatMap((r) => (r.item.taskRowId ? [r.item.taskRowId] : [])));
+  return rows.map((r) =>
+    r.item.taskRowId && !open.has(r.item.taskRowId) ? { item: { ...r.item, taskRowId: null }, taskTitle: null, taskDeleted: r.taskDeleted, taskClosed: true } : { ...r, taskClosed: false },
+  );
 }
 
 /**

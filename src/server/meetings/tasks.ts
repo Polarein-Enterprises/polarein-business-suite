@@ -38,17 +38,19 @@ export type TaskTable = { tableId: string; title: string; source: "mapped" | "de
 
 /**
  * The teamspace's task table: the admin's mapping if it still points at a live table, else a database in the teamspace
- * named like "Tasks". Restricted pages (the salary tables) are never offered. Null: none (offer "Create a Tasks table").
+ * named like "Tasks". Restricted pages (the salary tables) are never offered, and a table the reader can't open (one under
+ * a restricted page too) is neither named nor replaced by another. Null: none for them (offer "Create a Tasks table").
  */
-export async function taskTableOf(teamspaceId: string): Promise<TaskTable | null> {
+export async function taskTableOf(teamspaceId: string, reader: User): Promise<TaskTable | null> {
   const dbs = await db
     .select({ id: pages.id, title: pages.title })
     .from(pages)
     .where(and(eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt), eq(pages.accessRestricted, false)));
   const [m] = await db.select().from(teamspaceTaskTables).where(eq(teamspaceTaskTables.teamspaceId, teamspaceId));
   const mapped = m ? dbs.find((d) => d.id === m.tableId) : undefined;
-  const found = mapped ?? pickTasksTable(dbs);
-  if (!found) return null;
+  const open = await openFor(reader, dbs.map((d) => d.id));
+  const found = mapped ?? pickTasksTable(dbs.filter((d) => open.has(d.id)));
+  if (!found || !open.has(found.id)) return null;
   const props = await loadProps(db as never, found.id);
   const auto = autoFieldMap(props);
   const saved = mapped ? m.fieldMap : ({} as schema.TeamspaceFieldMap);
@@ -56,6 +58,9 @@ export async function taskTableOf(teamspaceId: string): Promise<TaskTable | null
   const keep = Object.fromEntries(Object.entries(saved).filter(([k, v]) => k === "fixed" || k === "status_default" || (typeof v === "string" && live.has(v))));
   return { tableId: found.id, title: found.title || "Untitled", source: mapped ? "mapped" : "detected", fieldMap: { ...auto, ...keep, title: auto.title } };
 }
+
+/** Loaded here only: src/server/pages.ts is the web app's. */
+const openFor = async (reader: User, ids: string[]) => (await import("../pages")).openPageIds(reader as never, ids);
 
 async function teamRole(userId: string, teamspaceId: string) {
   const [r] = await db.select({ role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, teamspaceId), eq(teamspaceMembers.userId, userId)));
@@ -76,7 +81,7 @@ export async function setTaskTable(user: User, teamspaceId: string, tableId: str
     return;
   }
   const [t] = await db.select({ id: pages.id, restricted: pages.accessRestricted }).from(pages).where(and(eq(pages.id, uuid.parse(tableId)), eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt)));
-  if (!t || t.restricted) throw new MeetingError("VALIDATION", "Pick a table that belongs to this teamspace.");
+  if (!t || t.restricted || !(await openFor(user, [t.id])).has(t.id)) throw new MeetingError("VALIDATION", "Pick a table that belongs to this teamspace.");
   const fieldMap = { ...autoFieldMap(await loadProps(db as never, t.id)) };
   await db
     .insert(teamspaceTaskTables)
@@ -87,7 +92,7 @@ export async function setTaskTable(user: User, teamspaceId: string, tableId: str
 /** "Create a Tasks table" in the teamspace (the built-in Tasks template), mapped as its task table. Members who can edit may. */
 export async function createTasksTable(user: User, teamspaceId: string) {
   uuid.parse(teamspaceId);
-  const existing = await taskTableOf(teamspaceId);
+  const existing = await taskTableOf(teamspaceId, user);
   if (existing) return existing;
   const role = await teamRole(user.id, teamspaceId);
   if (user.role === "guest" || !role || !["owner", "member"].includes(role)) throw new MeetingError("FORBIDDEN", "You can't add a table in that teamspace. Ask a member who can.");
@@ -106,7 +111,7 @@ export async function createTasksTable(user: User, teamspaceId: string) {
   await setTaskTable(user, teamspaceId, tableId).catch(async () => {
     // A member who isn't an owner can't map; the table is still found by its name.
   });
-  return (await taskTableOf(teamspaceId))!;
+  return (await taskTableOf(teamspaceId, user))!;
 }
 
 /* Review ------------------------------------------------------------------------------------------------------------ */
@@ -129,7 +134,7 @@ export async function reviewActionItems(user: User, meetingId: string, fetchImpl
   const a = await requireMeeting(user, meetingId, "edit", "action_items");
   const items = (await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`)) as ItemRow[];
   const teams = await candidateTeamspaces(user);
-  const tables = new Map<string, TaskTable | null>(await Promise.all(teams.map(async (t) => [t.id, await taskTableOf(t.id)] as const)));
+  const tables = new Map<string, TaskTable | null>(await Promise.all(teams.map(async (t) => [t.id, await taskTableOf(t.id, user)] as const)));
   const members = await db.select({ ts: teamspaceMembers.teamspaceId, userId: teamspaceMembers.userId }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, teams.map((t) => t.id)));
   const ownTs = await meetingTeamspace(a.meeting);
   const teamInfo = await Promise.all(
@@ -288,7 +293,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
   const tables = new Map<string, TaskTable | null>();
   for (const id of new Set(input.items.map((i) => i.teamspaceId))) {
     if (!allowed.has(id)) continue;
-    let t = await taskTableOf(id);
+    let t = await taskTableOf(id, user);
     if (!t && input.createTables?.includes(id)) t = await createTasksTable(user, id).catch(() => null);
     tables.set(id, t);
   }
@@ -369,7 +374,7 @@ export async function mySuggestions(user: User) {
 async function suggestedItem(user: User, itemId: string) {
   const [i] = await db.select().from(meetingActionItems).where(eq(meetingActionItems.id, uuid.parse(itemId)));
   if (!i || i.status !== "suggested" || !i.teamspaceId) throw new MeetingError("NOT_FOUND", "This suggestion was already handled.");
-  const table = await taskTableOf(i.teamspaceId);
+  const table = await taskTableOf(i.teamspaceId, user);
   if (!table) throw new MeetingError("CONFLICT", "That team has no task table any more.");
   if (i.suggestedTo !== user.id && !canEdit((await pageLevel(user, table.tableId))?.level)) throw new MeetingError("FORBIDDEN", "This suggestion isn't yours to accept.");
   return { i, table };
@@ -437,5 +442,7 @@ export async function rowOrigin(rowId: string) {
 /** Databases in a teamspace the person can see, for the admin's "use this table" choice. */
 export async function listTeamspaceTables(user: User, teamspaceId: string) {
   if (!(await mayAdminister(user, uuid.parse(teamspaceId)))) throw new MeetingError("FORBIDDEN", "Only a teamspace owner or an admin can choose its task table.");
-  return db.select({ id: pages.id, title: pages.title }).from(pages).where(and(eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt), eq(pages.accessRestricted, false))).orderBy(asc(pages.title));
+  const all = await db.select({ id: pages.id, title: pages.title }).from(pages).where(and(eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt), eq(pages.accessRestricted, false))).orderBy(asc(pages.title));
+  const open = await openFor(user, all.map((t) => t.id));
+  return all.filter((t) => open.has(t.id));
 }

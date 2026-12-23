@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { testRows, testWorkflow } from "@/server/workflow-actions";
 import { Select } from "./fields";
+import { reach } from "./safe";
 
 type Outcome = Extract<Awaited<ReturnType<typeof testWorkflow>>, { ok: true }>["data"];
 
@@ -28,7 +29,7 @@ export function TestDialog({ workflowId, tableId, stepName, onClose }: { workflo
     start(async () => {
       setError(undefined);
       setResult(undefined);
-      const r = await testWorkflow(workflowId, rowId);
+      const r = await reach(testWorkflow(workflowId, rowId), t("failed"));
       if (r.ok) setResult(r.data);
       else setError(r.error);
     });

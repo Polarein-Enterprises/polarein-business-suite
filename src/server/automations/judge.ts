@@ -105,6 +105,10 @@ export async function judgeRule(rule: RuleShape, shared: Shared = {}): Promise<J
   if (rule.triggerKind !== "enters_view" && (!trigger.propId || own.some((id) => !byId.has(id)))) return broken("column");
   if (rule.triggerKind === "date_reached" && byId.get(trigger.propId!)!.type !== "date") return broken("columnChanged");
   if ((rule.recipients.personProps ?? []).some((id) => byId.get(id)?.type !== "person")) return broken("column");
+  if (rule.triggerKind === "field_changed_to") {
+    const p = byId.get(trigger.propId!)!;
+    if (["select", "status", "multi_select"].includes(p.type) && !p.options.some((o) => o.id === trigger.value)) return broken("option", { column: p.name });
+  }
   const later = await (shared.later ??= onReadIds(db, table.id, props));
   const onRead = own.find((id) => later.has(id) || later.has(byId.get(id)?.config?.progress?.source ?? ""));
   if (onRead) return broken("onRead", { column: byId.get(onRead)!.name });

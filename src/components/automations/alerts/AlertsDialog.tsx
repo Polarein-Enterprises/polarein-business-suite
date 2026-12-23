@@ -36,7 +36,7 @@ const touch = "pointer-coarse:size-11";
 function draftOf(r: Rule): RuleDraft {
   const c = r.config!;
   return {
-    id: r.id, name: r.name, scope: r.scope, triggerKind: r.triggerKind, templateKey: (r.templateKey as RuleDraft["templateKey"]) ?? null,
+    id: r.id, revision: r.revision, name: r.name, scope: r.scope, triggerKind: r.triggerKind, templateKey: (r.templateKey as RuleDraft["templateKey"]) ?? null,
     trigger: c.triggerConfig as RuleDraft["trigger"], filter: (c.filter as RuleDraft["filter"] | null) ?? NO_FILTER,
     recipients: { ...NOBODY, ...c.recipients }, channels: c.channels, slackTarget: c.slackTarget, message: c.messageTemplate ?? "",
   };

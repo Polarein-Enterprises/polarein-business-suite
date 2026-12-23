@@ -229,6 +229,7 @@
       "open": "Open Inbox",
       "none": "Nothing in your Inbox.",
       "unread": "{count} unread",
+      "unreadMany": "99+ unread",
       "allRead": "All read",
       "unreadMark": " · Unread"
     },

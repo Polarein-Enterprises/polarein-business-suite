@@ -20,6 +20,7 @@ import { calcsFor, PERIODS } from "@/lib/views/spec";
 import type { ViewProps } from "../DatabaseView";
 import { popClass, selectClass } from "../toolbar/styles";
 import { ViewBar } from "./cards";
+import { useSettled } from "./use-settled";
 
 const FNS: CalcFn[] = ["count_all", "sum", "average", "median", "min", "max", "count_values", "count_unique", "checked"];
 
@@ -29,6 +30,7 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const chart = useMemo(() => ({ ...resolveChartConfig(spec, state.props), kind: "number" as const, x: undefined }), [spec, state.props]);
 
   const calcId = chartCalcPropId(chart, state.props);
+  // While a new calculation or period is on its way, the last figure stays, dimmed.
   const yProp = chart.y.propId ? state.props.find((p) => p.id === chart.y.propId) : undefined;
   // TB-3: with "Compare with", the figure is this period's, beside the change from the period before.
   const compared = comparisonOf(state.data, { ...spec, chart }, state.props, new Date(), state.data.timeZone);
@@ -49,6 +51,7 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   }, [chart.y.fn, yProp, loc]);
 
   const caption = chart.y.fn === "count_all" ? t("number.rows", { count: compared ? (compared.current ?? 0) : state.data.total }) : t("chart.calcOf", { calc: t(`calc.${chart.y.fn}`), name: yProp?.name ?? "…" });
+  const { shown, applying } = useSettled(JSON.stringify([chart.y, chart.compare]), state.data, { numVal, format, caption, compared, compare: chart.compare, key: `${chart.y.fn}:${chart.y.propId ?? ""}` });
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch, kind: "number", x: undefined } });
 
   return (
@@ -130,18 +133,18 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
           </RP.Portal>
         </RP.Root>
       </ViewBar>
-      <div className="py-6">
-        <BigNumber key={`${chart.y.fn}:${chart.y.propId ?? ""}`} value={numVal ?? "–"} format={format}>
-          {caption}
+      <div aria-busy={applying} className={applying ? "py-6 opacity-50 transition-opacity" : "py-6 transition-opacity"}>
+        <BigNumber key={shown.key} value={shown.numVal ?? "–"} format={shown.format}>
+          {shown.caption}
         </BigNumber>
-        {compared && chart.compare ? (
+        {shown.compared && shown.compare ? (
           <p className="num mt-2 text-sm text-ink-3">
-            {compared.previous === null || compared.current === null
-              ? t("number.noPrevious", { period: chart.compare.period })
+            {shown.compared.previous === null || shown.compared.current === null
+              ? t("number.noPrevious", { period: shown.compare.period })
               : t("number.change", {
-                  period: chart.compare.period,
-                  change: `${compared.current > compared.previous ? "+" : compared.current < compared.previous ? "−" : ""}${format(Math.abs(compared.current - compared.previous))}`,
-                  previous: format(compared.previous),
+                  period: shown.compare.period,
+                  change: `${shown.compared.current > shown.compared.previous ? "+" : shown.compared.current < shown.compared.previous ? "−" : ""}${shown.format(Math.abs(shown.compared.current - shown.compared.previous))}`,
+                  previous: shown.format(shown.compared.previous),
                 })}
           </p>
         ) : null}

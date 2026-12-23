@@ -18,6 +18,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { SETTINGS_FROM } from "./SettingsShortcut";
+import { mayLeave } from "@/lib/leave-guard";
 import { Avatar } from "@/components/ui/Avatar";
 
 const row =
@@ -52,7 +53,7 @@ const allHits = (role: OrgRole): SettingsHit[] => [
 /** Leave Settings: back to the page you opened it from, else Home. */
 function useLeave() {
   const router = useRouter();
-  return () => router.push(sessionStorage.getItem(SETTINGS_FROM) ?? "/");
+  return () => void (mayLeave() && router.push(sessionStorage.getItem(SETTINGS_FROM) ?? "/"));
 }
 
 export function SettingsShell({ me, org, role, developer, extraOrg = [], support = "", children }: Props) {

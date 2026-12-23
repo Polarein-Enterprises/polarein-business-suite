@@ -6,6 +6,7 @@
  * Archive: meta.json, then rows/<table>/<n>.jsonl in manifest order, then files/<storage_key>, then end.json (counts and checksums).
  * ponytail: meeting audio is not carried (HANDOFF rule 15: recordings are never kept), only its rows.
  */
+import { refusalDigest } from "../../lib/refusal";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
 import { mkdir, open, readdir, realpath, rename, rm, stat, statfs, unlink } from "node:fs/promises";
@@ -24,6 +25,7 @@ export type Sql = ReturnType<typeof postgres>;
 export type Who = { id: string; workspaceId: string };
 /** A refusal to show the person as it is. */
 export class ExportError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
   name = "ExportError";
 }
 

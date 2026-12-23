@@ -43,7 +43,7 @@ export function TableSummary({ sync, statusLabel, showProgress = true }: { sync:
           {cancelled ? <span className="text-ink-3"> {t("cancelledNote")}</span> : null}
         </p>
       ) : null}
-      <p className="text-sm text-ink-3">{t("fromTable", { title: sync.table.title })} {link}</p>
+      {sync.table ? <p className="text-sm text-ink-3">{t("fromTable", { title: sync.table.title })} {link}</p> : null}
     </div>
   );
 }

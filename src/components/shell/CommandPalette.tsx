@@ -22,6 +22,7 @@ import { parseQuickAdd, parseQuickDate } from "@/lib/calendar/quick-add";
 import { CALENDAR_COMMANDS, GO_TO_DATE_PREFIX, calendarDateHref, dateCommandLabel, describeWhen } from "@/components/calendar/palette-commands";
 import type { NewItemDraft } from "@/lib/calendar/contracts";
 import { CHOICES } from "@/lib/appearance";
+import { mayLeave } from "@/lib/leave-guard";
 import type { SearchHit } from "@/lib/search";
 import { formatKeys, isMac, keysOf, PALETTE_EVENT, shortcutFor, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
 import { openSend } from "@/components/share/SendDialog";
@@ -62,7 +63,7 @@ export function CommandPalette() {
   const [cal, setCal] = useState<{ zone: string } | null>(null);
   const commandMode = q.startsWith(">");
 
-  const go = (href: string) => router.push(href);
+  const go = (href: string) => void (mayLeave() && router.push(href));
   const make = async (kind: "page" | "table") => {
     const r = kind === "page" ? await createPage({}) : await createDatabase({ template: "blank" });
     if (!r.ok) return toast.show(r.error);

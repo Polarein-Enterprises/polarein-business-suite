@@ -112,6 +112,8 @@ Free and on this server: nothing leaves the machine unless you switch Groq on. f
 | `GROQ_API_KEY` | Off by default. With a key, audio goes to Groq (`whisper-large-v3`) and our own engine takes over at its limits or errors. The audio leaves this server: tell people before switching it on |
 | `SHERPA_SEGMENTATION_MODEL`, `SHERPA_EMBEDDING_MODEL`, `SHERPA_VAD_MODEL` | Voice separation, voice profiles, pause detection |
 | `SPEAKER_LIVE_THRESHOLD`, `VOICE_MATCH_THRESHOLD` | 0.5 and 0.55 |
+| `SHERPA_DIARIZE_MODEL` | The model that decides who spoke (WeSpeaker ResNet34). Missing file: `SHERPA_EMBEDDING_MODEL` is used. Voice profiles always use `SHERPA_EMBEDDING_MODEL`, so existing profiles stay valid. On an installed server run `polarein speech-models` (or `scripts/setup-transcription.sh`) once after updating |
+| `SHERPA_CLUSTER_THRESHOLD` | Higher means fewer speakers. Default 0.8 with the model above, 0.5 without |
 | `PBS_COLLAB_MEMORY` | Memory limit of the collab container |
 
 **If it fails** the meeting shows as failed with the reason, the audio is kept, and Try again transcribes it. Kept audio is in the owner's and admins' reminder with its age and size. PBS never deletes it by itself.

@@ -487,6 +487,9 @@ export function createWhisper(): SpeechProvider {
               }
             if (wantSpeakers && diarizationAvailable() && segments.length) {
           segments = splitLines(segments);
+          // Separation gets a clock of its own: on a slow server it takes about as long as the recording, and must
+          // not cost the finished transcript.
+          job.startedAt = Date.now();
               try {
                 const turns = await speakerTurns(wav, durationMs, { expected: expectedSpeakers, signal: job.abort.signal });
                 return { state: 'done', segments: assignSpeakers(splitAtTurns(segments, turns), turns) };

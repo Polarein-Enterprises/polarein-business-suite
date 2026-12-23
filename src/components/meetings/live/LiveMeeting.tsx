@@ -31,11 +31,13 @@ import { acquireCallAudio, acquireCapture, takePendingCapture, type CaptureMode 
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import type { PlatformId } from "@/lib/integrations";
 import { connectGateway, LiveRecorder, type Channel, type GatewayMessage, type SocketState } from "./recorder";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 type MyNotesProps = { meetingId: string; version: number; content: Record<string, unknown>[]; sections: string[]; live?: boolean; fail: (m: string) => void };
 const MyNotes = dynamic(() => import("../meeting/Notes").then((m) => m.MyNotes), { ssr: false, loading: () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup> }) as ComponentType<MyNotesProps & RefAttributes<NotesHandle>>;
 
 export function LiveMeeting({ view, header, fail }: { view: View; header: HeaderRender; fail: (m: string) => void }) {
+  const errText = useErrorText();
   const t = useTranslations("meetings.live");
   const tl = useTranslations("meetings.language");
   const captureText = useCaptureText();
@@ -176,7 +178,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
       setLost(null);
       setCallOn(true);
     } catch (e) {
-      setCallMsg((e as Error).message);
+      setCallMsg(errText(e));
     }
   };
 
@@ -206,7 +208,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
         /* not remembered */
       }
     } catch (e) {
-      fail(captureText((e as Error).message));
+      fail(captureText(errText(e)));
     }
   };
 
@@ -215,7 +217,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     try {
       await startCapture(await acquireCapture("in_person" as CaptureMode));
     } catch (e) {
-      setResumeError((e as Error).message);
+      setResumeError(errText(e));
     }
   };
 
@@ -254,7 +256,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
       else await recorder.current.reattach("mic", (await acquireCapture("in_person")).mic);
       setLost(null);
     } catch (e) {
-      fail(captureText((e as Error).message));
+      fail(captureText(errText(e)));
     }
   };
 

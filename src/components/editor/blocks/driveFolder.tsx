@@ -8,7 +8,7 @@
 import { createReactBlockSpec } from "@blocknote/react";
 import { useTranslations } from "next-intl";
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { attachOnce, DriveApiContext, DriveCardView, primeDriveCard } from "@/components/drive/DriveCards";
+import { attachOnce, DriveApiContext, DriveCardView, HeightHandle, primeDriveCard } from "@/components/drive/DriveCards";
 import { FileIcon, FolderIcon } from "@/components/drive/drive-icons";
 import { KIND_LABEL, NewGoogleFileDialog, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { Button } from "@/components/ui/Button";
@@ -19,7 +19,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { DisabledReason, Tooltip } from "@/components/ui/Tooltip";
 import { IconArrowUpRight, IconChevronRight, IconLink, IconMore, IconRefresh, IconUpload } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
-import { openInGoogle, type DriveItem, type DriveListing } from "@/lib/drive";
+import { CHANGE_FOLDER_EVENT, openInGoogle, type DriveItem, type DriveListing } from "@/lib/drive";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
 import { browserToday } from "@/components/drive/app-text";
@@ -29,6 +29,7 @@ import { uploadDestinationOptions } from "@/server/drive-upload-actions";
 import type { DriveResult } from "@/server/google/drive-action";
 import type { FolderBlockResult, FolderCrumb } from "@/server/google/drive-folder-block";
 import { HostPageContext } from "../components/ComponentBlock";
+import { errorText } from "@/lib/refusal";
 
 const DrivePicker = lazy(() => import("@/components/drive/DrivePicker").then((m) => ({ default: m.DrivePicker })));
 type Sort = "name" | "modified";
@@ -95,7 +96,7 @@ function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view
   );
 }
 
-export function FolderBody({ linkId, view, sort, toolbar = true, pageId, canAdd, onView, onSort, onAdd, onPlace, api = REAL }: { linkId: string; view: View; sort: Sort; /** "Show toolbar" (GW-8): Upload here, New and Refresh. */ toolbar?: boolean; pageId: string | null; canAdd: boolean; onView: (v: View) => void; onSort: (s: Sort) => void; onAdd: (file: DriveItem) => Promise<string | null>; /** puts the new file on the page (GW-11) */ onPlace?: (c: Created) => void; api?: FolderApi }) {
+export function FolderBody({ linkId, view, sort, toolbar = true, height = 0, onHeight, pageId, canAdd, onView, onSort, onAdd, onPlace, api = REAL }: { linkId: string; view: View; sort: Sort; /** "Show toolbar" (GW-8): Upload here, New and Refresh. */ toolbar?: boolean; /** The dragged height; 0 follows the content. */ height?: number; /** Missing: this viewer can't resize. */ onHeight?: (h: number) => void; pageId: string | null; canAdd: boolean; onView: (v: View) => void; onSort: (s: Sort) => void; onAdd: (file: DriveItem) => Promise<string | null>; /** puts the new file on the page (GW-11) */ onPlace?: (c: Created) => void; api?: FolderApi }) {
   const t = useTranslations("editor.driveFolder");
   const tKind = useTranslations("drive.kind");
   const driveApi = useContext(DriveApiContext);
@@ -113,6 +114,11 @@ export function FolderBody({ linkId, view, sort, toolbar = true, pageId, canAdd,
   const seq = useRef(0);
   const at = useRef(0);
   const sub = trail.length ? trail[trail.length - 1].id : null;
+  const box = useRef<HTMLDivElement>(null);
+  const [drawn, setDrawn] = useState(height); // while dragging, and until the block prop comes back
+  const [natural, setNatural] = useState(0);
+  useEffect(() => setDrawn(height), [height]);
+  useEffect(() => setNatural(box.current?.offsetHeight ?? 0), [data, items]);
 
   const load = useCallback(async (o: { cursor?: string | null; fresh?: boolean } = {}) => {
     const n = ++seq.current;
@@ -161,7 +167,7 @@ export function FolderBody({ linkId, view, sort, toolbar = true, pageId, canAdd,
     try {
       for (const f of list) await uploadToDriveFolder(f, pageId, folder); // the helper shows the reason (25 MB cap, no access) itself
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("uploadFailed"));
+      setError(errorText(e, t("uploadFailed")));
     } finally {
       setUploading(false);
       if (pick.current) pick.current.value = "";
@@ -173,7 +179,8 @@ export function FolderBody({ linkId, view, sort, toolbar = true, pageId, canAdd,
   const googleUrl = openInGoogle(`https://drive.google.com/drive/folders/${sub ?? open ?? ""}`, null);
   const crumbs = [{ id: "", name: root }, ...trail];
   return (
-    <div className="overflow-hidden rounded-lg border border-line bg-canvas">
+    <>
+    <div ref={box} className={cx("overflow-hidden rounded-lg border border-line bg-canvas", drawn && "flex flex-col")} style={drawn ? { height: drawn } : undefined}>
       <div className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1">
         <nav aria-label={t("path")} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto max-[767px]:basis-full">
           <ServiceLogo id="google_drive" size={16} decorative className="mx-1 shrink-0" />
@@ -216,16 +223,18 @@ export function FolderBody({ linkId, view, sort, toolbar = true, pageId, canAdd,
         ) : null}
       </div>
       {error ? <p role="alert" className="px-3 py-2 text-sm text-danger-ink">{error}</p> : null}
-      <div aria-busy={busy}>
+      <div aria-busy={busy} className={drawn ? "min-h-0 flex-1 overflow-y-auto" : undefined}>
         <Rows items={items} view={view} canAdd={canAdd} onOpen={(i) => setTrail([...trail, { id: i.id, name: i.name }])} onAdd={async (i) => setError(await onAdd(i))} />
       </div>
       {making && pageId ? <NewGoogleFileDialog open onOpenChange={(o) => !o && setMaking(null)} pageId={pageId} initialKind={making.kind} fixedFolder={making.folder} onCreated={(c) => (onPlace?.(c), void load({ fresh: true }))} /> : null}
       {next ? <div className="border-t border-line p-1.5 text-center"><Button size="sm" variant="ghost" className="max-[767px]:h-11" loading={busy} onClick={() => void load({ cursor: next })}>{t("showMore")}</Button></div> : null}
     </div>
+    {onHeight ? <HeightHandle label={t("height")} value={drawn || natural} onChange={setDrawn} onCommit={onHeight} /> : null}
+    </>
   );
 }
 
-function DriveFolderView({ block, editor }: { block: { id: string; props: { linkId: string; name: string; view: string; sort: string; show_toolbar: boolean } }; editor: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function DriveFolderView({ block, editor }: { block: { id: string; props: { linkId: string; name: string; view: string; sort: string; show_toolbar: boolean; height: number } }; editor: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const t = useTranslations("editor.driveFolder");
   const pageId = useContext(HostPageContext);
   const api = useContext(DriveApiContext);
@@ -235,7 +244,12 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
   const { linkId } = block.props;
   const view: View = block.props.view === "grid" ? "grid" : "list";
   const sort: Sort = block.props.sort === "modified" ? "modified" : "name";
-  const set = (props: Record<string, string>) => editable && editor.updateBlock(block, { props });
+  useEffect(() => {
+    const open = (e: Event) => (e as CustomEvent<string>).detail === block.id && setPicking(true);
+    window.addEventListener(CHANGE_FOLDER_EVENT, open);
+    return () => window.removeEventListener(CHANGE_FOLDER_EVENT, open);
+  }, [block.id]);
+  const set = (props: Record<string, string | number>) => editable && editor.updateBlock(block, { props });
 
   const picker = editable && picking ? (
     <Suspense fallback={null}>
@@ -271,7 +285,7 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
   return (
     <div className="w-full" contentEditable={false}>
       {linkId ? (
-        <FolderBody linkId={linkId} view={view} sort={sort} toolbar={block.props.show_toolbar !== false} pageId={pageId} canAdd={editable} onView={(v) => set({ view: v })} onSort={(s) => set({ sort: s })} onAdd={addToPage} onPlace={place} />
+        <FolderBody key={linkId} linkId={linkId} view={view} sort={sort} toolbar={block.props.show_toolbar !== false} height={block.props.height} onHeight={editable ? (height) => set({ height }) : undefined} pageId={pageId} canAdd={editable} onView={(v) => set({ view: v })} onSort={(s) => set({ sort: s })} onAdd={addToPage} onPlace={place} />
       ) : editable ? (
         <Button variant="secondary" className="max-[767px]:h-11" onClick={() => setPicking(true)}>
           <ServiceLogo id="google_drive" size={16} decorative /> {t("add")}
@@ -286,7 +300,7 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
 }
 
 export const driveFolderBlock = createReactBlockSpec(
-  { type: "drive_folder", propSchema: { linkId: { default: "" }, name: { default: "" }, view: { default: "list" }, sort: { default: "name" }, show_toolbar: { default: true } }, content: "none" },
+  { type: "drive_folder", propSchema: { linkId: { default: "" }, name: { default: "" }, view: { default: "list" }, sort: { default: "name" }, show_toolbar: { default: true }, height: { default: 0 } }, content: "none" },
   {
     render: ({ block, editor }) => <DriveFolderView block={block} editor={editor} />,
     toExternalHTML: ({ block }) => <p>{block.props.name || "Drive folder"}</p>,

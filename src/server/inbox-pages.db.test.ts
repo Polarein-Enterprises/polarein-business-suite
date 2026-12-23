@@ -85,6 +85,16 @@ test("inbox pages: folded targets, order, 30 a page, mark all per tab, trashed p
     assert.equal(after.total, 35);
     assert.ok(after.items.every((i) => i.trashed));
     assert.equal((await I.expandInboxItem(fold))[0].trashed, true);
+
+    // Past a hundred the counts stop ("99+"), found behind hundreds of items bob can't open; he still never sees those.
+    const many = (n: number, pageId: string, tag: string, at: number) =>
+      db.insert(notifications).values(Array.from({ length: n }, (_, i) => ({ workspaceId: A.id, userId: bob.id, actorId: alice.id, pageId, kind: "mention" as const, sourceId: `${tag}:${i}`, createdAt: new Date(t0 + at + i), updatedAt: new Date(t0 + at + i) })));
+    await many(130, P.id, "old", 100_000);
+    await many(1100, hidden.id, "hidden", 200_000);
+    assert.equal(await I.getUnreadCount(), 100);
+    const big = await I.listInbox();
+    assert.deepEqual([big.total, big.unread, big.items.length], [100, 100, 30]);
+    assert.ok(big.items.every((i) => i.pageId !== hidden.id));
   } finally {
     await w.cleanup();
   }

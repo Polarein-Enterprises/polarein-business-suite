@@ -14,6 +14,7 @@ import { useUserLocale } from "@/i18n/user-locale";
 import { formatDateTime } from "@/lib/format";
 import { listMeetings, searchMeetings } from "@/server/meeting-actions";
 import { IconMeetings } from "@/components/ui/icons";
+import { useLivePage } from "../live-page";
 
 type Pick = { id: string; title: string; heldAt: string };
 /** "22 Dec 2026, 3:30 pm" in the browser's locale and zone, unless the person chose otherwise. */
@@ -59,6 +60,10 @@ function MeetingPicker({ onPick }: { onPick: (m: Pick) => void }) {
 function MeetingChip({ meetingId, title, heldAt }: { meetingId: string; title: string; heldAt: string }) {
   const t = useTranslations("editor.meetingLink");
   const when = useWhen();
+  const page = useLivePage(meetingId);
+  const tm = useTranslations("editor.mention");
+  if (!page) return <span className="pbs-link-to-page text-ink-3" contentEditable={false}>{page === null ? tm("cantOpen") : "…"}</span>;
+  title = page.title;
   return (
     <Link href={`/meetings/${meetingId}`} className="pbs-link-to-page" contentEditable={false} draggable={false}>
       <IconMeetings size={15} aria-hidden />

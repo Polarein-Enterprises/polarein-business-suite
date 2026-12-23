@@ -7,11 +7,17 @@
  */
 import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
+
+// Who may open a task table is judged by src/server/pages.ts, the web app's: its "server-only" guard is stubbed here.
+const req = createRequire(`${process.cwd()}/src/server/x.ts`);
+const guard = req.resolve("server-only");
+req.cache[guard] = { id: guard, filename: guard, loaded: true, exports: {} } as never;
 
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
@@ -114,7 +120,7 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     delete process.env.ANTHROPIC_BASE_URL;
 
     // 3. Task tables: found by name (A), created on request (B, mapped), none (D), missing (C is detected but read-only for me).
-    assert.equal(await tasks.taskTableOf(A.id), null);
+    assert.equal(await tasks.taskTableOf(A.id, me), null);
     const tA = await tasks.createTasksTable(me, A.id);
     assert.equal(tA.title, "Tasks");
     assert.equal(tA.source, "mapped", "the owner's create also maps it");
@@ -122,11 +128,11 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     const tB = await tasks.createTasksTable(me, B.id);
     const tCid = (await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: C.id, kind: "database", title: "Tasks", position: "a0", createdBy: ownerC.id }).returning())[0].id;
     for (const [i, n] of ["Name", "Assignee", "Due"].entries()) await db.insert(databaseProps).values({ databasePageId: tCid, name: n, type: ["title", "person", "date"][i] as "title", position: `a${i}` });
-    assert.equal((await tasks.taskTableOf(C.id))?.source, "detected");
-    assert.equal(await tasks.taskTableOf(D.id), null);
+    assert.equal((await tasks.taskTableOf(C.id, me))?.source, "detected");
+    assert.equal(await tasks.taskTableOf(D.id, me), null);
     await assert.rejects(tasks.createTasksTable(guest, D.id), /can't add a table/);
     const salary = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: D.id, kind: "database", title: "Tasks salaries", position: "a0", createdBy: me.id, accessRestricted: true }).returning();
-    assert.equal(await tasks.taskTableOf(D.id), null, "a restricted table is never offered");
+    assert.equal(await tasks.taskTableOf(D.id, me), null, "a restricted table is never offered");
     void salary;
 
     // 4. Review suggests teams; the confirmer edits.
@@ -197,7 +203,7 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     assert.match(noTable.results[0].error!, /no Tasks table/);
     const made = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i4.id, teamspaceId: D.id, ownerUserId: null }], createTables: [D.id] });
     assert.equal(made.results[0].ok, true, "Create a Tasks table, then the task");
-    assert.equal((await tasks.taskTableOf(D.id))?.title, "Tasks");
+    assert.equal((await tasks.taskTableOf(D.id, me))?.title, "Tasks");
 
     // 7. The strip: today's meeting rows only; saved views untouched.
     const spec = { type: "table", sorts: [{ propId: "x", dir: "asc" }] };

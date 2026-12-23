@@ -2768,6 +2768,7 @@ export const workflowRuns = pgTable(
   (t) => [
     uniqueIndex("workflow_runs_trigger").on(t.workflowId, t.triggerKey),
     index("workflow_runs_recent").on(t.workflowId, t.startedAt.desc()),
+    index("workflow_runs_row").on(t.workflowId, t.rowId, t.startedAt).where(sql`${t.rowId} is not null`),
     index("workflow_runs_waiting_row").on(t.rowId).where(sql`${t.status} = 'waiting'`),
     index("workflow_runs_ws").on(t.workspaceId),
     check("workflow_runs_status_check", sql`${t.status} in ('running','waiting','done','failed','cancelled')`),
@@ -2819,4 +2820,17 @@ export const tableWorkValues = pgTable(
     becomes: jsonb("becomes"),
   },
   (t) => [index("table_work_values_was").on(t.workId, sql`md5(${t.was}::text)`), index("table_work_values_table").on(t.tableId), index("table_work_values_ws").on(t.workspaceId)],
+);
+
+/** 7.2: the fields large tables were filtered or sorted by (server/view-indexes.ts makes their indexes). */
+export const viewIndexes = pgTable(
+  "view_indexes",
+  {
+    databaseId: uuid("database_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    field: text("field").notNull(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    timeZone: text("time_zone").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.databaseId, t.field] })],
 );

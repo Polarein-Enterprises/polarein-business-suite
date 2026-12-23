@@ -14,6 +14,7 @@ import { Field, Input, selectClass, Textarea } from "@/components/ui/Input";
 import { Switch } from "@/components/ui/Switch";
 import { IconCheck, IconCopy } from "@/components/ui/icons";
 import { apiPickerData, apiTokenActivity, saveApiSwitches } from "./api-screen-actions";
+import { errorText } from "@/lib/refusal";
 
 type Tok = Omit<ApiTokenView, "expiresAt" | "lastUsedAt" | "revokedAt" | "createdAt"> & { expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null; createdAt: string };
 type Picker = Awaited<ReturnType<typeof apiPickerData>>;
@@ -24,7 +25,7 @@ const here = () => Intl.DateTimeFormat().resolvedOptions();
 /** An error's own words, else "Something went wrong". */
 function useErrorText() {
   const t = useTranslations("settings.api");
-  return (e: unknown) => (e instanceof Error && e.message ? e.message : t("somethingWentWrong"));
+  return (e: unknown) => errorText(e, t("somethingWentWrong"));
 }
 const EXPIRY_DAYS = [30, 90, 365];
 

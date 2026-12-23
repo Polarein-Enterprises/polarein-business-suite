@@ -45,6 +45,7 @@
     "gaveUp": "This alert couldn't be sent."
   },
   "alertBroken": {
+    "option": "The option of {column} it waits for was deleted.",
     "column": "A column this alert uses was deleted.",
     "columnChanged": "A column this alert uses changed. Save the alert again.",
     "view": "The view this alert watches was deleted.",

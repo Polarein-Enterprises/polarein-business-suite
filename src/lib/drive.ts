@@ -134,3 +134,6 @@ export function drivePreviewAddress(kind: DrivePreview, id: string, email?: stri
   if (email) u.searchParams.set("authuser", email);
   return u.toString();
 }
+
+/** "Change folder" in a Drive folder block's menu (editor/menus.tsx) opens that block's picker (GW-8). */
+export const CHANGE_FOLDER_EVENT = "pbs:drive-change-folder";

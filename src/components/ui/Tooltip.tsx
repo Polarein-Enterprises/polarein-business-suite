@@ -14,6 +14,9 @@ export interface TooltipProps {
   children: ReactNode;
   /** Delay in ms before showing; Radix default is too slow for a dense UI. */
   delay?: number;
+  /** Controlled, for a trigger that also opens it on tap. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** Wrap the app (or a page) once; Tooltip also works without it. */
@@ -25,10 +28,10 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function Tooltip({ content, shortcut, side = "top", align = "center", children, delay }: TooltipProps) {
+export function Tooltip({ content, shortcut, side = "top", align = "center", children, delay, open, onOpenChange }: TooltipProps) {
   return (
     <RT.Provider delayDuration={delay ?? 350} skipDelayDuration={200}>
-      <RT.Root>
+      <RT.Root open={open} onOpenChange={onOpenChange}>
         <RT.Trigger asChild>{children}</RT.Trigger>
         <RT.Portal>
           <RT.Content

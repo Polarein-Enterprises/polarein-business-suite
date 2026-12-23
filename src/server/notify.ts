@@ -84,7 +84,7 @@ export type NotifyInput = {
   /** 7.9: this item only goes out on these, as far as the person's own choices allow. Left out: their choices alone. */
   channels?: ("push" | "email")[];
   /** An item counting rows (7.9 "N rows"): folding adds `params.rows` and this writes the title for the sum. */
-  foldRows?: (rows: number) => string;
+  foldRows?: (since: Date) => Promise<{ rows: number; title: string }>;
   /** Extra ids for the Inbox to open at (thread_id, comment_id, ...). Merged into `params`. */
   params?: Record<string, string | number | boolean | null>;
   /** The same sourceId again: skip (default) or refresh the item (read and archived cleared, delivery re-planned: a repeated review request). */
@@ -143,10 +143,7 @@ export async function notify(sql: Sql, i: NotifyInput): Promise<NotifyResult> {
       if (open && shouldFold({ groupKey: open.group_key, readAt: open.read_at, archivedAt: open.archived_at, createdAt: at(open.created_at), updatedAt: at(open.updated_at) }, i.groupKey, now)) {
         if (i.targetId && open.params.target_ids?.includes(i.targetId)) return { ok: false, skipped: "duplicate" }; // the same target again is a replay
         const next = foldInto({ groupCount: open.group_count, params: open.params as { target_ids?: string[] } }, i.targetId);
-        if (i.foldRows) {
-          const rows = Number(open.params.rows ?? 0) + Number(i.params?.rows ?? 0);
-          Object.assign(next.params, { rows, title: i.foldRows(rows) });
-        }
+        if (i.foldRows) Object.assign(next.params, await i.foldRows(at(open.created_at)));
         await tx`update notifications set group_count = ${next.groupCount}, params = ${JSON.stringify(next.params)}::text::jsonb, updated_at = ${iso(now)} where id = ${open.id}`;
         return { ok: true, id: open.id, folded: true };
       }

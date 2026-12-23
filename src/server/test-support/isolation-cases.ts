@@ -615,7 +615,7 @@ export const ACTION_CASES: Record<string, Case> = {
     enableSubItems: id("db2"),
     enableDependencies: id("db2"),
   }),
-  ...server("row-assign-actions", { peopleWhoCantOpen: c((o) => [o.row, [o.member]]) }),
+  ...server("row-assign-actions", { alertSharedAssignees: c((o) => [o.row, [o.member]]), peopleWhoCantOpen: c((o) => [o.row, [o.member]]) }),
   ...server("reminder-actions", {
     getDateReminder: c((o) => [o.row, o.pDate]),
     setDateReminder: c((o) => [o.row, o.pDate, 1440]),

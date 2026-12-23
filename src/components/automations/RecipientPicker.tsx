@@ -4,6 +4,7 @@
  * 7.9: who to tell (the `Recipients` shape of lib/automations/types). Used by alert rules and by a workflow's notify step:
  * nothing here knows about either. Text: messages/en/alerts.json ("form").
  */
+import { IconClose } from "@/components/ui/icons";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import { cx } from "@/components/ui/cx";
@@ -51,13 +52,22 @@ export function RecipientPicker({ value, onChange, columns, people, client = tru
   client?: boolean;
 }) {
   const t = useTranslations("alerts.form");
+  // A deleted column or a person who left stays as a chip that can be taken off, or the rule could never be saved again.
+  const lostColumns = value.personProps.filter((id) => !columns.some((c) => c.id === id));
+  const lostPeople = value.userIds.filter((id) => !people.some((p) => p.id === id));
   return (
     <div className="flex flex-col gap-3">
-      {columns.length ? (
+      {columns.length || lostColumns.length ? (
         <ChipGroup label={t("columns")}>
           {columns.map((c) => (
             <Chip key={c.id} on={value.personProps.includes(c.id)} onClick={() => onChange({ ...value, personProps: flip(value.personProps, c.id) })}>
               {c.name}
+            </Chip>
+          ))}
+          {lostColumns.map((id) => (
+            <Chip key={id} on title={t("remove")} onClick={() => onChange({ ...value, personProps: flip(value.personProps, id) })}>
+              {t("goneColumn")}
+              <IconClose className="size-3.5" aria-hidden />
             </Chip>
           ))}
         </ChipGroup>
@@ -79,6 +89,12 @@ export function RecipientPicker({ value, onChange, columns, people, client = tru
           {people.map((p) => (
             <Chip key={p.id} on={value.userIds.includes(p.id)} onClick={() => onChange({ ...value, userIds: flip(value.userIds, p.id) })}>
               {p.name}
+            </Chip>
+          ))}
+          {lostPeople.map((id) => (
+            <Chip key={id} on title={t("remove")} onClick={() => onChange({ ...value, userIds: flip(value.userIds, id) })}>
+              {t("gonePerson")}
+              <IconClose className="size-3.5" aria-hidden />
             </Chip>
           ))}
         </ChipGroup>

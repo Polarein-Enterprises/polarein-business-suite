@@ -4,9 +4,9 @@
  * `unreadCount` is the Inbox's own rule: unread, not archived, only pages the person can still open (items on a trashed page stay, as in the list).
  */
 import postgres from "postgres";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, desc } from "drizzle-orm";
 import { db, schema } from "../db";
-import { visibleNotices } from "./visible";
+import { COUNT_CAP, firstVisible } from "./visible";
 import type { CurrentUser } from "../session";
 
 type Fn = () => void;
@@ -67,12 +67,19 @@ export async function closeHub() {
   await h?.pg.end();
 }
 
+/** My unread items; COUNT_CAP stands for "that many or more" (shown as "99+"). Read newest first, a chunk at a time, until known. */
 export async function unreadCount(user: CurrentUser): Promise<number> {
   const n = schema.notifications;
-  // ponytail: reads the unread rows to apply today's access; count in SQL if inboxes reach thousands of unread items.
-  const rows = await db
-    .select({ pageId: n.pageId, kind: n.kind, detail: n.detail })
-    .from(n)
-    .where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(n.archivedAt)));
-  return (await visibleNotices(user, rows)).length;
+  let count = 0;
+  for (let at = 0; ; at += 500) {
+    const rows = await db
+      .select({ id: n.id, pageId: n.pageId, kind: n.kind, detail: n.detail, params: n.params })
+      .from(n)
+      .where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(n.archivedAt)))
+      .orderBy(desc(n.createdAt), n.id)
+      .limit(500)
+      .offset(at);
+    count += (await firstVisible(user, rows, COUNT_CAP - count)).length;
+    if (count >= COUNT_CAP || rows.length < 500) return count;
+  }
 }

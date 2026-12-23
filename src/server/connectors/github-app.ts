@@ -67,9 +67,9 @@ export async function claimableAccount(
 
 /**
  * Whether this GitHub user may write to the repository. The webhook doesn't say (author_association is not a permission),
- * so GitHub is asked, with an installation token made for this one question and kept nowhere. Anything but a clear yes is no.
+ * so GitHub is asked, with an installation token made for this one question and kept nowhere. Null: GitHub couldn't be asked.
  */
-export async function canWrite(installationId: string, repository: string, login: string, deps: PinnedDeps = outbound): Promise<boolean> {
+export async function canWrite(installationId: string, repository: string, login: string, deps: PinnedDeps = outbound): Promise<boolean | null> {
   if (!/^\d+$/.test(installationId) || !/^[\w.-]+\/[\w.-]+$/.test(repository) || !/^[\w-]+(\[bot\])?$/.test(login)) return false;
   try {
     const made = await pinnedRequest(`${API}/app/installations/${installationId}/access_tokens`, {
@@ -79,12 +79,13 @@ export async function canWrite(installationId: string, repository: string, login
       timeoutMs: 4000,
     }, deps);
     const token = (JSON.parse(made.body.toString()) as { token?: unknown }).token;
-    if (made.status !== 201 || typeof token !== "string") return false;
+    if (made.status !== 201 || typeof token !== "string") return null;
     const res = await pinnedRequest(`${API}/repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`, { headers: { ...headers, authorization: `Bearer ${token}` }, timeoutMs: 4000 }, deps);
     const permission = (JSON.parse(res.body.toString()) as { permission?: unknown }).permission;
+    if (res.status !== 200 && res.status !== 404) return null;
     return res.status === 200 && (permission === "admin" || permission === "write");
   } catch {
-    return false;
+    return null;
   }
 }
 

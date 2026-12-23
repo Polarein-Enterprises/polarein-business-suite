@@ -1,5 +1,5 @@
 /* 7.9 AU-1, AU-6 sends one alert to the people resolveRecipients kept. Loaded by the collab process: no "server-only" import. */
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, arrayContains, eq, gte, inArray, isNull } from "drizzle-orm";
 import { renderTemplate, templateFields, type Channel, type SlackTarget } from "../../lib/automations/types";
 import { progressConfig, progressOf } from "../../lib/props/more";
 import { REGISTRY, textOf } from "../../lib/props/registry";
@@ -17,8 +17,9 @@ import { groupKeys } from "../../lib/notify/folding";
 import type { AlertSubject, Recipient } from "./recipients";
 import { currentRow } from "./recipients";
 import { loadTable, type Snapshot, type Table } from "./judge";
+import { askEachTime, type RowAccess } from "./row-access";
 
-const { pages, rowLinks, users, workspaces } = schema;
+const { alertRuleFires, pages, rowLinks, users, workspaces } = schema;
 
 export type AlertMessage = {
   workspaceId: string;
@@ -44,6 +45,8 @@ export type AlertMessage = {
   ruleId?: string;
   /** Who a Slack channel post speaks for (the rule's creator): nothing they can't see is posted. */
   createdBy?: string;
+  /** The tick's memory of who can open what (row-access.ts). */
+  access?: RowAccess;
 };
 
 /** Slack's transport, for tests (a local fake). */
@@ -89,6 +92,15 @@ async function cellText(p: Prop, row: Snapshot, ctx: { people: Map<string, { nam
   return textOf(p, value, ctx);
 }
 
+/** How many different rows an unread "N rows" item stands for: those told about since it was made, and these. */
+async function rowsSince(ruleId: string, userId: string, since: Date, now: Snapshot[]): Promise<number> {
+  const earlier = await db
+    .selectDistinct({ id: alertRuleFires.rowId })
+    .from(alertRuleFires)
+    .where(and(eq(alertRuleFires.ruleId, ruleId), arrayContains(alertRuleFires.told, [userId]), gte(alertRuleFires.deliveredAt, since)));
+  return new Set([...earlier.map((f) => f.id), ...now.map((r) => r.id)]).size;
+}
+
 /**
  * Builds the text per person (hidden fields removed), hands inbox, push and email to notify() (event alert.fired), and posts to
  * Slack. No Slack account or not connected: the inbox instead, said in `note`. `told`: how many people got it.
@@ -100,9 +112,12 @@ export async function deliverAlert(message: AlertMessage, recipients: Recipient[
   const say = translator(undefined, "events");
   const table = subjects[0] ? await loadTable(workspaceId, subjects[0].tableId) : null;
   if (!table) return { told: 0, note: say("alertNote.noRow") };
-  const many = subjects.length > 1;
+  const access = message.access ?? askEachTime;
+  // Rows, not changes: one row that fired six times is one row, told as it was last.
+  const each = [...new Map(subjects.map((s) => [s.rowId, s])).values()];
+  const many = each.length > 1;
   const rows: Snapshot[] = [];
-  for (const s of subjects) {
+  for (const s of each) {
     const row = await currentRow(workspaceId, table.id, s.rowId);
     if (row) rows.push(row);
   }
@@ -119,7 +134,7 @@ export async function deliverAlert(message: AlertMessage, recipients: Recipient[
   if (channel && !message.skipSlack) {
     const creator = message.createdBy ? people.get(message.createdBy) : undefined;
     const open: Snapshot[] = [];
-    if (creator) for (const r of rows) if ((await accessNow(db.$client, creator.id, r.id)).level !== null) open.push(r);
+    if (creator) for (const r of rows) if ((await access(creator.id, r.id, table.id)).level !== null) open.push(r);
     if (!creator || !open.length) notes.add(say("alertNote.creatorCantOpen"));
     else {
       // What Member, Guest and the creator may all see.
@@ -156,7 +171,7 @@ export async function deliverAlert(message: AlertMessage, recipients: Recipient[
     const w = many ? { title: t("rows", { count: rows.length }), text: null, cols: [], titleCols: [] } : await words(table, rows[0], shown, template, r.userId, people);
     // A client never opens a table or a row, so their item has no page.
     const target = many ? table.id : rows[0].id;
-    const pageId = r.isClient ? null : !many || (await accessNow(db.$client, r.userId, table.id)).level !== null ? target : null;
+    const pageId = r.isClient ? null : !many || (await access(r.userId, table.id, table.id)).level !== null ? target : null;
 
     let fallback = false;
     let got = false;
@@ -175,9 +190,9 @@ export async function deliverAlert(message: AlertMessage, recipients: Recipient[
         const done = await notify(db.$client, {
           workspaceId, userId: r.userId, event: "alert.fired", sourceId: `alert:${message.key}`, actorLabel: name, pageId, title: w.title,
           detail: w.text ? { message: w.text } : null, channels: only,
-          params: { table_id: table.id, ...(message.ruleId ? { rule_id: message.ruleId } : {}), ...(w.cols.length ? { cols: w.cols.join(",") } : {}), ...(w.titleCols.length ? { title_cols: w.titleCols.join(",") } : {}), ...(many ? { rows: rows.length } : {}) },
+          params: { table_id: table.id, ...(message.ruleId ? { rule_id: message.ruleId } : {}), ...(w.cols.length ? { cols: w.cols.join(",") } : {}), ...(w.titleCols.length ? { title_cols: w.titleCols.join(",") } : {}), ...(many ? { rows: rows.length } : { row_id: rows[0].id }) },
           // Parts of one bulk change (a later tick's) join the unread item and add their rows to it.
-          ...(many && message.ruleId ? { groupKey: groupKeys.alert(message.ruleId), foldRows: (count: number) => t("rows", { count }) } : {}),
+          ...(many && message.ruleId ? { groupKey: groupKeys.alert(message.ruleId), foldRows: async (since: Date) => { const count = await rowsSince(message.ruleId!, r.userId, since, rows); return { rows: count, title: t("rows", { count }) }; } } : {}),
         });
         if (done.ok || done.skipped === "duplicate") got = true;
       }

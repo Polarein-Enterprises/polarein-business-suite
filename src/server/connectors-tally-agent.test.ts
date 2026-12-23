@@ -147,7 +147,9 @@ test("an amount is read or left out, never taken as 0", async () => {
 
 test("staff words are whole words", async () => {
   const { STAFF } = await load();
-  for (const name of ["Salary Payable", "Salaries", "Wages", "Staff Loans", "Employee Advances", "Imprest - Ravi", "Ravi Kumar (Director Drawings)", "Bonus payable", "EPF Payable", "ESIC", "ESI Payable", "Pay-slip"]) assert.ok(STAFF.test(name), name);
+  for (const name of ["Salary Payable", "Salaries", "Wages", "Staff Loans", "Employee Advances", "Imprest - Ravi", "Ravi Kumar (Director Drawings)", "Bonus payable", "EPF Payable", "ESIC", "ESI Payable", "Pay-slip", "PF Payable", "P.F. Payable", "E.S.I. Payable", "Labour Charges", "Labor Charges", "Salaries_Payable", "Staff_Loans"]) assert.ok(STAFF.test(name), name);
+  // Customers whose names read like pay are refused too: sending too little is preferred. The setup and each run name them.
+  for (const name of ["Bonus Sports", "Drawing Instruments", "Imprest Engineering", "Provident Housing"]) assert.ok(STAFF.test(name), name);
   for (const name of ["Swagelok India", "Salarpuria Sattva", "Chennai Sewage Board", "ESI Hospital Supplies", "Staffordshire Pottery", "Bonusan Foods"]) assert.ok(!STAFF.test(name), name);
   assert.equal(String(STAFF), String((await import("../lib/automations/connector-fields")).STAFF), "the same rule on both sides");
 });

@@ -5,6 +5,7 @@
  * their role. Every export opens with getCurrentUser, and everything is looked up inside the person's organisation.
  */
 import { and, asc, desc, eq, inArray, isNull, max, ne, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { draftGraphSchema, graphProblems, templateFields, workflowGraphSchema, type DraftGraph, type GraphProblem, type NodeConfig, type WorkflowGraph, type WorkflowNode, type WorkflowTrigger } from "@/lib/automations/types";
 import { isOwnIncoming } from "@/lib/automations/links";
@@ -17,6 +18,7 @@ import { canManageOrg } from "@/lib/org";
 import { atLeast } from "@/lib/access";
 import { writeAudit } from "./audit-write";
 import { loadTable, type Table } from "./automations/judge";
+import type { Tx } from "./automations/rows";
 import { currentRow } from "./automations/recipients";
 import { activeConnection } from "./connectors/connections";
 import { listSlackChannels } from "./connectors/slack";
@@ -25,7 +27,7 @@ import { limitProblem } from "./limit-problem";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { approvalsFor, decide, NoApproval, readApproval, RowChanged } from "./workflows/approvals";
-import { nextOccurrence, wakeWaits, zoneOf } from "./workflows/engine";
+import { nextOccurrence, wakeParked, wakeWaits, zoneOf } from "./workflows/engine";
 import { actorFor, approver, canOpen, holdsCondition, Later, StepFail, type Ctx } from "./workflows/steps";
 
 const { databaseForms, databaseViews, pages, users, webhookEndpoints, workflowRuns, workflows, workflowSteps, workflowVersions, auditLog } = schema;
@@ -87,7 +89,8 @@ async function stoppedBecause(wf: Workflow): Promise<string | null> {
   const [last] = await db
     .select({ action: auditLog.action, detail: auditLog.detail })
     .from(auditLog)
-    .where(and(eq(auditLog.workspaceId, wf.workspaceId), eq(auditLog.targetId, wf.id)))
+    // A rename or an edit since doesn't hide why it was stopped.
+    .where(and(eq(auditLog.workspaceId, wf.workspaceId), eq(auditLog.targetId, wf.id), inArray(auditLog.action, ["workflow.stopped", "workflow.resumed", "workflow.published", "workflow.paused"])))
     .orderBy(desc(auditLog.createdAt))
     .limit(1);
   return last?.action === "workflow.stopped" ? String((last.detail as { reason?: unknown }).reason ?? "") : null;
@@ -124,21 +127,36 @@ async function hasNews(wf: Workflow) {
   return draft === null || draft !== meaning(version.graph);
 }
 
+/** What a builder loaded: another save since then changes it. Pausing and publishing don't. */
+const revisionOf = (wf: { name: string; draft: unknown }) => createHash("sha256").update(JSON.stringify([wf.name, wf.draft])).digest("hex").slice(0, 32);
+
+/** Locks the workflow and refuses when its draft is no longer the one the caller has. */
+async function unchanged(tx: Tx, workflowId: string, revision: string | undefined) {
+  const [now] = await tx.select().from(workflows).where(eq(workflows.id, workflowId)).for("update");
+  if (!now) throw new AppError("NOT_FOUND", "That workflow doesn't exist or you don't have access to it.");
+  if (revision !== undefined && revision !== revisionOf(now))
+    throw new AppError("VALIDATION", "Someone else changed this workflow since you opened it. Your version is still on this screen: note what you need, then reload to see theirs.");
+  return now;
+}
+
 export async function getWorkflow(workflowId: string) {
   return run(async () => {
     const wf = await mine(await requireManager(), workflowId);
-    return { ...(await summary(wf)), draft: wf.draft as unknown as DraftGraph, changed: await hasNews(wf) };
+    return { ...(await summary(wf)), draft: wf.draft as unknown as DraftGraph, changed: await hasNews(wf), revision: revisionOf(wf) };
   });
 }
 
 /** What the builder can choose from: only tables this person has full access to, and only this organisation's things. */
+/** How many tables the builder lists, by title. */
+const OFFERED = 200;
+
 export async function workflowOptions() {
   return run(async () => {
     const me = await requireManager();
-    const ids = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, me.workspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt))).orderBy(asc(pages.title)).limit(200);
+    const ids = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, me.workspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt))).orderBy(asc(pages.title)).limit(OFFERED + 1);
     const hooks = await db.select({ id: webhookEndpoints.id, name: webhookEndpoints.name, direction: webhookEndpoints.direction, target: webhookEndpoints.targetTableId, tableIds: webhookEndpoints.tableIds }).from(webhookEndpoints).where(eq(webhookEndpoints.workspaceId, me.workspaceId)).orderBy(asc(webhookEndpoints.name));
     const tables: { id: string; title: string; props: Prop[]; views: { id: string; name: string }[]; forms: { id: string; name: string }[]; incoming: { id: string; name: string }[] }[] = [];
-    for (const t of ids) {
+    for (const t of ids.slice(0, OFFERED)) {
       if (!atLeast((await pageAccess(me, t.id))?.level ?? "view", "full")) continue;
       const table = await loadTable(me.workspaceId, t.id);
       if (!table) continue;
@@ -150,7 +168,7 @@ export async function workflowOptions() {
     const slack = Boolean(await activeConnection(me.workspaceId, "slack"));
     // A Slack that can't be reached leaves the list empty; the rest of the builder still works.
     const channels = slack ? await listSlackChannels(me.workspaceId).catch(() => []) : [];
-    return { tables, people, slack, channels: channels.map((c) => ({ id: c.id, name: c.name })), outgoing: hooks.filter((h) => h.direction === "out").map((h) => ({ id: h.id, name: h.name, tableIds: h.tableIds })) };
+    return { tables, moreTables: ids.length > OFFERED ? OFFERED : 0, people, slack, channels: channels.map((c) => ({ id: c.id, name: c.name })), outgoing: hooks.filter((h) => h.direction === "out").map((h) => ({ id: h.id, name: h.name, tableIds: h.tableIds })) };
   });
 }
 
@@ -193,7 +211,7 @@ async function ownTable(me: CurrentUser, tableId: string, nodeId = ""): Promise<
 }
 
 /** Saves what is being edited; it may be unfinished. Published runs are not touched. */
-export async function saveWorkflow(workflowId: string, input: { name?: string; graph?: unknown }) {
+export async function saveWorkflow(workflowId: string, input: { name?: string; graph?: unknown; revision?: string }) {
   return run(async () => {
     const me = await requireManager();
     const wf = await mine(me, workflowId);
@@ -215,9 +233,12 @@ export async function saveWorkflow(workflowId: string, input: { name?: string; g
       }
       set.draft = graph;
     }
-    await db.transaction(async (tx) => {
-      await tx.update(workflows).set({ ...set, updatedAt: new Date() }).where(eq(workflows.id, wf.id));
+    return db.transaction(async (tx) => {
+      await unchanged(tx, wf.id, input.revision);
+      // updatedAt is when it was last turned on, published or edited: the loop check counts from it.
+      const [saved] = await tx.update(workflows).set({ ...set, updatedAt: new Date() }).where(eq(workflows.id, wf.id)).returning();
       await audit(tx, me, "updated", { id: wf.id, name: set.name ?? wf.name });
+      return { revision: revisionOf(saved) };
     });
   });
 }
@@ -361,15 +382,16 @@ async function startsAt(workspaceId: string, trigger: WorkflowTrigger) {
 }
 
 /** Makes the draft the version new runs follow, acting as the person publishing. Runs already open keep theirs. */
-export async function publishWorkflow(workflowId: string) {
+/** `revision`: the draft the person is looking at; publishing another one is refused. */
+export async function publishWorkflow(workflowId: string, revision?: string) {
   return run(async () => {
     const me = await requireManager();
     const wf = await mine(me, workflowId);
     const { graph, trigger } = await complete(me, wf);
     const nextRunAt = await startsAt(me.workspaceId, trigger);
     await db.transaction(async (tx) => {
-      // Two publishes at once take turns for the version number.
-      await tx.select({ id: workflows.id }).from(workflows).where(eq(workflows.id, wf.id)).for("update");
+      // Two publishes at once take turns for the version number; a draft saved since it was checked is not published.
+      await unchanged(tx, wf.id, revision ?? revisionOf(wf));
       const [{ last }] = await tx.select({ last: max(workflowVersions.number) }).from(workflowVersions).where(eq(workflowVersions.workflowId, wf.id));
       const [version] = await tx.insert(workflowVersions).values({ workspaceId: me.workspaceId, workflowId: wf.id, number: (last ?? 0) + 1, graph, publishedBy: me.id }).returning();
       await tx
@@ -378,6 +400,7 @@ export async function publishWorkflow(workflowId: string) {
         .where(eq(workflows.id, wf.id));
       await audit(tx, me, "published", wf, { version: version.number });
     });
+    await wakeParked(me.workspaceId, wf.id);
     await wakeWaits(me.workspaceId, sql`r.workflow_id = ${wf.id}`);
   });
 }
@@ -400,7 +423,10 @@ export async function setWorkflowStatus(workflowId: string, status: "active" | "
       await audit(tx, me, to === "active" ? "resumed" : "paused", wf);
     });
     // Rows changed while it was paused: its waits for a date read them again.
-    if (to === "active") await wakeWaits(me.workspaceId, sql`r.workflow_id = ${wf.id}`);
+    if (to === "active") {
+      await wakeParked(me.workspaceId, wf.id);
+      await wakeWaits(me.workspaceId, sql`r.workflow_id = ${wf.id}`);
+    }
   });
 }
 

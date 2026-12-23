@@ -570,29 +570,97 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
       assert.ok(new Date(left.last).getTime() >= now + 3 * MIN, "60 a minute");
     });
 
-    await t.test("held at the limit: paused only when new runs kept coming for minutes", async () => {
-      const flood = async (arrivals: "loop" | "import") => {
-        const id = await publish(chain(daily(), addOther("flood")));
-        const now = Date.now();
-        await db.update(workflows).set({ updatedAt: new Date(now - 30 * MIN) }).where(eq(workflows.id, id));
-        const came = (minutesAgo: number) => ({ startedAt: new Date(now - minutesAgo * MIN - 2_000) });
-        // The limit reached minute after minute in both; what differs is when the rows changed.
-        for (let minute = 0; minute <= 4; minute++) await queue(id, 60, `old${minute}-`, { status: "done", attempts: 1, updatedAt: new Date(now - minute * MIN - 5_000) }, came(arrivals === "loop" ? minute : 5));
-        if (arrivals === "import") {
-          // A large import five minutes ago, still being worked off; delivered late, its events keep their own time.
-          await queue(id, 600, "imp", { nextAt: new Date(now + MIN) }, came(5));
-          await queue(id, 300, "late", { nextAt: new Date(now + MIN) }, { startedAt: new Date(now - MIN), context: { at: new Date(now - 6 * MIN).toISOString() } });
-        }
-        await queue(id, 1, "edit", { nextAt: new Date(now - 1_000) }, came(0));
-        await G.workflowsTick(new Date(now));
-        return flow(id);
+    await t.test("one row started 30 times within an hour is a loop, at any rate: paused with the reason", async () => {
+      const id = await publish(chain(daily(), addOther("loop")));
+      await db.update(workflows).set({ updatedAt: new Date(Date.now() - 2 * 3600_000) }).where(eq(workflows.id, id));
+      const r = await mkRow(table.id, "ZZ looping");
+      const now = Date.now();
+      // Well under 60 a minute: one every 100 seconds.
+      for (let i = 1; i <= 29; i++) await queue(id, 1, `l${i}-`, { status: "done", attempts: 1, updatedAt: new Date(now - i * 100_000) }, { rowId: r.id, startedAt: new Date(now - i * 100_000) });
+      await queue(id, 1, "edit", {}, { rowId: r.id, startedAt: new Date(now) });
+      await G.workflowsTick(new Date(now + 1000));
+      assert.equal((await flow(id)).status, "paused");
+      const got = await A.getWorkflow(id);
+      assert.ok(got.ok && /feeding itself/.test(got.data.stopped!));
+      assert.ok((await items(admin.id)).some((n) => (n.detail as { href?: string } | null)?.href === `/settings/organisation/workflows/${id}`));
+      // The reason stays after the workflow is renamed.
+      assert.ok((await A.saveWorkflow(id, { name: "ZZ renamed" })).ok);
+      const after = await A.getWorkflow(id);
+      assert.ok(after.ok && /feeding itself/.test(after.data.stopped!));
+      // Turned on again, the old starts are not counted against it.
+      assert.ok((await A.setWorkflowStatus(id, "active")).ok);
+      await queue(id, 1, "again", {}, { rowId: r.id, startedAt: new Date() });
+      await G.workflowsTick(new Date(Date.now() + 1000));
+      assert.equal((await flow(id)).status, "active");
+    });
+
+    await t.test("many different rows are only held back, never paused", async () => {
+      const id = await publish(chain(daily(), addOther("busy")));
+      await db.update(workflows).set({ updatedAt: new Date(Date.now() - 2 * 3600_000) }).where(eq(workflows.id, id));
+      const now = Date.now();
+      const rows = [await mkRow(table.id, "ZZ busy 1"), await mkRow(table.id, "ZZ busy 2")];
+      for (let minute = 1; minute <= 6; minute++) await queue(id, 70, `m${minute}-`, { status: "done", attempts: 1, updatedAt: new Date(now - minute * MIN + 5_000) }, { startedAt: new Date(now - minute * MIN) });
+      await queue(id, 1, "a", {}, { rowId: rows[0].id, startedAt: new Date(now) });
+      await queue(id, 1, "b", {}, { rowId: rows[1].id, startedAt: new Date(now) });
+      await G.workflowsTick(new Date(now + 1000));
+      assert.equal((await flow(id)).status, "active");
+    });
+
+    await t.test("a held start is not overtaken by newer ones", async () => {
+      const id = await publish(chain(daily(), addOther("order")));
+      const now = Date.now() + 1000;
+      await queue(id, 60, "full", { status: "done", attempts: 1, updatedAt: new Date(now - 30_000) });
+      const old = await queue(id, 80, "old", { nextAt: new Date(now + 90_000), createdAt: new Date(now - 5 * MIN) });
+      const fresh = await queue(id, 30, "new", { nextAt: new Date(now - 100), createdAt: new Date(now - 1000) });
+      await G.workflowsTick(new Date(now));
+      const at = new Map((await db.select().from(workflowSteps).where(eq(workflowSteps.workspaceId, w.A.id))).map((s) => [s.id, s.nextAt?.getTime() ?? 0]));
+      assert.ok(Math.max(...old.map((s) => at.get(s.id)!)) <= Math.min(...fresh.map((s) => at.get(s.id)!)));
+    });
+
+    await t.test("a paused workflow's steps leave the queue, and come back when it is turned on", async () => {
+      const id = await publish(chain(daily(), addOther("parked")));
+      const [queued] = await queue(id, 1, "p");
+      assert.ok((await A.setWorkflowStatus(id, "paused")).ok);
+      await G.scheduleTick();
+      const parked = (await db.select().from(workflowSteps).where(eq(workflowSteps.id, queued.id)))[0]!;
+      assert.ok(parked.nextAt!.getUTCFullYear() > 9000, "out of the way of the 5 s tick");
+      assert.ok((await A.setWorkflowStatus(id, "active")).ok);
+      await drain();
+      assert.deepEqual((await rowsOf(other.id)).map((p) => p.title), ["parked"]);
+    });
+
+    await t.test("a failed step is tried again later, counted from when it failed", async () => {
+      const id = await publish(chain(daily()));
+      const [queued] = await queue(id, 1, "slow");
+      S.testHooks.beforeCommit = async () => {
+        await new Promise((done) => setTimeout(done, 1500));
+        throw new Error("slow failure");
       };
-      assert.equal((await flood("import")).status, "active");
-      const stopped = await flood("loop");
-      assert.equal(stopped.status, "paused");
-      const list = await A.getWorkflow(stopped.id);
-      assert.ok(list.ok && /feeding itself/.test(list.data.stopped!));
-      assert.ok((await items(admin.id)).some((n) => (n.detail as { href?: string } | null)?.href === `/settings/organisation/workflows/${stopped.id}`));
+      const now = Date.now();
+      await G.workflowsTick(new Date(now));
+      const again = (await db.select().from(workflowSteps).where(eq(workflowSteps.id, queued.id)))[0]!;
+      assert.ok(again.nextAt!.getTime() >= now + 1500 + 30_000, `retried ${again.nextAt!.getTime() - now} ms after the tick began`);
+    });
+
+    await t.test("a save from a screen that is out of date is refused, and so is its publish", async () => {
+      const id = await save(chain(trigger(), setNote("first")), "ZZ shared");
+      const opened = await A.getWorkflow(id);
+      assert.ok(opened.ok);
+      // Another admin saves in the meantime.
+      const theirs = await A.saveWorkflow(id, { name: "ZZ theirs", graph: chain(trigger(), setNote("second")), revision: opened.data.revision });
+      assert.ok(theirs.ok, theirs.ok ? "" : theirs.error);
+      const mine = await A.saveWorkflow(id, { name: "ZZ mine", graph: chain(trigger(), setNote("third")), revision: opened.data.revision });
+      assert.ok(!mine.ok && /changed this workflow/.test(mine.error));
+      assert.equal((await flow(id)).name, "ZZ theirs");
+      const late = await A.publishWorkflow(id, opened.data.revision);
+      assert.ok(!late.ok && /changed this workflow/.test(late.error));
+      // Their own next save goes through with the revision they were given.
+      assert.ok(theirs.ok && (await A.saveWorkflow(id, { name: "ZZ theirs 2", revision: theirs.data.revision })).ok);
+      // Pausing and turning on change nothing that was loaded.
+      const now = await A.getWorkflow(id);
+      assert.ok(now.ok && (await A.publishWorkflow(id, now.data.revision)).ok);
+      assert.ok((await A.setWorkflowStatus(id, "paused")).ok);
+      assert.ok(now.ok && (await A.saveWorkflow(id, { name: "ZZ theirs 3", revision: now.data.revision })).ok);
     });
 
     await t.test("a wait for a date is not looked at until the row changes, a day passes or the date comes", async () => {

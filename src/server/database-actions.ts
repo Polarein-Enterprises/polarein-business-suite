@@ -6,6 +6,7 @@
  * (src/server/table-engine.ts) and returns them as `rows: [{id, computed}]`.
  * ponytail: last writer wins per cell (and per options list). Realtime co-editing of rows comes with TB-15.
  */
+import { ownSentence } from "@/lib/refusal";
 import { checkRules } from "./automations/rules";
 import { isClient } from "@/lib/access";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -28,7 +29,7 @@ import { CALC_LABEL, defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
 import { crossOrg, db, schema } from "./db";
 import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
-import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema } from "./pages";
+import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema, openPageIds, pageAccess } from "./pages";
 import { propForCell, propForSchema, refuseHiddenReads } from "./prop-access";
 import { withoutOutsiders } from "./outsiders";
 import { impactToken, propImpactFor, requireImpactConfirmed } from "./prop-impact";
@@ -135,7 +136,7 @@ async function requireCrossTargets(user: CurrentUser, candidate: Parameters<type
   }
 }
 
-async function assertNoCrossCycle(tx: DbTx, databaseId: string, candidate: Parameters<typeof findCrossCycle>[1]["prop"]) {
+async function assertNoCrossCycle(tx: DbTx, user: CurrentUser, databaseId: string, candidate: Parameters<typeof findCrossCycle>[1]["prop"]) {
   if (candidate.type !== "formula" && candidate.type !== "rollup") return;
   const tables = await reachableProps(tx, databaseId, [candidate]);
   const path = findCrossCycle(tables, { tableId: databaseId, prop: candidate });
@@ -146,8 +147,10 @@ async function assertNoCrossCycle(tx: DbTx, databaseId: string, candidate: Param
   }
   const ids = [...new Set(path.map((k) => k.split("/")[0]))];
   const rows = ids.length ? await tx.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)) : [];
-  const names = new Map(rows.map((r) => [r.id, r.title]));
-  throw new AppError("VALIDATION", crossCycleMessage(tables, path, names, databaseId, candidate));
+  // A table the person can't open names neither itself nor its columns.
+  const open = await openPageIds(user, ids);
+  const names = new Map(rows.filter((r) => open.has(r.id)).map((r) => [r.id, r.title]));
+  throw new AppError("VALIDATION", crossCycleMessage(tables, path, names, databaseId, candidate, new Set(ids.filter((id) => !open.has(id)))));
 }
 
 async function syncRelationPartner(
@@ -393,7 +396,7 @@ export async function setCell(rowId: string, propId: string, value: unknown, inV
     try {
       clean = cleanValue(prop, bound.value);
     } catch (e) {
-      throw new AppError("VALIDATION", (e as Error).message);
+      throw new AppError("VALIDATION", ownSentence(e));
     }
     clean = await withoutOutsiders(user.workspaceId, prop.type, clean);
     const rows = await db.transaction(async (tx) => {
@@ -438,7 +441,7 @@ export async function addProp(databaseId: string, input: { name: string; type: P
       }
       const candidate = { id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null } as Parameters<typeof findCrossCycle>[1]["prop"];
       await requireCrossTargets(user, candidate, existing);
-      await assertNoCrossCycle(tx, database.id, candidate);
+      await assertNoCrossCycle(tx, user, database.id, candidate);
       const last = existing.length ? (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p : null;
       await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null, position: generateKeyBetween(last ?? null, null) });
       // Calendar, timeline and workload views that never chose a date column keep the one they show now, not the new one.
@@ -497,7 +500,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
         if (prop.config?.title) nextCfg = { ...nextCfg, title: prop.config.title }; // the property editor doesn't carry the title settings
         const candidate = { ...prop, name: v.name ?? prop.name, config: nextCfg } as Parameters<typeof findCrossCycle>[1]["prop"];
         await requireCrossTargets(user, candidate, all, (prop.config as PropConfig)?.rollup?.targetPropId);
-        await assertNoCrossCycle(tx, database.id, candidate);
+        await assertNoCrossCycle(tx, user, database.id, candidate);
         set.config = nextCfg;
       }
       // The label icon rides in config but isn't part of the property editor's config: keep it, or set / clear it.

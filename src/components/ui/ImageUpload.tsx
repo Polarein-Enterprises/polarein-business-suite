@@ -17,6 +17,7 @@ import { Button } from "./Button";
 import { Input } from "./Input";
 import { IconUpload } from "./icons";
 import { cx } from "./cx";
+import { errorText } from "@/lib/refusal";
 
 export type ImageShape = "circle" | "rounded" | "wide";
 const SIZES = { circle: { w: 224, h: 224, ow: 512, oh: 512 }, rounded: { w: 224, h: 224, ow: 512, oh: 512 }, wide: { w: 440, h: 147, ow: 1500, oh: 500 } } as const;
@@ -176,7 +177,7 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
       try {
         await checkUploadSize(f.size, true);
       } catch (e) {
-        return setError((e as Error).message);
+        return setError(errorText(e, t("uploadFailed")));
       }
     }
     if (!heic) return show(URL.createObjectURL(f));
@@ -184,7 +185,7 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
     try {
       await showStored(await uploadFile(f, pageId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("readFailed"));
+      setError(errorText(e, t("readFailed")));
     } finally {
       setBusy(false);
     }
@@ -209,7 +210,7 @@ export function ImageUpload({ shape, onDone, current, maxBytes, pageId }: { shap
     try {
       onDone(await uploadFile(new File([blob], blob.type === "image/jpeg" ? "image.jpg" : "image.png", { type: blob.type }), pageId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("uploadFailed"));
+      setError(errorText(e, t("uploadFailed")));
     } finally {
       setBusy(false);
     }

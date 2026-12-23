@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input, selectClass } from "@/components/ui/Input";
 import { IconCheck, IconCopy } from "@/components/ui/icons";
+import { errorText } from "@/lib/refusal";
 
 export const touch = "max-sm:h-11";
 export const check = "flex min-h-8 items-center gap-2 text-sm text-ink max-sm:min-h-11";
@@ -22,7 +23,7 @@ export function useRun() {
       try {
         await fn();
       } catch (e) {
-        setError(e instanceof Error && e.message ? e.message : t("failed"));
+        setError(errorText(e, t("failed")));
       }
     });
   return { pending, error, run };
@@ -38,7 +39,7 @@ export function FormDialog({ title, dirty, saveLabel, onSave, onClose, children 
     if (!dirty || confirm(t("discard"))) onClose();
   };
   return (
-    <Dialog open onOpenChange={(o) => !o && close()} title={title}>
+    <Dialog open onOpenChange={(o) => !o && close()} title={title} pinned>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -47,8 +48,9 @@ export function FormDialog({ title, dirty, saveLabel, onSave, onClose, children 
         }}
       >
         {children}
-        <Problem text={error} />
-        <div className="flex flex-wrap justify-end gap-2">
+        {/* The title above and Save here stay in view while a long form scrolls. */}
+        <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 bg-overlay pt-1">
+          <div className="w-full empty:hidden"><Problem text={error} /></div>
           <Button type="button" className={touch} onClick={close}>{t("cancel")}</Button>
           <Button type="submit" variant="primary" className={touch} disabled={pending}>{saveLabel}</Button>
         </div>
@@ -83,19 +85,30 @@ export function Text({ label, value, onChange, secret, ...rest }: { label: strin
 
 export type Once = { label: "secret" | "address" | "token" | "verifyToken" | "serverAddress"; value: string }[];
 
+/** Over plain http there is no navigator.clipboard: the shown text is selected and copied the old way. */
+async function copy(id: string, value: string): Promise<boolean> {
+  if (navigator.clipboard) return navigator.clipboard.writeText(value).then(() => true, () => false);
+  const node = document.getElementById(id);
+  if (!node) return false;
+  getSelection()?.selectAllChildren(node);
+  return document.execCommand("copy");
+}
+
 /** Values that exist only now: each with Copy. */
 export function ShownOnce({ values, onClose }: { values: Once; onClose: () => void }) {
   const t = useTranslations("connectors.ui");
-  const [copied, setCopied] = useState<number>();
+  const [copied, setCopied] = useState<number[]>([]);
+  // Esc or a click outside before every value was copied asks first: they can't be shown again.
+  const close = () => (values.every((_, i) => copied.includes(i)) || confirm(t("closeUncopied"))) && onClose();
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={t("shownOnce")} footer={<Button variant="primary" className={touch} onClick={onClose}>{t("done")}</Button>}>
+    <Dialog open onOpenChange={(o) => !o && close()} title={t("shownOnce")} footer={<Button variant="primary" className={touch} onClick={onClose}>{t("done")}</Button>}>
       {values.map((v, i) => (
         <div key={v.label} className="flex flex-col gap-1.5">
           <span className="text-sm font-medium text-ink-2">{t(v.label)}</span>
           <div className="flex items-start gap-2">
-            <code className="min-w-0 flex-1 rounded-sm bg-hover px-2 py-1.5 text-sm break-all select-all">{v.value}</code>
-            <Button className={touch} icon={copied === i ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void navigator.clipboard?.writeText(v.value).then(() => setCopied(i))}>
-              {copied === i ? t("copied") : t("copy")}
+            <code id={`once-${i}`} className="min-w-0 flex-1 rounded-sm bg-hover px-2 py-1.5 text-sm break-all select-all">{v.value}</code>
+            <Button className={touch} icon={copied.includes(i) ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void copy(`once-${i}`, v.value).then((ok) => ok && setCopied((c) => [...c, i]))}>
+              {copied.includes(i) ? t("copied") : t("copy")}
             </Button>
           </div>
         </div>

@@ -2,7 +2,7 @@ import { Shell } from "@/components/shell/Shell";
 import { DeviceAudio } from "@/components/meetings/live/DeviceAudio";
 import { getSidebar } from "@/server/pages";
 import { isClient } from "@/lib/access";
-import { clientPeople, listClientNav } from "@/server/client-shell";
+import { listClientNav } from "@/server/client-shell";
 import { recentItems } from "@/server/workspace";
 import { readSections, SECTIONS_KEY } from "@/lib/sidebar-prefs";
 import { connection } from "next/server";
@@ -61,7 +61,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const email = (await getSignedInEmail()) ?? user.email;
   const [memberSidebar, recent, ws, workspaces, me, links, mayCreateOrg, welcome] = await Promise.all([getSidebar(user), recentItems(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email), getBaseUser().then((m) => (m && m.role !== "guest" ? welcomeState(m) : null))]);
   // 7.6 AC-14: a client's shell lists only what is shared with them: no teamspaces, favourites or colleagues' emails.
-  const sidebar = isClient(user) ? { ...memberSidebar, teamspaces: [], pages: [], favorites: [], shared: [], people: (await clientPeople(user)).map((p) => ({ ...p, jobTitle: null, email: "" })), client: await listClientNav(user) } : memberSidebar;
+  // The shell shows no people list, so names and emails stay on the server.
+  const { people: _, ...tree } = memberSidebar;
+  const sidebar = isClient(user) ? { ...tree, teamspaces: [], pages: [], favorites: [], shared: [], client: await listClientNav(user) } : tree;
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
   // role and canInvite are the effective person's (View as included), so the menus hide what they can't do.
   const role = user.role as OrgRole;
@@ -84,7 +86,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* 7.6 AC-8: a red bar on every screen of an emergency session; the shell moves down to make room. */}
       {emergency ? (
         <>
-          <style>{".app-frame{padding-top:28px}.app-frame .sticky.top-0{top:28px}.app-frame .h-dvh{height:calc(100dvh - 28px)}"}</style>
+          <style>{".app-frame{padding-top:28px}.app-frame .sticky.top-0{top:28px}.app-frame .h-dvh{height:calc(100dvh - 28px)}.app-frame .preview-bar{top:28px}"}</style>
           <div role="status" className="fixed inset-x-0 top-0 z-50 flex h-7 items-center justify-center bg-(--danger-fill) text-sm font-medium text-white">{emergency}</div>
         </>
       ) : null}

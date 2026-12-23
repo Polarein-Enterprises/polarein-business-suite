@@ -3,6 +3,7 @@
  * no "server-only" import, so write audit lines with src/server/audit-write.ts, not audit.ts.
  * Callers have already checked who is asking; every query is scoped to the organisation.
  */
+import { refusalDigest } from "../../lib/refusal";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { translator } from "../../i18n/translator";
 import type { Tx } from "../automations/rows";
@@ -17,6 +18,7 @@ const { connections: c, connectionSecrets, connectorEvents, webhookEndpoints, us
 const say = translator(undefined, "connectors");
 /** A refusal whose message is a plain sentence that may be shown: no values, no secrets. */
 export class ConnectorError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
   override name = "ConnectorError";
 }
 /** At most `max` characters (the columns count characters, not UTF-16 units). */

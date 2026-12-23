@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
-import { assignSpeakers, mergeTinySpeakers, speakerTurns, splitAtTurns, splitLines } from './diarize';
+import { assignSpeakers, diarize, mergeTinySpeakers, speakerTurns, splitAtTurns, splitLines } from './diarize';
 
 test('a voice with a few seconds of speech folds into the nearest big voice', () => {
   const turns = [
@@ -11,6 +14,9 @@ test('a voice with a few seconds of speech folds into the nearest big voice', ()
   ];
   assert.deepEqual(mergeTinySpeakers(turns).map((t) => t.speaker), [0, 1, 1, 0]);
   assert.equal(mergeTinySpeakers(turns.slice(0, 2)).length, 2); // two real voices stay
+  // Someone who says one sentence in an hour is still a person.
+  const quiet = [{ start: 0, end: 1800, speaker: 0 }, { start: 1800, end: 1806, speaker: 1 }, { start: 1806, end: 3600, speaker: 2 }];
+  assert.deepEqual(mergeTinySpeakers(quiet).map((t) => t.speaker), [0, 1, 2]);
 });
 
 test('a line is cut at pauses, and a long one at sentence ends, so each voice gets its own (Apex writes one line per chunk)', () => {
@@ -52,4 +58,21 @@ test("the attendee count is a ceiling hint: more voices than people are asked ag
   assert.deepEqual(asked, [-1, 2]);
   assert.equal((await speakerTurns('a.wav', 100_000, { expected: 5 }, run(3))).length, 3);
   assert.equal((await speakerTurns('a.wav', 100_000, {}, run(3))).length, 3);
+});
+
+test('separation uses its own speaker model when the file is there (voice profiles keep theirs), else the old one', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pbs-voices-'));
+  const cli = path.join(dir, 'cli.cjs');
+  writeFileSync(cli, 'console.log(JSON.stringify(process.argv.slice(2)))');
+  const own = path.join(dir, 'own.onnx');
+  Object.assign(process.env, { PBS_DIARIZE_CLI: cli, SHERPA_SEGMENTATION_MODEL: 'seg', SHERPA_EMBEDDING_MODEL: 'profiles.onnx', SHERPA_DIARIZE_MODEL: own });
+  const used = async () => ((await diarize('a.wav', 1000)) as unknown as string[]).filter((_, i) => i === 2 || i === 4);
+  try {
+    assert.deepEqual(await used(), ['profiles.onnx', '0.5'], 'not downloaded yet');
+    writeFileSync(own, 'x');
+    assert.deepEqual(await used(), [own, '0.8']);
+  } finally {
+    for (const k of ['PBS_DIARIZE_CLI', 'SHERPA_SEGMENTATION_MODEL', 'SHERPA_EMBEDDING_MODEL', 'SHERPA_DIARIZE_MODEL']) delete process.env[k];
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

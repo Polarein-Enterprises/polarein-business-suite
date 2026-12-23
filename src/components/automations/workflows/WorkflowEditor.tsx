@@ -7,7 +7,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
+import { useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { Input } from "@/components/ui/Input";
@@ -17,6 +17,8 @@ import type { DraftGraph, GraphProblem, NodeType } from "@/lib/automations/types
 import { uuid } from "@/lib/uuid";
 import { deleteWorkflow, getWorkflow, publishWorkflow, saveWorkflow, setWorkflowStatus } from "@/server/workflow-actions";
 import { AddDialog } from "./AddDialog";
+import { useLeaveGuard } from "./leave";
+import { reach } from "./safe";
 import { insertStep, joinable, joinStep, layout, nextOf, removedWith, removeStep, unlink, type Slot, type Step } from "./graph";
 import type { Options } from "./options";
 import { Runs } from "./Runs";
@@ -68,24 +70,10 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
   const [pending, start] = useTransition();
   const dirty = JSON.stringify([name, graph]) !== saved;
 
-  // Leaving with unsaved changes: the browser asks on reload and close, and a click on any link inside the app asks here.
-  useEffect(() => {
-    if (!dirty) return;
-    const unload = (e: BeforeUnloadEvent) => e.preventDefault();
-    const click = (e: MouseEvent) => {
-      const a = (e.target as Element).closest?.("a[href]");
-      if (a && !confirm(t("editor.leave"))) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", unload);
-    document.addEventListener("click", click, true);
-    return () => {
-      window.removeEventListener("beforeunload", unload);
-      document.removeEventListener("click", click, true);
-    };
-  }, [dirty, t]);
+  useLeaveGuard(dirty, t("editor.leave"));
+  // The draft this screen holds; only our own save moves it on, so another person's save is noticed.
+  const revision = useRef(first.revision);
+  const failed = t("editor.failed");
 
   const change = (g: DraftGraph) => {
     setGraph(g);
@@ -94,24 +82,25 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
     setProblems([]);
   };
   const reload = async () => {
-    const r = await getWorkflow(workflow.id);
+    const r = await reach(getWorkflow(workflow.id), failed);
     if (r.ok) setWorkflow(r.data);
   };
-  /** Saves the draft; false when the server refused. */
+  /** Saves the draft; false when the server refused or wasn't reached. What is typed meanwhile is kept. */
   const save = async () => {
     setError(undefined);
     const g = placed(graph);
-    const r = await saveWorkflow(workflow.id, { name, graph: g });
+    const r = await reach(saveWorkflow(workflow.id, { name, graph: g, revision: revision.current }), failed);
     if (!r.ok) {
       setError(r.error);
       return false;
     }
+    revision.current = r.data.revision;
     // The server stamps conditions with their columns' types: read back what it kept.
-    const got = await getWorkflow(workflow.id);
-    const kept = got.ok ? got.data : { ...workflow, name, draft: g };
+    const got = await reach(getWorkflow(workflow.id), failed);
+    const kept = got.ok && got.data.revision === r.data.revision ? got.data : { ...workflow, name: name.trim(), draft: g };
     setWorkflow(kept);
-    setName(kept.name);
-    setGraph(draftOf(kept));
+    setName((now) => (now === name ? kept.name : now));
+    setGraph((now) => (now === graph ? draftOf(kept) : now));
     setSaved(JSON.stringify([kept.name, draftOf(kept)]));
     return true;
   };
@@ -120,7 +109,7 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
   const onPublish = () =>
     act(async () => {
       if (!(await save())) return;
-      const r = await publishWorkflow(workflow.id);
+      const r = await reach(publishWorkflow(workflow.id, revision.current), failed);
       if (!r.ok) {
         setError(r.error);
         setProblems(r.problems ?? []);
@@ -133,14 +122,14 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
     });
   const onStatus = () =>
     act(async () => {
-      const r = await setWorkflowStatus(workflow.id, workflow.status === "active" ? "paused" : "active");
+      const r = await reach(setWorkflowStatus(workflow.id, workflow.status === "active" ? "paused" : "active"), failed);
       setError(r.ok ? undefined : r.error);
       await reload();
     });
   const onDelete = () => {
     if (!confirm(t("editor.confirmDelete", { name: workflow.name }))) return;
     act(async () => {
-      const r = await deleteWorkflow(workflow.id);
+      const r = await reach(deleteWorkflow(workflow.id), failed);
       if (!r.ok) return setError(r.error);
       setSaved(JSON.stringify([name, graph]));
       router.push("/settings/organisation/workflows");

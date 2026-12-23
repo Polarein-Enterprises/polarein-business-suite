@@ -24,6 +24,7 @@ import type { Level } from "@/lib/access";
 import { Avatar } from "@/components/ui/Avatar";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatRelative } from "@/lib/format";
+import { errorText } from "@/lib/refusal";
 
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
 
@@ -177,7 +178,7 @@ export function InboxList({ initial, userId }: { initial: InboxPage; userId: str
             >
               <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
                 {t(`tabs.${id}`)}
-                {count[id] ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{count[id]}</span> : null}
+                {count[id] ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{count[id]! > 99 ? "99+" : count[id]}</span> : null}
               </span>
               {on ? <motion.span layoutId="inbox-tab" transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" /> : null}
             </button>
@@ -355,7 +356,7 @@ function ReviewReply({ id, state, onAnswered }: { id: string; state: "open" | "a
       setDone(outcome);
       onAnswered();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("failed"));
+      setError(errorText(e, t("failed")));
     }
   };
   return (

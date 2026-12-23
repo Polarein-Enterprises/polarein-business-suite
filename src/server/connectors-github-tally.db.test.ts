@@ -180,7 +180,7 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
       const linked = await task(130, { [link.id]: "https://github.com/zz-firm/app/pull/8" });
       const merge = () => hook(pr({ number: 8, title: "PAY-121 PAY-122 PAY-123 PAY-124 PAY-125 PAY-126 PAY-127", head: { ref: "x" }, html_url: "https://github.com/zz-firm/app/pull/8" }));
       const moved = async () => (await Promise.all(many.map(statusOf))).filter((s) => s === "done").length;
-      for (const reply of [{ body: { permission: "read" } }, { body: { permission: "none" } }, { status: 500, body: {} }]) {
+      for (const reply of [{ body: { permission: "read" } }, { body: { permission: "none" } }, { status: 404, body: {} }]) {
         access = reply;
         await reset();
         await db.delete(connectorEvents).where(eq(connectorEvents.workspaceId, w.A.id));
@@ -189,6 +189,14 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
         assert.equal(await statusOf(linked), "done", "its own link in PBS names it");
         assert.ok((await logged()).some((l) => l.status === "refused"));
       }
+      // GitHub can't be asked: not a "no". The delivery fails, so it can be sent again.
+      access = { status: 500, body: {} };
+      await reset();
+      await db.delete(connectorEvents).where(eq(connectorEvents.workspaceId, w.A.id));
+      assert.equal((await merge()).status, 500);
+      assert.equal(await moved(), 0);
+      assert.equal(await statusOf(linked), "done");
+      assert.ok(!(await logged()).some((l) => l.status === "refused"));
       access = { body: { permission: "write" } };
       await reset();
       await db.delete(connectorEvents).where(eq(connectorEvents.workspaceId, w.A.id));
@@ -241,6 +249,13 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
       const audit = await db.select().from(auditLog).where(eq(auditLog.workspaceId, w.A.id));
       for (const action of ["connector.connected", "connector.tables_changed", "connector.disconnected"]) assert.ok(audit.some((a) => a.action === action), action);
       assert.ok(!JSON.stringify([audit, await logged()]).match(/zz-hook-secret|zz-client-secret|ghu_zz|PRIVATE KEY/));
+
+      // Installed again: the table rules come back with it.
+      const rules = (await conn()).config;
+      assert.ok((rules as { tables: unknown[] }).tables.length);
+      assert.equal(await G.saveGithubInstall(w.owner, grant("c9", "7001")), "ok");
+      const again = (await db.select().from(connections).where(and(eq(connections.workspaceId, w.A.id), eq(connections.connectorKey, "github"), eq(connections.status, "active"))))[0]!;
+      assert.deepEqual(again.config, rules);
     });
   } finally {
     await hub.close();
@@ -308,6 +323,8 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
       assert.equal((await call("not json")).status, 400);
       assert.equal((await call({ company: "ZZ Other", kind: "bills", records: [bill("B1", 1)] })).status, 409);
       assert.equal((await call({ company: "ZZ Other", kind: "bills", records: [bill("B1", 1)] })).status, 409);
+      // Typed in another case in Settings, it is the same company.
+      assert.equal((await call({ company: " zz TRADERS ", kind: "bills", records: [] })).status, 200);
       assert.equal((await db.select().from(notifications).where(and(eq(notifications.workspaceId, w.A.id), eq(notifications.kind, "connector_attention")))).length, 2, "owner and admin, once");
       assert.equal((await call({ company: "ZZ Traders", kind: "receipts", records: [] })).status, 409, "no table was chosen for receipts");
       assert.equal((await rows(bills.id)).length, 0);
@@ -338,7 +355,7 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
       assert.deepEqual((await rows(bills.id)).map((r) => r.props[bills.p.amount!]), [50, 0]);
     });
 
-    await t.test("more than half the open bills paid at once is held back until an admin saves the setup", async () => {
+    await t.test("more than half the open bills paid at once is held back until an admin confirms it", async () => {
       await send(Array.from({ length: 12 }, (_, i) => bill(`H${i}`, 10)));
       const open = async () => (await rows(bills.id)).filter((r) => r.props[bills.p.amount!] !== 0).length;
       const before = await open();
@@ -351,7 +368,15 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
       assert.equal((await send([], { open: Array.from({ length: 8 }, (_, i) => `ZZ Buyer|H${i}`), parties: ["ZZ Buyer"] })).status, 200);
       assert.equal((await settle()).status, 409);
       as(w.owner);
-      await A.updateTally((await A.tallySettings()).connection!.id, input);
+      const tally = async () => (await A.tallySettings()).connection!;
+      const waiting = (await tally()).config.held;
+      assert.ok(waiting! > 0);
+      // Any other save (the interval, say) opens nothing and leaves it flagged.
+      await A.updateTally((await tally()).id, { ...input, everyMinutes: 30 });
+      assert.deepEqual([(await tally()).config.held, (await tally()).status], [waiting, "needs_attention"]);
+      assert.equal((await settle()).status, 409);
+      await A.updateTally((await tally()).id, { ...input, confirmHeld: true });
+      assert.deepEqual([(await tally()).config.held, (await tally()).status], [undefined, "active"]);
       assert.equal((await settle()).status, 200);
       assert.equal(await open(), 0);
     });

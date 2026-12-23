@@ -4,6 +4,7 @@
  * adapters that call getCredential; the view returned to the browser carries "set" and the last 4 characters.
  * No "server-only": the collab worker and tests load it too.
  */
+import { refusalDigest } from "../lib/refusal";
 import { and, eq } from "drizzle-orm";
 import { hintOf, providerDef, type ProviderDef } from "../lib/integrations";
 import { db, schema } from "./db";
@@ -130,7 +131,9 @@ export async function listIntegrations(workspaceId: string, env: Record<string, 
 
 /* Save and remove --------------------------------------------------------------------------------------------- */
 
-export class IntegrationError extends Error {}
+export class IntegrationError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
+}
 
 /** Saves the fields that are given (empty string keeps the saved value). Returns nothing: the screen reloads the masked view. */
 export async function saveIntegration(workspaceId: string, actorId: string, provider: string, input: Record<string, string>) {

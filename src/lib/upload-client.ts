@@ -4,6 +4,7 @@
  * Returns the URL the block shows (/api/files/<id>). Throws an Error with a plain message on failure.
  */
 import { MAX_UPLOAD_BYTES } from "./files";
+import { errorText } from "@/lib/refusal";
 
 /** BlockNote's panel only says "Upload failed", so the real reason (size limit, no access) is shown as a short notice too. */
 function notice(text: string) {
@@ -69,7 +70,7 @@ export async function uploadFile(file: File, pageId?: string, o: { ask?: boolean
       if (e) e.until = Date.now() + 3000;
     }
   } catch (e) {
-    if (!(e instanceof Cancelled)) notice(e instanceof Error ? e.message : "Couldn't upload the file.");
+    if (!(e instanceof Cancelled)) notice(errorText(e, "Couldn't upload the file."));
     throw e;
   }
 }
@@ -79,7 +80,7 @@ export async function uploadToDriveFolder(file: File, pageId: string, folder: { 
   try {
     return await sendToDrive(file, pageId, { kind: "drive", folderId: folder.id, folderName: folder.name });
   } catch (e) {
-    notice(e instanceof Error ? e.message : "Couldn't upload the file.");
+    notice(errorText(e, "Couldn't upload the file."));
     throw e;
   }
 }

@@ -94,7 +94,8 @@ export async function getShareState(pageId: string) {
       db
         .select({ id: teamspaces.id, name: teamspaces.name, members: sql<number>`(select count(*)::int from teamspace_members m where m.teamspace_id = ${teamspaces.id})` })
         .from(teamspaces)
-        .where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt)))
+        // A private teamspace the person isn't in is neither named nor offered.
+        .where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), sql`(${teamspaces.visibility} <> 'private' or exists (select 1 from teamspace_members me where me.teamspace_id = ${teamspaces.id} and me.user_id = ${user.id}))`))
         .orderBy(asc(teamspaces.name)),
       client ? null : liveLink(id),
       a.canShare ? pendingRequests(id) : [],
@@ -584,7 +585,7 @@ export async function commentOp(pageId: string, input: CommentOp): Promise<Resul
     if ("body" in v) v.body = (await withoutOutsideMentions(user.workspaceId, v.body)) as typeof v.body;
     const role = atLeast(a.level, "edit") ? "editor" : "comment";
     const out = await changeLiveDoc(a.page.id, user.name, (doc) => settle(run1(doc)));
-    if ("error" in out) throw out.error instanceof AppError ? out.error : new AppError("FORBIDDEN", out.error instanceof Error ? out.error.message : "Couldn't save the comment.");
+    if ("error" in out) throw out.error instanceof AppError ? out.error : new AppError("FORBIDDEN", "Couldn't save the comment.");
     return JSON.parse(JSON.stringify(out.value ?? null));
 
     function run1(doc: import("yjs").Doc): Promise<unknown> {

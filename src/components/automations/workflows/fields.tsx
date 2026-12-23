@@ -68,7 +68,11 @@ export function ValueField({ column, value, onChange, people }: { column: Prop; 
   const t = useTranslations("workflows.step");
   const list = Array.isArray(value) ? (value as string[]) : [];
   if (column.type === "select" || column.type === "status") return <Select bare label={column.name} value={String(value ?? "")} onChange={onChange} options={column.options ?? []} />;
-  if (column.type === "person") return <Select bare label={column.name} value={list[0] ?? ""} onChange={(v) => onChange(v ? [v] : [])} options={people} />;
+  if (column.type === "person") {
+    // Someone deactivated or removed since is named as such, and can be swapped or the column taken out.
+    const gone = list[0] && !people.some((p) => p.id === list[0]) ? [{ id: list[0], name: t("leftPerson") }] : [];
+    return <Select bare label={column.name} value={list[0] ?? ""} onChange={(v) => onChange(v ? [v] : [])} options={[...gone, ...people]} />;
+  }
   if (column.type === "checkbox") return <Select bare label={column.name} value={value === undefined ? "" : String(value)} onChange={(v) => onChange(v === "true")} options={[{ id: "true", name: t("yes") }, { id: "false", name: t("no") }]} />;
   if (column.type === "multi_select")
     return (

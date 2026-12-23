@@ -5,6 +5,7 @@
  * takes a transaction, so src/server/org*.db.test.ts can run them. Refusals throw OrgRefusal; the server actions
  * (org-actions.ts) turn them into { ok: false, error }.
  */
+import { refusalDigest } from "../lib/refusal";
 import { and, asc, count, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { canManageOrg, readBilling, readOrg, type OrgRole } from "@/lib/org";
@@ -21,7 +22,9 @@ type Who = Pick<CurrentUser, "id" | "workspaceId" | "role">;
 
 const { users, teams, teamMembers, teamspaces, teamspaceMembers, workspaces, auditLog } = schema;
 
-export class OrgRefusal extends Error {}
+export class OrgRefusal extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
+}
 
 /** General and Billing: the organisation's stored details plus its name, time zone and currency. */
 export async function getOrgGeneral(user: Who, q: Q = db) {

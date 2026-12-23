@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createRequire } from "node:module";
-import { eq, sql } from "drizzle-orm";
-import { pages, pageShares, teamspaceMembers, teamspaces, users, workspaces } from "./db/schema";
+import { and, eq, sql } from "drizzle-orm";
+import { databaseProps, notifications, pages, pageShares, teamspaceMembers, teamspaces, users, workspaces } from "./db/schema";
 
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 const skip = !process.env.DATABASE_URL;
@@ -53,6 +53,27 @@ test("TB-2 logic 9: only people who can't open the row, only for someone who may
     assert.deepEqual(await cantOpenRow(guest, row.id, [outside.id]), [], "a guest is told nothing about members");
     await db.insert(pageShares).values({ pageId: row.id, userId: outside.id, level: "edit", createdBy: owner.id });
     assert.deepEqual(await cantOpenRow(owner, row.id, ids), [], "a row share is enough");
+
+    // TB-2 logic 9 with 7.7: nobody who can't open the row is alerted; sharing it from the prompt sends the alert then, once.
+    const { assignmentTick } = await import("../../server/notify-events");
+    const { alertAfterShare } = load<typeof import("./row-assign")>("row-assign");
+    const late = await person("zz late", "member");
+    const [who] = await db.insert(databaseProps).values({ databasePageId: table.id, name: "Owner", type: "person", position: "a1" } as never).returning();
+    await db.update(pages).set({ props: { [who.id]: [late.id] }, lastEditedBy: owner.id }).where(eq(pages.id, row.id));
+    const s = db.$client as never;
+    const mine = () => db.select().from(notifications).where(and(eq(notifications.userId, late.id), eq(notifications.kind, "assignment")));
+    await assignmentTick(s);
+    assert.equal((await mine()).length, 0, "can't open the row");
+    await db.insert(pageShares).values({ pageId: row.id, userId: late.id, level: "edit", createdBy: owner.id });
+    await alertAfterShare(viewer, row.id, [late.id]);
+    await assignmentTick(s);
+    assert.equal((await mine()).length, 0, "only someone who may share can ask");
+    await alertAfterShare(owner, row.id, [late.id]);
+    await assignmentTick(s);
+    assert.equal((await mine()).length, 1);
+    await alertAfterShare(owner, row.id, [late.id]);
+    await assignmentTick(s);
+    assert.equal((await mine()).length, 1, "sent once");
 
     // TB-4: a reader keeps a quick filter as a view of their own; the table's unsaved "Table" tab stays beside it.
     const A = load<typeof import("./view-actions")>("view-actions");

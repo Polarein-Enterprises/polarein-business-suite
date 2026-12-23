@@ -24,6 +24,7 @@ import { cx } from "@/components/ui/cx";
 import { useAtMention } from "@/components/ui/AtMention";
 import { notifyTextMentions } from "@/server/mention-actions";
 import type { Person } from "../cells";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 type Props = { prop: AnyProp; value: unknown; label: string; onChange: (v: unknown) => void; row?: AnyRow; people: Person[] };
 
@@ -512,6 +513,7 @@ function ColorCell({ value, label, onChange }: Props) {
 
 const EMOJI = "⭐ 🔥 ✅ ❌ ⚠️ 🚀 💡 🎯 🏆 ❤️ 👍 👎 🐞 🔒 🔑 📌 📎 📅 ⏰ 💰 📦 🧪 🛠️ 📝 📣 🎉 🌱 ⚡ 🧩 🔔 🟢 🟡 🔴 🔵 🟣 ⚪ ⚫ 🏁 🚧 💬".split(" ");
 function IconCell({ value, label, onChange }: Props) {
+  const errText = useErrorText();
   const t = useTranslations("database.more");
   const v = typeof value === "string" ? value : "";
   const [draft, setDraft] = useState("");
@@ -522,7 +524,7 @@ function IconCell({ value, label, onChange }: Props) {
       setError(null);
       close();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     }
   };
   return (
@@ -651,6 +653,7 @@ function SignaturePad({ onSave, busy }: { onSave: (blob: Blob) => void; busy: bo
   );
 }
 function SignatureCell({ value, label, onChange, row, people }: Props) {
+  const errText = useErrorText();
   const zone = useUserLocale().timeZone;
   const t = useTranslations("database.more");
   const me = useMe();
@@ -666,7 +669,7 @@ function SignatureCell({ value, label, onChange, row, people }: Props) {
       setError(null);
       close();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     } finally {
       setBusy(false);
     }

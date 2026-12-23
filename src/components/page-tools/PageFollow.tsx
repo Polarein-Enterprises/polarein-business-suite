@@ -15,11 +15,12 @@ import { IconBell, IconClose } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { getFollowState, requestReview, setFollow } from "@/server/follow-actions";
 import { getSendContext } from "@/server/send-actions";
+import { errorText } from "@/lib/refusal";
 
 type Mode = "following" | "not_following" | "muted";
 type Person = { id: string; name: string; email: string };
 const MAX = 10;
-const msg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+const msg = errorText;
 
 export function PageFollow({ pageId, notify }: { pageId: string; notify: (text: string) => void }) {
   const t = useTranslations("page.follow");

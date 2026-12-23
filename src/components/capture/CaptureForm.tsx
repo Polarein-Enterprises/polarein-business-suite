@@ -12,6 +12,7 @@ import { uploadFile } from "@/lib/upload-client";
 import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { errorText } from "@/lib/refusal";
 
 type Group = { label: string; items: { id: string; title: string; table: boolean }[] };
 type Status = { kind: "idle" } | { kind: "busy"; msg: string } | { kind: "done"; title: string; pageId: string } | { kind: "error"; msg: string };
@@ -78,7 +79,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
       setText("");
       setStatus({ kind: "done", ...res.data });
     } catch (e) {
-      setStatus({ kind: "error", msg: e instanceof Error ? e.message : t("failed") });
+      setStatus({ kind: "error", msg: errorText(e, t("failed")) });
     }
   }
 

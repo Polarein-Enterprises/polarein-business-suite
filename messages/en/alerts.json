@@ -49,6 +49,9 @@
     "hiddenRow": "A row you can't open"
   },
   "form": {
+    "goneColumn": "Deleted column",
+    "gonePerson": "Someone who left",
+    "remove": "Remove",
     "name": "Name",
     "scope": "Whose alert",
     "table": "The table's",

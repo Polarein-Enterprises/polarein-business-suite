@@ -4,7 +4,7 @@ import type { Prop } from "@/lib/props/types";
 import type { FilterGroup } from "@/lib/views/spec";
 import type { Draft, Named } from "./describe";
 
-export type RuleDraft = Omit<Draft, "conditions"> & { id?: string; name: string; filter: FilterGroup; message: string; templateKey: ReadyMadeKey | null };
+export type RuleDraft = Omit<Draft, "conditions"> & { id?: string; revision?: string; name: string; filter: FilterGroup; message: string; templateKey: ReadyMadeKey | null };
 
 export const NOBODY: Recipients = { personProps: [], roles: [], userIds: [], rowClient: false };
 export const NO_FILTER: FilterGroup = { op: "and", children: [] };
@@ -70,6 +70,7 @@ export function toInput(d: RuleDraft, tableId: string, me: string) {
   const slack: SlackTarget | null = d.channels.includes("slack") ? (personal ? { kind: "dm" } : (d.slackTarget ?? { kind: "dm" })) : null;
   return {
     ...(d.id ? { id: d.id } : {}),
+    ...(d.revision ? { revision: d.revision } : {}),
     tableId,
     name: d.name.trim(),
     scope: d.scope,

@@ -6,6 +6,7 @@
  * package.json overrides exceljs>unzipper to 0.12.5 (zip-slip fix in 0.10.x). That breaks exceljs's streaming
  * WorkbookReader (checked); load() (JSZip) and writeBuffer() (archiver) don't use unzipper. Don't use the stream reader.
  */
+import { refusalDigest } from "../lib/refusal";
 import ExcelJS from "exceljs";
 import { cleanValue, nextColor, textOf } from "@/lib/db-props";
 import { cleanFormUrl } from "@/lib/forms";
@@ -19,7 +20,11 @@ import { makeZip, readZip } from "@/lib/zip";
 import { PARSE_LIMITS, parseInWorker, ParseBusy, ParseStopped, type Who } from "./parse-worker";
 
 /** A file the importer refuses or can't read; its message is shown to the person. */
-export class SpreadsheetError extends Error {}
+const UNREADABLE_XLSX = "Couldn't read this .xlsx file. Save it again from Excel or export it as CSV.";
+
+export class SpreadsheetError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
+}
 /** Not the file's fault: no place to read it in right now. */
 export class SpreadsheetBusy extends SpreadsheetError {}
 
@@ -77,10 +82,11 @@ export async function parseSpreadsheetBuffer(fileName: string, buffer: Uint8Arra
     // exceljs gets an archive rebuilt from the measured entries only, never the upload itself.
     checked = makeZip(readZip(buffer, XLSX_LIMITS), { store: true }); // sizes, entry count and ratio, before anything else unpacks it
   } catch (e) {
-    throw new SpreadsheetError((e as Error).message.replace(".zip", ".xlsx"));
+    // A damaged file can also break the reader itself (a RangeError): that text is not for people.
+    throw new SpreadsheetError(e instanceof Error && Object.getPrototypeOf(e) === Error.prototype && !("code" in e) ? e.message.replace(".zip", ".xlsx") : UNREADABLE_XLSX);
   }
   // exceljs expands ranges cell by cell, so a tiny file can ask for billions: it runs in a worker with memory and time limits.
-  const book = await inWorker<{ name: string; matrix: string[][]; lines: number[] }[]>({ kind: "xlsx", bytes: checked, maxSheets: MAX_IMPORT_SHEETS, ...limits }, "Couldn't read this .xlsx file. Save it again from Excel or export it as CSV.", who);
+  const book = await inWorker<{ name: string; matrix: string[][]; lines: number[] }[]>({ kind: "xlsx", bytes: checked, maxSheets: MAX_IMPORT_SHEETS, ...limits }, UNREADABLE_XLSX, who);
   return book.map((ws) => matrixToSheet(ws.name, ws.matrix, ws.lines, header)).filter((x): x is ParsedSheet => Boolean(x));
 }
 

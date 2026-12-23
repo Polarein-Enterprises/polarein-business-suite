@@ -398,6 +398,73 @@ test("7.9 alert rules", { skip, timeout: 280_000 }, async (t) => {
       await db.update(databaseProps).set({ hiddenFrom: [] }).where(eq(databaseProps.id, spent.id));
     });
 
+    await t.test("N rows counts rows, not changes; a deleted option breaks the rule", async () => {
+      await clear();
+      await save({ triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "published" } });
+      const [one, two] = [await row("Flip one"), await row("Flip two")];
+      await tick();
+      // Outbox first, sending after: the firings pile up and go out as one message.
+      for (let i = 0; i < 4; i++)
+        for (const r of [one, two]) {
+          await set(r.id, status.id, "published");
+          await E.outboxTick(new Date(Date.now() + 60_000), [R.evaluateRulesForEvent]);
+          await set(r.id, status.id, "todo");
+          await E.outboxTick(new Date(Date.now() + 60_000), [R.evaluateRulesForEvent]);
+        }
+      await R.deliverFiringsTick();
+      assert.deepEqual((await items(member.id)).map((i) => (i.params as { title: string }).title), ["2 rows"]);
+
+      await clear();
+      const id = await save({ triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "published" } });
+      const before = (await db.select().from(databaseProps).where(eq(databaseProps.id, status.id)))[0].options;
+      await db.update(databaseProps).set({ options: before.filter((o) => o.id !== "published") }).where(eq(databaseProps.id, status.id));
+      await R.checkRules(ws.id, table.id);
+      assert.equal((await rule(id)).status, "broken");
+      assert.match((await rule(id)).brokenReason ?? "", /Status/);
+      await db.update(databaseProps).set({ options: before }).where(eq(databaseProps.id, status.id));
+    });
+
+    await t.test("a client loses a value when its field leaves their share, or the row stops being theirs", async () => {
+      await clear();
+      const I = load<typeof import("../inbox-actions")>("inbox-actions");
+      await save({ triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "published" }, recipients: { rowClient: true }, messageTemplate: "is {field:Status}" });
+      const r = await row("Theirs", {}, true);
+      await tick();
+      await set(r.id, status.id, "published");
+      await tick();
+      const list = async () => {
+        me = client;
+        const got = JSON.stringify(await I.listInbox());
+        me = owner;
+        return got;
+      };
+      assert.match(await list(), /is PUBLISHED/);
+      const scopes = await db.execute<{ id: string; field_ids: string[] }>(sql`select c.view_share_id as id, to_jsonb(c.field_ids) as field_ids from client_view_scopes c join view_shares s on s.id = c.view_share_id where s.workspace_id = ${ws.id}`);
+      await db.execute(sql`update client_view_scopes set field_ids = ${`{${title.id}}`}::uuid[] where view_share_id = ${scopes[0].id}`);
+      assert.doesNotMatch(await list(), /is PUBLISHED/);
+      assert.match(await list(), /Theirs/);
+      await db.execute(sql`update client_view_scopes set field_ids = ${`{${scopes[0].field_ids.join()}}`}::uuid[] where view_share_id = ${scopes[0].id}`);
+      assert.match(await list(), /is PUBLISHED/);
+      await db.delete(rowLinks).where(eq(rowLinks.fromRowId, r.id));
+      assert.doesNotMatch(await list(), /is PUBLISHED|Theirs/);
+    });
+
+    await t.test("two people editing one alert: the second is told, nothing is overwritten", async () => {
+      await clear();
+      const id = await save({ triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "published" } });
+      const open = async () => {
+        const got = await A.listAlertRules(table.id);
+        return got.ok ? got.data.rules.find((x) => x.id === id)!.revision : "";
+      };
+      const revision = await open();
+      const input = { id, tableId: table.id, name: "ZZ rule", scope: "table" as const, triggerKind: "field_changed_to" as const, triggerConfig: { propId: status.id, value: "published" }, recipients: { userIds: [member.id] }, channels: ["inbox" as const] };
+      assert.equal((await A.saveAlertRule({ ...input, messageTemplate: "first", revision })).ok, true);
+      const second = await A.saveAlertRule({ ...input, name: "ZZ second", revision });
+      assert.equal(second.ok, false);
+      assert.equal((await rule(id)).messageTemplate, "first");
+      assert.equal((await A.saveAlertRule({ ...input, name: "ZZ second", revision: await open() })).ok, true);
+    });
+
     await t.test("push and e-mail check the share and hidden columns again when they are sent", async () => {
       await clear();
       const ua = createECDH("prime256v1");

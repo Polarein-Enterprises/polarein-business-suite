@@ -51,3 +51,46 @@ create or replace function pbs_linking_pages(ws uuid, target text) returns setof
   select d.page_id from page_docs d join pages p on p.id = d.page_id
   where pbs_doc_ids(d.state) @> array[target] and p.workspace_id = ws and (pbs_ws() is null or ws = pbs_ws())
 $$;
+
+-- 7.9 speed at scale: the calendar day of a moment or a date cell, as src/lib/views/apply.ts works it out, so a view can
+-- filter and sort in the database (src/server/views-sql.ts). Immutable for a given time zone, so it can be indexed.
+create or replace function pbs_day(t timestamptz, zone text) returns text language sql immutable strict parallel safe as $$
+  select to_char(t at time zone zone, 'YYYY-MM-DD') collate "C"
+$$;
+-- A plain ISO 8601 moment with an offset, on a day that exists. Checked by hand: the live server is PostgreSQL 14, and a
+-- cast that fails inside an index would refuse the write.
+create or replace function pbs_iso_moment(s text) returns boolean language sql immutable strict parallel safe as $$
+  select case when s ~ '^(19|2\d)\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-](0\d|1[0-4]):?[0-5]\d)$'
+    then substr(s, 9, 2)::int <= case substr(s, 6, 2) when '02' then case when substr(s, 1, 4)::int % 4 = 0 and (substr(s, 1, 4)::int % 100 <> 0 or substr(s, 1, 4)::int % 400 = 0) then 29 else 28 end
+      when '04' then 30 when '06' then 30 when '09' then 30 when '11' then 30 else 31 end
+    else false end
+$$;
+-- pg_restore runs with an empty search path: whatever a function behind an index or a trigger names carries its schema.
+create or replace function pbs_cell_day(s text, zone text) returns text language plpgsql immutable strict parallel safe as $$
+begin
+  if s !~ '^\d{4}-\d{2}-\d{2}' then return null; end if;
+  if substr(s, 11) ~ '([zZ]|[+-]\d{2}:?\d{2})$' then
+    if not public.pbs_iso_moment(s) then return null; end if;
+    return to_char(s::timestamptz at time zone zone, 'YYYY-MM-DD');
+  end if;
+  return left(s, 10);
+end $$;
+-- A date with an offset that is not such a moment: JavaScript and the database may differ on it.
+create or replace function pbs_odd_date(s text) returns boolean language sql immutable parallel safe as $$
+  select coalesce(s ~ '^\d{4}-\d{2}-\d{2}' and substr(s, 11) ~ '([zZ]|[+-]\d{2}:?\d{2})$' and not public.pbs_iso_moment(s), false)
+$$;
+
+-- Indexes made for large tables' views (server/view-indexes.ts): which columns were filtered or sorted, and when last.
+create table if not exists view_indexes (
+  database_id uuid not null references pages(id) on delete cascade,
+  field text not null,
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  time_zone text not null,
+  used_at timestamptz not null default now(),
+  primary key (database_id, field)
+);
+grant select, insert, update, delete on view_indexes to pbs_app;
+alter table view_indexes enable row level security;
+drop policy if exists pbs_org on view_indexes;
+create policy pbs_org on view_indexes to pbs_app using (workspace_id = (select pbs_ws()))
+  with check (workspace_id = (select pbs_ws()) and pbs_sees_pages(database_id));

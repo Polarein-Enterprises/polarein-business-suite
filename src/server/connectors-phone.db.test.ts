@@ -468,6 +468,15 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       const check = (verify: string) => W.verifyWhatsapp(waToken, new Request(`https://pbs.example.com/x?hub.mode=subscribe&hub.verify_token=${verify}&hub.challenge=12345`));
       assert.equal(await (await check(verifyToken)).text(), "12345");
       assert.equal((await check("nope")).status, 403);
+
+      // The access token is not kept, and one saved earlier is removed.
+      const C = load<typeof import("./connectors/connections")>("connectors/connections");
+      const stored = async () => Object.keys((await C.readSecrets(waConn))!).sort();
+      assert.deepEqual(await stored(), ["appSecret", "verifyToken"]);
+      const before = (await C.readSecrets(waConn))!;
+      await db.transaction((tx) => C.writeSecrets(tx, { id: waConn, workspaceId: w.A.id }, { ...before, accessToken: "zz-meta-token" }));
+      await W.dropStoredAccessTokens();
+      assert.deepEqual(await C.readSecrets(waConn), before);
     });
 
     await t.test("a wrong signature or address stores nothing", async () => {

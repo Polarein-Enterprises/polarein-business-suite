@@ -7,6 +7,7 @@
  * row, so a retry after a crash or timeout can never double-insert (a 409 becomes a patch). Failures back off 30 s, 2 min,
  * 10 min, then every 30 min, six tries, then "error". Nothing is ever written to a personal calendar; bodies carry no guests.
  */
+import { refusalDigest } from "../../lib/refusal";
 import { audienceOf, hiddenForAudience } from "../hidden-props";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { applyView, type ViewCtx } from "../../lib/views/apply";
@@ -509,7 +510,9 @@ export async function applySourcePush(s: PushSource, patch: SourcePushPatch, act
   if (modeChanged) await db.update(calendarPushItems).set({ status: "pending", attempts: 0, nextAttemptAt: null, payloadHash: null, updatedAt: nowOf(d) }).where(and(eq(calendarPushItems.sourceId, s.id), inArray(calendarPushItems.status, ["synced", "error"])));
   return runPushBackfill(next.id, d);
 }
-export class PushError extends Error {}
+export class PushError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
+}
 
 export type PushStatusView = {
   pushStatus: string; reason: string | null; calendarName: string | null; synced: number; waiting: number; failed: number; oldestWaiting: string | null; lastRunAt: string | null;

@@ -50,13 +50,15 @@ function Crumbs({ home, crumbs, title }: { home: { name: string; iconEmoji: stri
   // Phones: one line that truncates, without the page's own title (the top bar shows it).
   return (
     <nav aria-label="Breadcrumb" className="-ml-1 flex min-w-0 items-center gap-0.5 text-sm text-ink-3 min-[768px]:flex-wrap">
-      <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
-        <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
-        <span className="truncate">{home.name}</span>
-      </Link>
-      {crumbs.map((c) => (
+      {home.name ? (
+        <Link href={home.href} className="inline-flex min-w-0 max-w-48 items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
+          <TeamspaceIcon emoji={home.iconEmoji} url={home.iconUrl} size={14} />
+          <span className="truncate">{home.name}</span>
+        </Link>
+      ) : null}
+      {crumbs.map((c, i) => (
         <Fragment key={c.id}>
-          {sep}
+          {i || home.name ? sep : null}
           <Link href={`/p/${c.id}`} className="inline-flex min-w-0 max-w-48 items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-hover hover:text-ink">
             {c.iconEmoji ? <span className="shrink-0 leading-none">{c.iconEmoji}</span> : null}
             <span className="truncate">{c.title || t("untitled")}</span>

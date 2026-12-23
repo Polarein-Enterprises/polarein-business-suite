@@ -19,4 +19,4 @@ export const WEBHOOK_EVENTS = ["row.created", "row.updated", "row.deleted", "com
  * Ledgers, parties and bills that read like salaries or staff are never taken from Tally (whole words, so "Swagelok" is a
  * customer). connectors/tally-agent/agent.mjs holds the same rule; a test compares them.
  */
-export const STAFF = /\b(salar(y|ies)|wages?|payroll|pay[\s-]?slips?|stipends?|remunerations?|bonus(es)?|provident|epf|esic|esi\s+(payable|contribution|fund)|staff|employees?|imprest|drawings?)\b/i;
+export const STAFF = /(?<![a-z0-9])(salar(y|ies)|wages?|payroll|pay[\s_-]?slips?|stipends?|remunerations?|bonus(es)?|provident|labou?r|epf|esic|(e\.?s\.?i|p\.?f)\.?[\s_-]+(payable|contribution|fund)|staff|employees?|imprest|drawings?)(?![a-z0-9])/i;

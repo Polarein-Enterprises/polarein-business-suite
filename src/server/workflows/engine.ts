@@ -30,15 +30,17 @@ const RETRY_MS = 30_000;
 const PER_ORG = 100;
 const PER_TICK = 500;
 export const STARTS_PER_MINUTE = 60;
-/** Held at that limit this many minutes in a row, with new runs still arriving: it is feeding itself. */
-const FLOOD_MINUTES = 5;
+/** Runs for one row within an hour that mean the workflow is feeding itself. */
+const LOOP_RUNS = 30;
+/** Where the steps of a paused workflow are put, so the 5 s tick doesn't read them: far past any real time. */
+const PARKED = "9999-01-01T00:00:00Z";
 const KEEP_DAYS = 90;
 /**
  * `lanes` steps run side by side, at most `perOrg` of one organisation, one at a time per run, so one slow service holds
  * nobody else; a tick waits `waitMs` for them and leaves what is slower to finish. `orphans`: approvals announced a tick.
  * A test changes these.
  */
-export const pace = { lanes: 6, perOrg: 2, waitMs: 4_000, orphans: PER_TICK };
+export const pace = { lanes: 24, perOrg: 2, waitMs: 4_000, orphans: PER_TICK };
 
 const graphOf = (v: Version) => v.graph as unknown as WorkflowGraph;
 const triggerOf = (graph: WorkflowGraph) => graph.nodes.find((n) => n.type === "trigger")!;
@@ -180,21 +182,16 @@ export async function triggerWorkflowsForWebhook(endpointId: string, event: { wo
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
- * At the limit for FLOOD_MINUTES (since it was last turned on or changed) while rows keep changing: a row that a webhook
- * brings back, or two systems answering each other. Counted by when each run's row changed, not by the queue being worked
- * off, and at most a minute's worth a minute, so an import, however large, and an edit after it don't look like this.
+ * The same row started LOOP_RUNS times within an hour (since it was last turned on or changed): a webhook brings the row back,
+ * or two systems answer each other, at whatever rate. Counted by when the row changed. Many different rows, however fast,
+ * are only held back.
  */
-async function flooding(tx: Tx, wf: Workflow, now: Date) {
-  const since = now.getTime() - FLOOD_MINUTES * 60_000;
-  if (wf.updatedAt.getTime() > since) return false;
+async function looping(tx: Tx, wf: Workflow, rowId: string, now: Date) {
+  const since = new Date(Math.max(now.getTime() - 3600_000, wf.updatedAt.getTime())).toISOString();
   const [{ n }] = [...(await tx.execute<{ n: number }>(sql`
-    select coalesce(sum(least(n, ${STARTS_PER_MINUTE})), 0)::int as n from (
-      select count(*) as n from workflow_runs
-      where workflow_id = ${wf.id} and started_at > ${new Date(since).toISOString()}::timestamptz
-        and coalesce((context ->> 'at')::timestamptz, started_at) > ${new Date(since).toISOString()}::timestamptz
-      group by floor(extract(epoch from (${now.toISOString()}::timestamptz - coalesce((context ->> 'at')::timestamptz, started_at))) / 60)) m`))];
-  // All but one of the minutes' worth: starts come in bursts that don't line up with the minutes.
-  return n >= (FLOOD_MINUTES - 1) * STARTS_PER_MINUTE;
+    select count(*)::int as n from workflow_runs
+    where workflow_id = ${wf.id} and row_id = ${rowId} and started_at > ${since}::timestamptz and coalesce((context ->> 'at')::timestamptz, started_at) > ${since}::timestamptz`))];
+  return n >= LOOP_RUNS;
 }
 
 /** All of a workflow's starts still in the queue, moved to when there will be room for them, 60 a minute. */
@@ -202,11 +199,11 @@ async function postpone(tx: Tx, wf: Workflow, nodeId: string, free: Date) {
   // Rows another lane holds are skipped: it moves them itself once it has the lock.
   await tx.execute(sql`
     with l as materialized (
-      select s.id, coalesce(s.next_at, s.created_at) as due, s.created_at from workflow_steps s join workflow_runs r on r.id = s.run_id
+      select s.id, s.created_at from workflow_steps s join workflow_runs r on r.id = s.run_id
       where r.workflow_id = ${wf.id} and s.workspace_id = ${wf.workspaceId} and s.node_id = ${nodeId} and s.status = 'queued' and s.attempts = 0
       for update of s skip locked),
-    q as (select id, ${free.toISOString()}::timestamptz + ((row_number() over (order by due, created_at, id) - 1) / ${sql.raw(String(STARTS_PER_MINUTE))}) * interval '1 minute' as at from l)
-    update workflow_steps s set next_at = q.at from q where s.id = q.id and coalesce(s.next_at, s.created_at) < q.at`);
+    q as (select id, ${free.toISOString()}::timestamptz + ((row_number() over (order by created_at, id) - 1) / ${sql.raw(String(STARTS_PER_MINUTE))}) * interval '1 minute' as at from l)
+    update workflow_steps s set next_at = q.at from q where s.id = q.id and s.next_at is distinct from q.at`);
 }
 
 /** Takes a due step for this process, or leaves it. */
@@ -225,6 +222,7 @@ async function claim(stepId: string, now: Date, began: number): Promise<Ctx | { 
     const node = graph.nodes.find((n) => n.id === step.nodeId);
     if (!node) return null;
     if (node.type === "trigger" && step.status === "queued" && !step.attempts) {
+      if (run.rowId && (await looping(tx, wf, run.rowId, now))) return { flood: wf };
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workflow-starts:${wf.id}`}, 0))`);
       const [{ n, first }] = [...(await tx.execute<{ n: number; first: string | null }>(sql`
         select count(*)::int as n, min(s.updated_at) as first from workflow_steps s join workflow_runs r on r.id = s.run_id
@@ -232,7 +230,7 @@ async function claim(stepId: string, now: Date, began: number): Promise<Ctx | { 
           and s.node_id = ${node.id} and r.workflow_id = ${wf.id}`))];
       if (n >= STARTS_PER_MINUTE) {
         await postpone(tx, wf, node.id, new Date(new Date(first!).getTime() + 60_000));
-        return (await flooding(tx, wf, now)) ? { flood: wf } : null;
+        return null;
       }
     }
     const [claimed] = await tx
@@ -273,21 +271,23 @@ async function release(c: Ctx, set: Partial<Step>) {
 async function runStep(stepId: string, now: Date, began: number) {
   const c = await claim(stepId, now, began);
   if (!c) return;
-  if ("flood" in c) return stopWorkflow(c.flood, `It started ${STARTS_PER_MINUTE} runs a minute for ${FLOOD_MINUTES} minutes, which usually means it is feeding itself through an outside service. Check its webhooks, then turn it on again.`);
+  if ("flood" in c) return stopWorkflow(c.flood, `It started ${LOOP_RUNS} runs for the same row within an hour, which usually means it is feeding itself through an outside service. Check its webhooks, then turn it on again.`);
   try {
     if (c.step.attempts > MAX_ATTEMPTS) throw new StepFail(c.step.error ?? "The step could not be finished.");
     await execute(c);
     await testHooks.afterCommit?.(c.step);
   } catch (e) {
     if (e instanceof Overtaken) return;
-    if (e instanceof Later) return release(c, { attempts: c.step.attempts - 1, nextAt: new Date(now.getTime() + RETRY_MS) });
+    // The wait before another try counts from now, not from the tick: the step may have taken long to fail.
+    const later = (wait: number) => new Date(now.getTime() + Date.now() - began + wait);
+    if (e instanceof Later) return release(c, { attempts: c.step.attempts - 1, nextAt: later(RETRY_MS) });
     const message = reason(e);
     if (e instanceof StepFail || c.step.attempts >= MAX_ATTEMPTS) {
       if ((await fail(c, message)) && e instanceof StepFail && e.stop) await stopWorkflow(c.wf, message);
       return;
     }
     console.error("[workflows]", c.step.id, message);
-    await release(c, { error: message, nextAt: new Date(now.getTime() + c.step.attempts * RETRY_MS) });
+    await release(c, { error: message, nextAt: later(c.step.attempts * RETRY_MS) });
   }
 }
 
@@ -428,6 +428,22 @@ async function orphaned() {
     }).catch((e) => console.error("[schedules]", s.id, reason(e)));
 }
 
+/** A paused workflow's steps are put out of the queue's way; turning it on brings them back (wakeParked). */
+async function park() {
+  await asSystem(async () =>
+    db.execute(sql`
+      update workflow_steps s set next_at = ${PARKED}::timestamptz from workflow_runs r join workflows f on f.id = r.workflow_id
+      where r.id = s.run_id and f.status = 'paused' and r.status in ('running', 'waiting') and s.status in ('queued', 'running', 'waiting')
+        and s.next_at < ${PARKED}::timestamptz`),
+  );
+}
+
+export async function wakeParked(workspaceId: string, workflowId: string) {
+  await db.execute(sql`
+    update workflow_steps s set next_at = now() from workflow_runs r
+    where r.id = s.run_id and r.workflow_id = ${workflowId} and r.workspace_id = ${workspaceId} and s.next_at = ${PARKED}::timestamptz`);
+}
+
 /** Every 60 s: starts the runs of "schedule" triggers (next_run_at) and of "date_reached" triggers (next_run_at = end of the last window checked, at most 24 hours back). */
 export async function scheduleTick(now: Date = new Date()): Promise<void> {
   const list = await asSystem(async () =>
@@ -435,6 +451,7 @@ export async function scheduleTick(now: Date = new Date()): Promise<void> {
   );
   for (const wf of list) await withWorkspace(wf.workspaceId, () => (wf.triggerKind === "schedule" ? scheduled(wf, now) : dated(wf, now))).catch((e) => console.error("[schedules]", wf.id, reason(e)));
   await orphaned();
+  await park();
   await purge(now);
 }
 

@@ -31,6 +31,23 @@ async function openable(user: CurrentUser, ids: string[]) {
   return ok;
 }
 
+/** Counts past this show as "99+", so access is checked only until it is known to be passed. */
+export const COUNT_CAP = 100;
+
+/**
+ * The first `n` of `rows` (kept in their order) this person may see, checking access a few hundred at a time and no further
+ * than needed. What is visible is decided by visibleNotices, as everywhere.
+ */
+export async function firstVisible<T extends Notice & { id: string }>(user: CurrentUser, rows: T[], n: number): Promise<T[]> {
+  const out: T[] = [];
+  for (let at = 0; at < rows.length && out.length < n; at += 500) {
+    const chunk = rows.slice(at, at + 500);
+    const ok = new Set((await visibleNotices(user, chunk)).map((r) => r.id));
+    out.push(...chunk.filter((r) => ok.has(r.id)).slice(0, n - out.length));
+  }
+  return out;
+}
+
 export async function visibleNotices<T extends Notice>(user: CurrentUser, rows: T[]): Promise<T[]> {
   const ok = await openable(user, [...new Set(rows.map((r) => r.pageId).filter((id): id is string => Boolean(id)))]);
   const client = isClient(user);

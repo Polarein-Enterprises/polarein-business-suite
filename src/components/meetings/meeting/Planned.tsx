@@ -18,6 +18,7 @@ import { useCaptureText } from "../live/captureText";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
 import { act, type View } from "./shared";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];
 const hm = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(d);
@@ -100,6 +101,7 @@ export function BeginDialog({ view, consentText, open, onOpenChange }: { view: V
 }
 
 function BeginForm({ view, consentText, onDone }: { view: View; consentText: string; onDone: () => void }) {
+  const errText = useErrorText();
   const t = useTranslations("meetings.planned");
   const captureText = useCaptureText();
   const router = useRouter();
@@ -121,7 +123,7 @@ function BeginForm({ view, consentText, onDone }: { view: View; consentText: str
       try {
         handle = await acquireCapture(as);
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(errText(err));
         return setBusy(null);
       }
     }

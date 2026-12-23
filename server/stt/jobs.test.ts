@@ -176,3 +176,33 @@ test('one failed chunk is tried again alone, and finished chunks are kept for th
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("speaker separation gets its own time: the channel's clock starts again when it begins", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pbs-clock-'));
+  const cli = path.join(dir, 'cli.cjs');
+  writeFileSync(cli, 'setTimeout(() => console.log("[]"), 1500)');
+  const srv = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => setTimeout(() => res.end(JSON.stringify({ language: 'en', segments: [{ start: 0, end: 1, text: ' hello' }] })), req.method === 'POST' ? 600 : 0));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const file = path.join(dir, 'a.wav');
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=2', '-ar', '16000', '-ac', '1', file]);
+  Object.assign(process.env, { WHISPER_ENGINE: 'faster-whisper', WHISPER_SERVER_URL: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, PBS_DIARIZE_CLI: cli, SHERPA_SEGMENTATION_MODEL: cli, SHERPA_EMBEDDING_MODEL: cli });
+  try {
+    const p = createWhisper();
+    const { jobId } = await p.transcribeFile({ filePath: file, language: 'en', diarize: true });
+    const clocks: number[] = [];
+    await until(async () => {
+      const r = await p.getFileResult(jobId);
+      if (r.state === 'pending' && r.startedAt && r.startedAt !== clocks.at(-1)) clocks.push(r.startedAt);
+      return r.state !== 'pending';
+    });
+    assert.equal(clocks.length, 2);
+    assert.ok(clocks[1] - clocks[0] >= 500);
+  } finally {
+    for (const k of ['WHISPER_ENGINE', 'WHISPER_SERVER_URL', 'PBS_DIARIZE_CLI', 'SHERPA_SEGMENTATION_MODEL', 'SHERPA_EMBEDDING_MODEL']) delete process.env[k];
+    srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -17,6 +17,7 @@ import { IconDocument } from "@/components/ui/icons";
 import { snapLines, snapMove, snapResize, type Corner, type Lines, type Rect, type Size } from "@/lib/board-snap";
 import { safeHref } from "@/lib/safe-url";
 import { uuid } from "@/lib/uuid";
+import { errorText } from "@/lib/refusal";
 
 export type BoardItem = { id: string; kind: "image" | "file" | "text"; x: number; y: number; w: number; h: number; url?: string; name?: string; text?: string };
 
@@ -125,7 +126,7 @@ function Board({ block, editor }: { block: BoardBlock; editor: BoardEditor }) {
         const size = dims ? { w: Math.max(MIN, Math.round(dims.w * s)), h: Math.max(MIN, Math.round(dims.h * s)) } : { w: 200, h: 40 };
         place({ kind: dims ? "image" : "file", ...size, url, name: file.name }, at && { x: at.x + n * 16, y: at.y + n * 16 });
       } catch (e) {
-        setError(e instanceof Error ? e.message : t("uploadFailed"));
+        setError(errorText(e, t("uploadFailed")));
       } finally {
         setUploading((c) => c - 1);
       }

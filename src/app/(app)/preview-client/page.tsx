@@ -93,7 +93,7 @@ export default async function PreviewClientPage({ searchParams }: { searchParams
   }
   return (
     <div className="mx-auto max-w-3xl px-4 pb-16 pt-16">
-      <div className="fixed inset-x-0 top-0 z-50 flex min-h-11 items-center justify-center gap-3 bg-ink px-3 text-sm text-canvas" role="status">
+      <div className="preview-bar fixed inset-x-0 top-0 z-50 flex min-h-11 items-center justify-center gap-3 bg-ink px-3 text-sm text-canvas" role="status">
         <span className="truncate">{t("viewingAs", { name: label })}</span>
       </div>
       {body}

@@ -718,11 +718,13 @@ export async function reachableProps(tx: Tx, tableId: string, extra: Prop[] = []
 }
 
 /** "Hours left › Total hours (Projects) › Hours left": a cycle path in the people's words. */
-export function crossCycleMessage(tables: TableProps, path: string[], names: Map<string, string>, homeId: string, self: Prop): string {
+export function crossCycleMessage(tables: TableProps, path: string[], names: Map<string, string>, homeId: string, self: Prop, closed: Set<string> = new Set()): string {
   const label = (k: string) => {
     const [t, id] = k.split("/");
+    if (t !== homeId && closed.has(t)) return "a column (another table)"; // a table the person can't open names nothing
     const name = id === self.id && t === homeId ? self.name : (tables.get(t)?.find((p) => p.id === id)?.name ?? "a deleted property");
-    return t === homeId ? name : `${name} (${names.get(t) || "another table"})`;
+    // `names` holds only the tables the person can open: of another table they learn nothing, not even a column's name.
+    return t === homeId ? name : names.has(t) ? `${name} (${names.get(t) || "another table"})` : "another table";
   };
   const shown = path.map(label);
   return `${shown[0]} reads itself through ${shown.slice(1, -1).join(", ")}: ${shown.join(" › ")}.`;

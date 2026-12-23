@@ -176,12 +176,12 @@ export function TimelineView(v: ViewProps) {
   return (
     <div className="flex flex-col">
       <ViewBar>
-        <div className="mr-auto flex min-w-0 items-center gap-1">
-          <Button size="sm" onClick={scrollToday}>
+        <div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
+          <Button size="sm" onClick={scrollToday} className="max-sm:h-11">
             {t("today")}
           </Button>
-          <IconButton label={t("timeline.earlier")} icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} />
-          <IconButton label={t("timeline.later")} icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} />
+          <IconButton label={t("timeline.earlier")} icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} className="max-sm:size-11" />
+          <IconButton label={t("timeline.later")} icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} className="max-sm:size-11" />
           <div role="radiogroup" aria-label={t("timeline.zoom")} className="ml-1 flex rounded-full bg-active p-0.5">
             {ZOOMS.map((z) => (
               <button
@@ -190,13 +190,13 @@ export function TimelineView(v: ViewProps) {
                 role="radio"
                 aria-checked={tl.zoom === z}
                 onClick={() => !specReadOnly && setTl({ zoom: z })}
-                className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-full px-2 max-sm:h-10 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
                 {t(`bucket.${z}`)}
               </button>
             ))}
           </div>
-          <label className="ml-2 flex items-center gap-1.5 text-xs text-ink-2">
+          <label className="ml-2 flex max-sm:min-h-11 items-center gap-1.5 text-xs text-ink-2">
             <input type="checkbox" checked={tl.showTable} disabled={specReadOnly} onChange={(e) => setTl({ showTable: e.target.checked })} className={checkClass} />
             {t("timeline.table")}
           </label>
@@ -273,7 +273,7 @@ export function TimelineView(v: ViewProps) {
                         style={{ left, width }}
                         title={`${r.title || t("untitled")}: ${span.start}${span.end !== span.start ? ` → ${span.end}` : ""}`}
                         className={cx(
-                          "absolute top-1.5 flex h-6 min-w-0 items-center rounded-sm border border-transparent bg-accent-soft px-2 text-xs text-ink transition-colors hover:border-(--accent-mark)",
+                          "absolute top-1.5 flex h-6 min-w-0 items-center rounded-sm border border-accent/35 bg-accent-soft px-2 text-xs text-ink transition-colors hover:border-(--accent-mark)",
                           writable && "cursor-grab active:cursor-grabbing",
                           drag?.rowId === r.id && "opacity-75",
                         )}

@@ -279,6 +279,8 @@ create index if not exists workflow_steps_unset on workflow_steps (created_at) w
 create index if not exists workflow_steps_started on workflow_steps (workspace_id, updated_at) where attempts > 0;
 -- A changed row wakes what waits for a date on it.
 create index if not exists workflow_runs_waiting_row on workflow_runs (row_id) where status = 'waiting';
+-- One row started again and again: the loop check.
+create index if not exists workflow_runs_row on workflow_runs (workflow_id, row_id, started_at) where row_id is not null;
 create index if not exists workflow_steps_ws on workflow_steps (workspace_id, assignee_id);
 
 do $$
@@ -382,9 +384,9 @@ $$;
 create or replace function pbs_table_watched(t uuid, w uuid) returns boolean language plpgsql stable as $$
 begin
   return t is not null and (
-    exists (select 1 from alert_rules r where r.table_id = t and r.workspace_id = w and r.status = 'active' and r.trigger_kind <> 'date_reached')
-    or exists (select 1 from webhook_endpoints e where e.workspace_id = w and e.direction = 'out' and e.status = 'active' and t = any(e.table_ids))
-    or exists (select 1 from workflows f where f.trigger_table_id = t and f.workspace_id = w and f.status = 'active'
+    exists (select 1 from public.alert_rules r where r.table_id = t and r.workspace_id = w and r.status = 'active' and r.trigger_kind <> 'date_reached')
+    or exists (select 1 from public.webhook_endpoints e where e.workspace_id = w and e.direction = 'out' and e.status = 'active' and t = any(e.table_ids))
+    or exists (select 1 from public.workflows f where f.trigger_table_id = t and f.workspace_id = w and f.status = 'active'
                and f.trigger_kind in ('enters_view','field_changed_to','number_crosses','form_submitted')));
 end $$;
 
@@ -407,8 +409,8 @@ begin
   end if;
 
   if src is not null and edited and new.parent_id is not null
-     and exists (select 1 from pages p where p.id = new.parent_id and p.kind = 'database') then
-    insert into row_change_log (workspace_id, page_id, kind, source_id, label, prop_ids, created)
+     and exists (select 1 from public.pages p where p.id = new.parent_id and p.kind = 'database') then
+    insert into public.row_change_log (workspace_id, page_id, kind, source_id, label, prop_ids, created)
     values (new.workspace_id, new.id, src->>'kind', (src->>'id')::uuid, coalesce(src->>'label', ''),
       array(
         select k from jsonb_object_keys(coalesce(new.props, '{}') || case when tg_op = 'UPDATE' then coalesce(old.props, '{}') else '{}' end) as k
@@ -430,12 +432,12 @@ begin
     -- A column change, a recalculation it causes, a big table's pieces and a version restore rewrite rows that nobody edited:
     -- the app says so for the transaction (table-engine.ts quietRows). Rows that leave or come back still have their events.
     continue when e.kind = 'row.updated' and current_setting('pbs.quiet', true) = 'on';
-    continue when not pbs_table_watched(e.table_id, new.workspace_id);
-    continue when not exists (select 1 from pages p where p.id = e.table_id and p.kind = 'database');
-    insert into outbox_events (workspace_id, table_id, row_id, kind, before, after, actor_id, source, restored)
+    continue when not public.pbs_table_watched(e.table_id, new.workspace_id);
+    continue when not exists (select 1 from public.pages p where p.id = e.table_id and p.kind = 'database');
+    insert into public.outbox_events (workspace_id, table_id, row_id, kind, before, after, actor_id, source, restored)
     values (new.workspace_id, e.table_id, new.id, e.kind,
-      case when e.kind <> 'row.created' then pbs_row_snapshot(old) end,
-      case when e.kind <> 'row.deleted' then pbs_row_snapshot(new) end,
+      case when e.kind <> 'row.created' then public.pbs_row_snapshot(old) end,
+      case when e.kind <> 'row.deleted' then public.pbs_row_snapshot(new) end,
       -- Who did it, only where the statement says so: a recalculation, a column change, a move or a restore leaves
       -- last_edited_by naming whoever edited the row before.
       case when tg_op = 'INSERT' then new.created_by

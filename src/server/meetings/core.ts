@@ -6,6 +6,7 @@
  * an attendee with an account edit, a page share (to the person, a teamspace or a team they're in) up to edit, with
  * meeting_share_scopes limiting what the share shows. Org admins get nothing automatically (they can take over).
  */
+import { refusalDigest } from "../../lib/refusal";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { mkdir } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -26,6 +27,7 @@ export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type Q = typeof db | Tx;
 
 export class MeetingError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
   constructor(
     public code: "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "CONFLICT" | "LIMIT",
     message: string,

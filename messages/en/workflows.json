@@ -6,7 +6,8 @@
     "create": "Create",
     "cancel": "Cancel",
     "empty": "No workflows yet.",
-    "failed": "Workflows couldn't be loaded."
+    "failed": "Workflows couldn't be loaded.",
+    "createFailed": "The workflow couldn't be created. Try again."
   },
   "status": {
     "draft": "Draft",
@@ -69,7 +70,7 @@
     "setUp": "Not set up yet",
     "stopped": "Stopped: {reason}",
     "unsaved": "Unsaved changes",
-    "failed": "This workflow couldn't be loaded.",
+    "failed": "That didn't reach the server. Your changes are still on this screen: try again.",
     "noTrigger": "Choose what starts it",
     "unpublished": "Unpublished changes"
   },
@@ -141,7 +142,11 @@
     "slackOff": "Slack isn't connected. An admin can connect it in Settings.",
     "noOutgoing": "No outgoing webhook covers this table.",
     "needTable": "This needs a trigger that has a table.",
-    "more": "and {count} more"
+    "more": "and {count} more",
+    "deletedColumn": "Deleted column",
+    "removeDeleted": "Remove the deleted column",
+    "moreTables": "Only the first {count} tables are listed.",
+    "leftPerson": "Someone who left"
   },
   "test": {
     "title": "Test with a row",
@@ -155,7 +160,8 @@
     "would_wait": "Would wait",
     "would_ask": "Would ask for approval",
     "would_run": "Would run",
-    "close": "Close"
+    "close": "Close",
+    "failed": "That didn't work. Try again."
   },
   "run": {
     "empty": "No runs yet.",
@@ -194,6 +200,7 @@
     "approved": "You approved it.",
     "rejected": "You rejected it.",
     "gone": "That approval is no longer waiting for you.",
-    "inbox": "Go to the Inbox"
+    "inbox": "Go to the Inbox",
+    "failed": "That didn't work. Try again."
   }
 }

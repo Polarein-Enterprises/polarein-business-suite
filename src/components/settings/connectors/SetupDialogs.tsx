@@ -60,7 +60,9 @@ export function TallyDialog({ settings, tables, onClose, onSaved }: Base & { set
   const [every, setEvery] = useState(String(config?.everyMinutes ?? 60));
   const [groups, setGroups] = useState((config?.groups ?? DEFAULT_GROUPS).join("\n"));
   const [targets, setTargets] = useState<Record<TallyKind, Target>>({ ledgers: config?.tables.ledgers ?? blank, bills: config?.tables.bills ?? blank, receipts: config?.tables.receipts ?? blank });
-  const dirty = useDirty([company, every, groups, targets]);
+  const held = config?.held ?? 0;
+  const [letZero, setLetZero] = useState(false);
+  const dirty = useDirty([company, every, groups, targets, letZero]);
   const set = (kind: TallyKind, patch: Partial<Target>) => setTargets((x) => ({ ...x, [kind]: { ...x[kind], ...patch } }));
   async function save() {
     const chosen = Object.fromEntries(
@@ -68,7 +70,7 @@ export function TallyDialog({ settings, tables, onClose, onSaved }: Base & { set
     );
     const input = { company, everyMinutes: Number(every), groups: groups.split("\n").map((g) => g.trim()).filter(Boolean), tables: chosen };
     if (settings.connection) {
-      await updateTally(settings.connection.id, input);
+      await updateTally(settings.connection.id, { ...input, confirmHeld: letZero });
       return onSaved();
     }
     const made = await connectTally(input);
@@ -76,6 +78,12 @@ export function TallyDialog({ settings, tables, onClose, onSaved }: Base & { set
   }
   return (
     <FormDialog title={t("name_tally")} dirty={dirty} saveLabel={settings.connection ? t("save") : t("connect")} onSave={save} onClose={onClose}>
+      {held ? (
+        <label className={check}>
+          <input type="checkbox" checked={letZero} onChange={(e) => setLetZero(e.target.checked)} />
+          {t("letZero", { count: held })}
+        </label>
+      ) : null}
       <Text label={t("company")} value={company} onChange={setCompany} />
       <Text label={t("every")} value={every} onChange={setEvery} type="number" min={15} max={1440} />
       <div className="flex flex-col gap-1.5">

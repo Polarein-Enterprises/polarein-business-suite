@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { parseUserAgent } from "@/lib/user-agent";
 import { getPushConfig, listPushDevices, registerPushDevice, removePushDevice, renamePushDevice, testPushDevice } from "@/server/push-actions";
+import { errorText } from "@/lib/refusal";
 
 type Device = Awaited<ReturnType<typeof listPushDevices>>[number];
 /** The browser's own locale and zone: what these dates were printed in before. */
@@ -26,7 +27,7 @@ const key = (b64u: string) => {
 export function PushDevices() {
   const t = useTranslations("settings.push");
   const loc = useUserLocale();
-  const msg = (e: unknown) => (e instanceof Error && e.message ? e.message : t("somethingWentWrong"));
+  const msg = (e: unknown) => errorText(e, t("somethingWentWrong"));
   const when = (d: Date | string | null) => (d ? formatDateTime(d, loc, here(), { dateStyle: "medium", timeStyle: "short" }) : t("never"));
   const [cfg, setCfg] = useState<{ configured: boolean; publicKey: string | null } | null>(null);
   const [devices, setDevices] = useState<Device[]>([]);

@@ -4,13 +4,16 @@
  * Receive only: PBS sends no WhatsApp message. Media is never downloaded. No "server-only" import.
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { eq } from "drizzle-orm";
 import * as Y from "yjs";
 import { translator } from "../../i18n/translator";
 import { cappedBytes, isTooLarge } from "../../lib/capped-body";
 import { appendToDoc, withDoc, type AppendBlock } from "../collab-append";
+import { db, schema } from "../db";
+import { asSystem, withWorkspace } from "../db/tenant";
 import { workspaceMeta } from "../meetings/core";
 import { hit } from "../rate-count";
-import { logEvent, markFailed, markOk, readSecrets, type Connection } from "./connections";
+import { logEvent, markFailed, markOk, readSecrets, writeSecrets, type Connection } from "./connections";
 import { answer, atAddress, clientByPhone, runsAs } from "./inbound";
 import { enqueue, failTry, finish, Stop, type Line } from "./inbox";
 
@@ -26,6 +29,19 @@ const MAX_AGE_MS = 8 * 86_400_000;
 export const GRAPH = "https://graph.facebook.com/v27.0";
 
 export type WhatsappConfig = { tableId: string; phonePropId: string; optInPropId: string };
+
+/** Keys saved while PBS still kept the access token are sealed again without it. Run by the collab process at start. */
+export async function dropStoredAccessTokens(): Promise<void> {
+  const { connections } = schema;
+  const rows = await asSystem(() => db.select({ id: connections.id, workspaceId: connections.workspaceId }).from(connections).where(eq(connections.connectorKey, "whatsapp")));
+  for (const row of rows)
+    await withWorkspace(row.workspaceId, async () => {
+      const secrets = await readSecrets(row.id);
+      if (!secrets?.accessToken) return;
+      const { accessToken: _, ...kept } = secrets;
+      await db.transaction((tx) => writeSecrets(tx, row, kept));
+    }).catch((e) => console.error("[whatsapp-token]", (e as Error).name));
+}
 
 const minute = () => new Date(Math.floor(Date.now() / 60_000) * 60_000);
 const equal = (a: string, b: string) => timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());

@@ -6,8 +6,10 @@
  * paste menu (PastePrompt.tsx ▸ "Mention").
  */
 import { createReactInlineContentSpec } from "@blocknote/react";
+import { useTranslations } from "next-intl";
 import { useEffect } from "react";
 import type { PageEditor } from "../blocks";
+import { useLivePage } from "../live-page";
 
 const hostOf = (url: string) => {
   try {
@@ -30,6 +32,12 @@ function LinkChip({ url, title, icon, onCard }: { url: string; title: string; ic
     };
     // onCard is a fresh closure each render: fetch once per link
   }, [url, title]);
+  // A link to a page of ours says only what I may see of it now.
+  const own = /^https?:\/\/[^/]+\/p\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/.exec(url)?.[1];
+  const sameSite = Boolean(own) && typeof window !== "undefined" && url.startsWith(`${window.location.origin}/`);
+  const page = useLivePage(sameSite ? own! : "");
+  const t = useTranslations("editor.mention");
+  if (sameSite) title = page ? page.title || t("untitled") : page === null ? t("cantOpen") : "…";
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" className="pbs-mention" data-kind="link" contentEditable={false} draggable={false} title={url}>
       {/^https:\/\//.test(icon) ? <img src={icon} alt="" width={14} height={14} referrerPolicy="no-referrer" className="self-center" /> : null}

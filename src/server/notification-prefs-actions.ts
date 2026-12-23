@@ -5,6 +5,7 @@
  * PRD defaults. "Never" is stored as 0 minutes (the column is NOT NULL) and shown as null.
  * unsubscribeDigest is the one public door: a signed link from a digest email, no sign-in.
  */
+import { canManageOrg } from "@/lib/org";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { DEFAULT_DIGEST_HOUR, digestWindow, verifyDigestToken, type Digest } from "@/lib/notify/digest";
@@ -127,7 +128,8 @@ export async function sendTestEmail(): Promise<{ status: "sent" | "logged" }> {
   const mail = { to: user.email, subject, text: t("body"), html: `<p>${escapeHtml(t("body"))}</p>` };
   const res = await sendMail(org.cfg, mail);
   await db.insert(schema.outbox).values({ workspaceId: user.workspaceId, senderId: user.id, to: mail.to, subject, html: mail.html, text: mail.text, status: res.status, error: res.error, itemRef: `test:${Date.now()}`, sentAt: res.status === "failed" ? null : new Date() });
-  if (res.status === "failed") throw new AppError("VALIDATION", res.error ?? "The email couldn't be sent.");
+  // The mail server's own answer can name the server and its sign-in: owners and admins only.
+  if (res.status === "failed") throw new AppError("VALIDATION", (canManageOrg(user.role) && res.error) || "The email couldn't be sent.");
   return { status: res.status };
 }
 

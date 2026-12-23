@@ -43,6 +43,7 @@ import { openCopyToApp, openMoveToDrive } from "@/components/drive/FileMoveMenu"
 import { setPreviewPictures, usePreviewPictures } from "@/components/drive/pictures";
 import { useGoogleConnected } from "@/components/drive/google-connected";
 import { ownFileId } from "./blocks/fileBlock";
+import { CHANGE_FOLDER_EVENT } from "@/lib/drive";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
 import { OPEN_GALLERY_EVENT, SAVE_COMPONENT_EVENT } from "./components/Gallery";
@@ -753,9 +754,14 @@ function DriveItems() {
   if (block.type === "drive_folder") {
     const shown = (block.props as { show_toolbar?: boolean }).show_toolbar !== false;
     return (
-      <Components.Generic.Menu.Item className="bn-menu-item" checked={shown} onClick={() => editor.updateBlock(block, { props: { show_toolbar: !shown } })}>
-        {t("showToolbar")}
-      </Components.Generic.Menu.Item>
+      <>
+        <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => window.dispatchEvent(new CustomEvent(CHANGE_FOLDER_EVENT, { detail: block.id }))}>
+          {t("changeFolder")}
+        </Components.Generic.Menu.Item>
+        <Components.Generic.Menu.Item className="bn-menu-item" checked={shown} onClick={() => editor.updateBlock(block, { props: { show_toolbar: !shown } })}>
+          {t("showToolbar")}
+        </Components.Generic.Menu.Item>
+      </>
     );
   }
   if (block.type !== "drive_file" || (block.props as { display?: string }).display !== "preview") return null;

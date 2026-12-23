@@ -43,7 +43,7 @@ type Ctx = {
 const TreeCtx = createContext<Ctx | null>(null);
 export const useTree = () => useContext(TreeCtx)!;
 
-export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children: ReactNode }) {
+export function TreeProvider({ sidebar, children }: { sidebar: Omit<Sidebar, "people">; children: ReactNode }) {
   const [pages, guess] = useOptimistic(sidebar.pages, (rows: Sidebar["pages"], m: PageMove) => movePageRows(rows, m));
   const [, start] = useTransition();
   const trees = useMemo(() => buildTrees(pages), [pages]);

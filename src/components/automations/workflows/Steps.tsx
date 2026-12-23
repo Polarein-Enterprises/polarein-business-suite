@@ -136,7 +136,7 @@ const NODE_TYPES = { card: CardNode, plus: PlusNode };
 /** Nothing is selected or dragged on this canvas, so the library would switch the pointer off on its nodes: their buttons need it. */
 const CLICKABLE = { pointerEvents: "all" as const };
 
-export function StepCanvas({ graph, problems, summary, onOpen, onAdd }: StepsProps) {
+export function StepCanvas({ graph, problems, summary, onOpen, onAdd, onUnlink }: StepsProps) {
   const { t, byId, name, addLabel } = useNames(graph);
   const { at, adds } = layout(graph);
   const line = { stroke: "var(--line-strong)", strokeWidth: 1.5 };
@@ -149,7 +149,14 @@ export function StepCanvas({ graph, problems, summary, onOpen, onAdd }: StepsPro
   const edges: Edge[] = [];
   for (const add of adds) {
     const key = `+${add.slot.from}:${add.slot.branch ?? ""}`;
-    nodes.push({ id: key, type: "plus", position: { x: add.x, y: add.y }, data: { button: <Plus label={addLabel(add.slot)} onClick={() => onAdd(add.slot)} /> }, width: 220, height: 28, style: CLICKABLE });
+    nodes.push({ id: key, type: "plus", position: { x: add.x, y: add.y }, data: {
+      button: (
+        <span className="flex items-center justify-center gap-1">
+          <Plus label={addLabel(add.slot)} onClick={() => onAdd(add.slot)} />
+          {add.to ? <IconButton size="sm" className="pointer-coarse:size-11" label={t("editor.unlink")} icon={<IconClose size={14} />} onClick={() => onUnlink(add.slot)} /> : null}
+        </span>
+      ),
+    }, width: 220, height: 28, style: CLICKABLE });
     edges.push({ id: `a${key}`, source: add.slot.from, target: key, style: line, type: "smoothstep", ...(add.slot.branch ? { label: t(`branch.${add.slot.branch}`) } : {}) });
     if (add.to && byId.has(add.to)) edges.push({ id: `b${key}`, source: key, target: add.to, style: line, type: "smoothstep" });
   }

@@ -110,7 +110,7 @@ export async function clientCommentOp(pageId: string, input: ClientCommentOp): P
       }
     });
     const res = await out;
-    if ("error" in res) throw res.error instanceof AppError ? res.error : new AppError("FORBIDDEN", res.error instanceof Error ? res.error.message : "Couldn't save the comment.");
+    if ("error" in res) throw res.error instanceof AppError ? res.error : new AppError("FORBIDDEN", "Couldn't save the comment.");
     return JSON.parse(JSON.stringify(res.value ?? null));
   });
 }

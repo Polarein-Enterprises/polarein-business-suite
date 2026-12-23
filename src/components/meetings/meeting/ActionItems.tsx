@@ -57,7 +57,7 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
   const sendable = live.filter((r) => r.item.status === "proposed");
   const heldOn = view.meeting.heldAt.slice(0, 10);
 
-  const renderRow = ({ item, taskTitle, taskDeleted }: Row) => {
+  const renderRow = ({ item, taskTitle, taskDeleted, taskClosed }: Row) => {
     const isSent = item.status === "sent";
     const off = !canEdit || isSent || item.status === "dismissed";
     const owners = view.attendees.filter((a) => a.userId);
@@ -125,7 +125,9 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
         </span>
         <span className="flex h-8 w-32 items-center justify-end gap-1 text-sm">
           {isSent ? (
-            item.taskRowId && !taskDeleted ? (
+            taskClosed && !taskDeleted ? (
+              <span className="text-ink-3">{t("taskCreated")}</span>
+            ) : item.taskRowId && !taskDeleted ? (
               <Link href={`/p/${item.taskRowId}`} className="flex items-center gap-1 rounded-xs text-accent-text hover:underline" title={taskTitle ?? undefined}>
                 {t("openTask")} <IconArrowUpRight size={12} />
               </Link>
