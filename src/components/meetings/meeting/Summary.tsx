@@ -6,6 +6,7 @@
  * the page was edited by hand). Chips are the clock buttons the action items use to open the transcript.
  */
 import dynamic from "next/dynamic";
+import { unstable_isUnrecognizedActionError } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, type ComponentType } from "react";
 import { requestSummary } from "@/server/meeting-actions";
@@ -46,7 +47,13 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
     setConfirmRegen(false);
     if (!view.aiConfigured) return setNeedKey(true);
     setBusy(true);
-    await act(requestSummary(view.id, trigger), fail);
+    // A tab opened before an update calls an action the server no longer has: load the new page instead of failing.
+    const asked = requestSummary(view.id, trigger).catch((e) => {
+      if (unstable_isUnrecognizedActionError(e)) location.reload();
+      throw e;
+    });
+    const r = await act(asked, fail);
+    if (r?.status === "unchanged") fail(t("unchanged"));
     setBusy(false);
     onChanged();
   };

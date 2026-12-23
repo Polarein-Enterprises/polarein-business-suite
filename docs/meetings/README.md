@@ -146,12 +146,14 @@ With the key, each meeting gets:
 | Part | Notes |
 |---|---|
 | Title | Used only if you left the title blank |
-| TL;DR | One or two sentences |
-| Key points | Grouped by topic. Each point has a clock chip that opens the transcript at that line. |
+| Summary | One to three sentences |
+| Takeaways | Headings that state the result, with one or two bullets |
 | Decisions | Only things agreed. A suggestion nobody accepted is not a decision. |
 | Action items | Each has an owner (if said), due date (if said) and priority (if stated) |
 | Open questions | Questions left unanswered |
-| Follow-ups | Things to do later that are not tasks for a named person |
+| Discussion | Everything else, grouped by subject. Each point has a clock time that opens the transcript at that line. |
+
+The exact template: `NOTES-TEMPLATE.md`.
 
 ### Note types
 

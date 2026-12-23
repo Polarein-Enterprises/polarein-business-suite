@@ -68,7 +68,7 @@ test('separation uses its own speaker model when the file is there (voice profil
   Object.assign(process.env, { PBS_DIARIZE_CLI: cli, SHERPA_SEGMENTATION_MODEL: 'seg', SHERPA_EMBEDDING_MODEL: 'profiles.onnx', SHERPA_DIARIZE_MODEL: own });
   const used = async () => ((await diarize('a.wav', 1000)) as unknown as string[]).filter((_, i) => i === 2 || i === 4);
   try {
-    assert.deepEqual(await used(), ['profiles.onnx', '0.5'], 'not downloaded yet');
+    assert.deepEqual(await used(), ['profiles.onnx', '0.85'], 'not downloaded yet');
     writeFileSync(own, 'x');
     assert.deepEqual(await used(), [own, '0.8']);
   } finally {

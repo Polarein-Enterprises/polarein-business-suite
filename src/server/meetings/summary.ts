@@ -273,11 +273,11 @@ export async function backfillNotesPages() {
     .limit(200);
   for (const r of rows) {
     const { timeZone } = await workspaceMeta(r.ws);
-    const facts = [...r.s.sections.flatMap((x) => x.items), ...r.s.followUps.map((q) => ({ ...q, text: `Follow-up: ${q.text}` }))];
+    const sections = [...r.s.sections, ...(r.s.followUps.length ? [{ title: "Follow-ups", items: r.s.followUps }] : [])];
     const segs = await db.select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, r.s.meetingId));
     const starts = new Map(segs.map((x) => [x.id, x.startMs]));
     const topics = r.s.topics.length ? r.s.topics : [{ title: "Summary", points: r.s.keyPoints }];
-    const blocks = notesBlocks({ topics, decisions: r.s.decisions, keyFacts: facts, openQuestions: r.s.openQuestions, actionItems: await notesActions(r.s.meetingId) }, { title: r.title, heldAt: r.heldAt, timeZone, ...(await notesPeople(r.s.meetingId, r.ws)), link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
+    const blocks = notesBlocks({ topics, decisions: r.s.decisions, sections, openQuestions: r.s.openQuestions, actionItems: await notesActions(r.s.meetingId) }, { title: r.title, heldAt: r.heldAt, timeZone, ...(await notesPeople(r.s.meetingId, r.ws)), link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
     await appendBlocks(r.s.meetingId, blocks, true);
     await db.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || ${JSON.stringify({ notesAt: Date.now() })}::jsonb` }).where(eq(pages.id, r.s.meetingId));
   }

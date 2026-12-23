@@ -330,6 +330,7 @@
     "tryAgain": "Try again",
     "needKey": "AI notes need an Anthropic key — add it in <link>Settings ▸ Keys & connections</link> (an admin can). Your own notes and action items work without it.",
     "regenerate": "Regenerate notes",
+    "unchanged": "Nothing changed since these notes were written.",
     "replaceTitle": "Replace the notes you edited?",
     "cancel": "Cancel",
     "confirmRegenerate": "Regenerate"

@@ -39,26 +39,27 @@ function dedupe<T extends { text: string }>(items: T[]) {
 }
 
 /**
- * The parts' notes as one set: headlines, decisions, questions and key facts in order, repeated lines dropped, ids renumbered.
- * ponytail: no final model call (the spec's merge call); the title and summary come from part 1. Add the call if the headline list reads too long.
+ * The parts' notes as one set: summaries, headlines, decisions, questions and discussion in order, repeated lines and topics joined, ids renumbered.
+ * ponytail: no final model call (the spec's merge call); the title comes from part 1. Add the call if the headline list reads too long.
  */
 export function mergeNotes(parts: Notes[]): Notes {
   if (parts.length === 1) return parts[0];
   const topics = parts.flatMap((p) => p.topics).map((t, i) => ({ ...t, id: `tp${i + 1}`, points: t.points.map((p, j) => ({ ...p, id: `tp${i + 1}.${j + 1}` })) }));
   let n = 0;
   const keyPoints = topics.flatMap((t) => t.points).map((p) => ({ ...p, id: `k${++n}` }));
-  const keyFacts = dedupe(parts.flatMap((p) => p.keyFacts)).map((f, i) => ({ ...f, id: `kf${i + 1}` }));
+  const bySubject = new Map<string, Notes["sections"][number]>();
+  for (const x of parts.flatMap((p) => p.sections)) bySubject.set(norm(x.title), { ...x, items: [...(bySubject.get(norm(x.title))?.items ?? []), ...x.items] });
+  const sections = [...bySubject.values()].map((x, i) => ({ ...x, id: `s${i + 1}`, items: dedupe(x.items).map((p, j) => ({ ...p, id: `s${i + 1}.${j + 1}` })) }));
   const actionItems = dedupe(parts.flatMap((p) => p.actionItems));
   return {
     ...parts[0],
     title: parts.find((p) => p.title)?.title ?? null,
-    overview: topics.map((t) => t.title).join(". ").slice(0, 1200),
+    overview: parts.map((p) => p.overview).join(" ").slice(0, 1200),
     topics,
     keyPoints,
-    keyFacts,
     decisions: dedupe(parts.flatMap((p) => p.decisions)).map((d, i) => ({ ...d, id: `d${i + 1}` })),
     openQuestions: dedupe(parts.flatMap((p) => p.openQuestions)).map((q, i) => ({ ...q, id: `q${i + 1}` })),
-    sections: keyFacts.length ? [{ id: "kf", title: "Key facts", items: keyFacts.map((f) => ({ ...f, by: null, when: null })) }] : [],
+    sections,
     actionItems,
   };
 }

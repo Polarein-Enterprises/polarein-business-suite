@@ -152,11 +152,17 @@ const REWORDED = new Set([
   "src/components/meetings/meeting/MeetingPage.tsx: Reschedule…", // the ••• item is gone: the pencil beside the time is the one Reschedule
   "src/components/workspace/hub.tsx: Open Meetings", // the empty meetings widget's link is gone: its "All meetings" header link is always there
   "src/server/actions.ts: A page can't move inside itself.", // same words, the check is now in server/page-tree.ts
+  "src/lib/meetings/notes-page.ts: Detailed notes", // meeting-notes-7: the notes page has Decisions, Open questions and Discussion (lib/meetings/notes.test.ts)
+  "src/lib/meetings/notes-page.ts: Key facts",
+  "src/lib/meetings/parts.ts: Key facts",
+  "src/server/meetings/summary.ts: Follow-up: {}", // now the topic "Follow-ups"
   "src/server/mailer.ts: Couldn't set up SMTP.", // the transport is built at the first send, so each mail records the real error instead
   "src/components/settings/meetings/MeetingSettings.tsx: Claude writes the summary, decisions, action items and enhanced notes.", // Claude now tidies the transcript first, and the hint says so
 ]);
 /** Instructions to the notes model (not screen text) that changed on purpose, matched by how they start. */
-const PROMPTS = ["src/lib/meetings/prompt.ts: You write meeting notes for an Indian design"]; // meeting-notes-6 adds the "(unclear audio)" rule
+const PROMPTS = [
+  "src/lib/meetings/prompt.ts: ", // meeting-notes-7: the notes template (docs/meetings/NOTES-TEMPLATE.md)
+];
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */
 export function missingStrings(root = process.cwd()): string[] {

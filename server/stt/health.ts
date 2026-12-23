@@ -74,6 +74,8 @@ export async function speechHealth(env = process.env): Promise<SpeechHealth> {
   add('embedding', 'Speaker model (3D-Speaker)', embeddingAvailable(env), e ? `${e}` : 'not found (SHERPA_EMBEDDING_MODEL); no live speakers, no voice profiles');
   const sg = size(env.SHERPA_SEGMENTATION_MODEL);
   add('diarization', 'Speaker separation model (pyannote)', diarizationAvailable(env), sg ? `${sg}` : 'not found (SHERPA_SEGMENTATION_MODEL); no speaker clean-up at Stop');
+  const own = size(env.SHERPA_DIARIZE_MODEL);
+  add('separation', 'Who-spoke model (WeSpeaker)', Boolean(own), own ? `${own}` : 'not found (SHERPA_DIARIZE_MODEL); the older model is used, and it mixes up speakers more often');
   // Essential: a way to run Whisper. The rest degrades.
   const ok = whisperAvailable(env);
   return { ok, checks, hint: checks.every((c) => c.ok || c.id === 'server') ? null : SETUP_HINT };

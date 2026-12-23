@@ -368,6 +368,7 @@ As recorded in `docs/DECISIONS-LOG.md` and `docs/HANDOFF.md`.
 - **22 Dec (transcription):** "get a hosting thing yourself, find it and do everything yourself", to review after 9 am. Later: "go for free services and use the best models of whisper".
 - **23 Dec (browser):** Playwright with the container's Chromium is allowed on the cloud machine only, only to click through the app.
 - **23 Dec (speed):** "Fix the speed issue".
+- **23 Dec (meeting notes):** "improve the note writing and make it best note writer, define the exact template of notes, reference can be taken from whisperflow and claude's notes", and recognise how many people speak and who says what. Done: `docs/meetings/NOTES-TEMPLATE.md`.
 
 ## 14. What was not captured
 

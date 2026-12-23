@@ -45,7 +45,7 @@ const claude = createServer((req, res) => {
               { heading: "Tracking stays in the tasks table", bullets: [{ text: "Nothing moves to email", segment_ids: [] }] },
             ],
             open_questions: [{ text: "Who tests the banner?", segment_ids: [] }],
-            key_facts: [{ text: "Member said the login key expired (name unclear)", segment_ids: refs.slice(0, 1) }, { text: "Owner Person will send the banner by Friday", segment_ids: [] }],
+            discussion: [{ topic: "The login key expired", points: [{ text: "Member said the login key expired (name unclear)", segment_ids: refs.slice(0, 1) }] }, { topic: "The banner is nearly ready", points: [{ text: "Owner Person will send the banner by Friday", segment_ids: [] }] }],
             decisions: [{ text: "Ship v2 on Monday", segment_ids: refs.slice(1, 2) }],
             action_items: [
               { text: "Fix the login bug", owner_name: "Member", due_text: "tomorrow", due_date: "2026-12-16", segment_ids: refs.slice(0, 1) },
@@ -280,7 +280,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.ok(blocks1.some((b) => b.type === "divider"));
     const toggle1 = blocks1.find((b) => b.type === "toggleListItem");
     assert.equal(text(toggle1), "Full notes");
-    assert.deepEqual(toggle1.children.map(text), ["Action items", "Fix the login bug · @Member · Dec 16, 2026", "Send the revised banner to the client · @Owner Person · by Friday", "Detailed notes", "Decisions", "Ship v2 on Monday", "Key facts", "Member said the login key expired (name unclear)", "Owner Person will send the banner by Friday", "Open questions", "Who tests the banner?"]);
+    assert.deepEqual(toggle1.children.map(text), ["Action items", "Fix the login bug · @Member · Dec 16, 2026", "Send the revised banner to the client · @Owner Person · by Friday", "Decisions", "Ship v2 on Monday", "Open questions", "Who tests the banner?", "Discussion", "The login key expired", "Member said the login key expired (name unclear)", "The banner is nearly ready", "Owner Person will send the banner by Friday"]);
     const linked = toggle1.children.find((b: any) => text(b).startsWith("Member said"));
     assert.match(JSON.stringify(linked.content), /"type":"link","href":"\/meetings\/[0-9a-f-]+\?seg=[0-9a-f-]+"/, "a fact that cites a line links to the transcript at that moment");
     const enhanced = view.notepad!.enhancedContent as { id: string; ai?: boolean }[];
