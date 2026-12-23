@@ -26,6 +26,8 @@ A part with nothing in it is left out. Each point links to its moment in the tra
 
 **Who said it.** Only real names appear: from an attendee's own channel, a voice profile, "Who is this?", or when the words make it certain. "Speaker 7" never appears; the point is written without a speaker, and a task nobody named took has no owner. The code removes a label that slips through.
 
-**Left out.** Greetings, small talk, sound checks, repeats, and side talk that isn't about the work. A video played in the room is one topic, not a participant.
+**Left out.** Greetings, small talk, sound checks, repeats, side talk that isn't about the work, and remarks on the recording ("the audio is unclear"). A video played in the room is one topic, not a participant.
+
+**The real subject first.** The notes lead with what the meeting was really about, even when its type promised something else. What the type's template looks for and the meeting doesn't have ("no blockers") is left out; only when nothing of it came up does the summary end with one short sentence saying so.
 
 **Where it comes from.** Claude's meeting notes: result headings, Next steps, everything else under "Full notes". Wispr Flow's Notetaker: the short overview first, sections by subject, no small talk; a decision states what was approved, not that it was talked about. Notion's AI meeting notes: facts as bullets under each subject, "Proposed" for ideas, tasks with the full detail.
