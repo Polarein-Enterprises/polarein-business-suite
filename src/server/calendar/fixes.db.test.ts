@@ -199,6 +199,23 @@ test("a Gmail send is tried once, and a person's save never waits minutes", { sk
   assert.ok(waits.reduce((a, b) => a + b, 0) <= 5_000, `waited ${waits}`);
 });
 
+test("the person the local install signs in by itself has no session, and their calendar is still read every few minutes", { skip, timeout: 60_000 }, async () => {
+  const auto = await person("autologin");
+  await x.db.update(x.schema.googleCalendars).set({ lastSyncedAt: new Date() }).where(eq(x.schema.googleCalendars.workspaceId, ws.id));
+  await x.db.update(x.schema.googleCalendars).set({ lastSyncedAt: new Date(Date.now() - 10 * 60_000) }).where(eq(x.schema.googleCalendars.id, auto.cal.id));
+  const deps = { workspaceId: ws.id, token: ready, sleep: async () => {}, fetch: (async () => new Response(JSON.stringify({ items: [], nextSyncToken: "s" }))) as typeof fetch };
+  const before = { on: process.env.PBS_DEV_AUTOLOGIN, email: process.env.PBS_DEV_USER_EMAIL };
+  try {
+    process.env.PBS_DEV_AUTOLOGIN = "0";
+    process.env.PBS_DEV_USER_EMAIL = auto.user.email;
+    assert.equal(await x.sync.pollCalendars(deps), 0, "nobody seen: once a day");
+    process.env.PBS_DEV_AUTOLOGIN = "1";
+    assert.equal(await x.sync.pollCalendars(deps), 1);
+  } finally {
+    for (const [k, v] of [["PBS_DEV_AUTOLOGIN", before.on], ["PBS_DEV_USER_EMAIL", before.email]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
 test("one calendar waiting out a backoff does not hold up the next poll", { skip, timeout: 60_000 }, async () => {
   const stuck = await person("stuck");
   await x.db.update(x.schema.googleCalendars).set({ lastSyncedAt: new Date() }).where(eq(x.schema.googleCalendars.workspaceId, ws.id));

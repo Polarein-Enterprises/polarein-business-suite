@@ -1,7 +1,7 @@
 /*
  * 7.5 Drive client: the one door to Google Drive. `driveRequest` runs a Drive API call with the signed-in person's own token
  * (never anyone else's) and adds: the permission check before any call (SCOPE_MISSING names what is off), `supportsAllDrives`,
- * a per-person limit of 10 calls a second, retries after 0.5, 1.5 and 4.5 s plus jitter on 429, 5xx and network errors, and plain
+ * a per-person limit of 10 calls a second, retries after 0.5, 1.5 and 4.5 s plus jitter on 429, 5xx and network errors (not after a lost answer when the call says `lost: "fail"`), and plain
  * typed errors. Google being unreachable fails closed: the caller gets GOOGLE_UNAVAILABLE and shows names only.
  *
  * Two rules the PRD makes the heart of the module (docs/spec/7.5.md, Data model):
@@ -81,7 +81,7 @@ export async function connectedDriveCaps(userId: string) {
   return c?.status === "connected" ? { caps: googleCaps(c.scopes), recent: c.recent } : null;
 }
 
-export type DriveInit = Omit<RequestInit, "body"> & { json?: unknown; body?: BodyInit; query?: Record<string, string | number | boolean | undefined>; /** Default "view"; "save" for anything that creates or changes a file. */ need?: "view" | "save" };
+export type DriveInit = Omit<RequestInit, "body" | "signal"> & { json?: unknown; body?: BodyInit; /** For one try. */ timeoutMs?: number; /** "fail": no second try after a timeout or network error (see googleFetch). */ lost?: "retry" | "fail"; query?: Record<string, string | number | boolean | undefined>; /** Default "view"; "save" for anything that creates or changes a file. */ need?: "view" | "save" };
 
 /** One Drive API call as this person. `path` is relative ("/files/abc") or a full https://www.googleapis.com/ address (upload endpoints). Returns the Response for the caller to read; throws DriveError for the failures every caller handles the same way. */
 export async function driveRequest(ctx: PlatformCtx, path: string, init: DriveInit = {}, deps: DriveDeps = {}): Promise<Response> {

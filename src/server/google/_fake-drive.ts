@@ -14,6 +14,8 @@ export function fakeDrive(opts: { latencyMs?: number } = {}) {
   const add = (f: Partial<FakeFile> & { id: string; name: string }) => (files.set(f.id, { mimeType: "text/plain", parents: [], acl: "*", modifiedTime: "2026-12-01T10:00:00.000Z", ...f }), f.id);
   const can = (f: FakeFile, tok: string) => f.acl === "*" || f.acl.includes(tok);
   const view = (f: FakeFile, tok: string) => ({ id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, driveId: f.driveId, trashed: f.trashed ?? false, modifiedTime: f.modifiedTime, size: f.size, webViewLink: `https://drive.google.com/file/d/${f.id}/view`, shortcutDetails: f.shortcutTo ? { targetId: f.shortcutTo, targetMimeType: files.get(f.shortcutTo)?.mimeType } : undefined, capabilities: { canEdit: can(f, tok), canComment: can(f, tok), canAddChildren: f.mimeType === FOLDER && (f.canAddChildren ?? true) } });
+  /** Like Google: only the fields the caller named (top level). */
+  const asked = (o: Record<string, unknown>, fields: string | null) => (fields ? Object.fromEntries(Object.entries(o).filter(([k]) => fields.replace(/\([^)]*\)|\/[^,]*/g, "").split(",").includes(k))) : o);
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
   const notFound = () => json({ error: { code: 404, errors: [{ reason: "notFound" }] } }, 404);
   const fetchFake = (async (input: string | URL, init?: RequestInit) => {
@@ -51,7 +53,7 @@ export function fakeDrive(opts: { latencyMs?: number } = {}) {
     if (m) {
       if (m[1] === "root") return json({ id: `root-${tok}`, name: "My Drive", mimeType: FOLDER, parents: [], capabilities: { canAddChildren: true, canEdit: true } });
       const f = files.get(m[1]);
-      return f && can(f, tok) ? json(view(f, tok)) : notFound();
+      return f && can(f, tok) ? json(asked(view(f, tok), q.get("fields"))) : notFound();
     }
     return json({ error: { code: 400 } }, 400);
   }) as unknown as typeof fetch;

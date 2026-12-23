@@ -8,7 +8,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { safeEqual } from "../../lib/auth";
 import { mapGoogleEvent, type GoogleEvent } from "../../lib/calendar/map-event";
-import { pollMinutes, WINDOW_DAYS_AHEAD, WINDOW_DAYS_BACK, webhookUrl } from "../../lib/calendar/config";
+import { autologinEmail, pollMinutes, WINDOW_DAYS_AHEAD, WINDOW_DAYS_BACK, webhookUrl } from "../../lib/calendar/config";
 import { assertStrongSecret } from "../../lib/secret-check";
 import { db, schema } from "../db";
 import type { PlatformCtx } from "../meetings/platforms";
@@ -379,7 +379,7 @@ export async function pollCalendars(deps: SyncDeps = {}, concurrency = 4): Promi
     join workspaces w on w.id = c.workspace_id and w.deleted_at is null
     where c.is_shown and c.deleted_at is null${scoped(deps, "c.workspace_id")}
       and (c.last_synced_at is null
-        or (c.last_synced_at < ${pollAt.toISOString()}::timestamptz and exists (select 1 from sessions s where lower(s.email) = lower(u.email) and s.last_seen > ${seenAt.toISOString()}::timestamptz))
+        or (c.last_synced_at < ${pollAt.toISOString()}::timestamptz and (lower(u.email) = ${autologinEmail()}::text or exists (select 1 from sessions s where lower(s.email) = lower(u.email) and s.last_seen > ${seenAt.toISOString()}::timestamptz)))
         or c.last_synced_at < ${dayAt.toISOString()}::timestamptz
         or c.window_end < ${healAt.toISOString()}::timestamptz)
     order by c.last_synced_at asc nulls first`);

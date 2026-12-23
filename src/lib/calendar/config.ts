@@ -23,3 +23,6 @@ export function pollMinutes(env: Record<string, string | undefined> = process.en
 }
 /** Google notifications are used only when this address is set (empty means polling only). */
 export const webhookUrl = (env: Record<string, string | undefined> = process.env) => env.CALENDAR_WEBHOOK_URL?.trim() || null;
+
+/** With PBS_DEV_AUTOLOGIN (the local install) nobody signs in, so there is no session to see: this person counts as seen. */
+export const autologinEmail = (env: Record<string, string | undefined> = process.env) => (env.PBS_DEV_AUTOLOGIN === "1" && env.PBS_DEV_USER_EMAIL?.trim().toLowerCase()) || null;

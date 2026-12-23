@@ -20,7 +20,7 @@ const CLOSED_MS = 60_000;
 const META_MS = 10 * 60_000;
 const DAY = 24 * 3600_000;
 const MAX_REQUESTS_PER_DAY = 20; // per person, across all files, on top of one per file per day
-const FILE_FIELDS = "id,name,mimeType,size,modifiedTime,webViewLink,driveId,shortcutDetails,trashed";
+const FILE_FIELDS = "id,name,mimeType,size,modifiedTime,webViewLink,driveId,shortcutDetails,trashed,capabilities(canEdit,canComment,canAddChildren)";
 const CHECK_FIELDS = "id,name,mimeType,size,modifiedTime,webViewLink,driveId,trashed,capabilities(canEdit,canComment,canAddChildren)";
 
 type Raw = { id: string; name: string; mimeType: string; size?: string; modifiedTime?: string; webViewLink?: string; driveId?: string; trashed?: boolean; shortcutDetails?: { targetId?: string; targetMimeType?: string }; capabilities?: { canEdit?: boolean; canComment?: boolean; canAddChildren?: boolean } };
