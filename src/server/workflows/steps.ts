@@ -19,6 +19,7 @@ import { deliverAlert, slackDeps } from "../automations/deliver";
 import { judgeRule, loadTable, type Judge, type Snapshot, type Table } from "../automations/judge";
 import { currentRow, resolveRecipients } from "../automations/recipients";
 import { writeRow, RowWriteError, type Tx } from "../automations/rows";
+import { alreadyTold } from "../row-told";
 import { fireAt } from "../automations/rules";
 import { activeConnection } from "../connectors/connections";
 import { db, schema } from "../db";
@@ -63,7 +64,7 @@ export const canOpen = async (userId: string, pageId: string) => {
   return a.personOk && a.pageKnown && !a.trashed && a.level !== null;
 };
 
-const admins = (workspaceId: string) => db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, workspaceId), inArray(users.role, ["owner", "admin"]), eq(users.active, true), isNull(users.removedAt)));
+export const admins = (workspaceId: string) => db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, workspaceId), inArray(users.role, ["owner", "admin"]), eq(users.active, true), isNull(users.removedAt)));
 
 /** Pauses a workflow that can't go on and tells its publisher, or the Admins when they are gone. */
 export async function stopWorkflow(wf: Workflow, reason: string): Promise<void> {
@@ -281,6 +282,8 @@ async function approval(c: Ctx, actorId: string) {
       also: async (tx, { rowId }) => {
         await lockRun(tx, c.run.id);
         await keep(tx, c.step, { taskRowId: rowId, assigneeId: person.id, input: { asked: row ? rowVersion(row) : null } });
+        // The approval notice below is the one they get for this task.
+        await alreadyTold(tx, { rowId, propId: who.id, userId: person.id });
       },
     });
     taskRowId = made.rowId;

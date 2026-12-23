@@ -16,7 +16,7 @@ import { sendPiece } from "./chunk-upload";
 import { deletePiece, dropIfAllSent, listPieces, putPiece, recordingLock, usedBytes } from "./safety-store";
 
 export type Channel = "mic" | "tab";
-export type SocketState = "connecting" | "live" | "reconnecting" | "refused";
+export type SocketState = "connecting" | "live" | "reconnecting" | "refused" | "signedOut";
 export type GatewaySegment = { id: string; channel: string; speakerLabel: string; startMs: number; endMs: number; text: string; edited: boolean; isSuppressed: boolean; source: string };
 export type GatewayMessage =
   | { type: "hello"; role: "capture" | "watch" }
@@ -29,7 +29,8 @@ type SocketHandlers = { onMessage(m: GatewayMessage): void; onState(s: SocketSta
 
 /**
  * The gateway socket with a fresh 60-second token per (re)connect and backoff 1, 2, 4, 8 then 10 s. A close the
- * gateway means (4403 not owner, 4404 no access, 4409 another window or not recording) is final.
+ * gateway means (4403 not owner, 4404 no access, 4409 another window or not recording) is final. A sign-in that has
+ * ended reads as "signedOut" (the recorder's owner stops the recording); a watcher keeps trying.
  */
 export function connectGateway(meetingId: string, role: "capture" | "watch", h: SocketHandlers) {
   let ws: WebSocket | null = null;
@@ -43,6 +44,12 @@ export function connectGateway(meetingId: string, role: "capture" | "watch", h: 
     if (closed) return;
     if (!r?.ok) {
       if (r && !r.ok && r.code === "NOT_FOUND") return h.onState("refused", r.error);
+      if (r && !r.ok && r.code === "SIGNED_OUT") {
+        h.onState("signedOut");
+        clearTimeout(timer);
+        if (!closed) timer = setTimeout(open, 10_000);
+        return;
+      }
       return retry();
     }
     const base = r.data.url?.replace(/\/$/, "") || realtimeBase();

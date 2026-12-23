@@ -180,6 +180,11 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     const sentItems = await db.select().from(meetingActionItems).where(inArray(meetingActionItems.id, [i1.id, i2.id, items0[0].id]));
     assert.ok(sentItems.every((i) => i.status === "sent" && i.reviewStatus === "confirmed" && i.taskRowId));
     assert.equal((await db.select().from(pageOrigins).where(eq(pageOrigins.sourceId, meetingId))).length, 3);
+    // One notice per task: the 7.7 assignment loop must not announce the same person a second time, but they still follow the row.
+    const { assignmentTick } = await import("../../../server/notify-events");
+    await assignmentTick(db.$client);
+    assert.equal((await db.select().from(notifications).where(and(eq(notifications.userId, bob.id), eq(notifications.kind, "assignment")))).length, 0, "no second notice");
+    assert.equal((await db.execute(sql`select 1 from follows where user_id = ${bob.id} and page_id = ${setup.id} and reason = 'assigned'`)).length, 1);
 
     // 6. A team I can't edit: a suggestion, no row; the owner accepts it; an assignee outside a team is refused.
     const toC = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i3.id, teamspaceId: C.id }] });
@@ -204,6 +209,25 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     const made = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i4.id, teamspaceId: D.id, ownerUserId: null }], createTables: [D.id] });
     assert.equal(made.results[0].ok, true, "Create a Tasks table, then the task");
     assert.equal((await tasks.taskTableOf(D.id, me))?.title, "Tasks");
+
+    // 6b. "Send to tasks" makes the same task as Review: From meeting mark, priority, starting status, and only for an assignee who can open it.
+    const target = await sum.saveTaskTarget(me, { name: "ZZ A tasks", tableId: tA.tableId, fieldMap: { title: tA.fieldMap.title, owner: tA.fieldMap.owner, due: tA.fieldMap.due } });
+    const j1 = await add("Send the minutes", { ownerUserId: bob.id });
+    await db.update(meetingActionItems).set({ priority: "high" }).where(eq(meetingActionItems.id, j1.id));
+    const out = await add("Show the guest around", { ownerUserId: guest.id });
+    const stranger = await add("Audit the A accounts", { ownerUserId: ownerC.id });
+    await db.update(teamspaces).set({ visibility: "closed" }).where(eq(teamspaces.id, A.id));
+    const sent = await sum.sendActionItems(me, meetingId, [j1.id, out.id, stranger.id], target.id);
+    assert.deepEqual(sent.results.map((r) => r.ok), [true, false, false]);
+    assert.match(sent.results[1].error!, /can't open/);
+    assert.match(sent.results[2].error!, /can't open/);
+    const rowId = sent.results[0].rowId!;
+    assert.equal((await tasks.rowOrigin(rowId))?.meetingId, meetingId, "marked From meeting");
+    const [row] = await db.select().from(pages).where(eq(pages.id, rowId));
+    const propsA = await db.select().from(databaseProps).where(eq(databaseProps.databasePageId, tA.tableId));
+    assert.ok(row.props![tA.fieldMap.priority!], "priority set");
+    assert.ok(row.props![propsA.find((x) => x.type === "status")!.id], "starting status set");
+    await db.delete(pageOrigins).where(eq(pageOrigins.pageId, rowId));
 
     // 7. The strip: today's meeting rows only; saved views untouched.
     const spec = { type: "table", sorts: [{ propId: "x", dir: "asc" }] };

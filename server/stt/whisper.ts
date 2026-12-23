@@ -485,11 +485,11 @@ export function createWhisper(): SpeechProvider {
                 const slice = pcm.subarray(Math.round(p.startMs * 32), Math.round(p.endMs * 32));
                 if (slice.length >= MIN_PIECE_MS * BYTES_PER_MS) segments.push(...(await transcribePcm(Buffer.from(slice), language, p.startMs, vocabulary, ctl)));
               }
+            segments = splitLines(segments);
             if (wantSpeakers && diarizationAvailable() && segments.length) {
-          segments = splitLines(segments);
-          // Separation gets a clock of its own: on a slow server it takes about as long as the recording, and must
-          // not cost the finished transcript.
-          job.startedAt = Date.now();
+              // Separation gets a clock of its own: on a slow server it takes about as long as the recording, and must
+              // not cost the finished transcript.
+              job.startedAt = Date.now();
               try {
                 const turns = await speakerTurns(wav, durationMs, { expected: expectedSpeakers, signal: job.abort.signal });
                 return { state: 'done', segments: assignSpeakers(splitAtTurns(segments, turns), turns) };

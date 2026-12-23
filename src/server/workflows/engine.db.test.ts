@@ -341,6 +341,11 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
       const [notice] = await items(w.member.id);
       assert.equal((await items(w.member.id)).length, 1);
       assert.equal((notice.detail as { href: string }).href, `/approvals/${x.step.id}`);
+      // The approval notice is the one: the assignment loop has nothing to add for the task it made.
+      const { assignmentTick } = await import("../../../server/notify-events");
+      await assignmentTick(db.$client);
+      assert.equal((await items(w.member.id)).length, 1, "no second item");
+      assert.equal((await db.execute(sql`select 1 from notifications where user_id = ${w.member.id} and kind = 'assignment' and page_id = ${task.id}`)).length, 0);
       for (const u of [w.member2, w.owner, admin, w.guest, w.bOwner]) {
         as(u);
         assert.equal((await A.getApproval(x.step.id)).ok, false, u.name);
@@ -615,6 +620,28 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
       await G.workflowsTick(new Date(now));
       const at = new Map((await db.select().from(workflowSteps).where(eq(workflowSteps.workspaceId, w.A.id))).map((s) => [s.id, s.nextAt?.getTime() ?? 0]));
       assert.ok(Math.max(...old.map((s) => at.get(s.id)!)) <= Math.min(...fresh.map((s) => at.get(s.id)!)));
+    });
+
+    await t.test("starts held back for an hour: the publisher is told once, and it stays on", async () => {
+      const id = await publish(chain(daily(), addOther("late")));
+      await db.update(workflows).set({ updatedAt: new Date(Date.now() - 2 * 3600_000) }).where(eq(workflows.id, id));
+      const now = Date.now() + 1000;
+      await queue(id, 60, "full", { status: "done", attempts: 1, updatedAt: new Date(now - 30_000) });
+      await queue(id, 3, "old", { nextAt: new Date(now - 100), createdAt: new Date(now - 61 * MIN) });
+      const told = async () => (await items(admin.id)).filter((n) => (n.detail as { href?: string } | null)?.href === `/settings/organisation/workflows/${id}`);
+      await G.workflowsTick(new Date(now));
+      assert.equal((await told()).length, 1);
+      await G.workflowsTick(new Date(now + 2 * MIN));
+      assert.equal((await told()).length, 1);
+      assert.equal((await flow(id)).status, "active");
+    });
+
+    await t.test("a step left parked under a workflow that is on is woken", async () => {
+      const id = await publish(chain(daily(), addOther("unparked")));
+      await queue(id, 1, "p", { nextAt: new Date("9999-01-01T00:00:00Z") });
+      await G.scheduleTick();
+      await drain();
+      assert.ok((await rowsOf(other.id)).some((p) => p.title === "unparked"));
     });
 
     await t.test("a paused workflow's steps leave the queue, and come back when it is turned on", async () => {

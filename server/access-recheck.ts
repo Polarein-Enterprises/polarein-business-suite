@@ -8,6 +8,8 @@
 import type postgres from "postgres";
 import { atLeast, type Level } from "../src/lib/access";
 import { accessNow } from "../src/server/access-sql";
+import { SESSION_ENDED, SESSION_ENDED_CODE } from "../src/lib/session-end";
+import { endedSessions } from "./session-recheck";
 
 type Sql = ReturnType<typeof postgres>;
 export type Decision = "keep" | "close" | "readonly";
@@ -89,7 +91,7 @@ export async function recheck<C extends Conn>(sql: Sql, conns: C[], decided?: (c
   return Promise.race([all.then(() => out), stall]).finally(() => clearTimeout(timer));
 }
 
-type ConnLike = { context?: { userId?: string; level?: Level; service?: string | null }; readOnly: boolean; heldReadOnly?: boolean; close(e?: { code: number; reason: string }): void };
+type ConnLike = { context?: { userId?: string; level?: Level; service?: string | null; session?: string }; readOnly: boolean; heldReadOnly?: boolean; close(e?: { code: number; reason: string }): void };
 type Hp = { documents: Map<string, { connections: Map<ConnLike, unknown> }> };
 
 /**
@@ -99,12 +101,20 @@ type Hp = { documents: Map<string, { connections: Map<ConnLike, unknown> }> };
 export async function recheckHocuspocus(sql: Sql, hp: Hp, only?: string | Set<string>, stallMs?: number): Promise<{ closed: number; readonly: number }> {
   const people = typeof only === "string" ? new Set([only]) : only;
   const items: (Conn & { conn: ConnLike })[] = [];
+  const open: { name: string; conn: ConnLike }[] = [];
   for (const [name, doc] of hp.documents)
     for (const conn of doc.connections.keys()) {
       const c = conn.context;
-      if (c?.userId && c.level && (!people || people.has(c.userId))) items.push({ userId: c.userId, pageId: name, claim: c.level, service: c.service, conn });
+      if (c?.userId && (!people || people.has(c.userId))) open.push({ name, conn });
     }
   let closed = 0;
+  // R33-2: the session first. It covers every connection that carries one, client copies too. A database error keeps them.
+  const ended = await endedSessions(sql, [...new Set(open.flatMap((o) => (o.conn.context?.session ? [o.conn.context.session] : [])))]).catch((e) => (console.error("[access-recheck] sessions", (e as Error).message), new Set<string>()));
+  for (const { name, conn } of open) {
+    const c = conn.context!;
+    if (c.session && ended.has(c.session)) (conn.close({ code: SESSION_ENDED_CODE, reason: SESSION_ENDED }), closed++);
+    else if (c.level) items.push({ userId: c.userId!, pageId: name, claim: c.level, service: c.service, conn });
+  }
   let ro = 0;
   await recheck(sql, items, (it, d) => {
     if (d === "close") (it.conn.close({ code: 4403, reason: "Your access to this page was removed." }), closed++);

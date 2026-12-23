@@ -93,7 +93,7 @@ export const ROW = 150;
 /** Where the canvas draws each step and each "+": leaves side by side, a parent centred over its ways. */
 export function layout(g: DraftGraph) {
   const at = new Map<string, { x: number; y: number }>();
-  const adds: { slot: Slot; x: number; y: number; to?: string }[] = [];
+  const adds: { slot: Slot; x: number; y: number; to?: string; joins?: boolean }[] = [];
   let column = 0;
   const place = (t: Tree, depth: number): number => {
     const xs = t.lines.map((line) => {
@@ -103,7 +103,7 @@ export function layout(g: DraftGraph) {
         return x;
       }
       const x = column++ * WIDTH;
-      adds.push({ slot: line.slot!, x, y: depth * ROW + 100, to: line.to });
+      adds.push({ slot: line.slot!, x, y: depth * ROW + 100, to: line.to, joins: line.joins });
       return x;
     });
     const x = xs.length ? (xs[0]! + xs[xs.length - 1]!) / 2 : column++ * WIDTH;

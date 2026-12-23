@@ -10,6 +10,7 @@
  */
 import { canManageOrg, type OrgRole } from "./org";
 import type { TeamspaceRole } from "./teamspace-roles";
+import { zonedToUtc } from "./reminders";
 
 export const LEVELS = ["view", "comment", "edit", "full"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -39,8 +40,28 @@ export const canShare = (level: Level | null | undefined, editorsCanShare: boole
 export const canDownload = (level: Level | null | undefined, viewersCanDownload: boolean) => atLeast(level, "edit") || (atLeast(level, "view") && viewersCanDownload);
 /** 7.1: a share on Viewer or Commenter may end on a day; Editor and Full access never expire. */
 export const canExpire = (l: Level) => l === "view" || l === "comment";
-/** A share's end moment: the end of the chosen day, or null. Stored as timestamptz. */
-export const expiryFor = (day: string | null | undefined) => (day ? new Date(`${day}T23:59:59`) : null);
+/*
+ * A share's or link's last day (R34-8): a day in the organisation's time zone, stored as the instant it ends (timestamptz).
+ * expiryFor saves, expiryDay shows. Never slice the stored instant: that is the day in UTC.
+ */
+export const expiryFor = (day: string | null | undefined, timeZone: string): Date | null =>
+  day ? new Date(zonedToUtc(`${day}T23:59`, timeZone)!.getTime() + 59_000) : null;
+
+const wall = (at: Date, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(at);
+
+/** The day to show and to send back. Dates stored earlier ended at 23:59:59 on the server's clock: they keep that day. */
+export function expiryDay(at: Date, timeZone: string): string {
+  const here = wall(at, timeZone);
+  if (!here.endsWith("23:59:59")) {
+    const server = wall(at, new Intl.DateTimeFormat().resolvedOptions().timeZone);
+    if (server.endsWith("23:59:59")) return server.slice(0, 10);
+  }
+  return here.slice(0, 10);
+}
+
+/** What to store when `day` is sent for a share that ends at `current`: the same day leaves the stored moment alone. */
+export const keepExpiry = (current: Date | null, day: string | null | undefined, timeZone: string): Date | null =>
+  current && day && expiryDay(current, timeZone) === day ? current : expiryFor(day, timeZone);
 export const isLive = (s: { expiresAt: Date | null }, now = Date.now()) => !s.expiresAt || s.expiresAt.getTime() > now;
 
 export function roleLevel(role: TeamspaceRole | null | undefined): Level | null {

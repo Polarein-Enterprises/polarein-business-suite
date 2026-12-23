@@ -41,8 +41,10 @@ import { asSystem, setWorkspace } from "./db/tenant";
 import { notify } from "./notify";
 import { getProps } from "./databases";
 import { deleteFiles, saveFileBytes, sweepFormUploads } from "./files";
+import { copyFileRows, linkedFiles, relinkDoc } from "./file-rows";
 import { normalizeImage } from "./heic";
 import { ParseBusy } from "./parse-worker";
+import { AppError } from "./app-error";
 import { uploadLimit } from "./general/upload-limit";
 import { findForm } from "./org-security";
 import { pageAccess } from "./pages";
@@ -275,7 +277,12 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
 
       if (template?.contentPageId) {
         const [doc] = await tx.select({ state: pageDocs.state }).from(pageDocs).where(eq(pageDocs.pageId, template.contentPageId));
-        if (doc?.state) await tx.insert(pageDocs).values({ pageId: created.id, state: doc.state });
+        if (doc?.state) {
+          // R34-6: the new row gets its own rows for the files the template's page holds.
+          const own = await copyFileRows(tx, row.form.createdBy, row.table.workspaceId, linkedFiles(doc.state), new Map([[template.contentPageId, created.id]]));
+          await own.add();
+          await tx.insert(pageDocs).values({ pageId: created.id, state: relinkDoc(doc.state, own.map) });
+        }
       }
       if (savedIds.length) await tx.update(files).set({ pageId: created.id }).where(inArray(files.id, savedIds));
       await rowWritten(tx, created.id);
@@ -297,6 +304,11 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
   } catch (e) {
     await deleteFiles(savedIds).catch(() => {});
     if (e instanceof ClosedError) return fail(403, FORM_CLOSED);
+    // A full table takes no more answers; the person who made the form hears it once (one notice per form, ever).
+    if (e instanceof AppError && e.code === "LIMIT") {
+      await notify(db.$client, { workspaceId: row.table.workspaceId, userId: row.form.createdBy, event: "form.submitted", sourceId: `form-full:${row.form.id}`, actorLabel: row.form.name, pageId: row.table.id, title: row.form.name, outcome: "full" }).catch((x) => console.error("[form-submit] full", x instanceof Error ? x.message : x));
+      return fail(403, FORM_CLOSED);
+    }
     if (e instanceof Error && e.cause === "user") return fail(400, e.message);
     throw e;
   }

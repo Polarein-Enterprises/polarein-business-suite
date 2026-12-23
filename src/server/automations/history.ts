@@ -15,7 +15,7 @@ export type RowChange = { id: string; at: string; by: string; created: boolean; 
 
 export async function listRowChanges(pageId: string): Promise<RowChange[]> {
   const user = await getCurrentUser();
-  const page = await requirePage(user, z.uuid().parse(pageId));
+  const page = await requirePage(user, z.uuid().parse(pageId), "view");
   if (isClient(user) || !page.parentId) return [];
   const { rowChangeLog } = schema;
   const rows = await db.select().from(rowChangeLog).where(eq(rowChangeLog.pageId, page.id)).orderBy(desc(rowChangeLog.at)).limit(50);
@@ -24,11 +24,12 @@ export async function listRowChanges(pageId: string): Promise<RowChange[]> {
   const props = await getProps(page.parentId);
   const names = new Map(props.filter((p) => !hidden.has(p.id)).map((p) => [p.id, p.name]));
   const title = props.find((p) => p.type === "title")?.name;
-  return rows.map((r) => ({
+  const changes = rows.map((r) => ({
     id: r.id,
     at: r.at.toISOString(),
     by: sourceLabel(r.kind, r.label),
     created: r.created,
     columns: r.propIds.flatMap((c) => (c === "title" ? (title ?? []) : (names.get(c) ?? []))),
   }));
+  return changes.filter((c) => c.created || c.columns.length); // a change to hidden columns alone isn't told either
 }

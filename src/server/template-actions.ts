@@ -7,6 +7,7 @@
  * - addRowFrom: the "New" button. A template's defaults, then the group's values ("+ New" under a group).
  * - setCells: many cells at once (paste, fill down, clear), each cleaned again here; bad cells are reported.
  */
+import { copyFileRows, linkedFiles, relinkDoc } from "./file-rows";
 import { ownSentence } from "@/lib/refusal";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
@@ -19,7 +20,7 @@ import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { onlyViewable } from "./relations";
-import { hiddenPropIds } from "./hidden-props";
+import { hiddenPropIds, stripValues } from "./hidden-props";
 import { withoutOutsiders } from "./outsiders";
 import { loadProps, lockRows, nextRowNumbers, recompute, sameTypes } from "./table-engine";
 import { homeUnder } from "./page-tree";
@@ -56,11 +57,13 @@ export type RowTemplate = { id: string; name: string; defaults: Record<string, u
 export async function listRowTemplates(databaseId: string): Promise<RowTemplate[]> {
   const user = await getCurrentUser();
   const database = await requireDatabase(user, databaseId, "view");
-  return db
+  const rows = await db
     .select({ id: rowTemplates.id, name: rowTemplates.name, defaults: rowTemplates.defaults, isDefault: rowTemplates.isDefault, viewId: rowTemplates.viewId, contentPageId: rowTemplates.contentPageId })
     .from(rowTemplates)
     .where(eq(rowTemplates.databasePageId, database.id))
     .orderBy(sql`${rowTemplates.position} collate "C"`, asc(rowTemplates.createdAt));
+  const hidden = await hiddenPropIds(user, database.id); // 7.6 AC-25
+  return hidden.size ? rows.map((t) => ({ ...t, defaults: stripValues(t.defaults, hidden) })) : rows;
 }
 
 /** Defaults sent by the client: known, editable columns only; each value a token or a value its column takes. */
@@ -97,9 +100,13 @@ export async function saveRowTemplate(databaseId: string, input: z.input<typeof 
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
     const v = templateInput.parse(input);
-    const defaults = await checkDefaults(user.workspaceId, database.id, v.defaults);
+    // 7.6 AC-25: a hidden column's default can't be set by someone who can't see it, and one already saved stays.
+    const hidden = await hiddenPropIds(user, database.id);
+    const defaults = await checkDefaults(user.workspaceId, database.id, stripValues(v.defaults, hidden));
     if (v.contentPageId) await requirePage(user, v.contentPageId, "view");
     if (input.id) {
+      const [had] = await db.select({ defaults: rowTemplates.defaults }).from(rowTemplates).where(and(eq(rowTemplates.id, uuid.parse(input.id)), eq(rowTemplates.databasePageId, database.id)));
+      for (const [k, x] of Object.entries(had?.defaults ?? {})) if (hidden.has(k)) defaults[k] = x;
       const [t] = await db
         .update(rowTemplates)
         .set({ name: v.name, defaults, ...(v.contentPageId !== undefined ? { contentPageId: v.contentPageId } : {}) })
@@ -200,7 +207,12 @@ export async function addRowFrom(databaseId: string, input: { templateId?: strin
         .insert(pages)
         .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, database.id, database)), parentId: database.id, title: "", props: cells, position, rowNumber, createdBy: user.id, ...touch(user) })
         .returning({ id: pages.id });
-      if (body) await tx.insert(pageDocs).values({ pageId: row.id, state: body });
+      if (body) {
+        // R34-6: the new row gets its own rows for the files the template's page holds.
+        const own = await copyFileRows(tx, user.id, user.workspaceId, linkedFiles(body), new Map([[template!.contentPageId!, row.id]]));
+        await own.add();
+        await tx.insert(pageDocs).values({ pageId: row.id, state: relinkDoc(body, own.map) });
+      }
       await recompute(tx, database, [row.id]);
       return row.id;
     });

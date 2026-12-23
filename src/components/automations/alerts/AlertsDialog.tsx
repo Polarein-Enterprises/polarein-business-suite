@@ -112,7 +112,8 @@ export function AlertsDialog({ tableId, props, people, views, activeViewId, open
     start(async () => {
       try {
         const r = await saveAlertRule(toInput(draft, tableId, data.me));
-        if (!r.ok) return setError(r.error);
+        // The list is read again: after "someone else changed it", opening the alert shows their state. The form keeps mine.
+        if (!r.ok) return setError(r.error), load();
       } catch {
         return setError(t("dialog.actionFailed"));
       }

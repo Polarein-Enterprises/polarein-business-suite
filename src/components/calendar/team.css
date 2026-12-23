@@ -16,7 +16,8 @@
 .team-hour > span { position: relative; top: -7px; }
 .team-col { position: relative; height: calc(var(--hour) * 24); border-inline-start: 1px solid var(--line); background-image: linear-gradient(to bottom, var(--line-faint) 1px, transparent 1px); background-size: 100% var(--hour); }
 .team-col.is-off { background-color: var(--surface); }
-.team-ev { position: absolute; overflow: hidden; margin: 0; cursor: default; }
+/* Two classes: .pbs-cal-block (calendar.css) says relative and can load after this file, which pushed each block down by the ones before it. */
+.team-col .team-ev { position: absolute; overflow: hidden; margin: 0; cursor: default; }
 .team-ev.pbs-cal-k-busy { cursor: default; }
 .team-ev .pbs-cal-inner { padding-block: 3px; }
 .team-ev.is-short .pbs-cal-inner { flex-direction: row; align-items: center; gap: 6px; padding-block: 0; }

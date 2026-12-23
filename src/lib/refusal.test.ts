@@ -112,3 +112,11 @@ test("no screen shows a caught error's own message: errorText does", () => {
   assert.ok(files.length > 100);
   assert.deepEqual(files.filter((f) => !BROWSER_ONLY.has(f)).flatMap((f) => shown(f, readFileSync(f, "utf8"))), []);
 });
+
+test("no code takes any digest for redirect() or notFound(): a refusal has one too", () => {
+  // unstable_rethrow tells them apart.
+  const byHand = /["']digest["']\s+in\b|\b(e|err|error|x)\??\.digest\b/;
+  assert.ok(byHand.test('if (e && "digest" in e) throw e;') && byHand.test("if (err.digest) throw err;"));
+  const files = readdirSync("src", { recursive: true, encoding: "utf8" }).map((f) => path.join("src", f)).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && f !== "src/lib/refusal.ts");
+  assert.deepEqual(files.filter((f) => byHand.test(readFileSync(f, "utf8"))), []);
+});

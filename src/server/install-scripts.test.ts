@@ -29,6 +29,7 @@ case "$*" in
   *"count(*) from schema_migrations"*) get applied 0 ;;
   *"count(*) from setup_state"*) get hashed 0 ;;
   *" pg_dump "*) [ -z "$FAIL_DUMP" ] || exit 1; echo DUMP ;;
+  *" pg_restore -U "*) cat > /dev/null; [ -z "$FAIL_RESTORE" ] || exit 1 ;;
   *" pg_restore "*) cat > /dev/null ;;
   *"scripts/migrate.ts --mark"*) echo 1 > "$S/applied" ;;
   *"scripts/migrate.ts") if [ -n "$FAIL_MIGRATE" ]; then [ -z "$PARTIAL" ] || echo $(($(get applied 0) + 1)) > "$S/applied"; exit 1; fi; echo $(($(get applied 0) + \${NEW_MIGRATIONS:-1})) > "$S/applied" ;;
@@ -211,7 +212,17 @@ test("backup keeps BACKUP_KEEP dumps; restore only goes into an empty install", 
   assert.doesNotMatch(s.log(), /dropdb/);
   const ok = s.run("polarein", ["restore", dump, "--yes"]);
   assert.equal(ok.code, 0, ok.out);
-  order(s.log(), "stop web collab", "dropdb", "createdb", "create role pbs_app nologin", "pg_restore -U pbs", "scripts/migrate.ts", "up -d --no-build");
+  order(s.log(), "create role pbs_app nologin", "createdb -U pbs pbs_restored", "pg_restore -U pbs -d pbs_restored", "stop web collab", "rename to pbs_before_restore_", "scripts/migrate.ts", "up -d --no-build");
+  assert.doesNotMatch(s.log(), /dropdb [^\n]* pbs$/m, "the database in use is never dropped");
+  assert.match(ok.out, /kept as pbs_before_restore_\d{8}_\d{6}/);
+
+  // Migrations that fail on the restored data put the old database back.
+  rmSync(s.at("uploads"), { recursive: true, force: true });
+  s.clear();
+  const old = s.run("polarein", ["restore", dump, "--yes"], { FAIL_MIGRATE: "1" });
+  assert.notEqual(old.code, 0);
+  assert.match(old.out, /is back, unchanged/);
+  order(s.log(), "scripts/migrate.ts", "rename to pbs_restored", "-c alter database pbs_before_restore_", "up -d --no-build");
 });
 
 test("import: into an empty install only, database first, then the app; a refusal leaves the server as it was", () => {

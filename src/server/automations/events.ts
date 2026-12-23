@@ -181,7 +181,7 @@ async function defaultConsumers(): Promise<RowEventConsumer[]> {
  *   joins the group before it and does not change the group's actor or source;
  * - a retry takes exactly its batch; later events of the row wait for it; no claim transaction is held during outside calls;
  * - one consumer failing does not stop the others; after 5 failures the event gets done_at and error. Consumers are idempotent;
- * - organisations take turns, the one served longest ago first, with a cap per tick; deleted organisations are skipped; safe
+ * - organisations take turns, the one served longest ago first, with a cap per tick, and so do the tables of one; deleted organisations are skipped; safe
  *   with two processes. Each event is handled inside withWorkspace. An event that hangs holds one lane, for a limited time.
  *   Done events are purged here.
  */
@@ -191,16 +191,19 @@ export async function outboxTick(now: Date = new Date(), consumers?: RowEventCon
   const stuckSince = new Date(now.getTime() - STUCK_WAIT_MS).toISOString();
   const due = await asSystem(async () => {
     await db.execute(sql`delete from outbox_events where done_at < ${new Date(now.getTime() - KEEP_MS).toISOString()}::timestamptz`);
-    // The head of each row's queue, at most PER_ORG of an organisation. A table still being converted or recalculated waits.
+    // The head of each row's queue, at most PER_ORG of an organisation, its tables taking turns. A table still being converted
+    // or recalculated waits.
     return db.execute<{ row_id: string; workspace_id: string }>(sql`
       select row_id, workspace_id from (
-        select h.row_id, h.workspace_id, h.id, row_number() over (partition by h.workspace_id order by h.id) as turn
+        select *, row_number() over (partition by workspace_id order by table_turn, id) as turn from (
+        select h.row_id, h.workspace_id, h.id, row_number() over (partition by h.workspace_id, h.table_id order by h.id) as table_turn
         from (select distinct on (row_id) row_id, workspace_id, table_id, id, at, next_at, batch_id from outbox_events where done_at is null order by row_id, id) h
         join workspaces w on w.id = h.workspace_id and w.deleted_at is null
         left join pages t on t.id = h.table_id
         where (h.next_at is null or h.next_at <= ${at}::timestamptz) and (h.batch_id is not null or h.at <= ${held}::timestamptz)
           and not exists (select 1 from jsonb_array_elements(coalesce(t.page_options -> 'pending', '[]'::jsonb)) w where w ->> 'failed' is distinct from 'true' or h.at > ${stuckSince}::timestamptz)
-      ) x where turn <= ${PER_ORG} order by id`);
+        ) y
+      ) x where turn <= ${PER_ORG} order by turn, id`);
   });
   if (!due.length) return;
   const to = consumers ?? (await defaultConsumers());

@@ -3,6 +3,7 @@
  * Every function takes the acting person and checks access first (core.ts requireMeeting). No "server-only",
  * so the collab process (gateway, worker) and the db tests load it. Never logs audio or transcript text.
  */
+import { filesOfDeleted } from "../file-rows";
 import { bodyShown } from "../../lib/meetings/access";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
@@ -959,7 +960,9 @@ export async function deleteMeetingForever(user: User, meetingId: string) {
   for (const r of await db.select({ id: recordings.id }).from(recordings).where(eq(recordings.meetingId, meetingId))) await removeAudioFiles(r.id);
   await db.transaction(async (tx) => {
     await meetingAudit(tx, user, meetingId, "deleted", { title: row.title });
+    const dropFiles = await filesOfDeleted(tx, user.workspaceId, [meetingId]);
     await tx.delete(pages).where(eq(pages.id, meetingId));
+    await dropFiles();
   });
 }
 
@@ -1231,7 +1234,7 @@ export async function getMeeting(user: User, meetingId: string) {
     workspaceMeta(user.workspaceId),
     db.select({ id: meetingAttendees.id, userId: meetingAttendees.userId, name: meetingAttendees.displayName, email: meetingAttendees.email, isExternal: meetingAttendees.isExternal, speakerLabel: meetingAttendees.speakerLabel, role: meetingAttendees.role, rsvp: meetingAttendees.rsvp, guestUserId: meetingAttendees.guestUserId }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)).orderBy(asc(meetingAttendees.createdAt)),
     db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).orderBy(asc(recordings.createdAt)),
-    db.select({ id: transcripts.id, status: transcripts.status, provider: transcripts.provider, segmentCount: transcripts.segmentCount, wordCount: transcripts.wordCount, editedSegmentCount: transcripts.editedSegmentCount, progress: sql<string | null>`${transcripts.metrics}->>'progress'` }).from(transcripts).where(eq(transcripts.meetingId, meetingId)),
+    db.select({ id: transcripts.id, status: transcripts.status, provider: transcripts.provider, segmentCount: transcripts.segmentCount, wordCount: transcripts.wordCount, editedSegmentCount: transcripts.editedSegmentCount, progress: sql<string | null>`${transcripts.metrics}->>'progress'`, stalled: sql<boolean>`${transcripts.metrics} ? 'stalled'` }).from(transcripts).where(eq(transcripts.meetingId, meetingId)),
     db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, m.ownerUserId)),
   ]);

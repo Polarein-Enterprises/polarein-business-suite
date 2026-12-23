@@ -45,7 +45,8 @@ export async function clearOfflineDocs(pageIds: string[]): Promise<void> {
 /* Token failures (H1) --------------------------------------------------------------------------------- */
 
 /** What collabToken (src/server/share-actions.ts) answers. */
-export type TokenReply = { ok: true; token: string } | { ok: false; reason: "denied" };
+/** `signed_out` is not a denial: the offline copy stays and the editor tries again. */
+export type TokenReply = { ok: true; token: string } | { ok: false; reason: "denied" | "signed_out" };
 export type TokenOutcome = { kind: "token"; token: string } | { kind: "denied" } | { kind: "error"; error: unknown };
 
 /**

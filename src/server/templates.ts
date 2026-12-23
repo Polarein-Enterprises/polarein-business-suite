@@ -12,7 +12,8 @@ import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { describeBlocks } from "@/lib/components";
 import { blocksToState, stateToHTML, stateToMarkdown } from "./blocknote";
 import { db, schema } from "./db";
-import { getCurrentUser } from "./session";
+import { bodyFor } from "./reader-body";
+import { getCurrentUser, type CurrentUser } from "./session";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 
 const { pageTemplates, dbTemplates, savedComponents, users } = schema;
@@ -36,9 +37,9 @@ export type TemplateRow = {
 const fromB64 = (s: string | null) => (s ? new Uint8Array(Buffer.from(s, "base64")) : null);
 
 /** First few lines of a body as plain text: Markdown markers stripped, blanks skipped. */
-async function previewOf(state: Uint8Array | null) {
+async function previewOf(user: CurrentUser, state: Uint8Array | null) {
   if (!state) return "";
-  const md = await stateToMarkdown(state).catch(() => "");
+  const md = await stateToMarkdown(await bodyFor(user, state)).catch(() => "");
   return md
     .split("\n")
     .map((l) => l.replace(/^\s*(#+|[-*+]|\d+\.|>)\s*(\[[ xX]\]\s*)?/, "").replace(/[*_`]/g, "").trim())
@@ -64,7 +65,7 @@ export async function listAllTemplates(): Promise<TemplateRow[]> {
       creator: t.creator,
       mine: t.createdBy === user.id,
       createdAt: t.createdAt.toISOString(),
-      preview: await previewOf(fromB64(t.content[0]?.state ?? null)),
+      preview: await previewOf(user, fromB64(t.content[0]?.state ?? null)),
       subpages: t.content.length - 1,
     })),
   );
@@ -79,7 +80,7 @@ export async function listAllTemplates(): Promise<TemplateRow[]> {
       creator: null,
       mine: false,
       createdAt: null,
-      preview: await previewOf(await blocksToState(t.blocks)),
+      preview: await previewOf(user, await blocksToState(t.blocks)),
       subpages: 0,
     })),
   );
@@ -140,7 +141,7 @@ export async function previewTemplate(kind: TemplateRow["kind"], id: string): Pr
     if (builtin) return { html: await stateToHTML(await blocksToState(builtin.blocks)) };
     if (!z.uuid().safeParse(id).success) return null;
     const t = (await workspaceTemplates(user.workspaceId)).pages.find((x) => x.id === id);
-    return t ? { html: await stateToHTML(fromB64(t.content[0]?.state ?? null)) } : null;
+    return t ? { html: await stateToHTML(await bodyFor(user, fromB64(t.content[0]?.state ?? null))) } : null;
   }
   let def = BUILTIN_TEMPLATES.find((t) => t.key === id)?.definition;
   if (!def && z.uuid().safeParse(id).success) {

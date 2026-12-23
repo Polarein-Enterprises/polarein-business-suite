@@ -33,6 +33,7 @@ import { issueSignInLink } from "../sign-in-link";
 import { retryMail } from "./invitation-retry";
 import { acceptInvitations, auditInvitation, endInvitation, expireFor, openedHere, type Invitation, type Q } from "./invitations";
 import { translator } from "@/i18n/translator";
+import { handleUserRemoved } from "../user-removed";
 import { resolveUserLocale } from "@/lib/format";
 
 const { invitations, invitationTeamspaces, outbox, users, workspaces, teamspaces, teamspaceMembers } = schema;
@@ -291,12 +292,18 @@ async function locked(tx: Q, user: CurrentUser, id: string) {
 export async function revokeInvitation(invitationId: string): Promise<Result> {
   return act(async () => {
     const user = await requireAdmin();
-    await db.transaction(async (tx) => {
+    const gone = await db.transaction(async (tx) => {
       const inv = await locked(tx, user, invitationId);
       if (effectiveStatus(inv, new Date()) !== "pending") no("Only a pending invitation can be cancelled.");
       if (await openedHere(tx, inv)) no(OPENED);
       await endInvitation(tx, inv, "revoked", user.id);
+      return inv.userId;
     });
+    // They may have signed in (and connected things) without opening a page: cleaned up like any deactivation.
+    if (gone) {
+      const [p] = await db.select({ active: users.active }).from(users).where(and(eq(users.id, gone), eq(users.workspaceId, user.workspaceId)));
+      if (p && !p.active) await handleUserRemoved(user.workspaceId, gone);
+    }
     return {};
   });
 }

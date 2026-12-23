@@ -1098,7 +1098,7 @@ function Header({
           data-table-title
           aria-label={tr("tableTitle")}
           readOnly={readOnly}
-          className="min-w-0 flex-1 bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
+          className="min-w-0 flex-1 bg-transparent text-page-title font-bold text-ink outline-none max-sm:min-h-11 placeholder:text-ink-4"
         />
           </div>
           <RP.Portal>

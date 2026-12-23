@@ -12,6 +12,7 @@ import { atLeast } from "@/lib/access";
 import { describeRule, madeThrough, nextOccurrence, resumeFrom, scheduleSchema, STOPPED, todayIn, type ScheduleInput } from "@/lib/recurrence";
 import { db, schema } from "./db";
 import { AppError, pageAccess, requirePage } from "./pages";
+import { hiddenPropIds, withoutHidden } from "./hidden-props";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { workspaceTimeZone } from "./views";
 
@@ -65,21 +66,25 @@ export type RepeatState = {
 export async function getRepeat(rowId: string): Promise<RepeatState> {
   const user = await getCurrentUser();
   const { row, table } = await rowAndTable(user, rowId, "view");
-  const [r, level, dateProps, templates] = await Promise.all([
+  const [r, level, allDateProps, templates, hidden] = await Promise.all([
     getLive(row.id),
     pageAccess(user, table.id).then((a) => a?.level ?? null),
     db.select({ id: databaseProps.id, name: databaseProps.name }).from(databaseProps).where(and(eq(databaseProps.databasePageId, table.id), eq(databaseProps.type, "date"))).orderBy(sql`${databaseProps.position} collate "C"`),
     db.select({ id: rowTemplates.id, name: rowTemplates.name }).from(rowTemplates).where(eq(rowTemplates.databasePageId, table.id)).orderBy(sql`${rowTemplates.position} collate "C"`, asc(rowTemplates.createdAt)),
+    hiddenPropIds(user, table.id),
   ]);
+  // 7.6 AC-25: a schedule on a date column hidden from this person reads as one they can't see or change.
+  const dateProps = withoutHidden(allDateProps, hidden);
   const parsed = r ? scheduleSchema.safeParse(r.schedule) : null;
-  const schedule = parsed?.success ? parsed.data : null;
+  const secret = Boolean(parsed?.success && parsed.data.datePropId && hidden.has(parsed.data.datePropId));
+  const schedule = parsed?.success && !secret ? parsed.data : null;
   const dueProp = schedule?.datePropId ?? dateProps[0]?.id;
   const due = dueProp ? row.props?.[dueProp] : null;
   return {
-    canEdit: atLeast(level, "edit"),
+    canEdit: atLeast(level, "edit") && !secret,
     schedule,
     summary: schedule ? describeRule(schedule.rule, schedule.start) : null,
-    next: r?.nextDate ?? null,
+    next: secret ? null : (r?.nextDate ?? null),
     pausedReason: r?.pausedReason ?? null,
     dateProps,
     templates,
@@ -97,6 +102,7 @@ export async function setRepeat(rowId: string, input: ScheduleInput) {
     const { row, table } = await rowAndTable(user, rowId, "edit");
     const s = scheduleSchema.parse(input);
     if (s.datePropId) {
+      if ((await hiddenPropIds(user, table.id)).has(s.datePropId)) throw new AppError("VALIDATION", "Pick a date column of this table."); // 7.6 AC-25
       const [p] = await db.select({ id: databaseProps.id }).from(databaseProps).where(and(eq(databaseProps.id, s.datePropId), eq(databaseProps.databasePageId, table.id), eq(databaseProps.type, "date")));
       if (!p) throw new AppError("VALIDATION", "Pick a date column of this table.");
     }

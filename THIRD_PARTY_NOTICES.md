@@ -83,7 +83,7 @@ is the only change made to them. The model card says its training data mixes ope
 | Silero voice activity detection | MIT |
 | pyannote segmentation 3.0 (sherpa-onnx export) | MIT |
 | 3D-Speaker ERes2Net speaker embeddings (sherpa-onnx export) | Apache-2.0, as the 3D-Speaker project states |
-| WeSpeaker ResNet34-LM speaker embeddings, trained on VoxCeleb2 by the WeSpeaker authors (sherpa-onnx export) | CC BY 4.0 (the weights; credit: WeSpeaker, VoxCeleb). The code is Apache-2.0 |
+| WeSpeaker ResNet34-LM speaker embeddings, trained on VoxCeleb2 by the WeSpeaker authors (sherpa-onnx export) | CC BY 4.0 (the weights; credit: the WeSpeaker project and VoxCeleb by Nagrani, Chung, Xie and Zisserman). Model: <https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM>, licence note: <https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md>. Training data: <https://mm.kaist.ac.kr/datasets/voxceleb/> ("for research purposes" under CC BY 4.0; video copyright stays with its owners). Code: Apache-2.0 |
 
 ## Fonts
 

@@ -17,7 +17,7 @@ import { COUNT_CAP, firstVisible, visibleNotices } from "./notify/visible";
 import { getCurrentUser, type CurrentUser } from "./session";
 
 /** The few `params` the Inbox reads to word a row: the event, the page title and a review outcome. Nothing else leaves the server. */
-type RowParams = { event?: string; title?: string | null; outcome?: "approved" | "changes_requested"; /** 7.9: for "Mute this rule for me". */ ruleId?: string; muted?: boolean };
+type RowParams = { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" | "full"; /** 7.9: for "Mute this rule for me". */ ruleId?: string; muted?: boolean };
 
 const PAGE = 30;
 const listInput = z
@@ -92,7 +92,7 @@ async function full(user: CurrentUser, ids: string[]) {
         params.muted = muted.has(p.rule_id);
       }
       if (typeof p.title === "string") params.title = p.title;
-      if (p.outcome === "approved" || p.outcome === "changes_requested") params.outcome = p.outcome;
+      if (p.outcome === "approved" || p.outcome === "changes_requested" || p.outcome === "full") params.outcome = p.outcome;
       return {
         ...r,
         detail: (closed.has(r.pageId) ? { ...(r.detail as InboxDetail), message: undefined } : r.detail) as InboxDetail,

@@ -189,7 +189,8 @@ async function recordSuccess(item: PushItem, s: PushSource, status: "synced" | "
 export async function pushRowToGoogle(sourceId: string, rowId: string, d?: PushDeps): Promise<PushResult> {
   const [s] = await db.select().from(calendarSources).where(eq(calendarSources.id, sourceId));
   if (!s) return "stopped";
-  const removing = !s.pushEnabled || !!s.deletedAt;
+  // A table in Trash or deleted for good takes its events with it (PRD logic 14): other people read this calendar.
+  const removing = !s.pushEnabled || !!s.deletedAt || !(await db.select({ id: pages.id }).from(pages).where(and(eq(pages.id, s.tableId), isNull(pages.deletedAt)))).length;
   if (!removing && (s.status === "broken" || s.pushStatus === "paused")) return "stopped";
   let [item] = await db.select().from(calendarPushItems).where(and(eq(calendarPushItems.sourceId, s.id), eq(calendarPushItems.rowId, rowId)));
   const calId = item?.pushCalendarId ?? s.pushCalendarId;
@@ -312,11 +313,38 @@ export const sweepPushQueue = (d?: PushDeps) => drainPushQueue({ limit: 500 }, d
 export const PICKUP_DELAY_MS = 20_000;
 const OVERLAP_MS = 10_000;
 
+const TRASHED = "The table is in Trash";
+
+/**
+ * What a change of single rows doesn't show: a pushed table that went to Trash or is gone (its events are removed), one that
+ * came back (they are pushed again), and rows deleted for good, which no longer have a page to have changed.
+ */
+async function followTables(d?: PushDeps) {
+  const mine = d?.workspaceId ? sql`and s.workspace_id = ${d.workspaceId}` : sql``;
+  const gone = sql`not exists (select 1 from pages t where t.id = s.table_id and t.deleted_at is null)`;
+  await db.execute(sql`
+    update calendar_push_items i set status = 'pending', attempts = 0, next_attempt_at = null, last_error = null, updated_at = now()
+    from calendar_sources s
+    where i.source_id = s.id and i.status = 'synced' and s.push_enabled and s.deleted_at is null ${mine}
+      and (${gone} or not exists (select 1 from pages p where p.id = i.row_id))`);
+  await db.execute(sql`update calendar_sources s set push_status = 'paused', push_status_reason = ${TRASHED}, updated_at = now() where s.push_enabled and s.deleted_at is null and s.push_status in ('active', 'backfilling') and ${gone} ${mine}`);
+  const back = await db.execute<{ id: string }>(sql`
+    update calendar_sources s set push_status = 'backfilling', push_status_reason = null,
+      status = case when s.status_reason like 'The table %' then 'ok' else s.status end,
+      status_reason = case when s.status_reason like 'The table %' then null else s.status_reason end, updated_at = now()
+    where s.push_enabled and s.deleted_at is null and s.push_status = 'paused' and s.push_status_reason like 'The table %' and not (${gone}) ${mine}
+    returning s.id`);
+  // Also the ones a repair left backfilling (rows.ts syncStatus).
+  const waiting = await db.execute<{ id: string }>(sql`select s.id from calendar_sources s where s.push_enabled and s.deleted_at is null and s.push_status = 'backfilling' ${mine}`);
+  for (const id of new Set([...back, ...waiting].map((r) => r.id))) await runPushBackfill(id, d);
+}
+
 /**
  * Rows of pushed tables that changed (edited, trashed or restored) in (since, now - 20 s] become pending items. The delay is the
  * PRD's debounce: typing a title makes one push. Returns the `since` for the next call.
  */
 export async function pickUpChanges(since: Date, d?: PushDeps): Promise<{ queued: number; next: Date }> {
+  await followTables(d);
   const upper = new Date(nowOf(d).getTime() - PICKUP_DELAY_MS);
   const rows = await db.execute<{ source_id: string; row_id: string; push_calendar_id: string }>(sql`
     insert into calendar_push_items (source_id, row_id, push_calendar_id, google_event_id)
@@ -433,7 +461,8 @@ export async function reconcilePushCalendar(pushCalendarId: string, d?: PushDeps
     }
     const data = await readSource(s, item.rowId);
     const want = data.rows[0] ? await payloadFor(s, cal, data, data.rows[0], d) : null;
-    if (want && !eventMatches(g, want.body, zonedToUtc)) {
+    // No event wanted any more (the row was deleted for good, or lost its date while nothing was listening): the push removes it.
+    if (want ? !eventMatches(g, want.body, zonedToUtc) : !data.broken) {
       out.fixed++;
       redo.push(item.id);
     }

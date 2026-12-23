@@ -9,6 +9,7 @@ import { PrintButton } from "@/components/page-tools/PrintButton";
 import { stateToHTML } from "@/server/blocknote";
 import { pageSubtree } from "@/server/page-data";
 import { AppError, requireDownload, requirePage } from "@/server/pages";
+import { bodyFor } from "@/server/reader-body";
 import { getCurrentUser } from "@/server/session";
 import { fontStack } from "@/lib/page-fonts";
 import { readPageOptions } from "@/lib/page-options";
@@ -57,7 +58,7 @@ export default async function PrintPage({ params }: { params: Promise<{ id: stri
   const page = await requireDownload(user, id).catch((e) => (e instanceof AppError ? null : Promise.reject(e)));
   if (!page || page.deletedAt) notFound();
   const [self] = await pageSubtree(page.id, false);
-  const html = await stateToHTML(self?.state);
+  const html = await stateToHTML(await bodyFor(user, self?.state));
   const font = readPageOptions(page.pageOptions).font;
   const gallery = galleryCover(page.coverUrl);
   const t = await getTranslations("page.route");

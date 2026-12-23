@@ -41,7 +41,7 @@ const EVENTS = new Set<string>(["mention.created", "comment.created", "comment.r
 export function payloadFor(r: Row, hideTitles: boolean, t: ReturnType<typeof translator>): PushPayload {
   const ev = typeof r.params?.event === "string" && EVENTS.has(r.params.event) ? (r.params.event as NotifyEvent) : KIND_EVENT[r.kind];
   if (!ev) return { n: r.id, url: `/inbox?n=${r.id}`, title: "Polarein", body: t("generic") }; // kinds with no fixed sentence: nothing of their content
-  const outcome = r.params?.outcome === "approved" || r.params?.outcome === "changes_requested" ? r.params.outcome : undefined;
+  const outcome = r.params?.outcome === "approved" || r.params?.outcome === "changes_requested" || r.params?.outcome === "full" ? r.params.outcome : undefined;
   // 7.9 alerts and workflows carry the title made for this person; a workflow notice opens its own screen.
   const made = ev.startsWith("alert.") || ev.startsWith("workflow.");
   const payload = buildPushPayload({ id: r.id, event: ev, actor: r.actor_label ?? r.actor_name, title: made ? (r.params.title as string | null) : r.page_title, count: r.group_count, outcome }, { hideTitles }, t);

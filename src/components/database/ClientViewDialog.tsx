@@ -37,7 +37,7 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
     const s = data?.shares.find((x) => x.id === id);
     setEditing(id);
     setScope(s ? s.scope : blank());
-    setExpires(s?.expiresAt?.slice(0, 10) ?? "");
+    setExpires(s?.expiresOn ?? "");
     setWho("");
     setNote("");
     setEvery(null);

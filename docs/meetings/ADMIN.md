@@ -90,6 +90,25 @@ Free and on this server: nothing leaves the machine unless you switch Groq on. f
 
 **Install.** Docker installs: `sudo deploy/polarein speech-models` downloads every model into `PBS_MODELS_DIR`, each pinned by size and SHA-256 (it continues a broken download). The image already holds the engine. Outside Docker, `scripts/setup-transcription.sh` still installs the older whisper.cpp engine.
 
+**After this update (Aman's Mac).** Run `bash scripts/setup-transcription.sh` once, then restart `collab`. It checks every file against a fixed checksum and adds what is missing in `~/.local/share/pbs` (`PBS_MODELS_DIR`):
+
+| File | Size | What happens without it |
+|---|---|---|
+| `diarization/wespeaker_en_voxceleb_resnet34_LM.onnx` (who spoke) | 26.5 MB | Speakers are told apart less well (the old model) |
+| `faster-whisper/…` Hinglish model (Apex) | 1.6 GB to download, 5 GB free while converting | Hinglish uses large-v3-turbo |
+
+`faster-whisper/large-v3-turbo` and the other speaker files are already there on that Mac. The script has not been tried on a Mac since these were added; it also installs the older whisper.cpp through Homebrew, which Docker doesn't use.
+
+**How long a 30-minute meeting takes on the Mac (estimate, nothing measured there).**
+
+| Step | One channel | Working |
+|---|---|---|
+| Speech to text | about 9 min (8 to 13) | 18 min per hour of audio (`SPEECH-BENCHMARK.md`, from the 0.3 noted on 17 Dec) |
+| Speaker separation | about 4 to 9 min | 0.6 to 0.9 processor-seconds per second of audio measured here, spread over about 3 cores |
+| Total before the notes | about 15 to 20 min | |
+
+A call recorded on two channels takes roughly double for speech to text. The measurements behind separation were made on a 4-core server with a load of 15 to 30, so they are on the slow side; a real 30-minute meeting on the Mac is what will tell.
+
 **When it runs.** A meeting is recorded first and transcribed after Stop; there is no live text unless `MEETINGS_LIVE_TRANSCRIPT=1`. The collab process starts the engine for the job and stops it two minutes after the last request (`WHISPER_IDLE_MS`). One model is in memory at a time. The collab container is limited to `PBS_COLLAB_MEMORY` (default 6 GB).
 
 **What happens to a recording**

@@ -252,6 +252,48 @@ test("a row moved to Trash loses its event; 404 on delete is fine; stopping remo
   assert.equal(off.pushStatus, "off");
 });
 
+test("events don't outlive their rows: a row deleted for ever, a table in Trash (back on restore), a table deleted for ever", { skip, timeout: 60_000 }, async () => {
+  const { db, schema } = await import("../db");
+  const P = await import("./push");
+  const [table] = await db.insert(schema.pages).values({ workspaceId: ws.id, ownerId: ids.admin, createdBy: ids.admin, title: "ZZ Gone", kind: "database", position: "a1" }).returning();
+  const [due] = await db.insert(schema.databaseProps).values({ databasePageId: table.id, name: "Due", type: "date", position: "a0" }).returning();
+  const row = async (title: string) => (await db.insert(schema.pages).values({ workspaceId: ws.id, ownerId: ids.admin, createdBy: ids.admin, parentId: table.id, position: "a1", title, props: { [due.id]: "2026-12-09" } }).returning())[0].id;
+  const [one, two] = [await row("ZZ one"), await row("ZZ two")];
+  const [source] = await db.insert(schema.calendarSources).values({ workspaceId: ws.id, tableId: table.id, dateFieldId: due.id, name: "ZZ Gone", createdBy: ids.admin, updatedBy: ids.admin }).returning();
+  const has = (rowId: string) => [...g.events.values()].some((e) => (e.extendedProperties as { private?: { polareinRowId?: string } }).private?.polareinRowId === rowId);
+  let since = new Date(clock.getTime() - 60_000);
+  const tick = async () => {
+    advance(61_000);
+    since = (await P.pickUpChanges(since, deps())).next;
+    await P.drainPushQueue({}, deps());
+  };
+  await P.applySourcePush(source, { pushEnabled: true, pushCalendarId: ids.cal }, ids.admin, deps());
+  await P.drainPushQueue({}, deps());
+  assert.ok(has(one) && has(two));
+
+  await db.delete(schema.pages).where(eq(schema.pages.id, one)); // for ever, before the next pick-up
+  await tick();
+  assert.ok(!has(one) && has(two));
+
+  await db.update(schema.pages).set({ deletedAt: new Date(clock) }).where(eq(schema.pages.id, table.id));
+  await tick();
+  await tick();
+  assert.ok(!has(two), "Trash removes the events");
+  const off = (await db.select().from(schema.calendarSources).where(eq(schema.calendarSources.id, source.id)))[0];
+  assert.deepEqual([off.pushStatus, off.pushStatusReason], ["paused", "The table is in Trash"]);
+
+  await db.update(schema.pages).set({ deletedAt: null }).where(eq(schema.pages.id, table.id));
+  await tick();
+  assert.ok(has(two), "restoring puts them back");
+  assert.equal((await db.select().from(schema.calendarSources).where(eq(schema.calendarSources.id, source.id)))[0].pushStatus, "active");
+
+  await db.delete(schema.pages).where(eq(schema.pages.parentId, table.id));
+  await db.delete(schema.pages).where(eq(schema.pages.id, table.id));
+  await tick();
+  assert.ok(!has(two));
+  await db.delete(schema.calendarSources).where(eq(schema.calendarSources.id, source.id));
+});
+
 test("owner lost: the calendar and its sources pause and Admins get one alert a day; calendar deleted in Google is missing_in_google", { skip, timeout: 60_000 }, async () => {
   const { db, schema } = await import("../db");
   const { applySourcePush, drainPushQueue } = await import("./push");

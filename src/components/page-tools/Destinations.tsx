@@ -17,7 +17,11 @@ let cache: MoveTargets | null = null;
 /** Rows for the targets; `exclude` and everything under it are left out (a page can't move inside itself). */
 function rowsOf(t: MoveTargets, words: { untitled: string; mine: string }, exclude?: string): Row[] {
   const kids = new Map<string | null, MoveTargets["pages"]>();
-  for (const p of t.pages) kids.set(p.parentId, [...(kids.get(p.parentId) ?? []), p]);
+  for (const p of t.pages) {
+    const list = kids.get(p.parentId);
+    if (list) list.push(p);
+    else kids.set(p.parentId, [p]);
+  }
   const out: Row[] = [];
   const walk = (parentId: string | null, home: string | null, depth: number, path: string) => {
     for (const p of kids.get(parentId) ?? []) {

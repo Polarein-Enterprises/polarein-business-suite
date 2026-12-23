@@ -249,7 +249,7 @@ function DashboardPageViewInner({
               onBlur={() => {
                 if (title !== page.title) start(async () => void (await updatePageMeta(page.id, { title })));
               }}
-              className="w-full min-w-0 bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
+              className="w-full min-w-0 bg-transparent text-page-title font-bold text-ink outline-none max-sm:min-h-11 placeholder:text-ink-4"
             />
           ) : (
             <h1 className="min-w-0 truncate text-page-title font-bold text-ink">{title || t("dashboard.untitled")}</h1>

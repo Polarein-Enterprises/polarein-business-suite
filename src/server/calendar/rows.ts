@@ -82,7 +82,7 @@ export async function syncStatus(s: SourceRow, reason: string | null): Promise<v
       .values({ workspaceId: s.workspaceId, userId: s.createdBy, pageId: s.tableId, kind: "sent_to_you", sourceId: alertId, detail: { subject: t("sourceBroken", { source: s.name }), message: `${reason}.` } })
       .onConflictDoNothing();
   } else if (!reason && s.status === "broken") {
-    await db.update(calendarSources).set({ status: "ok", statusReason: null, ...(s.pushEnabled && s.pushStatus === "paused" ? { pushStatus: "active" as const, pushStatusReason: null } : {}) }).where(eq(calendarSources.id, s.id));
+    await db.update(calendarSources).set({ status: "ok", statusReason: null, ...(s.pushEnabled && s.pushStatus === "paused" ? { pushStatus: "backfilling" as const, pushStatusReason: null } : {}) }).where(eq(calendarSources.id, s.id));
     await db.delete(notifications).where(and(eq(notifications.userId, s.createdBy), eq(notifications.sourceId, alertId)));
   }
 }

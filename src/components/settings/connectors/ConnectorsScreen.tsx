@@ -18,6 +18,7 @@ import { cx } from "@/components/ui/cx";
 import { Dialog } from "@/components/ui/Dialog";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { ServiceLogo, type ServiceId } from "@/components/ui/ServiceLogo";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { GithubDialog, PhoneDialog, TallyDialog, WhatsappDialog } from "./SetupDialogs";
 import { ConfirmDialog, Problem, ShownOnce, touch, useRun, type Confirm, type Once } from "./shared";
 import { WebhookDialog, type Webhook } from "./WebhookDialog";
@@ -41,6 +42,30 @@ type Props = {
 
 const chip = (bad: boolean) => cx("rounded-sm bg-hover px-1.5 py-0.5 text-xs font-medium whitespace-nowrap", bad ? "text-danger-ink" : "text-ink-2");
 const rowClass = "flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-faint py-3";
+
+/** An address cut in the middle, so its end and the status after it stay readable; all of it on hover or tap. */
+function Address({ url }: { url: string }) {
+  const [open, setOpen] = useState(false);
+  // Without the scheme, so what is left of a cut address starts with whose it is.
+  const short = url.replace(/^https:\/\//, "");
+  return (
+    <Tooltip content={<span className="break-all">{url}</span>} open={open} onOpenChange={setOpen} className="pbs-tip-tap">
+      <span
+        tabIndex={0}
+        aria-label={url}
+        className="flex min-w-0"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.preventDefault();
+          setOpen(true);
+        }}
+      >
+        <span className="truncate">{short.slice(0, -12)}</span>
+        <span className="shrink-0">{short.slice(-12)}</span>
+      </span>
+    </Tooltip>
+  );
+}
 
 export function ConnectorsScreen({ owner, connectors, webhooks, github, tally, tables, connect }: Props) {
   const t = useTranslations("connectors.ui");
@@ -129,7 +154,11 @@ export function ConnectorsScreen({ owner, connectors, webhooks, github, tally, t
                   <span className="min-w-0 truncate">{w.name}</span>
                   <span className={chip(w.status !== "active")}>{t(w.status === "active" ? "status.webhookActive" : "status.paused")}</span>
                 </span>
-                <span className="truncate text-sm text-ink-3" suppressHydrationWarning>{[t(w.direction === "out" ? "outgoing" : "incoming"), w.url, when(w.lastOkAt)].filter(Boolean).join(" · ")}</span>
+                <span className="flex min-w-0 text-sm whitespace-pre text-ink-3">
+                  <span className="shrink-0">{t(w.direction === "out" ? "outgoing" : "incoming")} · </span>
+                  {w.url ? <Address url={w.url} /> : null}
+                  <span className="shrink-0" suppressHydrationWarning>{`${w.url ? " · " : ""}${when(w.lastOkAt)}`}</span>
+                </span>
                 {w.lastError ? <span className="text-sm break-words text-danger-ink">{w.lastError}</span> : null}
               </div>
               <div className="flex flex-wrap gap-1">

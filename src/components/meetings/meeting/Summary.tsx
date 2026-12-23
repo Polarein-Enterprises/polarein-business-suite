@@ -64,6 +64,7 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
       {changed ? <p role="status" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{t("changed")}</p> : null}
       {pending ? <p className="flex items-center gap-2 text-sm text-ink-3"><span className="size-2 animate-pulse rounded-full bg-accent" />{t("writing")}</p> : null}
       {tooShort ? <p className="text-sm text-ink-3">{t("tooShort")}</p> : null}
+      {s && view.transcript?.stalled ? <p className="text-sm text-warning-ink">{t("stalled")}</p> : null}
       {failed && !pending ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-sm bg-danger-soft px-3 py-2 text-sm text-danger-ink">
           <span className="min-w-0 flex-1">{latest?.error ?? t("couldNotWrite")}</span>

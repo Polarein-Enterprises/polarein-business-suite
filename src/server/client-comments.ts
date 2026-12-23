@@ -21,7 +21,8 @@ import { writeAudit } from "./audit";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
 import { AppError, pageAccess } from "./pages";
-import { getCurrentUser, type CurrentUser } from "./session";
+import { getSignedInUser, getCurrentUser, type CurrentUser } from "./session";
+import { currentSessionId } from "./auth";
 
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
@@ -39,12 +40,13 @@ const NOT_AVAILABLE = "This conversation isn't available.";
 
 /** A token for a client's own copy of the page ("<page>:c:<me>"). A denial is an answer, as for members (collabToken). */
 export async function clientCollabToken(pageId: string): Promise<TokenReply & { name?: string }> {
-  const user = await getCurrentUser();
+  const user = await getSignedInUser();
+  if (!user) return { ok: false, reason: "signed_out" };
   const id = uuid.safeParse(pageId);
   if (!id.success || !isClient(user)) return { ok: false, reason: "denied" };
   const a = await pageAccess(user, id.data);
   if (!a?.level || a.page.deletedAt) return { ok: false, reason: "denied" };
-  return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level, c: true }, process.env.COLLAB_SECRET ?? ""), name: clientDocName(a.page.id, user.id) };
+  return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level, c: true, s: await currentSessionId() }, process.env.COLLAB_SECRET ?? ""), name: clientDocName(a.page.id, user.id) };
 }
 
 /* A client's writes ----------------------------------------------------------------------------------------- */

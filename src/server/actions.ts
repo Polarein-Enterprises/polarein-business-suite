@@ -13,6 +13,7 @@ import { isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
 import { checkIconFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
+import { filesOfDeleted } from "./file-rows";
 import { followAsCreator, tellAdded } from "./notify/events";
 import { homeUnder, reparent } from "./page-tree";
 import { grantableUsers } from "./share-policy";
@@ -452,7 +453,9 @@ export async function deletePageForever(pageId: string) {
       const gone = await tx.execute<{ id: string }>(sql`
         with recursive sub as (select id from pages where id = ${page.id} union select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
       await rowsChanged(tx, [...gone].map((r) => r.id));
+      const dropFiles = await filesOfDeleted(tx, user.workspaceId, [page.id]); // R34-6
       await tx.delete(pages).where(eq(pages.id, page.id)); // subpages and page_docs cascade
+      await dropFiles();
       return [...gone].map((r) => r.id);
     });
   });

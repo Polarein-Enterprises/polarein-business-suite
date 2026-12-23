@@ -22,7 +22,7 @@ import { hiddenPropIds } from "./hidden-props";
 import { refuseHidden } from "./prop-access";
 import { kindsOf, searchObjects, setObjectLinks } from "./object-links";
 import { listViewableDatabases, onlyViewable, recomputeLater, searchLinkableRows, setRowLinks, type LaterTotals, viewableRowIds } from "./relations";
-import { getCurrentUser } from "./session";
+import { getCurrentUser, type CurrentUser } from "./session";
 import { homeUnder } from "./page-tree";
 
 const { databaseProps, pages, rowLinks } = schema;
@@ -72,10 +72,17 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
 
 const kindSchema = z.enum(OBJECT_KINDS);
 
+/** The cell a picker leaves the links of out. 7.6 AC-25: not for a hidden column, or what is missing would name what it links. */
+async function excluding(user: CurrentUser, exclude?: { rowId: string; propId: string }) {
+  if (!exclude) return undefined;
+  const ex = z.object({ rowId: uuid, propId: uuid }).parse(exclude);
+  return (await hiddenPropIds(user)).has(ex.propId) ? undefined : ex;
+}
+
 /** The picker of a relation that links any object: one search over the kinds the field allows (empty `kinds`: all), 30 at a time. */
 export async function searchLinkObjects(kinds: string[], query = "", cursor = 0, exclude?: { rowId: string; propId: string }) {
   const user = await getCurrentUser();
-  const ex = exclude ? z.object({ rowId: uuid, propId: uuid }).parse(exclude) : undefined;
+  const ex = await excluding(user, exclude);
   return searchObjects(user, z.array(kindSchema).max(7).parse(kinds), z.string().max(200).parse(query), z.number().int().min(0).max(100000).parse(cursor), ex);
 }
 
@@ -148,7 +155,7 @@ export async function pasteRelationLinks(databaseId: string, input: z.input<type
 /** Searches rows in a related table that the viewer can open, 30 at a time, leaving out the rows `exclude` (the cell being edited) already links. */
 export async function searchRelationTargets(targetDatabaseId: string, query = "", cursor = 0, exclude?: { rowId: string; propId: string }) {
   const user = await getCurrentUser();
-  const ex = exclude ? z.object({ rowId: uuid, propId: uuid }).parse(exclude) : undefined;
+  const ex = await excluding(user, exclude);
   return searchLinkableRows(user, uuid.parse(targetDatabaseId), z.string().max(200).parse(query), z.number().int().min(0).max(100000).parse(cursor), ex);
 }
 
@@ -200,7 +207,7 @@ export async function relationShrinkImpact(propId: string, side: "this" | "other
   if (!prop || prop.type !== "relation") return 0;
   await requirePage(user, prop.databasePageId, "view");
   const id = side === "this" ? prop.id : (prop.config as PropConfig)?.relation?.pairedPropId;
-  if (!id) return 0;
+  if (!id || (await hiddenPropIds(user, prop.databasePageId)).has(prop.id)) return 0; // 7.6 AC-25
   const rows = await db.execute<{ n: string }>(sql`select count(*) as n from (select 1 from row_links l join pages p on p.id = l.to_row_id and p.deleted_at is null where l.prop_id = ${id} group by l.from_row_id having count(*) > 1) x`);
   return Number([...rows][0]?.n ?? 0);
 }

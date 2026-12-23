@@ -185,6 +185,22 @@ test("outbox: a table with unfinished work waits; column changes make no events"
   }
 });
 
+test("outbox: one table's flood does not hold back another table of the same organisation", { skip, timeout: 120_000 }, async () => {
+  const s = await setup();
+  try {
+    await s.watch();
+    const [other] = await db.insert(pages).values({ workspaceId: s.ws.id, ownerId: s.me.id, createdBy: s.me.id, position: "a1", title: "ZZ other table", kind: "database" }).returning();
+    await db.insert(alertRules).values({ workspaceId: s.ws.id, tableId: other.id, name: "ZZ rule 2", scope: "table", triggerKind: "field_changed_to", triggerConfig: { propId: s.status.id, value: "o2" }, recipients: { userIds: [s.me.id] }, channels: ["inbox"], createdBy: s.me.id } as never);
+    await db.insert(pages).values(Array.from({ length: 150 }, (_, i) => ({ workspaceId: s.ws.id, ownerId: s.me.id, createdBy: s.me.id, parentId: s.table.id, position: `c${1000 + i}`, title: "R" })));
+    const [late] = await db.insert(pages).values({ workspaceId: s.ws.id, ownerId: s.me.id, createdBy: s.me.id, parentId: other.id, position: "d0", title: "R" }).returning();
+    const got = await s.tick();
+    assert.equal(got.length, 100);
+    assert.ok(got.slice(0, 8).some((e) => e.rowId === late.id), "the other table's row is among the first");
+  } finally {
+    await s.end();
+  }
+});
+
 test("outbox: organisations take turns; a deleted one is skipped", { skip }, async () => {
   const [a, b] = [await setup(), await setup()];
   try {

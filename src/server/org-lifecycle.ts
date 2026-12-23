@@ -30,8 +30,9 @@ const lockPeople = (workspaceId: string, q: Q) =>
   q.select({ id: users.id, role: users.role, active: users.active }).from(users).where(and(eq(users.workspaceId, workspaceId), isNull(users.removedAt))).for("update");
 
 /**
- * Leave: my row goes inactive (not removed, so an admin can invite me back as before), out of my teams and the
- * teamspaces I'm in, except where I'm a teamspace's only owner (the Remove rule).
+ * Leave: the same as being removed (my row goes inactive with removed_at, so an admin can invite me back as before), out
+ * of my teams and the teamspaces I'm in, except where I'm a teamspace's only owner. What happens outside the database
+ * transaction is handleUserRemoved (user-removed.ts), which every caller runs after the commit.
  */
 export async function leaveOrg(me: Me, q: Q): Promise<string | null> {
   const rows = await lockPeople(me.workspaceId, q);
@@ -39,7 +40,7 @@ export async function leaveOrg(me: Me, q: Q): Promise<string | null> {
   if (!mine?.active) return "You're not in this organisation.";
   const err = leaveError({ role: mine.role as OrgRole, activeOwners: rows.filter((r) => r.role === "owner" && r.active).length });
   if (err) return err;
-  await q.update(users).set({ active: false }).where(eq(users.id, me.id));
+  await q.update(users).set({ active: false, removedAt: new Date() }).where(eq(users.id, me.id));
   await q.delete(teamMembers).where(eq(teamMembers.userId, me.id));
   await q.execute(sql`delete from teamspace_members m where m.user_id = ${me.id} and not (m.role = 'owner' and (select count(*) from teamspace_members o where o.teamspace_id = m.teamspace_id and o.role = 'owner') = 1)`);
   await q.insert(auditLog).values({ workspaceId: me.workspaceId, actorId: me.id, action: "org.leave", detail: {} });
@@ -80,4 +81,11 @@ export async function orgCounts(workspaceId: string, q: Pick<typeof db, "execute
     (select count(*)::int from pages where workspace_id = ${workspaceId} and deleted_at is null) as pages,
     (select count(*)::int from users where workspace_id = ${workspaceId} and active) as members`);
   return [...r][0];
+}
+
+/** A deleted organisation is closed to everyone but its owners (who can restore it): sockets, API tokens and connected apps too. */
+export async function closedByDeletion(workspaceId: string, role: string, q: Pick<typeof db, "select"> = db): Promise<boolean> {
+  if (role === "owner") return false;
+  const [ws] = await q.select({ deletedAt: workspaces.deletedAt }).from(workspaces).where(eq(workspaces.id, workspaceId));
+  return Boolean(ws?.deletedAt);
 }

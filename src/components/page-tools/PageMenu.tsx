@@ -7,7 +7,7 @@
  */
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, useTransition, type ReactNode, useContext } from "react";
 import { movePage, trashPage } from "@/server/actions";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
@@ -49,6 +49,7 @@ import { googleConnected, useGoogleConnected } from "@/components/drive/google-c
 import { clearDriveFolder, getPageDriveFolder, setPageDriveFolder, type OwnFolder } from "@/server/drive-folder-actions";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Destinations, type Destination } from "./Destinations";
+import { ClientShellContext } from "@/components/shell/ClientContext";
 import { HistoryPanel, useFormatWhen } from "./HistoryPanel";
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconTable } from "@/components/ui/icons"; // 5B
@@ -199,6 +200,7 @@ export function PageMenu({
   const router = useRouter();
   const [dialog, setDialog] = useState<null | "move" | "import" | "csv" | "template" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
+  const isClient = useContext(ClientShellContext); // PRD 7.6: page history doesn't exist for clients
   const googleOn = useGoogleConnected(); // no Google connection: no Drive entries, no Drive call
   const [drivePick, setDrivePick] = useState(false);
   const [ownDrive, setOwnDrive] = useState<OwnFolder>(null); // this page's own Drive folder (GW-5), read when the menu opens
@@ -311,7 +313,7 @@ export function PageMenu({
   const history = (
     <>
       {item({ icon: <IconUndo size={15} />, label: t("undo"), run: undoInEditor, disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
-      {item({ icon: <IconClock size={15} />, label: t("pageHistory"), run: () => setDialog("history") })}
+      {isClient ? null : item({ icon: <IconClock size={15} />, label: t("pageHistory"), run: () => setDialog("history") })}
       {item({ icon: <IconActivity size={15} />, label: t("pageAnalytics"), run: openPageAnalytics }) /* 5B */}
     </>
   );
@@ -505,7 +507,7 @@ export function PageMenu({
       {dialog === "csv" ? <ImportSpreadsheetDialog open onOpenChange={(o) => !o && setDialog(null)} parentId={page.id} /> : null}
       {dialog === "import" ? <ImportDialog pageId={page.id} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
-      <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
+      <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} canRestore={canEdit} />
       <PageAnalytics pageId={page.id} /* 5B */ />
     </>
   );

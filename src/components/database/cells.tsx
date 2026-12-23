@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { uuid } from "@/lib/uuid";
 import type { PropOption, PropType } from "@/lib/props/types";
-import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue, isDriveFile } from "@/lib/props/registry";
+import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, TIME_ZONE, valueOf, type AnyProp, type AnyRow, type FileValue, isDriveFile } from "@/lib/props/registry";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { formulaToLatex } from "@/lib/formula/latex";
@@ -416,7 +416,7 @@ function ErrorText({ title }: { title: string }) {
 
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
-  const { timeZone } = useUserLocale();
+  const { timeZone, firmTimeZone: relativeIn = TIME_ZONE } = useUserLocale(); // relative words go by the organisation's day
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
   if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <ErrorText title={err} />;
@@ -440,7 +440,7 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
         <input type="checkbox" disabled checked={value} aria-label={prop.name} className="size-4 accent-(--accent)" />
       </span>
     );
-  const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map, timeZone }) : "";
+  const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map, timeZone, relativeIn }) : "";
   const numeric = typeof value === "number" || prop.type === "unique_id";
   return <span className={cx("flex h-9 min-w-0 items-center px-2 text-ink-2", numeric && "num justify-end")}><span className="truncate">{text}</span></span>;
 }
@@ -512,11 +512,11 @@ function PickChip({ name, onRemove, children }: { name: string; onRemove: () => 
 const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-base text-ink-2 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-(--accent-mark) disabled:opacity-45";
 
 function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
-  const { timeZone } = useUserLocale();
+  const { timeZone, firmTimeZone: relativeIn = TIME_ZONE } = useUserLocale(); // relative words go by the organisation's day
   const [open, setOpen] = useState(false);
   const cfg = dateConfig(prop);
   return (
-    <Picker label={label} open={open} setOpen={setOpen} display={<span className="num truncate text-ink-2">{textOf(prop, value, { timeZone })}</span>}>
+    <Picker label={label} open={open} setOpen={setOpen} display={<span className="num truncate text-ink-2">{textOf(prop, value, { timeZone, relativeIn })}</span>}>
       <div className="p-1">
         {/* A picked day closes it, unless a time is still to set; a range closes once its end is picked. */}
         <DatePicker value={typeof value === "string" ? value : null} onChange={onChange} time={cfg.time !== "none"} range={cfg.range} onDone={() => cfg.time === "none" && setOpen(false)} />

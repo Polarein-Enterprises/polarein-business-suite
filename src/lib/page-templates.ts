@@ -16,6 +16,8 @@ export type TemplatePage = {
   coverUrl: string | null;
   coverPosition: number;
   options: PageOptions;
+  /** Ids of the uploaded files this page held and showed when the template was saved: a new page gets its own rows. */
+  files?: string[];
   /** Base64 Yjs update of the body, or null for an empty page. */
   state: string | null;
 };

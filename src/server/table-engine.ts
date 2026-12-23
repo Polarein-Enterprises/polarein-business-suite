@@ -744,7 +744,7 @@ export async function rowWritten(db: Tx, pageId: string) {
       .where(eq(pages.id, pageId));
     if (!row?.parentId || row.parentKind !== "database") return;
     await lockRows(tx, row.workspaceId);
-    if (row.number === null) await tx.update(pages).set({ rowNumber: (await nextRowNumbers(tx, row.parentId, 1))[0] }).where(eq(pages.id, row.id));
+    if (row.number === null) await tx.update(pages).set({ rowNumber: (await nextRowNumbers(tx, row.parentId, 1, 1))[0] }).where(eq(pages.id, row.id));
     await recompute(tx, { id: row.parentId, workspaceId: row.workspaceId }, [row.id]);
   });
 }
@@ -817,11 +817,12 @@ export async function rowsChanged(tx: Tx, rowIds: string[]) {
  * the last one handed out, so a number is never used twice, even after its row is deleted for good. Every new row
  * comes through here, so this is also where a full table refuses.
  */
-export async function nextRowNumbers(tx: Tx, databaseId: string, n: number): Promise<number[]> {
+/** `there`: how many of the `n` rows are already in the table (rowWritten numbers a row after making it). */
+export async function nextRowNumbers(tx: Tx, databaseId: string, n: number, there = 0): Promise<number[]> {
   const [table] = await tx.select({ workspaceId: pages.workspaceId }).from(pages).where(eq(pages.id, databaseId));
   if (table) await lockRows(tx, table.workspaceId);
   const [live] = await tx.select({ n: sql<number>`count(*)::int` }).from(pages).where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)));
-  if (live.n + n > MAX_ROWS) throw new AppError("LIMIT", "This table is full.");
+  if (live.n - there + n > MAX_ROWS) throw new AppError("LIMIT", "This table is full.");
   // Raw SQL so the table page isn't marked as edited. greatest(): rows that came with numbers of their own (copy, restore).
   const [r] = await tx.execute<{ last: number }>(sql`
     update pages set row_counter = greatest(coalesce(row_counter, 0), (select coalesce(max(row_number), 0) from pages where parent_id = ${databaseId})) + ${n}
@@ -897,12 +898,14 @@ export async function existingPeopleRows(tx: Tx, databaseId: string, personPropI
 }
 
 /** TB-7 (Preview on row): the formula `text` worked out on one row, reading through the relations the person can open. A read. */
-export async function previewFormula(tx: Tx, rowId: string, selfId: string, text: string, ctx: EngineCtx, allowed: (rows: LinkedRowMeta[]) => Promise<Set<string>>) {
+export async function previewFormula(tx: Tx, rowId: string, selfId: string, text: string, ctx: EngineCtx, allowed: (rows: LinkedRowMeta[]) => Promise<Set<string>>, hidden: ReadonlySet<string> = new Set()) {
   const [rec] = await tx.select({ ...rowCols, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rowId), isNull(pages.deletedAt)));
   if (!rec?.parentId) return { error: "That row no longer exists." };
-  const props = await loadProps(tx, rec.parentId);
+  // 7.6 AC-25: a column hidden from the person previewing is no column at all, here or through a relation.
+  const props = (await loadProps(tx, rec.parentId)).filter((p) => !hidden.has(p.id));
   const c = compile(text, props, { selfId, related: relatedOf(props) });
   if (!c.ast) return { error: c.errors[0]?.message ?? "Type a formula." };
+  if (crossReads(c.ast).some(([, target]) => hidden.has(target))) return { error: "That column no longer exists." };
   const relIds = [...new Set([...c.deps.filter((d) => props.find((x) => x.id === d)?.type === "relation"), ...crossReads(c.ast).map(([r]) => r)])];
   const rel = relIds.length ? await loadRelCtx(tx, props, relIds, [rowId], allowed) : undefined;
   const v = evaluate(c.ast, { row: toRow(rec), props, people: ctx.people, now: ctx.now, tz: ctx.timeZone, ...(rel ? { related: (id: string) => rel.rows(id, rowId), relatedProps: (id: string) => rel.props(id) } : {}) });

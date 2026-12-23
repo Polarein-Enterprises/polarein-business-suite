@@ -9,6 +9,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { and, eq } from "drizzle-orm";
+import { createRequire } from "node:module";
+
+// The lists name only pages the reader may open (pages.ts, which is the web app's: "server-only").
+const req = createRequire(`${process.cwd()}/src/server/x.ts`);
+req.cache[req.resolve("server-only")] = { id: "server-only", filename: "server-only", loaded: true, exports: {} } as never;
 
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));

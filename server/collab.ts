@@ -92,7 +92,7 @@ const server = new Server({
     const [page] = await sql`select deleted_at from pages where id = ${pageId}`;
     if (!page) throw new Error("Unknown page");
     if (page.deleted_at) throw new Error("Page is in Trash");
-    return { userId: claims.u, level: claims.l, service: claims.svc ?? null, client: claims.c === true };
+    return { userId: claims.u, level: claims.l, service: claims.svc ?? null, client: claims.c === true, session: claims.s };
   },
   async onLoadDocument({ documentName, document }) {
     if (parseClientDocName(documentName)) return void (await loadClientDoc(sql, documentName, document)); // derived copy: never stored, never snapshotted

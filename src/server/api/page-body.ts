@@ -9,7 +9,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import * as Y from "yjs";
 import { appendToDoc, refuseLocked, withDoc, type AppendBlock } from "../collab-append";
 import { db, schema } from "../db";
-import { viewableRowIds } from "../relations";
+import { openPageIds } from "../pages";
 import type { CurrentUser } from "../session";
 
 export const versionOf = (doc: Y.Doc) => createHash("sha256").update(doc.getXmlFragment("document-store").toString()).digest("hex").slice(0, 16);
@@ -130,7 +130,7 @@ export async function readBody(actor: CurrentUser, pageId: string): Promise<{ ve
   if (wanted.length) {
     const p = schema.pages;
     const rows = await db.select({ id: p.id, title: p.title }).from(p).where(and(eq(p.workspaceId, actor.workspaceId), inArray(p.id, wanted), isNull(p.deletedAt)));
-    const ok = await viewableRowIds(actor, rows.map((r) => ({ id: r.id, parentId: null, accessRestricted: false })));
+    const ok = await openPageIds(actor, rows.map((r) => r.id)); // the same test bodyFor makes (src/server/reader-body.ts)
     for (const r of rows) if (ok.has(r.id)) titles.set(r.id, r.title);
   }
   const blocks = topGroups(doc).flatMap((g) => blocksOf(g, titles));

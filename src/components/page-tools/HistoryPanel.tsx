@@ -41,7 +41,7 @@ export const frame = (html: string, empty = "This version is empty.") =>
 /** A preview's top-level blocks, one HTML string each (lists come as one block: the export groups their items). */
 const blocksOf = (html: string) => [...new DOMParser().parseFromString(html, "text/html").body.children].map((e) => e.outerHTML);
 
-export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: string; open: boolean; onOpenChange: (o: boolean) => void; locked: boolean }) {
+export function HistoryPanel({ pageId, open, onOpenChange, locked, canRestore = true }: { pageId: string; open: boolean; onOpenChange: (o: boolean) => void; locked: boolean; canRestore?: boolean }) {
   const t = useTranslations("page.history");
   const when = useFormatWhen();
   const [versions, setVersions] = useState<Version[] | null>(null);
@@ -112,9 +112,11 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {t("close")}
           </Button>
-          <Button variant="primary" disabled={!selected || pending || locked} onClick={restore} title={locked ? t("unlockFirst") : undefined}>
-            {pending ? t("restoring") : t("restore")}
-          </Button>
+          {canRestore ? (
+            <Button variant="primary" disabled={!selected || pending || locked} onClick={restore} title={locked ? t("unlockFirst") : undefined}>
+              {pending ? t("restoring") : t("restore")}
+            </Button>
+          ) : null}
         </>
       }
     >

@@ -363,12 +363,48 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       assert.deepEqual([line.status, line.attempts, line.nextAt], ["failed", 2, null]);
     });
 
-    await t.test("Q4: a daily limit for calls, and the admins are told", async () => {
-      P.limits.callsADay = 0;
+    await t.test("R33-1: only confirmed calls count towards the day's limit, and calls over it wait", async () => {
+      const made = async () => (await lines(phoneConn)).filter((l) => l.externalEventId?.startsWith("call:") && l.rowIds.length).length;
+      // Invented ids, far more than the limit: none counts, so the next real call still gets in.
+      P.limits.callsADay = (await made()) + 1;
+      for (let i = 0; i < 5; i++) assert.equal((await hook({ CallSid: `zzinvented-00000${i}` })).status, 200);
+      await work();
+      (await due(), await work());
       call("zzcall-000080");
-      assert.equal((await hook({ CallSid: "zzcall-000080" })).status, 429);
-      P.limits.callsADay = 300;
+      assert.equal((await hook({ CallSid: "zzcall-000080" })).status, 200);
+      await work();
+      assert.equal((await lineOf(phoneConn, "call:zzcall-000080")).rowIds.length, 1);
+      // Over the limit: stored, answered 200, waiting; the admins are told.
+      call("zzcall-000081");
+      const before = (await phoneMeetings()).length;
+      assert.equal((await hook({ CallSid: "zzcall-000081" })).status, 200);
+      await work();
+      let line = await lineOf(phoneConn, "call:zzcall-000081");
+      assert.ok(line.work && line.attempts === 0 && line.nextAt!.getTime() > Date.now() + 60_000, "waiting, and no try used up");
+      assert.equal((await phoneMeetings()).length, before);
       assert.ok((await notices()).some((n) => /limit/i.test(JSON.stringify(n.detail))));
+      // Room again: it is added.
+      P.limits.callsADay = 300;
+      (await due(), await work());
+      line = await lineOf(phoneConn, "call:zzcall-000081");
+      assert.deepEqual([line.status, line.work, line.rowIds.length], ["ok", null, 1]);
+    });
+
+    await t.test("R33-1: unconfirmed calls have their own small limit and can't fill the table", async () => {
+      P.limits.unconfirmed = 3;
+      P.limits.unknownKept = 2;
+      for (let i = 0; i < 3; i++) assert.equal((await hook({ CallSid: `zzflood-000000${i}` })).status, 200);
+      assert.equal((await hook({ CallSid: "zzflood-0000009" })).status, 429);
+      await work();
+      (await due(), await work());
+      const unknown = (await lines(phoneConn)).filter((l) => l.status === "failed" && /zz(flood|invented)/.test(l.externalEventId ?? ""));
+      assert.equal(unknown.length, 2, "only the newest few stay in the log");
+      call("zzcall-000082");
+      assert.equal((await hook({ CallSid: "zzcall-000082" })).status, 200, "checked calls make room again");
+      await work();
+      assert.equal((await lineOf(phoneConn, "call:zzcall-000082")).rowIds.length, 1);
+      P.limits.unconfirmed = 100;
+      P.limits.unknownKept = 20;
     });
 
     await t.test("Q7: a death before the meeting was noted still leaves one meeting", async () => {
@@ -434,8 +470,16 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       assert.equal((await phoneMeetings()).length, n + 1);
       await signed("id=2&Signature=ccc&Expires=3");
       assert.equal((await phoneMeetings()).length, n + 2);
+      const stored = (await lines(made.id)).filter((l) => l.externalEventId).length;
       await get({ caller_id: "+919000000001", resource_url: "https://evil.example.net/a.wav", start_time: nowText() });
+      assert.equal((await lines(made.id)).filter((l) => l.externalEventId).length, stored, "another host is refused before anything is stored");
       assert.equal((await phoneMeetings()).length, (before = (await phoneMeetings()).length));
+      // R33-4: two calls whose addresses differ only in a token are two calls.
+      await get({ customer_number: "+919000000088", resource_url: "https://sr.knowlarity.com/r/7.wav?token=one", start_time: nowText(120_000) });
+      await get({ customer_number: "+919000000088", resource_url: "https://sr.knowlarity.com/r/7.wav?token=two", start_time: nowText(60_000) });
+      await get({ customer_number: "+919000000077", resource_url: "https://sr.knowlarity.com/r/7.wav?token=three", start_time: nowText(60_000) });
+      assert.equal((await phoneMeetings()).length, before + 3);
+      before += 3;
       assert.equal((await get({ customer_number: "+919000000001", resource_url: "https://sr.knowlarity.com/r/1.wav", start_time: nowText() })).status, 200);
       assert.equal((await phoneMeetings()).length, before + 1);
     });

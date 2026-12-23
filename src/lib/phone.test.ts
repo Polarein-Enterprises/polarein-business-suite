@@ -19,3 +19,10 @@ test("Q5: a local number takes the organisation's country code; a cell may hold 
   assert.ok(samePhone("+91 98765 43210 x 4", "09876543210"));
   assert.equal(phoneTail("98765 43210 / 91234 56789"), "6543210");
 });
+
+test("R33-5: a number written with + has its country code already", () => {
+  assert.ok(!samePhone("+65 9123 4567", "+91 65912 34567"), "Singapore is not India");
+  assert.ok(!samePhone("+65 9123 4567", "6591234567"), "nor a local number with the same digits");
+  assert.ok(samePhone("+65 9123 4567", "+6591234567"));
+  assert.ok(samePhone("+91 98765 43210", "98765 43210"));
+});

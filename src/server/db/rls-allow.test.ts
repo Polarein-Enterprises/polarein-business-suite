@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 const ALLOWED: Record<string, [calls: number, why: string]> = {
+  "scripts/repair-copied-files.ts": [1, "a one-time command: the list of organisations (each is then repaired inside itself)"],
   "src/app/api/auth/google/callback/route.ts": [1, "sign-in: was this email removed somewhere?"],
   "src/app/invite/[token]/mine.ts": [1, "an invitation link for an organisation not joined yet"],
   "src/server/api/auth.ts": [1, "whose API token is this"],

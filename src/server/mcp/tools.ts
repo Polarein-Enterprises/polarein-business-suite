@@ -4,6 +4,7 @@
  * has write. There is no tool that renames, deletes, moves, restores, shares or changes views or permissions (the allowlist test).
  * A call is logged without its arguments or result.
  */
+import { bodyFor } from "../reader-body";
 import { settleTable } from "../table-work";
 import { randomUUID } from "node:crypto";
 import { and, count, eq, isNull } from "drizzle-orm";
@@ -53,6 +54,8 @@ function inline(el: Y.XmlElement): string {
   for (const c of el.toArray()) {
     if (c instanceof Y.XmlText) for (const op of c.toDelta() as { insert: unknown }[]) s += typeof op.insert === "string" ? op.insert : "";
     else if (c instanceof Y.XmlElement && c.nodeName === "mention") s += `@${c.getAttribute("label") ?? ""}`;
+    else if (c instanceof Y.XmlElement && c.nodeName === "linkMention") s += [c.getAttribute("title"), c.getAttribute("url")].filter(Boolean).join(" ");
+    else if (c instanceof Y.XmlElement && c.nodeName === "reminder") s += `@reminder ${c.getAttribute("at") ?? ""}`;
   }
   return s;
 }
@@ -153,7 +156,7 @@ const READ: Def[] = [
       if (page.deletedAt) throw new AppError("NOT_FOUND", "That page is in Trash.");
       if (page.kind === "database") throw new AppError("VALIDATION", "That is a table. Use get_table and query_rows.");
       const [doc] = await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(eq(schema.pageDocs.pageId, page.id));
-      let md = bodyToMarkdown(doc?.state);
+      let md = bodyToMarkdown(await bodyFor(c.actor, doc?.state));
       if (a.heading) md = section(md, a.heading) ?? "(No heading with that text.)";
       const { text, cut } = cutText(md, MAX_PAGE_CHARS);
       return { text: one({ id: page.id, title: page.title, path: crumbs.map((x) => x.title), markdown: text, truncated: cut, note: cut ? "Cut at 60,000 characters. Ask for a section with `heading`." : undefined }), targets: [page.id], targetType: "page" };
@@ -222,7 +225,7 @@ const READ: Def[] = [
       const row = rows.find((r) => r.id === page.id);
       if (!row) throw new AppError("NOT_FOUND", "That row doesn't exist.");
       const [doc] = await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(eq(schema.pageDocs.pageId, page.id));
-      const { text, cut } = cutText(bodyToMarkdown(doc?.state), MAX_PAGE_CHARS);
+      const { text, cut } = cutText(bodyToMarkdown(await bodyFor(c.actor, doc?.state)), MAX_PAGE_CHARS);
       return { text: one({ ...rowOut(row), table_id: t.id, markdown: text, truncated: cut }), targets: [page.id], targetType: "row" };
     },
   },

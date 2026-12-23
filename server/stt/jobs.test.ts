@@ -206,3 +206,34 @@ test("speaker separation gets its own time: the channel's clock starts again whe
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a 73 s line from the engine (Apex) becomes short lines from its word times, with or without speaker separation', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pbs-long-line-'));
+  // no punctuation and no pause anywhere: only the word times can cut it
+  const words = Array.from({ length: 146 }, (_, i) => ({ word: ` w${i}`, start: i / 2, end: i / 2 + 0.45, probability: 0.9 }));
+  const srv = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => res.end(JSON.stringify({ language: 'hi', segments: [{ start: 0, end: 73, text: words.map((w) => w.word).join(''), words }] })));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const file = path.join(dir, 'a.wav');
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=duration=73', '-ar', '16000', '-ac', '1', file]);
+  Object.assign(process.env, { WHISPER_ENGINE: 'faster-whisper', WHISPER_SERVER_URL: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` });
+  try {
+    const p = createWhisper();
+    const { jobId } = await p.transcribeFile({ filePath: file, language: 'hinglish', diarize: false });
+    let r = await p.getFileResult(jobId);
+    await until(async () => (r = await p.getFileResult(jobId)).state !== 'pending');
+    assert.equal(r.state, 'done');
+    const lines = r.state === 'done' ? r.segments : [];
+    assert.ok(lines.length >= 3, `${lines.length} lines`);
+    assert.ok(lines.every((l) => l.endMs - l.startMs <= 30_000));
+    assert.equal(lines.map((l) => l.text).join(' '), words.map((w) => w.word.trim()).join(' '));
+    assert.equal(lines[1].startMs, lines[1].words![0].startMs);
+  } finally {
+    delete process.env.WHISPER_ENGINE;
+    delete process.env.WHISPER_SERVER_URL;
+    srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

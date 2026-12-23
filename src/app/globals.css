@@ -2935,8 +2935,8 @@ body {
   :is(input, textarea).text-page-title {
     font-size: var(--text-page-title);
   }
-  /* A tooltip on a touch screen only opens on focus, after the tap, and then lingers: the label is the control's name. */
-  .pbs-tooltip {
+  /* A tooltip on a touch screen only opens on focus, after the tap, and then lingers: the label is the control's name. An InfoTip is the exception: its text is nowhere else. */
+  .pbs-tooltip:not(.pbs-tip-tap) {
     display: none;
   }
 }

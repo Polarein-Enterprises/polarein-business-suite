@@ -41,8 +41,11 @@ export async function openPagesOf(sql: Sql, userId: string, ids: string[]): Prom
 export async function accessNow(sql: Sql, userId: string, pageId: string): Promise<AccessNow> {
   const none = { level: null, trashed: false };
   if (!UUID.test(userId)) return { personOk: false, pageKnown: false, ...none };
-  const [u] = await sql<{ workspace_id: string; role: string; active: boolean; removed_at: Date | null }[]>`select workspace_id, role, active, removed_at from users where id = ${userId}`;
-  if (!u?.active || u.removed_at) return { personOk: false, pageKnown: false, ...none };
+  const [u] = await sql<{ workspace_id: string; role: string; active: boolean; removed_at: Date | null; org_deleted?: boolean }[]>`
+    select workspace_id, role, active, removed_at, (select deleted_at is not null from workspaces where workspaces.id = users.workspace_id) as org_deleted
+    from users where id = ${userId}`;
+  // A deleted organisation is its owners' only (org-lifecycle.ts closedByDeletion).
+  if (!u?.active || u.removed_at || (u.org_deleted && u.role !== "owner")) return { personOk: false, pageKnown: false, ...none };
   if (!UUID.test(pageId)) return { personOk: true, pageKnown: false, ...none };
   const [pg] = await sql<{ workspace_id: string; teamspace_id: string | null; owner_id: string | null; deleted_at: Date | null; kind: string }[]>`
     select workspace_id, teamspace_id, owner_id, deleted_at, kind from pages where id = ${pageId}`;

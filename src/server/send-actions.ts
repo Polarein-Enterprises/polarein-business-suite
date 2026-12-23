@@ -47,6 +47,8 @@ import { getCurrentUser, type CurrentUser } from "./session";
 import { invite, setGeneralAccess } from "./share-actions";
 import { translator } from "@/i18n/translator";
 import { localesFor, perLanguage, workspaceLanguage } from "./recipient-words";
+import { expiryDay } from "@/lib/access";
+import { workspaceTimeZone } from "./views";
 
 const { pages, pageDocs, users, workspaces, notifications, auditLog, outbox } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -237,7 +239,7 @@ export async function sendItem(input: SendInput) {
       if (!r.ok) throw new AppError("FORBIDDEN", r.error);
     }
     if (linkNeeded) {
-      const r = await setGeneralAccess(page.id, { level: wantLink!, expiresOn: link?.expiresAt ? link.expiresAt.toISOString().slice(0, 10) : null });
+      const r = await setGeneralAccess(page.id, { level: wantLink!, expiresOn: link?.expiresAt ? expiryDay(link.expiresAt, await workspaceTimeZone(user.workspaceId)) : null });
       if (!r.ok) throw new AppError("FORBIDDEN", r.error);
       link = await liveLink(page.id);
     }

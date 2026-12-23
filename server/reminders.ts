@@ -18,8 +18,11 @@ import * as Y from "yjs";
 import { translator } from "../src/i18n/translator";
 import { formatDate, formatDateTime, resolveUserLocale, type UserLocale } from "../src/lib/format";
 import { reminderMentions } from "../src/lib/mentions";
+import type { OrgRole } from "../src/lib/org";
 import { initialSent, notificationSource, propRemindAt } from "../src/lib/reminders";
 import { escapeHtml } from "../src/lib/send";
+import { hiddenPropIds } from "../src/server/hidden-props";
+import { canOpenNow } from "../src/server/notify/can-open";
 import { perLanguage } from "../src/server/recipient-words";
 import { open } from "../src/server/secret-box";
 import { smtpTransport } from "../src/server/smtp-host";
@@ -107,13 +110,24 @@ type Fired = { id: string; workspace_id: string; user_id: string; page_id: strin
 
 async function fire(sql: postgres.Sql): Promise<Fired[]> {
   return sql.begin(async (tx) => {
-    const due = await tx<{ id: string; workspace_id: string; user_id: string; page_id: string; source_id: string; remind_at: Date; title: string; props: Record<string, unknown> | null; prop_name: string | null }[]>`
+    const claimed = await tx<{ id: string; workspace_id: string; user_id: string; page_id: string; parent_id: string | null; source_id: string; remind_at: Date; title: string; props: Record<string, unknown> | null; prop_name: string | null }[]>`
       update reminders r set sent_at = now()
       from pages p
       where p.id = r.page_id and p.deleted_at is null
         and r.id in (select id from reminders where sent_at is null and remind_at <= now() for update skip locked)
-      returning r.id, r.workspace_id, r.user_id, r.page_id, r.source_id, r.remind_at, p.title, p.props,
+      returning r.id, r.workspace_id, r.user_id, r.page_id, p.parent_id, r.source_id, r.remind_at, p.title, p.props,
         (select name from database_props where id::text = substring(r.source_id from 6) and r.source_id like 'prop:%') as prop_name`;
+    // 7.6 AC-25: checked again when it falls due. One for a page the person lost, or a column since hidden from them,
+    // stays claimed (it never fires) and says nothing.
+    const due: typeof claimed[number][] = [];
+    for (const r of claimed) {
+      if (!(await canOpenNow(tx as unknown as postgres.Sql, r.user_id, r.page_id))) continue;
+      if (r.source_id.startsWith("prop:")) {
+        const [u] = await tx<{ role: OrgRole }[]>`select role from users where id = ${r.user_id}`;
+        if (!u || (await hiddenPropIds({ workspaceId: r.workspace_id, role: u.role }, r.parent_id ?? r.page_id)).has(r.source_id.slice(5))) continue;
+      }
+      due.push(r);
+    }
     if (!due.length) return [];
     // Chip reminders: the block's current text and id, from the stored body.
     const chipPages = [...new Set(due.filter((r) => !r.source_id.startsWith("prop:")).map((r) => r.page_id))];

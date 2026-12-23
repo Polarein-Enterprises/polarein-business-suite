@@ -19,8 +19,8 @@ export type SentenceInput = {
   title?: string | null;
   /** How many alerts a folded item stands for. */
   count?: number;
-  /** review.completed only. */
-  outcome?: "approved" | "changes_requested";
+  /** review.completed, and form.submitted when the form's table is full. */
+  outcome?: "approved" | "changes_requested" | "full";
   /** Push text can hide titles ("in a page"). */
   hideTitle?: boolean;
 };
@@ -51,7 +51,7 @@ export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { acto
   const actor = clean(i.actor, max.actor) || (t ? t("someone") : NO_ACTOR);
   const title = (!i.hideTitle && clean(i.title, max.title)) || (t ? t(`noun.${NOUN[event].split(" ")[1]}`) : NOUN[event]);
   const n = Math.max(1, Math.floor(i.count ?? 1));
-  if (t) return t(event === "review.completed" && i.outcome === "changes_requested" ? "changes_requested" : event.replace(".", "_"), { actor, title, count: n });
+  if (t) return t(event === "review.completed" && i.outcome === "changes_requested" ? "changes_requested" : event === "form.submitted" && i.outcome === "full" ? "form_full" : event.replace(".", "_"), { actor, title, count: n });
   switch (event) {
     case "mention.created": return `${actor} mentioned you in ${title}`;
     case "comment.created": return n > 1 ? `${actor} commented ${n} times on ${title}` : `${actor} commented on ${title}`;
@@ -60,7 +60,7 @@ export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { acto
     case "row.person_added": return n > 1 ? `${actor} assigned you ${n} tasks` : `${actor} assigned you to ${title}`;
     case "review.requested": return n > 1 ? `${actor} asked you to review ${n} pages` : `${actor} asked you to review ${title}`;
     case "review.completed": return i.outcome === "changes_requested" ? `${actor} asked for changes on ${title}` : `${actor} approved ${title}`;
-    case "form.submitted": return n > 1 ? `${n} new answers on ${title}` : `New answer on ${title}`;
+    case "form.submitted": return i.outcome === "full" ? `${title} can't take answers: its table is full` : n > 1 ? `${n} new answers on ${title}` : `New answer on ${title}`;
     case "teamspace.member_added": return `You were added to ${title}`;
     case "meeting.added": return `${actor} added you to the meeting ${title}`;
     case "meeting.started": return `${title} has started`;

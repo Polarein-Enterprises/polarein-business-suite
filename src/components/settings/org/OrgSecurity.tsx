@@ -93,9 +93,10 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
 function Row({ label, hint, status, control }: { label: string; hint: ReactNode; status: { saved?: boolean; error?: string }; control: (id: string, describedBy: string) => ReactNode }) {
   const t = useTranslations("settings.org_security");
   const id = useId();
+  // On a phone a wide control goes under its label; a switch stays beside it.
   return (
-    <div className="flex items-start justify-between gap-6">
-      <div className="flex min-w-0 flex-col gap-0.5">
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
         <label htmlFor={id} className="text-base text-ink">
           {label}
         </label>
@@ -109,7 +110,7 @@ function Row({ label, hint, status, control }: { label: string; hint: ReactNode;
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-3">
-        <span role="status" className="text-sm text-ink-3">
+        <span role="status" className="text-sm text-ink-3 empty:absolute">
           {status.saved ? t("saved") : ""}
         </span>
         {control(id, `${id}-hint`)}

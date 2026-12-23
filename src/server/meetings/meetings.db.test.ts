@@ -317,6 +317,9 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     const target = await sum.saveTaskTarget(owner, { name: "Tasks", tableId: table.id, fieldMap: { title: titleP.id, owner: ownerP.id, due: dueP.id, meeting_link: linkP.id }, isDefault: true });
     const fix = items.find((i) => i.text === "Fix the login bug")!;
     await assert.rejects(sum.sendActionItems(member, meetingId, [fix.id], target.id), (e: Error) => /can't open it/.test(e.message)); // the owner's private table: the member can't even open it
+    const closed = await sum.sendActionItems(owner, meetingId, [fix.id], target.id); // Priya (member) can't open the owner's private table
+    assert.match(closed.results[0].error!, /can't open/);
+    await db.insert(schema.pageShares).values({ pageId: table.id, userId: member.id, level: "view", createdBy: owner.id });
     const sent = await sum.sendActionItems(owner, meetingId, [fix.id], target.id);
     const again = await sum.sendActionItems(owner, meetingId, [fix.id], target.id);
     assert.equal(sent.results[0].ok, true);
@@ -326,7 +329,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.equal(rows[0].title, "Fix the login bug");
     assert.deepEqual(rows[0].props?.[ownerP.id], [member.id]);
     assert.equal(rows[0].props?.[dueP.id], "2026-12-16");
-    assert.match(String(rows[0].props?.[linkP.id]), new RegExp(`/meetings/${meetingId}$`));
+    assert.match(String(rows[0].props?.[linkP.id]), new RegExp(`/meetings/${meetingId}(\\?seg=[0-9a-f-]+)?$`));
     assert.equal((await svc.getMeeting(owner, meetingId)).meeting.actionItemsSent, 1);
 
     assert.equal((await sum.requestSummary(owner, meetingId, "regenerate")).status, "unchanged"); // the revert left the input as it was

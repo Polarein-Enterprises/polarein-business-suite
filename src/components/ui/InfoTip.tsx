@@ -8,8 +8,8 @@ import { Tooltip } from "./Tooltip";
 export function InfoTip({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <Tooltip content={text} open={open} onOpenChange={setOpen}>
-      {/* A finger can't hover: a tap opens it too, and Radix must not close it for the same tap. 44 px to hit on touch. */}
+    <Tooltip content={text} open={open} onOpenChange={setOpen} className="pbs-tip-tap">
+      {/* A finger can't hover: a tap opens it too, and Radix must not close it for the same tap. (44 px to hit: globals.css.) */}
       <button
         type="button"
         aria-label={text}
@@ -18,7 +18,7 @@ export function InfoTip({ text }: { text: string }) {
           e.preventDefault();
           setOpen(true);
         }}
-        className="relative inline-flex size-5 items-center justify-center rounded-full text-ink-3 hover:text-ink pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
+        className="inline-flex size-5 items-center justify-center rounded-full text-ink-3 hover:text-ink"
       >
         <IconInfo size={14} />
       </button>

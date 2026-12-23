@@ -4,6 +4,7 @@
  * who is asking, zod, requirePage, one transaction, refresh. Import and export are route handlers
  * (src/app/api/pages/*) because they move files.
  */
+import { bodyFor } from "./reader-body";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import * as Y from "yjs";
@@ -14,6 +15,7 @@ import { BUILTIN_PAGE_TEMPLATES, instantiatePages, type TemplatePage } from "@/l
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
 import { blocksToState, stateToHTML } from "./blocknote";
 import { followAsCreator } from "./notify/events";
+import { copyFileRows, linkedFiles, relinkDoc, relinkValue } from "./file-rows";
 import { db, schema } from "./db";
 import { changeLiveDoc, replaceBody } from "./live-doc";
 import { insertPages, moveTargets, pageSubtree, resolveHome, touch } from "./page-data";
@@ -122,6 +124,12 @@ export async function savePageTemplate(pageId: string, input: { name: string; in
     // The template is the whole organisation's, so it carries only what the person saving it can open (as export and Make a copy do).
     const kept = await pruneToViewable(user, all.map((p) => ({ id: p.id, parentId: p.parentId })), page.id);
     const tree = all.filter((p) => kept.has(p.id));
+    // R34-6: which of the linked files each page holds itself; only those are copied when the template is used.
+    const links = new Map(tree.map((p) => [p.id, linkedFiles(p.coverUrl, p.state)]));
+    const held = new Set(
+      (await db.select({ id: files.id, pageId: files.pageId }).from(files).where(and(eq(files.workspaceId, user.workspaceId), inArray(files.pageId, [...links.keys()]))))
+        .map((f) => `${f.pageId} ${f.id}`),
+    );
     const content: TemplatePage[] = tree.map((p) => ({
       key: p.id,
       parent: p.id === page.id ? null : p.parentId,
@@ -130,6 +138,7 @@ export async function savePageTemplate(pageId: string, input: { name: string; in
       coverUrl: p.coverUrl,
       coverPosition: p.coverPosition,
       options: { ...p.pageOptions, locked: undefined },
+      files: links.get(p.id)!.filter((id) => held.has(`${p.id} ${id}`)),
       state: b64(p.state),
     }));
     if (v.replaceId) {
@@ -187,7 +196,18 @@ export async function createPageFromTemplate(input: { teamspaceId?: string | nul
     }
     const home = await resolveHome(user, v);
     const list = instantiatePages(content).map((p) => ({ ...p, coverUrl: p.coverUrl && isCoverValue(p.coverUrl) ? p.coverUrl : null, state: p.state ? new Uint8Array(Buffer.from(p.state, "base64")) : null }));
-    const id = await db.transaction((tx) => insertPages(tx, user, home, v.parentId ?? null, list));
+    const id = await db.transaction(async (tx) => {
+      // R34-6: each new page gets its own rows for the files its template page held. Older templates list none:
+      // there a file is copied only while the page it was saved from still holds it.
+      const newId = new Map(content.map((c, i) => [c.key, list.find((p) => p.key === c.key)!.id]));
+      const named = new Map<string, string>();
+      for (const c of content) for (const file of c.files ?? []) named.set(file, newId.get(c.key)!);
+      const old = content.filter((c) => !c.files);
+      const own = await copyFileRows(tx, user.id, user.workspaceId, linkedFiles(...old.flatMap((c) => [c.coverUrl, c.state ? Buffer.from(c.state, "base64") : null])), new Map(old.map((c) => [c.key, newId.get(c.key)!])), named);
+      const first = await insertPages(tx, user, home, v.parentId ?? null, list.map((p) => ({ ...p, coverUrl: relinkValue(p.coverUrl, own.map), state: p.state ? relinkDoc(p.state, own.map) : p.state })));
+      await own.add();
+      return first;
+    });
     await followAsCreator(user, id);
     return id;
   });
@@ -195,10 +215,10 @@ export async function createPageFromTemplate(input: { teamspaceId?: string | nul
 
 /* History (WS-10) ---------------------------------------------------------- */
 
-/** Versions newest first, with who edited. A read. */
+/** Versions newest first, with who edited. A read: View is enough (PRD 7.6); restoring needs Edit. */
 export async function listPageVersions(pageId: string) {
   const user = await getCurrentUser();
-  const page = await requirePage(user, uuid.parse(pageId));
+  const page = await requirePage(user, uuid.parse(pageId), "view");
   if (isClient(user)) throw new AppError("NOT_FOUND", "That version no longer exists."); // 7.6 AC-14: page history doesn't exist for clients (old versions hold the internal comments)
   const rows = await db.select({ id: pageVersions.id, createdAt: pageVersions.createdAt, editorIds: pageVersions.editorIds }).from(pageVersions).where(eq(pageVersions.pageId, page.id)).orderBy(desc(pageVersions.createdAt)).limit(200);
   const ids = [...new Set(rows.flatMap((r) => r.editorIds))];
@@ -210,14 +230,17 @@ async function requireVersion(versionId: string) {
   const user = await getCurrentUser();
   const [v] = await db.select().from(pageVersions).where(eq(pageVersions.id, uuid.parse(versionId)));
   if (!v) throw new AppError("NOT_FOUND", "That version no longer exists.");
-  const page = await requirePage(user, v.pageId);
+  const page = await requirePage(user, v.pageId, "view");
   if (isClient(user)) throw new AppError("NOT_FOUND", "That version no longer exists."); // 7.6 AC-14: page history doesn't exist for clients
   return { user, page, version: v };
 }
 
 /** The version as read-only HTML (BlockNote's export; custom blocks are left out). */
 export async function previewPageVersion(versionId: string) {
-  return run(async () => ({ html: await stateToHTML((await requireVersion(versionId)).version.state) }), false);
+  return run(async () => {
+    const { user, version } = await requireVersion(versionId);
+    return { html: await stateToHTML(await bodyFor(user, version.state)) };
+  }, false);
 }
 
 /**
@@ -227,6 +250,7 @@ export async function previewPageVersion(versionId: string) {
 export async function restorePageVersion(versionId: string) {
   return run(async () => {
     const { user, page, version } = await requireVersion(versionId);
+    await requirePage(user, page.id);
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash first.");
     if (page.pageOptions?.locked) throw new AppError("CONFLICT", "This page is locked. Unlock it to restore a version.");
     const startedAt = new Date();

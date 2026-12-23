@@ -19,7 +19,7 @@ import { crossed, fireAt, holds, valueOf } from "../automations/rules";
 import { db, schema } from "../db";
 import { asSystem, withWorkspace } from "../db/tenant";
 import { notify } from "../notify";
-import { actorFor, canOpen, execute, keep, Later, Overtaken, StepFail, stopWorkflow, testHooks, type Ctx, type Step, type Version, type Workflow } from "./steps";
+import { actorFor, admins, canOpen, execute, keep, Later, Overtaken, StepFail, stopWorkflow, testHooks, type Ctx, type Step, type Version, type Workflow } from "./steps";
 
 const { databaseForms, formSubmissions, pages, webhookEndpoints, workflowRuns, workflows, workflowSteps, workflowVersions, workspaces, users } = schema;
 
@@ -194,6 +194,18 @@ async function looping(tx: Tx, wf: Workflow, rowId: string, now: Date) {
   return n >= LOOP_RUNS;
 }
 
+/** Starts have waited an hour behind the per-minute limit: whoever published it is told once. It stays on. */
+async function tellHeld(wf: Workflow) {
+  const publisher = await actorFor(wf.workspaceId, wf.createdBy);
+  const to = publisher ? [publisher] : await admins(wf.workspaceId);
+  const detail = { subject: wf.name, label: wf.name, message: `Runs have been waiting over an hour: it starts at most ${STARTS_PER_MINUTE} a minute and more are arriving. If that isn't expected, check what changes its table.`, href: `/settings/organisation/workflows/${wf.id}` };
+  if (to.length)
+    await db
+      .insert(schema.notifications)
+      .values(to.map((u) => ({ workspaceId: wf.workspaceId, userId: u.id, actorId: null, kind: "connector_attention" as const, sourceId: `workflow-held:${wf.id}:${wf.updatedAt.getTime()}`, detail })))
+      .onConflictDoNothing();
+}
+
 /** All of a workflow's starts still in the queue, moved to when there will be room for them, 60 a minute. */
 async function postpone(tx: Tx, wf: Workflow, nodeId: string, free: Date) {
   // Rows another lane holds are skipped: it moves them itself once it has the lock.
@@ -207,7 +219,7 @@ async function postpone(tx: Tx, wf: Workflow, nodeId: string, free: Date) {
 }
 
 /** Takes a due step for this process, or leaves it. */
-async function claim(stepId: string, now: Date, began: number): Promise<Ctx | { flood: Workflow } | null> {
+async function claim(stepId: string, now: Date, began: number): Promise<Ctx | { flood: Workflow } | { held: Workflow } | null> {
   return db.transaction(async (tx) => {
     const [step] = await tx.select().from(workflowSteps).where(eq(workflowSteps.id, stepId)).for("update", { skipLocked: true });
     if (!step) return null;
@@ -229,8 +241,12 @@ async function claim(stepId: string, now: Date, began: number): Promise<Ctx | { 
         where s.workspace_id = ${wf.workspaceId} and s.attempts > 0 and s.updated_at > ${new Date(now.getTime() - 60_000).toISOString()}::timestamptz
           and s.node_id = ${node.id} and r.workflow_id = ${wf.id}`))];
       if (n >= STARTS_PER_MINUTE) {
+        const [{ since }] = [...(await tx.execute<{ since: string | null }>(sql`
+          select min(s.created_at) as since from workflow_steps s join workflow_runs r on r.id = s.run_id
+          where r.workflow_id = ${wf.id} and s.workspace_id = ${wf.workspaceId} and s.node_id = ${node.id} and s.status = 'queued' and s.attempts = 0`))];
         await postpone(tx, wf, node.id, new Date(new Date(first!).getTime() + 60_000));
-        return null;
+        // Counted from when it was last turned on too: what waited while it was paused isn't "arriving faster than it starts".
+        return since && now.getTime() - Math.max(new Date(since).getTime(), wf.updatedAt.getTime()) >= 3600_000 ? { held: wf } : null;
       }
     }
     const [claimed] = await tx
@@ -271,6 +287,7 @@ async function release(c: Ctx, set: Partial<Step>) {
 async function runStep(stepId: string, now: Date, began: number) {
   const c = await claim(stepId, now, began);
   if (!c) return;
+  if ("held" in c) return tellHeld(c.held);
   if ("flood" in c) return stopWorkflow(c.flood, `It started ${LOOP_RUNS} runs for the same row within an hour, which usually means it is feeding itself through an outside service. Check its webhooks, then turn it on again.`);
   try {
     if (c.step.attempts > MAX_ATTEMPTS) throw new StepFail(c.step.error ?? "The step could not be finished.");
@@ -430,12 +447,17 @@ async function orphaned() {
 
 /** A paused workflow's steps are put out of the queue's way; turning it on brings them back (wakeParked). */
 async function park() {
-  await asSystem(async () =>
-    db.execute(sql`
+  await asSystem(async () => {
+    await db.execute(sql`
       update workflow_steps s set next_at = ${PARKED}::timestamptz from workflow_runs r join workflows f on f.id = r.workflow_id
       where r.id = s.run_id and f.status = 'paused' and r.status in ('running', 'waiting') and s.status in ('queued', 'running', 'waiting')
-        and s.next_at < ${PARKED}::timestamptz`),
-  );
+        and s.next_at < ${PARKED}::timestamptz`);
+    // Turned on in the moment between reading and writing above: nothing stays parked.
+    await db.execute(sql`
+      update workflow_steps s set next_at = now() from workflow_runs r join workflows f on f.id = r.workflow_id
+      where r.id = s.run_id and f.status = 'active' and r.status in ('running', 'waiting') and s.status in ('queued', 'running', 'waiting')
+        and s.next_at = ${PARKED}::timestamptz`);
+  });
 }
 
 export async function wakeParked(workspaceId: string, workflowId: string) {

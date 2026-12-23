@@ -15,6 +15,7 @@ import { schema } from "./db";
 import { lockRows, nextRowNumbers, rowsChanged, tableNotify } from "./table-engine";
 import { homeUnder } from "./page-tree";
 import { AppError } from "./app-error";
+import { copyFileRows, linkedFiles, relinkDoc, relinkValue } from "./file-rows";
 
 const { pages, pageDocs } = schema;
 type Tx = Parameters<Parameters<typeof Db.transaction>[0]>[0];
@@ -114,6 +115,10 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
   // Pages below the root move under copied parents, so their numbers stay free.
   const rootNumber = root.rowNumber !== null && parentId ? (await nextRowNumbers(tx, parentId, 1))[0] : root.rowNumber;
   const now = new Date();
+  const bodies = docs.map((d) => ({ pageId: d.pageId, state: opts.comments === false ? stripComments(d.state) : d.state }));
+  // R34-6: the copy's files get rows of their own (only those a copied page holds).
+  const linked = linkedFiles(...src.flatMap((p) => [remap(p.props), remap(p.computed), p.coverUrl]), ...bodies.map((d) => d.state));
+  const own = await copyFileRows(tx, userId, root.workspaceId, linked, newId);
   await tx.insert(pages).values(
     ids.map((id) => {
       const s = src.find((p) => p.id === id)!;
@@ -127,14 +132,14 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
         title: isRoot ? (opts.title ?? `${s.title || "Untitled"} (copy)`) : s.title,
         iconEmoji: s.iconEmoji,
         kind: s.kind,
-        props: s.kind === "dashboard" ? remapWidgets(s.props) : remap(s.props),
-        computed: remap(s.computed),
+        props: relinkValue(s.kind === "dashboard" ? remapWidgets(s.props) : remap(s.props), own.map),
+        computed: relinkValue(remap(s.computed), own.map),
         rowNumber: isRoot ? rootNumber : s.rowNumber,
         accessRestricted: restricted(s),
         editorsCanShare: opts.sharing ? s.editorsCanShare : false,
         viewersCanDownload: opts.sharing ? s.viewersCanDownload : true,
         pageOptions: s.pageOptions,
-        coverUrl: s.coverUrl,
+        coverUrl: relinkValue(s.coverUrl, own.map),
         coverPosition: s.coverPosition,
         position: isRoot ? (opts.dest ? generateKeyBetween(last?.p ?? null, null) : generateKeyBetween(root.position, next?.p ?? null)) : s.position,
         createdBy: userId,
@@ -143,8 +148,9 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
       };
     }),
   );
+  await own.add();
   const refs = new Map([...newId, ...newView]);
-  if (docs.length) await tx.insert(pageDocs).values(docs.map((d) => ({ pageId: newId.get(d.pageId)!, state: opts.comments === false ? stripComments(remapDocRefs(d.state, refs)) : remapDocRefs(d.state, refs) })));
+  if (bodies.length) await tx.insert(pageDocs).values(bodies.map((d) => ({ pageId: newId.get(d.pageId)!, state: relinkDoc(remapDocRefs(d.state, refs), own.map) })));
   // 7.5: Drive links resolve only through a drive_link_pages row, so the copy needs the same rows as the original.
   const held = await tx.select().from(schema.driveLinkPages).where(inArray(schema.driveLinkPages.pageId, ids));
   if (held.length) await tx.insert(schema.driveLinkPages).values(held.map((h) => ({ linkId: h.linkId, pageId: newId.get(h.pageId)!, workspaceId: h.workspaceId }))).onConflictDoNothing();

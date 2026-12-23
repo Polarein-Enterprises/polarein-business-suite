@@ -8,7 +8,7 @@ import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { pageDefaultsFromSettings, readPageOptions, type PageOptions } from "@/lib/page-options";
 import { isClient } from "@/lib/access";
 import { db, schema } from "./db";
-import { AppError, lastSiblingPosition, myTeamspaceIds, openPageIds, requirePage, requireTeamspace } from "./pages";
+import { AppError, lastSiblingPosition, myTeamspaceIds, openPageIds, pageLevels, requirePage, requireTeamspace } from "./pages";
 import type { CurrentUser } from "./session";
 import { homeUnder } from "./page-tree";
 import { lockRows } from "./table-engine";
@@ -138,16 +138,17 @@ export async function moveTargets(user: CurrentUser) {
     tsIds.length
       ? db.select({ id: schema.teamspaces.id, name: schema.teamspaces.name, iconEmoji: schema.teamspaces.iconEmoji, iconUrl: schema.teamspaces.iconUrl }).from(schema.teamspaces).where(inArray(schema.teamspaces.id, tsIds)).orderBy(asc(schema.teamspaces.name))
       : [],
-    db.execute<{ id: string; parent_id: string | null; teamspace_id: string | null; title: string; icon_emoji: string | null; position: string }>(sql`
-      select p.id, p.parent_id, p.teamspace_id, p.title, p.icon_emoji, p.position from pages p
+    db.execute<{ id: string; parent_id: string | null; teamspace_id: string | null; title: string; icon_emoji: string | null; position: string; owner_id: string | null; access_restricted: boolean }>(sql`
+      select p.id, p.parent_id, p.teamspace_id, p.title, p.icon_emoji, p.position, p.owner_id, p.access_restricted from pages p
       where p.deleted_at is null and p.kind = 'page' and p.workspace_id = ${user.workspaceId}
         and (p.teamspace_id in (select unnest(${sql.raw(`'{${tsIds.join(",")}}'::uuid[]`)})) or (p.teamspace_id is null and p.owner_id = ${user.id}))
         and not exists (select 1 from pages db where db.id = p.parent_id and db.kind = 'database')
       order by p.position collate "C"`),
   ]);
   // Titles only of pages they can open: a restricted page in their teamspace is not theirs to see.
-  const open = await openPageIds(user, [...list].map((p) => p.id));
-  return { teamspaces, pages: [...list].filter((p) => open.has(p.id)).map((p) => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, title: p.title, iconEmoji: p.icon_emoji })) };
+  // Judged from the rows just read; only ancestors outside the list are read again (pageLevels).
+  const levels = await pageLevels(user, [...list].map((p) => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, ownerId: p.owner_id, kind: "page", accessRestricted: p.access_restricted })));
+  return { teamspaces, pages: [...list].filter((p) => levels.get(p.id)).map((p) => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, title: p.title, iconEmoji: p.icon_emoji })) };
 }
 export type MoveTargets = Awaited<ReturnType<typeof moveTargets>>;
 

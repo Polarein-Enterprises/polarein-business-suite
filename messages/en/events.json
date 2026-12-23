@@ -21,6 +21,7 @@
   "review_requested": "{count, plural, one {{actor} asked you to review {title}} other {{actor} asked you to review {count} pages}}",
   "review_completed": "{actor} approved {title}",
   "changes_requested": "{actor} asked for changes on {title}",
+  "form_full": "{title} can't take answers: its table is full",
   "form_submitted": "{count, plural, one {New answer on {title}} other {{count} new answers on {title}}}",
   "teamspace_member_added": "You were added to {title}",
   "meeting_added": "{actor} added you to the meeting {title}",

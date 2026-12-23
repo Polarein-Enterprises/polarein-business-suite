@@ -10,6 +10,7 @@ import { DEFAULTS, readWorkspaceSettings } from "@/lib/appearance";
 import { DATE_OFFSETS, initialSent, propRemindAt } from "@/lib/reminders";
 import { db, schema } from "./db";
 import { AppError, requirePage } from "./pages";
+import { refuseHidden } from "./prop-access";
 import { getCurrentUser } from "./session";
 
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -21,6 +22,7 @@ async function load(rowId: string, propId: string) {
   const row = await requirePage(user, rowId, "view");
   const [prop] = await db.select({ type: databaseProps.type }).from(databaseProps).where(and(eq(databaseProps.id, propId), eq(databaseProps.databasePageId, row.parentId ?? rowId)));
   if (!prop || prop.type !== "date") throw new AppError("VALIDATION", "That column isn't a date.");
+  await refuseHidden(user, { id: propId, databasePageId: row.parentId ?? rowId }); // 7.6 AC-25: the reminder's time would tell the date
   return { user, row };
 }
 

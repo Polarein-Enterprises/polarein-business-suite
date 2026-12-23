@@ -25,6 +25,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/components/inbox/BellMenu.tsx": "SN-5: the bell's menu reads listInbox (latest 10)",
   "src/app/(app)/settings/organisation/search/page.tsx": "SN-4: Settings, Search and alerts, mounts the Rebuild search panel",
   "src/server/database-actions.ts": "SN-11: the field rename and delete warning names the API tokens (api/consumers); row and person events (notify/events)",
+  "server/reminders.ts": "R35-5: a reminder checks when it falls due that the person can still open the page (notify/can-open), and says nothing when they cannot",
   "server/collab.ts": "phase 11a: notifyComments after notifyMentions in the store hook, and the search, notify, push, email, digest and API purge loops started at the end, each in its own catch",
   "src/server/hidden-field-actions.ts": "security review: hiding or showing a column reindexes that table's rows and files at once (reindexTable), so a member can't keep finding a field after it is hidden",
   "src/server/relations.ts": "phase 9b: attachFormOrigins also labels rows an API token made (page_origins source 'api'), via getApiAttribution",

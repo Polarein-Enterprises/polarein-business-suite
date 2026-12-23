@@ -11,6 +11,7 @@ import { sql } from "drizzle-orm";
 import { readGeneralSettings } from "../src/lib/general-settings";
 import { db, schema } from "../src/server/db";
 import { lockRows, rowsChanged } from "../src/server/table-engine";
+import { filesOfDeleted } from "../src/server/file-rows";
 import { withWorkspace } from "../src/server/db/tenant";
 
 export const TRASH_GRACE_DAYS = 7;
@@ -44,7 +45,9 @@ function purgeWorkspace(workspaceId: string, now: Date) {
         with recursive sub as (select id from pages where id = ${root.id} union select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
       if (!gone.length) continue; // already cascaded away with an earlier entry
       await rowsChanged(tx, [...gone].map((r) => r.id));
+      const dropFiles = await filesOfDeleted(tx, workspaceId, [root.id]);
       await tx.execute(sql`delete from pages where id = ${root.id}`);
+      await dropFiles();
       pages += gone.length;
     }
     if (pages) await tx.insert(schema.auditLog).values({ workspaceId, actorId: null, action: "workspace.trash_purged", detail: { pages, days } });

@@ -20,6 +20,7 @@ import { uniquePropName } from "@/lib/props/names";
 import { defaultOptions, descriptionSchema, parseConfig, REGISTRY, rollupFn, rollupFnsFor } from "@/lib/props/registry";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { ACTOR_TYPES } from "@/lib/props/more";
+import { copyFileRows, linkedFiles, relinkValue } from "./file-rows";
 import { bindActor } from "./more-types";
 import type { PropConfig } from "@/lib/props/types";
 import { render as renderFormula } from "@/lib/formula";
@@ -28,13 +29,13 @@ import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swap
 import { CALC_LABEL, defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
 import { crossOrg, db, schema } from "./db";
-import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
+import { getDatabase, getProps, getVisibleProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema, openPageIds, pageAccess } from "./pages";
-import { propForCell, propForSchema, refuseHiddenReads } from "./prop-access";
+import { propForCell, propForSchema, refuseHidden, refuseHiddenReads } from "./prop-access";
 import { withoutOutsiders } from "./outsiders";
 import { impactToken, propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { countMcpWriters, listApiConsumersForTable } from "./api/consumers";
-import { hiddenPropIds } from "./hidden-props";
+import { hiddenPropIds, withoutHidden } from "./hidden-props";
 import { followAsCreator } from "./notify/events";
 import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } from "./relations";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
@@ -294,7 +295,13 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
       }
       if (t.rows.length) {
         const rowKeys = generateNKeysBetween(null, null, t.rows.length);
-        await tx.insert(pages).values(t.rows.map((r, i) => ({ workspaceId: user.workspaceId, ...home, parentId: page.id, title: r.title, props: r.props, position: rowKeys[i], rowNumber: i + 1, createdBy: user.id, ...touch(user) })));
+        // R34-6: rows that brought files from the template get their own rows for them.
+        const ids = t.rows.map(() => crypto.randomUUID());
+        const named = new Map<string, string>();
+        t.rows.forEach((r, i) => r.files?.forEach((file) => named.set(file, ids[i])));
+        const own = await copyFileRows(tx, user.id, user.workspaceId, [], new Map(), named);
+        await tx.insert(pages).values(t.rows.map((r, i) => ({ id: ids[i], workspaceId: user.workspaceId, ...home, parentId: page.id, title: r.title, props: relinkValue(r.props, own.map), position: rowKeys[i], rowNumber: i + 1, createdBy: user.id, ...touch(user) })));
+        await own.add();
         await recompute(tx, { id: page.id, workspaceId: user.workspaceId }, null);
       }
       if (v.template === "salary") {
@@ -510,6 +517,11 @@ export async function updateProp(propId: string, patch: { name?: string; options
         set.config = (icon ? { ...rest, icon } : rest) as PropConfig;
       }
       if (Object.keys(set).length) await tx.update(databaseProps).set(set).where(eq(databaseProps.id, prop.id));
+      // Search holds option names: the rows of a renamed one are touched, and the search loop reads them again (R35-12).
+      const renamed = (v.options ?? []).filter((o) => prop.options.some((was) => was.id === o.id && was.name !== o.name)).map((o) => o.id);
+      if (renamed.length)
+        await tx.execute(sql`update pages set updated_at = now() where parent_id = ${database.id} and deleted_at is null
+          and (${sql.join(renamed.map((id) => sql`jsonb_exists(case jsonb_typeof(props->${prop.id}::text) when 'array' then props->${prop.id}::text else jsonb_build_array(props->${prop.id}::text) end, ${id})`), sql` or `)})`);
       // TB-7 edge case: a renamed field rewrites the text of every formula that reads it, here or through a relation.
       if (set.name !== undefined && set.name !== prop.name)
         for (const p of await formulasMentioning(tx, prop.id)) {
@@ -758,8 +770,10 @@ export async function updateTitleSettings(databaseId: string, input: { template:
     if (!primary) throw new AppError("VALIDATION", "This table has no title column.");
     const template = v.template?.trim() ? v.template : null;
     if (template) {
+      // 7.6 AC-25: a title is read by everyone, so it can't be made of a column hidden from the person saving it.
+      const hidden = await hiddenPropIds(user, database.id);
       for (const x of parseTemplate(template)) {
-        const p = "ref" in x ? all.find((a) => a.id === x.ref) : null;
+        const p = "ref" in x ? all.find((a) => a.id === x.ref && !hidden.has(a.id)) : null;
         if ("ref" in x && (!p || !canBeTemplatePart(p.type))) throw new AppError("VALIDATION", "The template uses a column that can't be part of a title.");
       }
     }
@@ -863,6 +877,7 @@ export async function rollupRows(rowId: string, propId: string) {
     const props = await loadProps(db, row.parentId ?? "");
     const p = props.find((x) => x.id === uuid.parse(propId) && x.type === "rollup");
     if (!p?.config?.rollup) throw new AppError("VALIDATION", "That isn't a rollup.");
+    await refuseHidden(user, { id: p.id, databasePageId: row.parentId! }); // 7.6 AC-25: its items are the values it reads
     return rollupBreakdown(db, row.id, p, props, await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t));
   }, false);
 }
@@ -872,7 +887,7 @@ export async function formulaPreview(rowId: string, propId: string, text: string
   return run(async () => {
     const user = await getCurrentUser();
     const row = await requirePage(user, uuid.parse(rowId), "view");
-    return previewFormula(db, row.id, uuid.parse(propId), text.slice(0, 2000), await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t));
+    return previewFormula(db, row.id, uuid.parse(propId), text.slice(0, 2000), await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t), await hiddenPropIds(user));
   }, false);
 }
 
@@ -881,7 +896,7 @@ export async function rollupExposure(propId: string, relationPropId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const { database } = await requireProp(user, z.uuid().parse(propId));
-    const rel = (await loadProps(db, database.id)).find((p) => p.id === relationPropId && p.type === "relation");
+    const rel = withoutHidden(await loadProps(db, database.id), await hiddenPropIds(user, database.id)).find((p) => p.id === relationPropId && p.type === "relation");
     const targetId = rel?.config?.relation?.databaseId;
     if (!targetId) return { narrower: false, target: "" };
     const target = await requirePage(user, targetId, "view");
@@ -959,7 +974,7 @@ export async function bulkAddOptions(databaseId: string) {
   const user = await getCurrentUser();
   const database = await requirePage(user, uuid.parse(databaseId), "view");
   const [props, people, ts] = await Promise.all([
-    getProps(database.id),
+    getVisibleProps(user, database.id),
     workspacePeople(user),
     db
       .select({ id: teamspaces.id, name: teamspaces.name, members: sql<number>`(select count(*)::int from teamspace_members m join users u on u.id = m.user_id where m.teamspace_id = "teamspaces"."id" and u.active)` })
@@ -985,7 +1000,7 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
     const user = await getCurrentUser();
     const v = bulkInput.parse(input);
     const database = await requireDatabase(user, databaseId);
-    const props = await getProps(database.id);
+    const props = await getVisibleProps(user, database.id); // 7.6 AC-25: nothing hidden is written or matched on
     const personProp = props.find((p) => p.id === v.personPropId && p.type === "person");
     if (!personProp) throw new AppError("VALIDATION", "Pick a person column.");
     const monthPropId = v.months?.length ? (v.monthPropId ?? null) : null;
@@ -1024,6 +1039,20 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
 
 /* ---------- templates ---------- */
 
+/** Rows for a saved template, each listing the linked files it holds itself (R34-6). */
+async function withHeldFiles(workspaceId: string, rows: { id: string; title: string; props: Record<string, unknown> | null }[]) {
+  const links = new Map(rows.map((r) => [r.id, linkedFiles(r.props)]));
+  const wanted = [...links.values()].flat();
+  const { files } = schema;
+  const held = new Set(
+    wanted.length ? (await db.select({ id: files.id, pageId: files.pageId }).from(files).where(and(eq(files.workspaceId, workspaceId), inArray(files.id, wanted)))).map((f) => `${f.pageId} ${f.id}`) : [],
+  );
+  return rows.map((r) => {
+    const own = links.get(r.id)!.filter((id) => held.has(`${r.id} ${id}`));
+    return { title: r.title, props: r.props ?? {}, ...(own.length ? { files: own } : {}) };
+  });
+}
+
 /** Saves the table's columns, shared views and privacy (and, if asked, its rows' titles and values, no bodies) as a workspace template. */
 export async function saveDbTemplate(databaseId: string, input: { name: string; description?: string; includeRows?: boolean }) {
   return run(async () => {
@@ -1043,7 +1072,7 @@ export async function saveDbTemplate(databaseId: string, input: { name: string; 
         .orderBy(sql`${databaseViews.position} collate "C"`),
     ]);
     const rows = v.includeRows
-      ? await db.select({ title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`)
+      ? await db.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`)
       : [];
     const note = typeof database.props?.note === "string" ? database.props.note : undefined;
     const definition: Definition = {
@@ -1052,7 +1081,7 @@ export async function saveDbTemplate(databaseId: string, input: { name: string; 
       ...(views.length ? { views: views.map((x) => ({ name: x.name, spec: readViewSpec(x.spec, props) })) } : {}),
       ...(database.accessRestricted ? { restricted: true } : {}),
       ...(note ? { note } : {}),
-      ...(v.includeRows ? { rows: rows.map((r) => ({ title: r.title, props: r.props ?? {} })) } : {}),
+      ...(v.includeRows ? { rows: await withHeldFiles(user.workspaceId, rows) } : {}),
     };
     const [t] = await db.insert(dbTemplates).values({ workspaceId: user.workspaceId, name: v.name, description: v.description || null, definition, createdBy: user.id }).returning({ id: dbTemplates.id });
     dropTemplates(user.workspaceId);

@@ -15,6 +15,7 @@ import { appendBlocks } from "../collab-append";
 import { db, schema } from "../db";
 import { loadProps, nextRowNumbers, recompute, lockRows } from "../table-engine";
 import { aiConfigured, callTool } from "./ai";
+import { alreadyTold } from "../row-told";
 import { MeetingError, meetingAccess, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
 import { homeUnder } from "../page-tree";
 
@@ -207,8 +208,8 @@ export type ConfirmResult = { itemId: string; ok: boolean; rowId?: string; teams
 
 type MeetingFacts = { id: string; title: string; heldAt: Date; workspaceId: string; timeZone: string };
 
-/** One row in the task table for an item, inside `tx`: the cells, the origin record, the item's new state. Caller holds the item lock. */
-async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow: { id: string; teamspaceId: string | null; ownerId: string | null }; props: Prop[]; creatorId: string; assignee: { id: string; name: string } | null; meeting: MeetingFacts}) {
+/** One row in the task table for an item (Review, an accepted suggestion, and "Send to tasks"), inside `tx`: the cells, the origin record, the item's new state. Caller holds the item lock. */
+export async function insertRow(tx: Tx, p: { item: ItemRow; table: Pick<TaskTable, "tableId" | "fieldMap">; tableRow: { id: string; teamspaceId: string | null; ownerId: string | null }; props: Prop[]; creatorId: string; assignee: { id: string; name: string } | null; meeting: MeetingFacts}) {
   const { item, table, props, meeting } = p;
   const byId = new Map(props.map((x) => [x.id, x]));
   const titleProp = byId.get(table.fieldMap.title);
@@ -249,7 +250,7 @@ async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow:
 }
 
 /** The "From meeting" line (and the quoted line) in the row page body. Best effort: the task exists either way. */
-async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts, quoted = true) {
+export async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts, quoted = true) {
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: meeting.timeZone }).format(meeting.heldAt);
   const quote = quoted && item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, item.sourceSegmentIds[0])))[0]?.text : null;
   await appendBlocks(rowId, [
@@ -258,7 +259,7 @@ async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts, qu
   ]).catch(() => undefined);
 }
 
-async function factsOf(meetingId: string): Promise<MeetingFacts> {
+export async function factsOf(meetingId: string): Promise<MeetingFacts> {
   const [m] = await db.select({ id: meetings.id, heldAt: meetings.heldAt, workspaceId: meetings.workspaceId, title: pages.title }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(eq(meetings.id, meetingId));
   if (!m) throw new MeetingError("NOT_FOUND", "This meeting is gone.");
   return { ...m, timeZone: (await workspaceMeta(m.workspaceId)).timeZone };
@@ -332,6 +333,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
         }
         const made = await insertRow(tx, { item: next, table, tableRow, props, creatorId: user.id, assignee, meeting });
         await tx.update(meetingActionItems).set({ ...patch, status: "sent", reviewStatus: "confirmed", taskRowId: made.rowId, sentBy: user.id, sentAt: new Date(), sendError: null }).where(eq(meetingActionItems.id, item.id));
+        if (assignee && table.fieldMap.owner) await alreadyTold(tx, { rowId: made.rowId, propId: table.fieldMap.owner, userId: assignee.id });
         if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: (t) => t("taskTeam", { task: next.text, team: team.name }) });
         return { rowId: made.rowId, fresh: true as const, item: next };
       });
@@ -395,6 +397,7 @@ export async function acceptSuggestion(user: User, itemId: string) {
     const assignee = item.ownerUserId ? await assigneeFits(item.ownerUserId, i.teamspaceId!, user.workspaceId) : null;
     const made = await insertRow(tx, { item, table, tableRow, props, creatorId: user.id, assignee, meeting });
     await tx.update(meetingActionItems).set({ status: "sent", reviewStatus: "confirmed", taskRowId: made.rowId, sentBy: user.id, sentAt: new Date(), updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
+    if (assignee && table.fieldMap.owner) await alreadyTold(tx, { rowId: made.rowId, propId: table.fieldMap.owner, userId: assignee.id });
     if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId: i.meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: item.text });
     return { rowId: made.rowId, fresh: true as const, item };
   });

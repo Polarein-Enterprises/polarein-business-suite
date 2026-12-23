@@ -126,6 +126,7 @@ function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) =>
             <ShareRow
               key={r.shareId}
               r={r}
+              today={data.today}
               cap={cap}
               busy={busy}
               onLevel={(l) => void run(updateShare(view.id, r.shareId, { level: l }))}
@@ -150,7 +151,7 @@ function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) =>
   );
 }
 
-function ShareRow({ r, cap, busy, onLevel, onScope, onEnds, onRemove, onPreview }: { r: Row; cap: "view" | "comment" | "edit"; busy: boolean; onLevel: (l: Row["level"]) => void; onScope: (k: ScopeKey, v: boolean) => void; onEnds: (d: string) => void; onRemove: () => void; onPreview: () => void }) {
+function ShareRow({ r, today, cap, busy, onLevel, onScope, onEnds, onRemove, onPreview }: { r: Row; today: string; cap: "view" | "comment" | "edit"; busy: boolean; onLevel: (l: Row["level"]) => void; onScope: (k: ScopeKey, v: boolean) => void; onEnds: (d: string) => void; onRemove: () => void; onPreview: () => void }) {
   const t = useTranslations("meetings.share");
   const [more, setMore] = useState(r.guest);
   const levels = LEVELS.filter((l) => !r.guest || RANK[l] <= RANK[cap]);
@@ -187,7 +188,7 @@ function ShareRow({ r, cap, busy, onLevel, onScope, onEnds, onRemove, onPreview 
           <span className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1.5 text-sm text-ink-2">
               {t("endsOn")}
-              <input type="date" aria-label={t("endDate", { name: r.name })} value={r.expiresOn ?? ""} min={new Date().toISOString().slice(0, 10)} onChange={(e) => onEnds(e.target.value)} className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm" />
+              <input type="date" aria-label={t("endDate", { name: r.name })} value={r.expiresOn ?? ""} min={today} onChange={(e) => onEnds(e.target.value)} className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm" />
             </label>
             {r.guest ? <Button size="sm" variant="ghost" onClick={onPreview}>{t("viewAs", { name: r.name })}</Button> : null}
           </span>

@@ -36,6 +36,13 @@ export async function openable<T extends { id: string }>(user: CurrentUser, rows
   return rows.filter((r) => levels.get(r.id));
 }
 
+/** openable() for several lists at once: the chains they share are read and judged once. */
+async function openableLists<T extends Record<string, { id: string }[]>>(user: CurrentUser, lists: T): Promise<T> {
+  const all = new Map(Object.values(lists).flat().map((r) => [r.id, r]));
+  const open = new Set((await openable(user, [...all.values()])).map((r) => r.id));
+  return Object.fromEntries(Object.entries(lists).map(([k, rows]) => [k, rows.filter((r) => open.has(r.id))])) as T;
+}
+
 /** Everything the Workspace home (/) shows: counts, my teamspaces with their stats, recent pages, My pages, Favorites, people. */
 export async function getWorkspaceHome(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
@@ -113,9 +120,7 @@ export async function getWorkspaceHome(user: CurrentUser) {
       pageCount: agg.get(t.id)?.n ?? 0,
       lastEditedAt: agg.get(t.id)?.lastEditedAt ?? null,
     }))),
-    recent: await openable(user, recent),
-    myPages: await openable(user, myPages),
-    favorites: await openable(user, favs),
+    ...(await openableLists(user, { recent, myPages, favorites: favs })),
     /** Active people, for the Members list (drag people into a teamspace). */
     people,
   };

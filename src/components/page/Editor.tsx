@@ -51,6 +51,7 @@ import { parseSyncedRef } from "@/lib/synced-blocks";
 import { uploadFile } from "@/lib/upload-client";
 import { getEditorDirectory, type EditorDirectory } from "@/server/editor-actions";
 import { collabToken } from "@/server/share-actions";
+import { SESSION_ENDED } from "@/lib/session-end";
 import { clientCollabToken, clientCommentOp, type ClientCommentOp } from "@/server/client-comments";
 import { ClientShellContext } from "@/components/shell/ClientContext";
 import { clientDocName } from "@/lib/client-doc";
@@ -106,6 +107,11 @@ function useProvider(pageId: string) {
           onAuthenticated: () => {
             failure = null;
             retries = 0;
+          },
+          // R33-2: the server closed this document because the sign-in ended. Ask again: a renewed sign-in carries on at
+          // once; signed out keeps the offline copy and keeps trying.
+          onClose: ({ event }) => {
+            if (event.reason === SESSION_ENDED) setTimeout(() => void provider.authenticate(), 1000);
           },
           onAuthenticationFailed: () => {
             if (failure === "error") {

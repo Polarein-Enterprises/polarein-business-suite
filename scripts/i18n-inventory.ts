@@ -133,6 +133,7 @@ function messages(dir: string): string[] {
 
 /** Strings whose sentence was rebuilt as whole messages; a test pins the wording of each. */
 const REWORDED = new Set([
+  "src/server/meetings/summary.ts: Created from the meeting {}, {}", // PRD 7.3: both ways make the same task now, with "From meeting: …" (meetings/tasks.ts)
   "src/components/share/ViewAsClient.tsx: No clients yet", // 7.6 AC-13: a client with nothing shared can be previewed too, so the list is never empty
   "src/components/meetings/meeting/MeetingShare.tsx: Clients are guests of the organisation: at most {}; they see the summary and action items, agenda, join link and attendee names until you change it. Groups and teamspaces reach members only, never clients.", // 7.6: clients groups do reach guests
   "src/components/share/AudienceBanner.tsx: Public link on.", // share/audience.test.ts

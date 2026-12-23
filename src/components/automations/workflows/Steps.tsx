@@ -153,7 +153,7 @@ export function StepCanvas({ graph, problems, summary, onOpen, onAdd, onUnlink }
       button: (
         <span className="flex items-center justify-center gap-1">
           <Plus label={addLabel(add.slot)} onClick={() => onAdd(add.slot)} />
-          {add.to ? <IconButton size="sm" className="pointer-coarse:size-11" label={t("editor.unlink")} icon={<IconClose size={14} />} onClick={() => onUnlink(add.slot)} /> : null}
+          {add.joins ? <IconButton size="sm" className="pointer-coarse:size-11" label={t("editor.unlink")} icon={<IconClose size={14} />} onClick={() => onUnlink(add.slot)} /> : null}
         </span>
       ),
     }, width: 220, height: 28, style: CLICKABLE });

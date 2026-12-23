@@ -302,10 +302,14 @@ cmd_install() {
 dump_database() {
   backups_dir || return 1
   DUMP="$BACKUPS/pbs-$(date -u +%Y%m%d-%H%M%S).dump"
-  (umask 077 && dc exec -T db pg_dump -U pbs -d pbs -Fc </dev/null > "$DUMP.partial") || return 1
-  [ -s "$DUMP.partial" ] || return 1
-  dc exec -T db pg_restore -f /dev/null < "$DUMP.partial" || return 1
-  mv "$DUMP.partial" "$DUMP"
+  if (umask 077 && dc exec -T db pg_dump -U pbs -d pbs -Fc </dev/null > "$DUMP.partial") &&
+    [ -s "$DUMP.partial" ] &&
+    dc exec -T db pg_restore -f /dev/null < "$DUMP.partial"; then
+    mv "$DUMP.partial" "$DUMP"
+  else
+    rm -f "$DUMP.partial" # never left where it could be taken for a backup
+    return 1
+  fi
 }
 
 cmd_backup() {
@@ -315,7 +319,8 @@ cmd_backup() {
   dump_database || die "The backup failed; no usable dump was written. Check the free disk space."
   say "Database: $DUMP"
   local files="${DUMP%.dump}.files.tar.gz"
-  (umask 077 && tar -czf "$files" -C "$ROOT" uploads data) || die "The database is saved, but the files archive failed: $files"
+  (umask 077 && tar -czf "$files.partial" -C "$ROOT" uploads data && mv "$files.partial" "$files") ||
+    { rm -f "$files.partial"; die "The backup is not complete: the database is saved, but the files (uploads, data) are not. Run it again."; }
   say "Files:    $files"
   say "Keep a private copy of .env with them, away from this server."
   local keep="${BACKUP_KEEP:-$(env_get BACKUP_KEEP)}" old
@@ -329,6 +334,20 @@ cmd_backup() {
   done
 }
 
+# Statements on the server itself, all or nothing: databases can't be renamed from inside one of them.
+server_sql() {
+  local sql args=()
+  for sql in "$@"; do args+=(-c "$sql"); done
+  dc exec -T db psql -U pbs -d postgres -v ON_ERROR_STOP=1 -q --single-transaction "${args[@]}" </dev/null
+}
+free_of_connections() { # free_of_connections name...
+  local name
+  for name in "$@"; do
+    dc exec -T db psql -U pbs -d postgres -Atc "select pg_terminate_backend(pid) from pg_stat_activity where datname = '$name' and pid <> pg_backend_pid()" </dev/null >/dev/null || return 1
+  done
+}
+
+# The backup is restored beside the database in use, which is only renamed (never dropped) once that has worked.
 cmd_restore() {
   require_root
   local file="${1:-}" yes="${2:-}"
@@ -339,24 +358,43 @@ cmd_restore() {
   mkdir -p "$ROOT/uploads"
   [ -z "$(ls -A "$ROOT/uploads")" ] || die "$ROOT/uploads is not empty. Nothing was changed."
   dc exec -T db pg_restore -f /dev/null < "$file" || die "That file is not a readable database dump. Nothing was changed."
+  local files="${file%.dump}.files.tar.gz"
+  [ ! -f "$files" ] || tar -tzf "$files" >/dev/null || die "The files archive beside the dump is damaged: $files. Nothing was changed."
   confirm "This replaces the empty database of this install with $file." "$yes"
-  dc stop web collab </dev/null
-  dc exec -T db dropdb -U pbs --force pbs </dev/null
-  dc exec -T db createdb -U pbs pbs </dev/null
+
   # A dump holds no roles, and its policies name this one (7.8-rls.sql): a server that never ran the migrations lacks it.
   query "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'pbs_app') then create role pbs_app nologin; end if; end \$\$"
-  dc exec -T db pg_restore -U pbs -d pbs --exit-on-error --single-transaction < "$file"
-  local files="${file%.dump}.files.tar.gz"
+  dc exec -T db dropdb -U pbs --if-exists --force pbs_restored </dev/null
+  dc exec -T db createdb -U pbs pbs_restored </dev/null
+  if ! dc exec -T db pg_restore -U pbs -d pbs_restored --exit-on-error --single-transaction < "$file"; then
+    dc exec -T db dropdb -U pbs --if-exists --force pbs_restored </dev/null || true
+    die "The backup could not be restored (see the message above). Nothing was changed: the database in use is as it was."
+  fi
+
+  local kept
+  kept="pbs_before_restore_$(date -u +%Y%m%d_%H%M%S)"
+  dc stop web collab </dev/null
+  if ! { free_of_connections pbs pbs_restored && server_sql "alter database pbs rename to $kept" "alter database pbs_restored rename to pbs"; }; then
+    dc up -d --no-build </dev/null || true
+    die "The restored database could not be put in place. Nothing was changed: the database in use is as it was. The restored copy is pbs_restored."
+  fi
+  if ! migrate; then
+    if free_of_connections pbs && server_sql "alter database pbs rename to pbs_restored" "alter database $kept rename to pbs"; then
+      dc up -d --no-build </dev/null || true
+      die "The restored database could not be brought up to this version. The database that was in use is back, unchanged. The restored copy is pbs_restored."
+    fi
+    die "The restored database could not be brought up to this version, and the old one could not be put back. It is kept, unchanged, as $kept."
+  fi
   if [ -f "$files" ]; then
-    tar -xzf "$files" -C "$ROOT" uploads data
+    tar -xzf "$files" -C "$ROOT" uploads data || die "The database is restored, but not all files: unpack $files into $ROOT again. The database from before is kept as $kept."
     chown -R 1000:1000 "$ROOT/uploads" "$ROOT/data"
   else
     say "No files archive beside the dump, so only the database was restored."
   fi
-  migrate
   dc up -d --no-build </dev/null
-  healthy || die "Restored, but PBS did not become healthy. See: sudo deploy/polarein logs"
-  say "Restored. Saved passwords and Google connections need the APP_SECRET of the server the backup came from."
+  healthy || die "Restored, but PBS did not become healthy. See: sudo deploy/polarein logs. The database from before is kept as $kept."
+  say "Restored. The database from before is kept as $kept; delete it when you no longer need it."
+  say "Saved passwords and Google connections need the APP_SECRET of the server the backup came from."
 }
 
 applied_count() { query "select count(*) from schema_migrations"; }

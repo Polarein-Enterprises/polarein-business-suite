@@ -19,7 +19,8 @@ export { CATEGORIES, type TemplateCategory };
 /** A formula in a template may be just its text; the rest is filled in when the table is made. */
 export type DefConfig = Omit<PropConfig, "formula"> & { formula?: Partial<NonNullable<PropConfig["formula"]>> & { text: string } };
 export type DefProp = { id: string; name: string; type: PropType; options?: PropOption[]; config?: DefConfig; description?: string | null };
-export type DefRow = { title: string; props: Record<string, unknown> };
+/** `files`: ids of the uploaded files this row held when the template was saved; a new row gets its own rows for them. */
+export type DefRow = { title: string; props: Record<string, unknown>; files?: string[] };
 /** A saved view: a partial ViewSpec (missing fields take defaultSpec's values), property ids as in `props`. */
 export type DefView = { name: string; spec: Partial<ViewSpec> };
 export type Definition = { icon: string | null; props: DefProp[]; rows?: DefRow[]; views?: DefView[]; restricted?: boolean; note?: string };
@@ -173,6 +174,7 @@ export function instantiate(def: Definition, newId: () => string = () => uuid())
     icon: def.icon,
     props: def.props.map((p) => ({ ...p, id: ids.get(p.id)!, options: p.options ?? [], config: remapConfig(p.config, ids), description: p.description ?? null })),
     rows: (def.rows ?? []).map((r) => ({
+      ...(r.files ? { files: r.files } : {}),
       title: r.title,
       props: Object.fromEntries(Object.entries(r.props).flatMap(([k, v]) => (ids.has(k) ? [[ids.get(k)!, v]] : []))),
     })),

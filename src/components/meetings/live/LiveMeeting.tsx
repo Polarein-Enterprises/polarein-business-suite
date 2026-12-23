@@ -249,6 +249,18 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     router.refresh();
   };
 
+  // R33-2: signed out while recording. Stop at once and keep what there is: the devices are released, the pieces stay on
+  // this device and upload after the next sign-in, and the server's stale check ends the meeting if nobody comes back.
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => {
+    const r = recorder.current;
+    if (sock.state !== "signedOut" || !r) return;
+    recorder.current = null;
+    setSignedOut(true);
+    setCapturing(false);
+    void r.stop().then((out) => out?.allSent.then(() => recoverInterruptedMeeting(view.id))).catch(() => undefined);
+  }, [sock.state, view.id]);
+
   const shareAgain = async () => {
     if (!lost || !recorder.current) return;
     try {
@@ -271,8 +283,11 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     return () => window.removeEventListener("keydown", key);
   });
 
-  const conn =
-    sock.state === "refused"
+  const conn = signedOut
+    ? { tone: "warn", text: t("signedOutRecording") }
+    : sock.state === "signedOut"
+      ? { tone: "warn", text: t("signedOut") }
+      : sock.state === "refused"
       ? { tone: "warn", text: sock.message && sock.message !== "The live transcript isn't available." ? sock.message : t("noLive") }
       : sock.state === "reconnecting"
         ? { tone: "warn", text: capturing ? t("lostConnection", { waiting: backlog ? t("waiting", { count: backlog }) : "" }) : t("reconnecting") }

@@ -131,6 +131,24 @@ const mention = createInlineContentSpec(
   { type: "mention", propSchema: { kind: { default: "user", values: ["user", "page", "date"] }, id: { default: "" }, label: { default: "" }, mid: { default: "" }, by: { default: "" } }, content: "none" },
   { render: mentionHTML, toExternalHTML: mentionHTML },
 );
+/* A link chip is its title with its address, a reminder its date (UTC: the worker knows no reader's zone). A blanked chip keeps its title. */
+const linkMentionHTML = (ic) => {
+  const { url, title } = ic.props;
+  const href = url ? safeHref(url) : null;
+  return { dom: href ? el("a", { href }, title || url) : el("span", {}, title || url) };
+};
+const linkMention = createInlineContentSpec(
+  { type: "linkMention", propSchema: { url: { default: "" }, title: { default: "" }, icon: { default: "" } }, content: "none" },
+  { render: linkMentionHTML, toExternalHTML: linkMentionHTML },
+);
+const reminderHTML = (ic) => {
+  const at = new Date(ic.props.at);
+  return { dom: el("span", { "data-pbs-reminder": "" }, ic.props.at && !Number.isNaN(at.getTime()) ? `@${at.toISOString().slice(0, 16).replace("T", " ")} UTC (reminder)` : "@reminder") };
+};
+const reminder = createInlineContentSpec(
+  { type: "reminder", propSchema: { at: { default: "" }, mid: { default: "" }, by: { default: "" } }, content: "none" },
+  { render: reminderHTML, toExternalHTML: reminderHTML },
+);
 /* end 5B */
 /*
  * 4A: equations export as $$…$$ and $…$ (Markdown keeps the LaTeX), a link-to-page block as a link with
@@ -156,7 +174,7 @@ const linkToPageHTML = (block) => {
 const linkToPage = createBlockSpec({ type: "linkToPage", propSchema: { pageId: { default: "" }, title: { default: "" } }, content: "none" }, { render: linkToPageHTML, toExternalHTML: linkToPageHTML });
 const meetingLinkHTML = (block) => {
   const { meetingId, title } = block.props;
-  return { dom: /^[0-9a-f-]{36}$/.test(meetingId) ? el("p", {}, el("a", { href: `/meetings/${meetingId}` }, title || "Untitled meeting")) : el("span") };
+  return { dom: /^[0-9a-f-]{36}$/.test(meetingId) ? el("p", {}, el("a", { href: `/meetings/${meetingId}` }, title || "Untitled meeting")) : title ? el("p", {}, title) : el("span") };
 };
 const meetingLink = createBlockSpec({ type: "meetingLink", propSchema: { meetingId: { default: "" }, title: { default: "" }, heldAt: { default: "" } }, content: "none" }, { render: meetingLinkHTML, toExternalHTML: meetingLinkHTML });
 /* 7.5: a Drive file exports as its name (the link id means nothing outside PBS, and a Drive address isn't every reader's to open). */
@@ -185,11 +203,33 @@ const graphText = (block) => {
 };
 const graph = createBlockSpec({ type: "graph", propSchema: { config: { default: "{}" } }, content: "none" }, { render: graphText, toExternalHTML: graphText });
 /* end calc */
+/*
+ * Blocks whose content lives elsewhere (a table, a list of meetings, a synced block) say so: a type left out here is
+ * dropped with everything under it. Public links put their own note over these (src/server/public-share.ts).
+ */
+const inApp = (type, propSchema, label) => {
+  const render = (block) => ({ dom: label ? el("p", {}, label(block)) : el("span") });
+  return createBlockSpec({ type, propSchema: Object.fromEntries(propSchema.map((p) => [p, { default: "" }])), content: "none" }, { render, toExternalHTML: render })();
+};
+const elsewhere = {
+  inlineTable: inApp("inlineTable", ["databaseId", "viewId", "seed", "hostBlock"], () => "Inline table (open in PBS to view)"),
+  linkedView: inApp("linkedView", ["databaseId", "viewId"], () => "Linked database view (open in PBS to view)"),
+  meeting_list: inApp("meeting_list", [], () => "Meeting list (open in PBS to view)"),
+  synced: inApp("synced", ["syncedId", "label"], () => "Synced block (open in PBS to view)"),
+  button: inApp("button", ["config"], (block) => {
+    try {
+      return String(JSON.parse(block.props.config).label || "Button");
+    } catch {
+      return "Button";
+    }
+  }),
+  breadcrumb: inApp("breadcrumb", [], null), // where the page sits: nothing of the page's own
+};
 const editor = ServerBlockNoteEditor.create(
   {
     schema: BlockNoteSchema.create({
-      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage(), meetingLink: meetingLink(), drive_file: drive_file(), drive_folder: drive_folder(), calc: calc(), graph: graph() },
-      inlineContentSpecs: { ...defaultInlineContentSpecs, mention, inlineEquation },
+      blockSpecs: { ...defaultBlockSpecs, video: video(), embed: embed(), component: component(), callout: callout(), columnList: columnList(), column: column(), board: board(), equation: equation(), linkToPage: linkToPage(), meetingLink: meetingLink(), drive_file: drive_file(), drive_folder: drive_folder(), calc: calc(), graph: graph(), ...elsewhere },
+      inlineContentSpecs: { ...defaultInlineContentSpecs, mention, inlineEquation, linkMention, reminder },
     }),
   },
   dom,
@@ -210,6 +250,7 @@ function toBlocks(state) {
 const toState = (blocks) => (blocks.length ? Y.encodeStateAsUpdate(editor.blocksToYDoc(blocks, FRAGMENT)) : null);
 
 const ops = {
+  types: () => ({ blocks: Object.keys(editor.editor.schema.blockSchema), inline: Object.keys(editor.editor.schema.inlineContentSchema) }),
   // Empty blocks come out holding U+FFFC (an object placeholder) from the server DOM; drop it.
   stateToMarkdown: async (state) => (await editor.blocksToMarkdownLossy(toBlocks(state))).replaceAll("\uFFFC", ""),
   stateToHTML: async (state) => (await editor.blocksToHTMLLossy(toBlocks(state))).replaceAll("\uFFFC", ""),

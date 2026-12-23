@@ -40,7 +40,7 @@ test("against the database: leave, transfer and delete keep owners and organisat
       assert.equal(await transferOwnership(owner, mem.id, false, tx), null);
       assert.deepEqual(await roles(), { [owner.id]: "admin", [mem.id]: "owner", [ownerB.id]: "member", [memB.id]: "owner" }, "B is untouched");
 
-      // Leave: inactive, not removed; out of teams and teamspaces, except one they solely own. B is untouched.
+      // Leave: the same as removed; out of teams and teamspaces, except one they solely own. B is untouched.
       const [t] = await tx.insert(teams).values({ workspaceId: a.id, name: "Design", color: "blue" }).returning();
       await tx.insert(teamMembers).values({ teamId: t.id, userId: owner.id });
       const [ts1] = await tx.insert(teamspaces).values({ workspaceId: a.id, name: `Shared ${tag}`, createdBy: mem.id }).returning();
@@ -52,7 +52,7 @@ test("against the database: leave, transfer and delete keep owners and organisat
       ]);
       assert.equal(await leaveOrg(owner, tx), null);
       const [left] = await tx.select().from(users).where(eq(users.id, owner.id));
-      assert.deepEqual([left.active, left.removedAt], [false, null]);
+      assert.deepEqual([left.active, left.removedAt instanceof Date], [false, true]);
       assert.deepEqual(await tx.select().from(teamMembers).where(eq(teamMembers.userId, owner.id)), []);
       assert.deepEqual((await tx.select({ ts: teamspaceMembers.teamspaceId }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, owner.id))).map((r) => r.ts), [ts2.id]);
       assert.deepEqual((await membershipRows(owner.email, tx)).map((r) => r.workspaceId), [b.id]);

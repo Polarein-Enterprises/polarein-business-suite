@@ -174,8 +174,8 @@ All commands run as `sudo deploy/polarein <command>`:
 | `speech-models` | Downloads the missing speech model files and checks each against a fixed checksum. Safe to run again; a broken download continues where it stopped. `update` runs it only when a file is missing. |
 | `setup-token` | A new setup link, while setup is not finished |
 | `emergency-admin <email>` | A one-time sign-in link for an existing owner or admin, valid 15 minutes. It creates no account and changes no role. Use it when email and Google sign-in are broken. |
-| `backup` | A database dump and an archive of uploads and data |
-| `restore <file.dump>` | Puts a backup into an empty install. |
+| `backup` | A database dump and an archive of uploads and data. The dump is read back before it gets its name; if either part is incomplete the command fails and leaves no file for that part |
+| `restore <file.dump>` | Puts a backup into an empty install. The backup is first restored into a new database beside the one in use, which is renamed, not dropped, only after that has worked; its name (`pbs_before_restore_…`) is printed. A backup that does not restore changes nothing. |
 | `import <export.tar.gz>` | Loads a full export of one organisation (Settings, Data) into an empty install, keeping every id. Run it straight after `install.sh`. It refuses a server that already has an organisation. It needs free disk space of about the size of the export in `/var/tmp`. Afterwards setup is finished, so the printed setup link no longer works: sign in with Google, or use `emergency-admin`. |
 
 ## 4. Backups
@@ -183,6 +183,19 @@ All commands run as `sudo deploy/polarein <command>`:
 Dedicated backups go to `/var/lib/pbs-backups` (set with `PBS_BACKUP_DIR`). The folder is owned by root, mode 700, and no container mounts it, so the app cannot change what is restored. Keep a private copy of `.env` with each backup, away from the server. Without `APP_SECRET`, saved passwords and Google tokens cannot be read.
 
 `BACKUP_KEEP` in `.env` sets how many backups are kept (default 7).
+
+## Files of copies and of deleted pages (once, after this update)
+
+A copy (duplicate, Make a copy, a template) now gets its own entry for each file, and "Delete forever" removes a page's files. Copies and deletions made before this version need one look, once:
+
+1. Take a backup (section 4).
+2. See what it would do, changing nothing: `docker compose run --rm --no-deps -T web pnpm exec tsx scripts/repair-copied-files.ts --dry-run </dev/null`
+3. Give the older copies their own file entries (adds entries only, safe to run again): the same command without `--dry-run`. This keeps the bytes with the copy. It does not change the link inside the copy, which still points at the original: someone who cannot open the original still cannot open the file from an older copy, and after the original is deleted for good only the person who uploaded it can. To fix such a file, upload it again on the copy.
+4. The second line it prints is the number of leftover files (no page, more than 30 days old, linked from nowhere) and their size. Nothing deletes them on its own. To delete them for good: the same command with `--delete-leftovers`.
+
+It also says how many links to another page's file it could not prove were copies (for example a duplicated page whose only file is in a table cell, or a link pasted by hand). Those are left alone too. A file that something still links to is kept on disk when its page is deleted for good, and a line `[files] kept …` is written to the log.
+
+The numbers for your server have not been taken: only the command on that server can count them.
 
 ## 5. `PBS_PURGE`
 

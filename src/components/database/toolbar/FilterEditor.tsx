@@ -119,16 +119,16 @@ export function GroupBox({ group, depth, props, people, onChange, onRemove }: { 
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-1">
-        <button type="button" className={cx(typeItem, "w-auto")} onClick={() => onChange({ ...group, children: [...group.children, newCondition(props)] })}>
+        <button type="button" className={cx(typeItem, "w-auto max-sm:min-h-11")} onClick={() => onChange({ ...group, children: [...group.children, newCondition(props)] })}>
           <IconPlus size={14} /> {t("filter.addRule")}
         </button>
         {depth < MAX_DEPTH ? (
-          <button type="button" className={cx(typeItem, "w-auto")} onClick={() => onChange({ ...group, children: [...group.children, { op: "and", children: [newCondition(props)] }] })}>
+          <button type="button" className={cx(typeItem, "w-auto max-sm:min-h-11")} onClick={() => onChange({ ...group, children: [...group.children, { op: "and", children: [newCondition(props)] }] })}>
             <IconPlus size={14} /> {t("filter.addGroup")}
           </button>
         ) : null}
         {onRemove ? (
-          <button type="button" className={cx(typeItem, "ml-auto w-auto")} onClick={onRemove}>
+          <button type="button" className={cx(typeItem, "ml-auto w-auto max-sm:min-h-11")} onClick={onRemove}>
             <IconClose size={14} /> {t("filter.removeGroup")}
           </button>
         ) : null}

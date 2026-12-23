@@ -22,6 +22,7 @@ import { IconArrowUpRight, IconPage, IconTable } from "@/components/ui/icons";
 import { browserToday } from "@/components/drive/app-text";
 import { useUserLocale } from "@/i18n/user-locale";
 import { textOf } from "@/lib/db-props";
+import { TIME_ZONE } from "@/lib/props/registry";
 import { formatDate, type UserLocale } from "@/lib/format";
 import type { Prop, PropOption, Row } from "@/lib/props/types";
 import { Bars } from "@/components/charts/Bars";
@@ -121,7 +122,7 @@ function dayLabel(iso: string, today: string, t: ReturnType<typeof useTranslatio
 /** A cell as read-only text, for people who can't edit the table. */
 function CellText({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
   const t = useTranslations("editor.component");
-  const { timeZone } = useUserLocale();
+  const { timeZone, firmTimeZone: relativeIn = TIME_ZONE } = useUserLocale();
   if (value === null || value === undefined) return null;
   if (prop.type === "select" || prop.type === "status" || prop.type === "multi_select") {
     const list = (Array.isArray(value) ? value : [value]).map((id) => prop.options.find((o) => o.id === id)).filter((o): o is PropOption => Boolean(o));
@@ -129,7 +130,7 @@ function CellText({ prop, value, people }: { prop: Prop; value: unknown; people:
   }
   if (prop.type === "person") return <span className="truncate">{(value as string[]).map((id) => people.find((p) => p.id === id)?.name ?? t("formerMember")).join(", ")}</span>;
   if (prop.type === "checkbox") return <span>{value === true ? "✓" : ""}</span>;
-  return <span className={cx("truncate", prop.type === "number" && "num")}>{textOf(prop, value, { timeZone })}</span>;
+  return <span className={cx("truncate", prop.type === "number" && "num")}>{textOf(prop, value, { timeZone, relativeIn })}</span>;
 }
 
 /** Shared loading, error and "pick a table" states for table-based components. */

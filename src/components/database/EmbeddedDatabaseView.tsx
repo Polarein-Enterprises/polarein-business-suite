@@ -392,7 +392,7 @@ export function EmbeddedDatabaseView({
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           placeholder={t("addDescription")}
           aria-label={t("description")}
-          className="w-full bg-transparent text-sm text-ink-2 outline-none placeholder:text-ink-4"
+          className="w-full bg-transparent text-sm text-ink-2 outline-none max-sm:min-h-11 placeholder:text-ink-4"
         />
       ) : (
         <p className="text-sm text-ink-2">{description}</p>

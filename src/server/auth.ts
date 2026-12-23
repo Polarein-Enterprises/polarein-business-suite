@@ -70,6 +70,12 @@ async function limitsFor(email: string) {
   return sessionLimits(rows.map((r) => ({ role: r.role, security: readSecurity(r.settings) })));
 }
 
+/** R33-2: this request's session (its hashed id), put into collab and stream tokens so an open connection can be re-checked. */
+export async function currentSessionId(): Promise<string | undefined> {
+  const token = (await cookies().catch(() => null))?.get(SESSION_COOKIE)?.value;
+  return isToken(token) ? hashToken(token) : undefined;
+}
+
 /** True when this request's session came from the emergency link: every screen then shows the red bar. */
 export async function isEmergencySession(): Promise<boolean> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;

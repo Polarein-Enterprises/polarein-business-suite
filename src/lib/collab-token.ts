@@ -9,7 +9,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Level } from "./access";
 import { assertStrongSecret, isStrongSecret } from "./secret-check";
 
-export type CollabClaims = { u: string; n: string; p: string; l: Level; exp: number; svc?: string; /** 7.6: the person is a client (phase 8 gives them a derived document). Absent on old tokens = not a client. */ c?: boolean };
+export type CollabClaims = { u: string; n: string; p: string; l: Level; exp: number; svc?: string; /** 7.6: the person is a client (phase 8 gives them a derived document). Absent on old tokens = not a client. */ c?: boolean; /** R33-2: the sign-in session it was made for (hashed id), re-checked while the connection is open. */ s?: string };
 
 const mac = (secret: string, body: string) => createHmac("sha256", secret).update(body).digest("base64url");
 

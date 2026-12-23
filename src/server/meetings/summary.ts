@@ -15,17 +15,17 @@ import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, 
 import { mergeNotes, splitParts, withRetries } from "../../lib/meetings/parts";
 import { notesBlocks } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
-import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
 import { setChecks } from "../../lib/meetings/action-blocks";
 import { appendBlocks, withDoc, type AppendBlock } from "../collab-append";
 import { db, schema } from "../db";
-import { loadProps, nextRowNumbers, recompute, lockRows } from "../table-engine";
+import { loadProps, lockRows } from "../table-engine";
 import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
 import { hiddenPropIds } from "../hidden-props";
 import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
 import { cleanTranscript } from "./cleanup";
-import { homeUnder } from "../page-tree";
+import { factsOf, insertRow, writeBody } from "./tasks";
+import { autoFieldMap } from "../../lib/meetings/routing";
 
 const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
 const uuid = z.uuid();
@@ -40,7 +40,7 @@ export class RetryLater extends Error {
   }
 }
 const SUMMARY_DELAYS = [30_000, 120_000, 600_000];
-const WAIT_FOR_REPAIRS_MS = 5 * 3600_000; // notes wait for the transcript: after Stop both channels of a 2-hour meeting are transcribed (up to 2 h each, REPAIR_MAX_MS) and separated (1 h allowed) = 5 h; the usual case is about 1.5 h
+const WAIT_FOR_REPAIRS_MS = 5 * 3600_000; // how long nothing of the transcription may move before the notes stop waiting for it (see transcriptComing)
 
 /* Context ---------------------------------------------------------------------------------------------- */
 
@@ -140,19 +140,47 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
   return { status: short ? ("too_short" as const) : ("queued" as const), summaryId: row.id };
 }
 
+/**
+ * Whether the notes should still wait for the transcript. They wait as long as this meeting's audio is being worked on or
+ * stands in the queue, however long that takes on a slow server: only WAIT_FOR_REPAIRS_MS without any movement ends it.
+ * "Moved": a transcription job was started, or saved lines or progress. A job waiting behind that one moves with it.
+ */
+async function transcriptComing(meetingId: string, since: number, now: number): Promise<boolean> {
+  const [r] = await db.execute<{ moved: string | null }>(sql`
+    with audio as (
+      select j.status, j.kind, j.locked_at, r.meeting_id from meeting_jobs j join recordings r on r.id::text = j.payload->>'recordingId'
+      where j.kind in ('finalize', 'repair_gaps', 'transcribe_upload') and j.status in ('queued', 'running')),
+    mine as (select * from audio where meeting_id = ${meetingId}),
+    -- what this meeting's progress hangs on: its own running job, else (waiting its turn) whatever is being transcribed
+    ahead as (
+      select * from mine where status = 'running'
+      union all select * from audio where status = 'running' and kind <> 'finalize' and not exists (select 1 from mine where status = 'running') and exists (select 1 from mine))
+    select case
+      when exists (select 1 from ahead) then (select extract(epoch from max(greatest(a.locked_at, t.updated_at))) * 1000 from ahead a left join transcripts t on t.meeting_id = a.meeting_id)
+      when exists (select 1 from mine) then ${now}::bigint
+    end as moved`);
+  return now - Math.max(since, Number(r?.moved ?? 0)) < WAIT_FOR_REPAIRS_MS;
+}
+
+/** The notes are about to be written from a transcript that stopped moving: the meeting says so. Cleared once it is whole. */
+const markStalled = (meetingId: string, stalled: boolean) =>
+  db.update(transcripts).set({ metrics: stalled ? sql`${transcripts.metrics} || '{"stalled":true}'::jsonb` : sql`${transcripts.metrics} - 'stalled'` }).where(eq(transcripts.meetingId, meetingId));
+
 /** Worker job meetings.summarize (spec Summary logic 2-9). */
-export async function runSummary(summaryId: string, attempt: number) {
+export async function runSummary(summaryId: string, attempt: number, now: () => number = Date.now) {
   const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, summaryId));
   if (!s || s.status === "ready" || s.status === "failed") return;
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, s.meetingId));
-  // Wait for the transcript (transcription after Stop, gap repair) up to WAIT_FOR_REPAIRS_MS after the request, then go with what there is.
-  if (t && t.status !== "ready" && Date.now() - s.createdAt.getTime() < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  // Wait for the transcript (transcription after Stop, gap repair) while it is coming, then go with what there is.
+  const unfinished = Boolean(t && t.status !== "ready");
+  if (unfinished && (await transcriptComing(s.meetingId, s.createdAt.getTime(), now()))) throw new RetryLater(5000, false);
+  if (t) await markStalled(s.meetingId, unfinished);
   // Tidy the engine's text first (fillers, punctuation, misheard names); the notes are written from the result.
   await cleanTranscript(s.meetingId).catch((e) => console.warn("[meetings] clean-up failed:", (e as Error).message.slice(0, 160)));
   // The transcript is final here: no real speech and no typed notes means no AI call, just the quiet "too short" state.
   const pre = await contextFor(s.meetingId, s.noteKind);
   if (pre.speechMs < 30_000 && !pre.notes.some((x) => x.n.plainText.trim())) {
-    await db.update(meetingSummaries).set({ status: "failed", error: "Not enough conversation to summarize.", finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
+    await db.update(meetingSummaries).set({ status: "failed", error: unfinished ? "The transcript was not finished, so there are no notes. Write them again once it is." : "Not enough conversation to summarize.", finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
     await db.update(meetings).set({ summaryStatus: "none", summaryProgress: null }).where(eq(meetings.id, s.meetingId));
     return;
   }
@@ -397,7 +425,7 @@ export async function runEnhance(meetingId: string, userId: string, requestedAt:
   const [n] = await db.select().from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, userId)));
   if (!n) return;
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, meetingId));
-  if (t && t.status !== "ready" && Date.now() - requestedAt < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  if (t && t.status !== "ready" && (await transcriptComing(meetingId, requestedAt, Date.now()))) throw new RetryLater(5000, false);
   const ctx = await contextFor(meetingId);
   const blocks = n.content as NoteBlock[];
   const hasNotes = blocks.some((b) => JSON.stringify(b.content ?? "").length > 4);
@@ -623,13 +651,13 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
   const a = await requireMeeting(user, meetingId, "edit", "action_items");
   const [target] = await db.select().from(meetingTaskTargets).where(and(eq(meetingTaskTargets.id, uuid.parse(targetId)), eq(meetingTaskTargets.workspaceId, user.workspaceId), isNull(meetingTaskTargets.deletedAt)));
   if (!target) throw new MeetingError("NOT_FOUND", "This destination was removed.");
-  const table = await requireTable(user, target.tableId, target.name);
+  await requireTable(user, target.tableId, target.name);
   const props = await loadProps(db as never, target.tableId);
-  const byId = new Map(props.map((p) => [p.id, p]));
   const warnings = mappingProblems(target.fieldMap, props);
-  const { timeZone } = await workspaceMeta(user.workspaceId);
-  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone }).format(a.meeting.heldAt);
-  const appUrl = process.env.APP_URL?.replace(/\/$/, "") ?? "";
+  const meeting = await factsOf(meetingId);
+  // The column map is the destination's; priority has no field there, so it goes to the table's Priority column.
+  const dest = { tableId: target.tableId, fieldMap: { priority: autoFieldMap(props).priority, ...target.fieldMap } };
+  const [tableRow] = await db.select({ id: pages.id, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId }).from(pages).where(eq(pages.id, target.tableId));
   const results: { itemId: string; ok: boolean; rowId?: string; error?: string }[] = [];
   for (const itemId of z.array(z.uuid()).max(100).parse(itemIds)) {
     try {
@@ -639,41 +667,15 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
         if (!item) throw new MeetingError("NOT_FOUND", "This action item is gone.");
         if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, item, fresh: false };
         if (item.status === "dismissed") throw new MeetingError("CONFLICT", "Restore this item before sending it.");
-        const [owner] = item.ownerUserId ? await tx.select({ id: users.id, active: users.active, role: users.role }).from(users).where(eq(users.id, item.ownerUserId)) : [];
-        const ownerIsMember = owner?.active && owner.role !== "guest";
-        const titleText = !ownerIsMember && item.ownerName ? `${item.text} (${item.ownerName})` : item.text;
-        const cells: Record<string, unknown> = {};
-        const put = (propId: string | undefined, value: unknown) => {
-          const p = propId ? byId.get(propId) : undefined;
-          if (!p || value === null || value === undefined || p.type === "title") return;
-          try {
-            const v = cleanValue(p as never, value);
-            if (v !== null) cells[p.id] = v;
-          } catch {
-            /* a value the column refuses is left out; the mapping warnings say why */
-          }
-        };
-        const titleProp = byId.get(target.fieldMap.title);
-        if (titleProp && titleProp.type !== "title") put(titleProp.id, titleText);
-        if (ownerIsMember) put(target.fieldMap.owner, [owner.id]);
-        put(target.fieldMap.due, item.dueDate);
-        put(target.fieldMap.detail, item.detail);
-        put(target.fieldMap.meeting_link, `${appUrl}/meetings/${meetingId}`);
-        for (const f of target.fieldMap.fixed ?? []) put(f.field_id, f.value);
-        const [last] = await tx.select({ p: pages.position }).from(pages).where(and(eq(pages.parentId, target.tableId), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C" desc`).limit(1);
-        const [rowNumber] = await nextRowNumbers(tx as never, target.tableId, 1);
-        const [row] = await tx
-          .insert(pages)
-          .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx as never, target.tableId)), parentId: target.tableId, title: titleProp?.type === "title" ? titleText : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
-          .returning({ id: pages.id });
-        await recompute(tx as never, { id: target.tableId, workspaceId: user.workspaceId }, [row.id]);
-        await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.id, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
-        return { rowId: row.id, item, fresh: true };
+        // As in Review: a task is only given to someone who can open it.
+        const [owner] = item.ownerUserId ? await tx.select().from(users).where(and(eq(users.id, item.ownerUserId), eq(users.workspaceId, user.workspaceId))) : [];
+        if (item.ownerUserId && !(owner?.active && owner.role !== "guest" && (await pageLevel(owner, target.tableId))?.level))
+          throw new MeetingError("VALIDATION", `${owner?.name ?? "That person"} can't open ${target.name}. Change who it is for, or pick another table.`);
+        const row = await insertRow(tx, { item, table: dest, tableRow, props, creatorId: user.id, assignee: owner ?? null, meeting });
+        await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.rowId, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
+        return { rowId: row.rowId, item, fresh: true };
       });
-      if (out.fresh && out.rowId) {
-        const quote = a.scope.transcript && out.item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, out.item.sourceSegmentIds[0])))[0]?.text : null;
-        await appendBlocks(out.rowId, [{ type: "paragraph", text: `Created from the meeting ${a.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meetingId}` }, ...(quote ? [{ type: "quote" as const, text: quote }] : [])]).catch(() => undefined);
-      }
+      if (out.fresh && out.rowId) await writeBody(out.rowId, out.item, meeting, a.scope.transcript);
       results.push({ itemId, ok: true, rowId: out.rowId });
     } catch (e) {
       const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";

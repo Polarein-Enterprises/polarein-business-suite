@@ -30,6 +30,7 @@ import { recompute, lockRows } from "./table-engine";
 import { limitProblem } from "./limit-problem";
 import type { CurrentUser } from "./session";
 import { loadRows, WEEK_START, workspaceTimeZone } from "./views";
+import { expiryDay } from "../lib/access";
 
 const { viewShares, clientViewScopes, databaseViews, pages, teams, users, clientCompanies } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -168,6 +169,12 @@ export async function removeClientViewShare(user: CurrentUser, viewShareId: stri
   });
 }
 
+/** When a view share ends now, so saving the day it already has doesn't move it. */
+export async function viewShareExpiry(workspaceId: string, viewShareId: string): Promise<Date | null> {
+  const [s] = await db.select({ expiresAt: viewShares.expiresAt }).from(viewShares).where(and(eq(viewShares.id, viewShareId), eq(viewShares.workspaceId, workspaceId)));
+  return s?.expiresAt ?? null;
+}
+
 /** What the scope editor needs: this view's shares with their scopes, the choosable fields and who it can be shared with. */
 export async function listClientViewShares(user: CurrentUser, viewId: string) {
   const { database } = await requireShareableView(user, viewId);
@@ -183,10 +190,12 @@ export async function listClientViewShares(user: CurrentUser, viewId: string) {
     db.select({ id: users.id, name: users.name, company: clientCompanies.name }).from(users).leftJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId)).where(and(eq(users.workspaceId, user.workspaceId), eq(users.role, "guest"), eq(users.active, true))),
     db.select({ id: teams.id, name: teams.name }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), eq(teams.kind, "clients"))),
   ]);
+  const zone = await workspaceTimeZone(user.workspaceId);
   return {
+    today: new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date()),
     fields: props.map((p) => ({ id: p.id, name: p.name, type: p.type, allowed: ALLOWED_TYPES.has(p.type) })),
     filterProps: props.filter((p) => ALLOWED_TYPES.has(p.type)).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: {}, description: null }) as Prop),
-    shares: shares.map((s) => ({ id: s.id, label: s.userName ?? s.teamName ?? "", kind: s.userId ? ("person" as const) : ("group" as const), expiresAt: s.expiresAt?.toISOString() ?? null, scope: { extraFilter: s.scope.extraFilter as FilterGroup, fieldIds: s.scope.fieldIds, companyMode: s.scope.companyMode, allowRowPeek: s.scope.allowRowPeek, allowExport: s.scope.allowExport, allowApproveProp: s.scope.allowApproveProp } })),
+    shares: shares.map((s) => ({ id: s.id, label: s.userName ?? s.teamName ?? "", kind: s.userId ? ("person" as const) : ("group" as const), expiresOn: s.expiresAt ? expiryDay(s.expiresAt, zone) : null, scope: { extraFilter: s.scope.extraFilter as FilterGroup, fieldIds: s.scope.fieldIds, companyMode: s.scope.companyMode, allowRowPeek: s.scope.allowRowPeek, allowExport: s.scope.allowExport, allowApproveProp: s.scope.allowApproveProp } })),
     clients,
     groups,
   };

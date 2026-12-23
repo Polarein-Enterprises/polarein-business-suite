@@ -4,6 +4,8 @@
  * person and turn errors into { ok: false, error }). Binary uploads and audio go through route handlers under
  * /api/meetings. Every result is { ok: true, data } | { ok: false, error, code }.
  */
+import { AppError } from "./app-error";
+import { unstable_rethrow } from "next/navigation";
 import { isClient } from "@/lib/access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -24,7 +26,8 @@ import * as svc from "./meetings/service";
 import * as sum from "./meetings/summary";
 import * as tasks from "./meetings/tasks";
 import * as tpl from "./meetings/templates";
-import { getCurrentUser } from "./session";
+import { getSignedInUser, getCurrentUser } from "./session";
+import { currentSessionId } from "./auth";
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
 
@@ -35,8 +38,9 @@ async function run<T>(fn: (user: Awaited<ReturnType<typeof getCurrentUser>>) => 
     return { ok: true, data };
   } catch (e) {
     if (e instanceof MeetingError) return { ok: false, error: e.message, code: e.code };
+    if (e instanceof AppError) return { ok: false, error: e.message, code: e.code };
     if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Check the values and try again.", code: "VALIDATION" };
-    if (e && typeof e === "object" && "digest" in e) throw e; // redirect() / notFound()
+    unstable_rethrow(e); // redirect() / notFound()
     console.error("[meetings]", e instanceof Error ? e.message : e);
     return { ok: false, error: "Something went wrong. Try again." };
   }
@@ -51,12 +55,14 @@ async function throttle(user: { id: string }, kind: string, max: number) {
 
 /** A 60-second token for the live socket: capture for the owner while recording, else watch. */
 export async function streamToken(meetingId: string, role: RtRole) {
+  // R33-2: answered, not redirected, so a recording stops cleanly instead of the page being taken away.
+  if (!(await getSignedInUser())) return { ok: false as const, error: "Your session has ended.", code: "SIGNED_OUT" };
   return run(async (user) => {
     const { meetingAccess } = await import("./meetings/core");
     const a = await meetingAccess(user, meetingId);
     if (!a || !a.scope.transcript) throw new MeetingError("NOT_FOUND", "This meeting doesn't exist or you can't open it.");
     const r: RtRole = role === "capture" && a.isOwner ? "capture" : "watch";
-    return { token: signStreamToken({ userId: user.id, name: user.name, meetingId, level: a.level, role: r }), role: r, url: process.env.NEXT_PUBLIC_REALTIME_URL ?? null };
+    return { token: signStreamToken({ userId: user.id, name: user.name, meetingId, level: a.level, role: r, session: await currentSessionId() }), role: r, url: process.env.NEXT_PUBLIC_REALTIME_URL ?? null };
   });
 }
 

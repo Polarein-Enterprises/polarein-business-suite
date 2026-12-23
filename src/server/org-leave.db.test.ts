@@ -4,7 +4,7 @@
  * Skipped without DATABASE_URL; run alone: pnpm exec tsx --env-file=.env --test src/server/org-leave.db.test.ts
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -12,8 +12,10 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { and, eq } from "drizzle-orm";
 import { apiTokens, auditLog, mcpGrants, mcpOauthClients, pushSubscriptions, userConnections, users, voiceProfiles, workspaces } from "./db/schema";
-import { as, load, makeWorld } from "./search/test-world";
+import { API_TOKEN_PREFIX } from "../lib/api/token";
+import { load, makeWorld } from "./search/test-world";
 
+let current: typeof users.$inferSelect;
 after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 
 const req = createRequire(`${process.cwd()}/src/server/x.ts`);
@@ -21,6 +23,7 @@ const stub = (id: string, exports: object) => {
   const f = req.resolve(id);
   req.cache[f] = { id: f, filename: f, loaded: true, exports } as never;
 };
+stub(`${process.cwd()}/src/server/session.ts`, { getCurrentUser: async () => current, getSignedInUser: async () => current, getSignedInEmail: async () => current.email, getWorkspace: async () => ({ name: "ZZ" }), VIEW_AS_COOKIE: "zz" });
 stub("next/headers", { cookies: async () => ({ get: () => undefined, set: () => {}, delete: () => {} }), headers: async () => new Headers() });
 stub("next/navigation", { redirect: (to: string) => { throw Object.assign(new Error(`redirect ${to}`), { digest: "NEXT_REDIRECT" }); }, notFound: () => { throw new Error("404"); } });
 
@@ -61,7 +64,7 @@ test("R33-6: leaving is removal", { skip: !process.env.DATABASE_URL }, async (t)
     await t.test("leaving by myself", async () => {
       await furnish(w.member);
       await furnish(w.admin);
-      as(w.member);
+      current = w.member;
       await load<typeof import("./org-lifecycle-actions")>("org-lifecycle-actions").leaveOrganisation().catch((e) => assert.match(String(e.message), /redirect/));
       assert.deepEqual(await left(w.member), GONE);
       assert.deepEqual(await left(w.admin), { removed: false, ...KEPT });
@@ -88,14 +91,21 @@ test("R33-6: leaving is removal", { skip: !process.env.DATABASE_URL }, async (t)
       const { accessNow } = load<typeof import("./access-sql")>("access-sql");
       const sql = (globalThis as unknown as { sql: Parameters<typeof accessNow>[0] }).sql;
       const page = await w.mk({});
+      const { authenticateApiRequest } = load<typeof import("./api/auth")>("api/auth");
+      const secret = API_TOKEN_PREFIX + randomBytes(32).toString("base64url");
+      await w.db.insert(apiTokens).values({ workspaceId: w.A.id, name: "ZZ deleted", tokenPrefix: "zzdeleted", tokenHash: createHash("sha256").update(secret).digest("hex"), ownerId: w.member2.id });
+      const api = async () => (await authenticateApiRequest(new Request("http://x/api/v1/pages", { headers: { authorization: `Bearer ${secret}` } }))).ok;
+      assert.equal(await api(), true);
       assert.equal((await accessNow(sql, w.member2.id, page.id)).personOk, true);
       await w.db.update(workspaces).set({ deletedAt: new Date() }).where(eq(workspaces.id, w.A.id));
       try {
         assert.equal((await accessNow(sql, w.member2.id, page.id)).personOk, false);
         assert.equal((await accessNow(sql, w.owner.id, page.id)).personOk, true);
+        assert.equal(await api(), false, "a member's API token answers nothing while the organisation is deleted");
       } finally {
         await w.db.update(workspaces).set({ deletedAt: null }).where(eq(workspaces.id, w.A.id));
       }
+      assert.equal(await api(), true, "and works again once the deletion is cancelled");
     });
   } finally {
     globalThis.fetch = realFetch;

@@ -43,6 +43,7 @@ export async function diarize(wav: string, durationMs: number, numSpeakers = -1,
 
 const PAUSE_MS = 700;
 const LONG_MS = 12_000;
+const MAX_MS = 30_000; // no line is longer, with or without punctuation
 
 /**
  * Lines cut where a voice can change: at a pause, and in a long line also at sentence ends. Needs word times; a
@@ -56,7 +57,7 @@ export function splitLines(segs: SttSegment[]): SttSegment[] {
     const parts = [[words[0]]];
     for (const w of words.slice(1)) {
       const last = parts.at(-1)!.at(-1)!;
-      if (w.startMs - last.endMs >= PAUSE_MS || (long && /[.?!।]$/.test(last.text.trim()))) parts.push([]);
+      if (w.endMs - parts.at(-1)![0].startMs > MAX_MS || w.startMs - last.endMs >= PAUSE_MS || (long && /[.?!।]$/.test(last.text.trim()))) parts.push([]);
       parts.at(-1)!.push(w);
     }
     if (parts.length === 1) return [s];

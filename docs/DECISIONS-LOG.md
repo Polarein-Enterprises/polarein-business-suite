@@ -271,3 +271,9 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 
 - **Leaving an organisation by yourself now does the same as being removed by an admin:** voice profile, Google connection, API tokens, connected apps and push devices go. People who left earlier are cleaned up once, when the updated app starts. Anyone who came back is left alone.
 - **A page that is still open closes within about a minute after its sign-in has ended.** Signing in again continues the work, and what was typed in between is kept. A recording stops, keeps its audio on the device and uploads it after signing in.
+
+## Notetaker, calendar push and Send to tasks, after the review (23 Dec 2026)
+
+- **A table that goes to Trash, or is deleted for good, takes its events out of the shared Google calendar;** restoring it puts them back. The calendar PRD says both "pause" and "remove"; removing was chosen because people outside read that calendar.
+- **"Send to tasks" now makes the same task as "Review tasks",** and refuses a person who can't open the table. Before, it created the task anyway. Only "Review tasks" tells the person in their Inbox.
+- **A notetaker that can't be told to leave is asked again for an hour;** then the meeting says it may still be in the call.

@@ -77,7 +77,7 @@ export type NotifyInput = {
   aimed?: boolean;
   /** A client receiver: the thread is client-visible and they started or replied to it. */
   inOwnClientThread?: boolean;
-  outcome?: "approved" | "changes_requested";
+  outcome?: "approved" | "changes_requested" | "full";
   reviewState?: "open" | "approved" | "changes_requested" | "cancelled" | null;
   /** What the Inbox shows under the sentence (a rule's own wording). */
   detail?: { message?: string } | null;

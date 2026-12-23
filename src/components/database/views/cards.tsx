@@ -15,7 +15,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { updatePageMeta } from "@/server/actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
-import { textOf, valueOf } from "@/lib/props/registry";
+import { textOf, TIME_ZONE, valueOf } from "@/lib/props/registry";
 import { galleryCover } from "@/lib/page-options";
 import { hideProp, type ViewSpec } from "@/lib/views/spec";
 import { IconButton } from "@/components/ui/Button";
@@ -108,7 +108,7 @@ export function RowLink({ row, link, className, children }: { row: TableRow; lin
 
 /** A card's property values (not the title), skipping empty ones. `inline` lays them in a row (list view). */
 export function CardFields({ row, props, people, inline = false }: { row: TableRow; props: Prop[]; people: Person[]; inline?: boolean }) {
-  const { timeZone } = useUserLocale();
+  const { timeZone, firmTimeZone: relativeIn = TIME_ZONE } = useUserLocale();
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const items = props.flatMap((p) => {
     if (p.type === "title" || p.type === "button") return [];
@@ -116,7 +116,7 @@ export function CardFields({ row, props, people, inline = false }: { row: TableR
     if (v === null || v === undefined || v === "" || v === false || (Array.isArray(v) && !v.length) || (typeof v === "object" && v && "error" in v)) return [];
     const ids = p.type === "select" || p.type === "status" ? [v as string] : p.type === "multi_select" ? (v as string[]) : null;
     const chips = ids?.map((id) => p.options.find((o) => o.id === id)).filter((o) => o !== undefined);
-    const text = chips ? "" : p.type === "checkbox" ? p.name : textOf(p, v, { people: map, timeZone });
+    const text = chips ? "" : p.type === "checkbox" ? p.name : textOf(p, v, { people: map, timeZone, relativeIn });
     if (!chips?.length && !text) return [];
     return [
       <span key={p.id} title={p.name} className={cx("flex min-w-0 items-center gap-1", inline ? "shrink-0" : "flex-wrap")}>

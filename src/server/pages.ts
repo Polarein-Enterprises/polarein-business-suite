@@ -232,17 +232,25 @@ type LevelRow = { id: string; parentId: string | null; teamspaceId: string | nul
  * otherwise judge the pages under them on a cut-off chain and miss the restriction above. No query when none is missing.
  */
 async function withAncestors(user: CurrentUser, rows: LevelRow[], only?: Set<string>): Promise<LevelRow[]> {
-  const have = new Set(rows.map((r) => r.id));
-  const missing = [...new Set(rows.flatMap((r) => (r.parentId && !have.has(r.parentId) && (!only || only.size) ? [r.parentId] : [])))];
-  if (!missing.length) return rows;
+  if ((only && !only.size) || whole.has(rows)) return rows;
+  const have = new Set<string>();
+  for (const r of rows) have.add(r.id);
+  const gone = new Set<string>();
+  for (const r of rows) if (r.parentId && !have.has(r.parentId)) gone.add(r.parentId);
+  if (!gone.size) return (whole.add(rows), rows);
+  const missing = [...gone];
   const up = await db.execute<{ id: string; parentId: string | null; kind: string; accessRestricted: boolean }>(sql`
     with recursive up as (
       select id, parent_id, kind, access_restricted from pages where workspace_id = ${user.workspaceId} and id in (select jsonb_array_elements_text(${JSON.stringify(missing)}::jsonb)::uuid)
       union
       select p.id, p.parent_id, p.kind, p.access_restricted from pages p join up on p.id = up.parent_id where p.workspace_id = ${user.workspaceId}
     ) select id, parent_id as "parentId", kind, access_restricted as "accessRestricted" from up`);
-  return [...rows, ...[...up].filter((r) => !have.has(r.id)).map((r) => ({ ...r, teamspaceId: null }))];
+  const all = [...rows, ...[...up].filter((r) => !have.has(r.id)).map((r) => ({ ...r, teamspaceId: null }))];
+  whole.add(all);
+  return all;
 }
+/** Lists that already hold their ancestors, so a list read once isn't gone through again. */
+const whole = new WeakSet<LevelRow[]>();
 
 /**
  * Levels for many pages at once (the sidebar). Ancestors that aren't in `rows` are read here (withAncestors).
@@ -273,18 +281,49 @@ export async function pageLevels(user: CurrentUser, given: LevelRow[], opts: { w
   const byPage = byPageId(shares);
   const meetingIds = rows.filter((r) => r.kind === "meeting" && byPage.has(r.id)).map((r) => r.id);
   // Only meetings with something under them here: the meeting's own row is settled by meetingLevels.
-  const parents = new Set(rows.map((r) => r.parentId));
+  const parents = new Set(meetingIds.length ? rows.map((r) => r.parentId) : []);
   const under = meetingIds.filter((id) => parents.has(id));
   const closed = under.length ? await (await import("./meetings/core")).closedMeetingPages(user.id, under) : new Set<string>();
   const bases = new Map<string, { level: Level | null; keeps: boolean }>();
   for (const r of roles) bases.set(r.id, await teamspaceBase(user, r.role, r.cap));
+  // Most pages have no share and no restriction anywhere above them: their level is their home's, without walking the chain
+  // for each. `plain` remembers that per page.
+  const plain = new Map<string, boolean>();
+  const isPlain = (start: (typeof rows)[number]) => {
+    // The usual case, without a list to build: nothing on the page itself, and its parent is already settled (or it has none).
+    if (!start.accessRestricted && !byPage.has(start.id)) {
+      const up = start.parentId && byId.has(start.parentId) ? plain.get(start.parentId) : true;
+      if (up !== undefined) return (plain.set(start.id, up), up);
+    }
+    const path: string[] = [];
+    let answer = true;
+    for (let c: typeof start | undefined = start; c; c = c.parentId ? byId.get(c.parentId) : undefined) {
+      const known = plain.get(c.id);
+      if (known !== undefined) {
+        answer = known;
+        break;
+      }
+      plain.set(c.id, false); // until settled, so a parent loop is never called plain
+      path.push(c.id);
+      if (c.accessRestricted || byPage.has(c.id)) {
+        answer = false;
+        break;
+      }
+    }
+    for (const id of path) plain.set(id, answer);
+    return answer;
+  };
   const out = new Map<string, Level | null>();
   for (const r of asked) {
+    const ts = (r.teamspaceId ? bases.get(r.teamspaceId) : undefined) ?? { level: null, keeps: false };
+    const own = !r.teamspaceId && r.ownerId === user.id;
+    if (isPlain(r)) {
+      out.set(r.id, own ? "full" : ts.level);
+      continue;
+    }
     const chain: ChainRow[] = [];
     for (let c: typeof r | undefined = r; c && chain.length < 100; c = c.parentId ? byId.get(c.parentId) : undefined)
       chain.push({ id: c.id, parent_id: c.parentId, kind: c.kind, access_restricted: c.accessRestricted });
-    const ts = (r.teamspaceId ? bases.get(r.teamspaceId) : undefined) ?? { level: null, keeps: false };
-    const own = !r.teamspaceId && r.ownerId === user.id;
     const counted = chain.flatMap((c) => (c.id !== r.id && closed.has(c.id) ? [] : (byPage.get(c.id) ?? [])));
     out.set(r.id, effectiveAccess({ chain: toNodes(chain, counted), base: own ? "full" : ts.level, keepsBase: own || ts.keeps }).level);
   }
@@ -400,7 +439,8 @@ export async function openPageIds(user: CurrentUser, ids: string[]) {
   return new Set(ids.filter((id) => levels.get(id)));
 }
 
-export async function getSidebar(user: CurrentUser) {
+/** Once per render: the app shell and Home's "Shared with me" read the same lists. */
+export const getSidebar = cache(async function getSidebar(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
   const [tsRows, pageRows, favRows, people, cantCreate] = await Promise.all([
     tsIds.length
@@ -461,7 +501,7 @@ export async function getSidebar(user: CurrentUser) {
     /** Organisation guests don't get the People page. */
     guest: user.role === "guest",
   };
-}
+});
 export type Sidebar = Awaited<ReturnType<typeof getSidebar>>;
 
 /** Everything the teamspace overview (/t/[id]) shows, plus the workspace people who could join. */

@@ -61,7 +61,7 @@ type Row = { id: string; user_id: string; workspace_id: string; page_id: string 
 export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "actor_label" | "actor_name" | "page_title">, t = translator("en", "events")): string {
   const ev = r.params?.event;
   const event = typeof ev === "string" && ev in ROUTES ? (ev as NotifyEvent) : KIND_EVENT[r.kind];
-  const outcome = r.params?.outcome === "changes_requested" ? "changes_requested" : r.params?.outcome === "approved" ? "approved" : undefined;
+  const outcome = r.params?.outcome === "changes_requested" || r.params?.outcome === "approved" || r.params?.outcome === "full" ? r.params.outcome : undefined;
   // A 7.9 alert carries the title made for this person (hidden columns left out), so the stored one is never used.
   const shown = event?.startsWith("alert.") || event?.startsWith("workflow.") ? (r.params?.title as string | null) : r.page_title;
   if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: shown, count: r.group_count, outcome }, undefined, t);

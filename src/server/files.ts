@@ -3,9 +3,9 @@ import "server-only";
  * WS-6 file storage and access.
  * ponytail: local disk only (UPLOAD_DIR, default <repo>/uploads). Saving to Drive comes with 7.5;
  * swap saveFile/openFile then, the rows and routes stay.
- * ponytail: orphan cleanup covers public form uploads only (storage_key "forms/...", sweepFormUploads). Any
- * other file removed from a page, or whose page is deleted for good, keeps its row (page_id set null) and its
- * bytes: page-less signed-in uploads are also teamspace icons and covers. Add a sweep against page_docs when disk use matters.
+ * Copies and deleting for good: src/server/file-rows.ts.
+ * ponytail: a file merely removed from a page keeps its row and bytes until the page is deleted for good
+ * (form uploads that never got a page are swept). Page-less signed-in uploads are also teamspace icons and covers.
  * ponytail: no virus scanning. Types are checked by content and risky ones download as attachments.
  */
 import { randomUUID } from "node:crypto";
@@ -19,6 +19,7 @@ import { crossOrg, db, schema } from "./db";
 import { isClient } from "@/lib/access";
 import { AppError, myTeamspaceIds, pageAccess, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
+import { dropFiles } from "./file-rows";
 import { storageKeyFor, uploadDir } from "./upload-paths";
 
 
@@ -42,7 +43,7 @@ export async function saveFileBytes(workspaceId: string, createdBy: string, inpu
   }
 }
 
-/** Deletes file rows and their bytes (a failed form submission's uploads). */
+/** Deletes file rows and their bytes (a failed form submission's uploads, which nothing else links to). */
 export async function deleteFiles(ids: string[]) {
   if (!ids.length) return;
   const rows = await db.delete(schema.files).where(inArray(schema.files.id, ids)).returning({ storageKey: schema.files.storageKey });
@@ -58,11 +59,11 @@ export async function sweepFormUploads(now = Date.now()) {
   if (now - lastSweep < 3_600_000) return;
   lastSweep = now;
   const rows = await db
-    .select({ id: schema.files.id })
+    .select({ id: schema.files.id, workspaceId: schema.files.workspaceId })
     .from(schema.files)
     .where(sql`${schema.files.pageId} is null and ${schema.files.storageKey} like 'forms/%' and ${schema.files.createdAt} < now() - interval '24 hours'`)
     .limit(500);
-  await deleteFiles(rows.map((r) => r.id));
+  for (const ws of new Set(rows.map((r) => r.workspaceId))) await db.transaction((tx) => dropFiles(tx, ws, rows.filter((r) => r.workspaceId === ws).map((r) => r.id)));
 }
 
 /** Writes the bytes under yyyy/mm/<uuid> (no user-supplied path parts) and adds the row. */
@@ -99,6 +100,7 @@ async function shownToEveryone(user: CurrentUser, id: string) {
 /**
  * The file row if the person may see it: its page is visible to them; or it has no page and they uploaded it, or
  * something they can open shows it (shownToEveryone). Page-less files are never open to the whole workspace.
+ * R34-6: the right comes from this row and its page alone, never from another row of the same bytes.
  */
 export async function requireFile(user: CurrentUser, id: string) {
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.workspaceId, user.workspaceId)));

@@ -13,6 +13,7 @@ import { canShareWithClients, readSecurity, type Security } from "../../lib/org-
 import { db, schema } from "../db";
 import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
 import { CLIENT_SHARE_DEFAULTS } from "./people";
+import { expiryDay, keepExpiry } from "../../lib/access";
 
 const { meetingAttendees, meetingShareScopes, meetingSummaries, meetingActionItems, pageShares, teamMembers, teams, teamspaces, users } = schema;
 const uuid = z.uuid();
@@ -69,7 +70,8 @@ export async function shareTargets(user: User) {
 /** Everything the Share dialog shows. Owner only (a share is the owner's to give). */
 export async function getSharing(user: User, meetingId: string) {
   await requireMeeting(user, meetingId, "full");
-  const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
+  const meta = await workspaceMeta(user.workspaceId);
+  const sec = readSecurity(meta.raw);
   const rows = await db
     .select({ shareId: pageShares.id, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, teamId: pageShares.teamId, level: pageShares.level, userName: users.name, email: users.email, role: users.role, tsName: teamspaces.name, teamName: teams.name, teamKind: teams.kind, scope: meetingShareScopes })
     .from(pageShares)
@@ -84,9 +86,9 @@ export async function getSharing(user: User, meetingId: string) {
     const guest = r.role === "guest" || r.teamKind === "clients";
     const kind = r.userId ? "user" : r.teamId ? "team" : "teamspace";
     const id = (r.userId ?? r.teamId ?? r.teamspaceId)!;
-    return { shareId: r.shareId, kind, id, name: r.userName ?? r.teamName ?? r.tsName ?? "Someone", email: r.email, guest, shareAgain: guest && !r.scope?.isGuest, members: kind === "user" ? null : (counts[kind].get(id) ?? 0), level: r.level, scope: fromRow(r.scope, guest), expiresOn: r.scope?.expiresAt?.toISOString().slice(0, 10) ?? null };
+    return { shareId: r.shareId, kind, id, name: r.userName ?? r.teamName ?? r.tsName ?? "Someone", email: r.email, guest, shareAgain: guest && !r.scope?.isGuest, members: kind === "user" ? null : (counts[kind].get(id) ?? 0), level: r.level, scope: fromRow(r.scope, guest), expiresOn: r.scope?.expiresAt ? expiryDay(r.scope.expiresAt, meta.timeZone) : null };
   });
-  return { shares, limits: limitsOf(sec, user), path: `/meetings/${meetingId}` };
+  return { shares, limits: limitsOf(sec, user), path: `/meetings/${meetingId}`, today: new Intl.DateTimeFormat("en-CA", { timeZone: meta.timeZone }).format(new Date()) };
 }
 
 const shareInput = z.object({
@@ -101,10 +103,10 @@ function checkClient(sec: Security, user: User, level: Level) {
   if (!canShareWithClients(sec, user.role)) throw new MeetingError("FORBIDDEN", "Only owners and admins can share with guests in this organisation.");
   if (rank(level) > rank(sec.clientMaxLevel)) throw new MeetingError("VALIDATION", `Guests can have at most "${sec.clientMaxLevel === "view" ? "Can view" : sec.clientMaxLevel === "comment" ? "Can comment" : "Can edit"}" in this organisation.`);
 }
-const endOf = (day: string | null | undefined) => {
-  if (!day) return null;
-  const d = new Date(`${day}T23:59:59`);
-  if (d.getTime() <= Date.now()) throw new MeetingError("VALIDATION", "Pick a day from today on.");
+/** The end of that day in the organisation's zone; sending the day a share already has leaves its stored moment alone. */
+const endOf = (day: string | null | undefined, timeZone: string, current: Date | null = null) => {
+  const d = keepExpiry(current, day, timeZone);
+  if (d && d.getTime() <= Date.now()) throw new MeetingError("VALIDATION", "Pick a day from today on.");
   return d;
 };
 
@@ -112,7 +114,8 @@ const endOf = (day: string | null | undefined) => {
 export async function shareMeeting(user: User, meetingId: string, raw: unknown) {
   const a = await requireMeeting(user, meetingId, "full");
   const v = shareInput.parse(raw);
-  const sec = readSecurity((await workspaceMeta(user.workspaceId)).raw);
+  const meta = await workspaceMeta(user.workspaceId);
+  const sec = readSecurity(meta.raw);
   const userIds = [...new Set(v.principals.filter((p) => p.kind === "user").map((p) => p.id))];
   const tsIds = [...new Set(v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id))];
   const teamIds = [...new Set(v.principals.filter((p) => p.kind === "team").map((p) => p.id))];
@@ -123,7 +126,7 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
     teamIds.length ? db.select({ id: teams.id, kind: teams.kind }).from(teams).where(and(inArray(teams.id, teamIds), eq(teams.workspaceId, user.workspaceId))) : [],
   ]);
   if (people.length !== userIds.length || spaces.length !== tsIds.length || groups.length !== teamIds.length) throw new MeetingError("VALIDATION", "Someone you picked isn't in this organisation.");
-  const expiresAt = endOf(v.expiresOn);
+  const expiresAt = endOf(v.expiresOn, meta.timeZone);
   // A clients group is its guests: the same rules and the same default scope as sharing with a guest (7.6).
   if (people.some((p) => p.role === "guest") || groups.some((g) => g.kind === "clients")) checkClient(sec, user, v.level);
   const created: string[] = [];
@@ -131,18 +134,19 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
     const put = async (target: { userId: string } | { teamspaceId: string } | { teamId: string }, guest: boolean) => {
       const col = "userId" in target ? pageShares.userId : "teamId" in target ? pageShares.teamId : pageShares.teamspaceId;
       const where = and(eq(pageShares.pageId, meetingId), eq(col, Object.values(target)[0]));
-      const [ex] = await tx.select({ id: pageShares.id }).from(pageShares).where(where);
+      const [ex] = await tx.select({ id: pageShares.id, expiresAt: pageShares.expiresAt }).from(pageShares).where(where);
+      const ends = endOf(v.expiresOn, meta.timeZone, ex?.expiresAt);
       let shareId = ex?.id;
-      if (shareId) await tx.update(pageShares).set({ level: v.level, expiresAt }).where(eq(pageShares.id, shareId));
+      if (shareId) await tx.update(pageShares).set({ level: v.level, expiresAt: ends }).where(eq(pageShares.id, shareId));
       else {
-        [{ id: shareId }] = await tx.insert(pageShares).values({ pageId: meetingId, ...target, level: v.level, expiresAt, createdBy: user.id }).returning({ id: pageShares.id });
+        [{ id: shareId }] = await tx.insert(pageShares).values({ pageId: meetingId, ...target, level: v.level, expiresAt: ends, createdBy: user.id }).returning({ id: pageShares.id });
         if ("userId" in target) created.push(target.userId);
         else if ("teamId" in target && guest) created.push(...(await tx.select({ id: teamMembers.userId }).from(teamMembers).innerJoin(users, eq(users.id, teamMembers.userId)).where(and(eq(teamMembers.teamId, target.teamId), eq(users.active, true), isNull(users.removedAt)))).map((m) => m.id));
       }
       const [cur] = await tx.select().from(meetingShareScopes).where(eq(meetingShareScopes.shareId, shareId));
       // A row made before they were a guest is not carried over: sharing again starts from the client defaults.
       const next = { ...fromRow(cur && (!guest || cur.isGuest) ? cur : null, guest), ...(v.scope ?? {}) };
-      const row = { ...toRow(next), isGuest: guest, expiresAt, updatedAt: new Date() };
+      const row = { ...toRow(next), isGuest: guest, expiresAt: ends, updatedAt: new Date() };
       await tx.insert(meetingShareScopes).values({ meetingId, shareId, createdBy: user.id, ...row }).onConflictDoUpdate({ target: meetingShareScopes.shareId, set: row });
     };
     for (const p of people) await put({ userId: p.id }, p.role === "guest");
@@ -172,7 +176,7 @@ export async function updateShare(user: User, meetingId: string, shareId: string
   const level = v.level ?? row.share.level;
   if (guest && v.level) checkClient(readSecurity((await workspaceMeta(user.workspaceId)).raw), user, level);
   const next = { ...fromRow(row.scope && (!guest || row.scope.isGuest) ? row.scope : null, guest), ...(v.scope ?? {}) };
-  const values = { ...toRow(next), isGuest: guest, ...(v.expiresOn !== undefined ? { expiresAt: endOf(v.expiresOn) } : {}), updatedAt: new Date() };
+  const values = { ...toRow(next), isGuest: guest, ...(v.expiresOn !== undefined ? { expiresAt: endOf(v.expiresOn, (await workspaceMeta(user.workspaceId)).timeZone, row.share.expiresAt) } : {}), updatedAt: new Date() };
   await db.transaction(async (tx) => {
     if (v.level || v.expiresOn !== undefined) await tx.update(pageShares).set({ level, ...(v.expiresOn !== undefined ? { expiresAt: values.expiresAt } : {}) }).where(eq(pageShares.id, row.share.id));
     await tx.insert(meetingShareScopes).values({ meetingId, shareId: row.share.id, createdBy: user.id, ...values }).onConflictDoUpdate({ target: meetingShareScopes.shareId, set: values });

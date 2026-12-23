@@ -12,7 +12,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { atLeast, canExpire, isClient, expiryFor, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, type Level, type LinkLevel } from "@/lib/access";
+import { atLeast, canExpire, isClient, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, expiryDay, keepExpiry, type Level, type LinkLevel } from "@/lib/access";
 import { clientIp } from "@/lib/forms";
 import { signCollabToken } from "@/lib/collab-token";
 import type { TokenReply } from "@/lib/offline-cleanup";
@@ -30,9 +30,11 @@ import { readSettings } from "@/lib/appearance";
 import { canManageOrg } from "@/lib/org";
 import { oneLine, rateLimit, renderEmail } from "@/lib/send";
 import { deliver, emailConfig, emailReady, sentLastHour } from "./mailer";
-import { getCurrentUser, type CurrentUser } from "./session";
+import { getSignedInUser, getCurrentUser, type CurrentUser } from "./session";
+import { currentSessionId } from "./auth";
 import { translator } from "@/i18n/translator";
 import { localesFor, perLanguage } from "./recipient-words";
+import { workspaceTimeZone } from "./views";
 
 const { pages, pageShares, shareLinks, users, teamspaces, teamspaceMembers, teams, auditLog } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -70,7 +72,8 @@ export type ShareEntry = {
   /** The share on this page itself, which can be changed or removed. */
   shareId: string | null;
   /** When this share ends (ISO), for Viewer and Commenter shares set to expire. */
-  expiresAt: string | null;
+  /** The last day, in the organisation's zone (YYYY-MM-DD). */
+  expiresOn: string | null;
   /** What a guest or clients team may do on this share (empty for everyone else). */
   clientActions: ClientAction[];
 };
@@ -83,6 +86,7 @@ export async function getShareState(pageId: string) {
     const a = await pageAccess(user, id);
     if (!a?.level) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
     const { page } = a;
+    const zone = await workspaceTimeZone(user.workspaceId);
     const chain = await chainOf(id);
     const t = translator((await localesFor(db, [user.id]))(user.id).language, "server.share");
     const ids = chain.map((c) => c.id);
@@ -125,10 +129,10 @@ export async function getShareState(pageId: string) {
       const [ou] = await db.select().from(users).where(eq(users.id, a.ownerId));
       ownerLevel = ou ? ((await pageAccess(ou, id))?.level ?? null) : null;
     }
-    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? t("owner"), sub: [owner?.email, ownerLevel ? "" : t("noAccess")].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null, clientActions: [] });
+    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? t("owner"), sub: [owner?.email, ownerLevel ? "" : t("noAccess")].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresOn: null, clientActions: [] });
     if (page.teamspaceId && !cut && !client) {
       const ts = space.get(page.teamspaceId);
-      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: t("everyoneIn", { name: ts?.name ?? t("theTeamspace") }), sub: t("roleSummary"), level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null, clientActions: [] });
+      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: t("everyoneIn", { name: ts?.name ?? t("theTeamspace") }), sub: t("roleSummary"), level: "edit", from: { kind: "teamspace" }, shareId: null, expiresOn: null, clientActions: [] });
     }
     let workspace: { level: Level; shareId: string | null; from: string | null } | null = null;
     for (const [principal, g] of grants) {
@@ -136,7 +140,7 @@ export async function getShareState(pageId: string) {
       if (client) continue;
       const own = kind === "ws" ? shares.find((s) => s.pageId === id && s.workspaceWide) : shares.find((s) => s.pageId === id && (kind === "user" ? s.userId === pid : kind === "team" ? s.teamId === pid : s.teamspaceId === pid));
       const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? t("parentPage") };
-      const base = { level: g.level, from, shareId: own?.id ?? null, expiresAt: own?.expiresAt?.toISOString() ?? null, clientActions: own?.clientActions ?? [] };
+      const base = { level: g.level, from, shareId: own?.id ?? null, expiresOn: own?.expiresAt ? expiryDay(own.expiresAt, zone) : null, clientActions: own?.clientActions ?? [] };
       if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? t("parentPage")) };
       else if (kind === "user") {
         if (pid === a.ownerId) continue; // listed once, as the owner
@@ -153,6 +157,8 @@ export async function getShareState(pageId: string) {
     const org = canManageOrg(user.role);
     return {
       pageId: id,
+      /** Today in the organisation's zone: the earliest end day the date pickers offer. */
+      today: new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date()),
       title: page.title || t("untitled"),
       kind: page.kind,
       canManage: a.canShare,
@@ -160,7 +166,7 @@ export async function getShareState(pageId: string) {
       isFull: atLeast(a.level, "full"),
       isOwner: a.isOwner,
       canTransfer: atLeast(a.level, "full") && (a.isOwner || org || a.role === "owner"),
-      canHistory: atLeast(a.level, "edit"),
+      canHistory: atLeast(a.level, "view") && !isClient(user),
       myLevel: a.level,
       settings: { editorsCanShare: a.editorsCanShare, viewersCanDownload: a.viewersCanDownload },
       restricted: page.accessRestricted,
@@ -170,7 +176,7 @@ export async function getShareState(pageId: string) {
       teamspaceId: page.teamspaceId,
       entries,
       workspace,
-      link: link ? { token: link.token, level: link.level as LinkLevel, expiresAt: link.expiresAt?.toISOString() ?? null } : null,
+      link: link ? { token: link.token, level: link.level as LinkLevel, expiresOn: link.expiresAt ? expiryDay(link.expiresAt, zone) : null } : null,
       requests,
       // Guests (clients) are offered only where the organisation lets this person share with them; anyone who already has access stays listed above.
       // Only people who can share see who could be added (and, for guests, never other people's emails).
@@ -227,11 +233,12 @@ function guardFull(a: { level: Level | null }, ...levels: (Level | null | undefi
   if (!atLeast(a.level, "full") && levels.some((l) => l === "full")) throw new AppError("FORBIDDEN", "Only people with Full access can give or change Full access.");
 }
 
-/** The end moment for a share at this level; only Viewer and Commenter may end. */
-function expiryOf(lv: Level, expiresOn: string | null | undefined) {
+/** The end moment for a share at this level; only Viewer and Commenter may end. The day is one in the organisation's zone;
+ *  sending the day a share already has leaves its stored moment alone (`current`). */
+function expiryOf(lv: Level, expiresOn: string | null | undefined, timeZone: string, current: Date | null = null) {
   if (!expiresOn) return null;
   if (!canExpire(lv)) throw new AppError("VALIDATION", "Only Viewer and Commenter access can have an end date.");
-  const at = expiryFor(day.parse(expiresOn))!;
+  const at = keepExpiry(current, day.parse(expiresOn), timeZone)!;
   if (at.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick a day from today on.");
   return at;
 }
@@ -263,7 +270,7 @@ export async function invite(
     guardFull(a, v.level);
     // AC-4: never more access than the person giving it has.
     if (!atLeast(a.level, v.level)) throw new AppError("FORBIDDEN", "You can't give more access than you have.");
-    const expiresAt = expiryOf(v.level, v.expiresOn);
+    const expiresAt = expiryOf(v.level, v.expiresOn, await workspaceTimeZone(user.workspaceId));
     const userIds = [...new Set(v.principals.filter((p) => p.kind === "user").map((p) => p.id))];
     const tsIds = [...new Set(v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id))];
     const teamIds = [...new Set(v.principals.filter((p) => p.kind === "team").map((p) => p.id))];
@@ -400,7 +407,7 @@ export async function setShare(pageId: string, shareId: string, newLevel: Level 
       if (!(await isClientShare(share))) throw new AppError("VALIDATION", "Only a guest or a clients team has client actions.");
       actions = [...new Set(z.array(z.enum(CLIENT_ACTIONS)).max(CLIENT_ACTIONS.length).parse(clientActions))];
     }
-    const expiresAt = !lv ? null : expiresOn === undefined ? (canExpire(lv) ? share.expiresAt : null) : expiryOf(lv, expiresOn);
+    const expiresAt = !lv ? null : expiresOn === undefined ? (canExpire(lv) ? share.expiresAt : null) : expiryOf(lv, expiresOn, await workspaceTimeZone(user.workspaceId), share.expiresAt);
     await db.transaction(async (tx) => {
       if (lv) await tx.update(pageShares).set({ level: lv, expiresAt, ...(actions ? { clientActions: actions } : {}) }).where(eq(pageShares.id, share.id));
       else await tx.delete(pageShares).where(eq(pageShares.id, share.id));
@@ -467,7 +474,7 @@ async function requireLinkable(user: CurrentUser, page: typeof pages.$inferSelec
 /** Creates or updates the live link; returns its token. */
 async function applyLink(user: CurrentUser, pageId: string, v: { level: LinkLevel; expiresOn: string | null }, tx: Writer) {
   const live = await liveLink(pageId, undefined, tx as typeof db);
-  const expiresAt = v.expiresOn ? new Date(`${v.expiresOn}T23:59:59`) : null;
+  const expiresAt = keepExpiry(live?.expiresAt ?? null, v.expiresOn, await workspaceTimeZone(user.workspaceId));
   if (expiresAt && expiresAt.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick a day from today on.");
   if (live) {
     // Raising the level must not lift people who opened the link earlier: they re-open it to get the new level.
@@ -537,12 +544,14 @@ export async function setGeneral(pageId: string, input: { mode: "restricted" } |
 /** A short-lived token for the collab server, carrying my level on the page (server/collab.ts checks it). */
 /** A real denial is an answer, not a throw (H1): the editor deletes its offline copy only on `reason: "denied"`. */
 export async function collabToken(pageId: string): Promise<TokenReply> {
-  const user = await getCurrentUser();
+  // R33-2: no redirect to /login from a background reconnect: it would pull the person off a page that is still recording.
+  const user = await getSignedInUser();
+  if (!user) return { ok: false, reason: "signed_out" };
   const id = uuid.safeParse(pageId);
   const a = id.success ? await pageAccess(user, id.data) : null;
   // 7.3: for a meeting's page, pageAccess takes the meeting's own rule (ended and partial shares open nothing).
   if (!a?.level || a.page.deletedAt) return { ok: false, reason: "denied" };
-  return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level }, process.env.COLLAB_SECRET ?? "") };
+  return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level, s: await currentSessionId() }, process.env.COLLAB_SECRET ?? "") };
 }
 
 /* Comments by people at Can comment ----------------------------------------------------------------------- */

@@ -8,6 +8,7 @@ import { stateToHTML, stateToMarkdown } from "@/server/blocknote";
 import { meetingAccess } from "@/server/meetings/core";
 import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
 import { getCurrentUser } from "@/server/session";
+import { bodyFor } from "@/server/reader-body";
 import { fileName } from "@/lib/md-tree";
 import { bodyShown } from "@/lib/meetings/access";
 
@@ -19,10 +20,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const format = new URL(request.url).searchParams.get("format");
   if (!(await exportAllowed(user))) return Response.json({ error: EXPORT_OFF }, { status: 403 });
   const [doc] = await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(eq(schema.pageDocs.pageId, id));
+  const forReader = await bodyFor(user, doc?.state);
   const name = fileName(a.title || "Meeting notes");
-  const send = (body: string, ext: string, type: string, inline = false) =>
-    new Response(body, { headers: { "content-type": type, "cache-control": "no-store", ...(inline ? {} : { "content-disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]|"/g, "_")}.${ext}"; filename*=UTF-8''${encodeURIComponent(`${name}.${ext}`)}` }) } });
-  if (format === "doc") return send(`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${name}</title></head><body>${await stateToHTML(doc?.state)}</body></html>`, "doc", "application/msword");
-  const md = await stateToMarkdown(doc?.state);
+  const send = (text: string, ext: string, type: string, inline = false) =>
+    new Response(text, { headers: { "content-type": type, "cache-control": "no-store", ...(inline ? {} : { "content-disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]|"/g, "_")}.${ext}"; filename*=UTF-8''${encodeURIComponent(`${name}.${ext}`)}` }) } });
+  if (format === "doc") return send(`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${name}</title></head><body>${await stateToHTML(forReader)}</body></html>`, "doc", "application/msword");
+  const md = await stateToMarkdown(forReader);
   return format === "md" ? send(md, "md", "text/markdown; charset=utf-8", true) : send(md, "md", "text/markdown; charset=utf-8");
 }
