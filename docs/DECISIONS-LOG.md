@@ -236,3 +236,8 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 - **Rule 12 says no GPL.** The app's image has contained GPL programs since recording was built: `ffmpeg` (converts audio), and parts of the audio reader that comes with the speech engine. They run as separate programs on our own server. Two more libraries (iPhone photos, image resizing) are LGPL. Keep them as an exception, or have them replaced?
 - **BlockNote, the page editor, is MPL-2.0,** which is also outside the list in rule 12. Some fonts and small packages have licences of their own. All are listed in `THIRD_PARTY_NOTICES.md`.
 - **One helper (`transformers`) has known weaknesses.** It runs once, when the Hinglish model is installed, on files that are checked first. Fixing it means a larger version step.
+
+## Workflows and titles, after the review (23 Dec 2026)
+
+- **An approval has no end date.** It waits until someone answers it, or until its workflow has been paused for 90 days.
+- **For Aman to confirm:** owners and admins see titles of pages they can't open in three places: the activity log, the list of sent e-mails (with subject and full text) and "Audio waiting for deletion". It was built that way so that they can supervise. Nothing was changed.
