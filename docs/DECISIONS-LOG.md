@@ -294,3 +294,12 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 - **Files left over from earlier deletions stay** until Aman runs the clean-up command (`docs/general/ADMIN.md`). It counts first and deletes only when told to.
 - **For Aman to decide:** in copies made before this update, a file still opens only for people who can also open the original. Changing that means rewriting the links inside those copies. Not built.
 - **How fast the history of row changes grows** (estimate): about 64 MB a year with 500 automatic changes a day, about 640 MB with 5,000.
+
+## Older versions of a table (23 Dec 2026)
+
+- **Restoring an older version leaves rows alone that have since been moved out of the table.** The history panel says how many. Before, such a row got its old title and cells back, even on someone's private page.
+- **A row that was deleted for good does come back** with an older version that still has it, together with the files its cells had in that version. It has always worked that way for rows; for files it's new.
+
+## Speed of large tables (23 Dec 2026)
+
+- **Search inside a table of 20,000 rows takes 0.5 to 1 second.** Making it faster would mean searching in the database, which could miss matches, for example dates or numbers written another way. Finding everything matters more here.
