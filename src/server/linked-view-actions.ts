@@ -286,10 +286,8 @@ async function nextPosition(view: Pick<ViewRow, "hostPageId" | "hostBlockId" | "
     .where(tabScope(view))
     .orderBy(sql`${databaseViews.position} collate "C"`);
   const ps = sib.map((x) => x.p);
-  if (after) {
-    const i = ps.indexOf(after);
-    return generateKeyBetween(after, ps[i + 1] ?? null);
-  }
+  // The first key above it: tabs can share a key, and nothing fits between equal ones.
+  if (after) return generateKeyBetween(after, ps.find((p) => p > after) ?? null);
   return generateKeyBetween(ps[ps.length - 1] ?? null, null);
 }
 

@@ -11,6 +11,7 @@ import { checkRules } from "./automations/rules";
 import { isClient } from "@/lib/access";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
+import { keyForDrop } from "./positions";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { cleanValue, convertColumn, OPTION_COLORS, PROP_TYPES, type Prop } from "@/lib/db-props";
@@ -372,9 +373,10 @@ export async function addRow(databaseId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
-    const position = generateKeyBetween(await lastSiblingPosition(database, database.id), null);
     const id = await db.transaction(async (tx) => {
       await lockRows(tx, user.workspaceId);
+      // Read under the lock, so rows added at once don't get the same place.
+      const position = generateKeyBetween(await lastSiblingPosition(database, database.id, tx), null);
       const [rowNumber] = await nextRowNumbers(tx, database.id, 1);
       const [row] = await tx
         .insert(pages)
@@ -960,10 +962,11 @@ export async function moveProp(propId: string, beforeId: string | null, afterId:
     const v = z.object({ beforeId: uuid.nullable(), afterId: uuid.nullable() }).parse({ beforeId, afterId });
     const { prop, database } = await requireProp(user, propId);
     requireUnlockedSchema(database);
-    const ids = [v.beforeId, v.afterId].filter((x): x is string => Boolean(x));
-    const near = ids.length ? await db.select({ id: databaseProps.id, p: databaseProps.position }).from(databaseProps).where(and(inArray(databaseProps.id, ids), eq(databaseProps.databasePageId, database.id))) : [];
-    const pos = (id: string | null) => (id ? (near.find((n) => n.id === id)?.p ?? null) : null);
-    await db.update(databaseProps).set({ position: generateKeyBetween(pos(v.beforeId), pos(v.afterId)) }).where(eq(databaseProps.id, prop.id));
+    await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      const position = await keyForDrop(tx, { table: "database_props", where: sql`database_page_id = ${database.id}` }, v.beforeId, v.afterId, prop.id);
+      await tx.update(databaseProps).set({ position }).where(eq(databaseProps.id, prop.id));
+    });
     await tableNotify(db, database.id);
   });
 }

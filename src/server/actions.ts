@@ -7,6 +7,7 @@ import { keepHiddenUnder } from "./hidden-props";
 import { settleTable } from "./table-work";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
+import { keyForDrop } from "./positions";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { removeMemberError } from "@/lib/teamspace-roles";
@@ -16,7 +17,7 @@ import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
 import { filesOfDeleted } from "./file-rows";
 import { followAsCreator, tellAdded } from "./notify/events";
-import { homeUnder, reparent } from "./page-tree";
+import { homeUnder, reparent, lockAndFindLoop } from "./page-tree";
 import { grantableUsers } from "./share-policy";
 import { isClient } from "@/lib/access";
 import { AppError, lastSiblingPosition, requireFiledPage, requirePage, requireTeamspace, requireTeamspaceManager } from "./pages";
@@ -253,16 +254,16 @@ export async function moveTeamspace(teamspaceId: string, beforeId: string | null
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, beforeId: uuid.nullable(), afterId: uuid.nullable() }).parse({ teamspaceId, beforeId, afterId });
     await requireTeamspace(user, v.teamspaceId, "view");
-    const mine = await db.select({ id: teamspaceMembers.teamspaceId, p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, user.id));
-    const pos = (id: string | null) => (id ? (mine.find((m) => m.id === id)?.p ?? null) : null);
-    let before = pos(v.beforeId);
-    const after = pos(v.afterId);
-    if (!before && !after) before = mine.map((m) => m.p).sort().at(-1) ?? null;
-    if (before && after && before >= after) throw new AppError("CONFLICT", "The sidebar changed. Refresh and try again.");
-    await db
-      .update(teamspaceMembers)
-      .set({ sidebarPosition: generateKeyBetween(before, after) })
-      .where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, user.id)));
+    await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      let position: string;
+      if (v.beforeId || v.afterId) position = await keyForDrop(tx, { table: "teamspace_members", key: "teamspace_id", position: "sidebar_position", where: sql`user_id = ${user.id}` }, v.beforeId, v.afterId, v.teamspaceId);
+      else {
+        const mine = await tx.select({ p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, user.id));
+        position = generateKeyBetween(mine.map((m) => m.p).sort().at(-1) ?? null, null);
+      }
+      await tx.update(teamspaceMembers).set({ sidebarPosition: position }).where(and(eq(teamspaceMembers.teamspaceId, v.teamspaceId), eq(teamspaceMembers.userId, user.id)));
+    });
   });
 }
 
@@ -305,10 +306,11 @@ export async function createPage(input: { teamspaceId?: string | null; parentId?
       await requireTeamspace(user, v.teamspaceId);
       home = { teamspaceId: v.teamspaceId, ownerId: null };
     } else home = { teamspaceId: null, ownerId: user.id };
-    const position = generateKeyBetween(await lastSiblingPosition(home, v.parentId ?? null), null);
     const page = await db.transaction(async (tx) => {
       await lockRows(tx, user.workspaceId);
       if (v.parentId) home = await homeUnder(tx, v.parentId, home); // moved or trashed since the check above
+      // Read under the lock, so two pages made at once don't get the same place.
+      const position = generateKeyBetween(await lastSiblingPosition(home, v.parentId ?? null, tx), null);
       const [made] = await tx
         .insert(pages)
         .values({ workspaceId: user.workspaceId, ...home, parentId: v.parentId ?? null, title: v.title, position, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
@@ -363,12 +365,15 @@ export async function movePage(input: { pageId: string; parentId: string | null;
       home = { teamspaceId: v.teamspaceId, ownerId: null };
     } else home = { teamspaceId: null, ownerId: user.id };
 
-    const neighbour = async (id: string | null | undefined) => (id ? (await db.select({ p: pages.position }).from(pages).where(eq(pages.id, id)))[0]?.p ?? null : null);
-    const before = await neighbour(v.beforeId);
-    const after = await neighbour(v.afterId);
-    const position = before || after ? generateKeyBetween(before, after) : generateKeyBetween(await lastSiblingPosition(home, v.parentId), null);
+    const siblings = v.parentId
+      ? sql`parent_id = ${v.parentId} and deleted_at is null`
+      : sql`${home.teamspaceId ? sql`teamspace_id = ${home.teamspaceId}` : sql`teamspace_id is null and owner_id = ${home.ownerId}`} and parent_id is null and deleted_at is null`;
 
     await db.transaction(async (tx) => {
+      // The locks in the order reparent takes them (the tree, then rows), before the neighbours are read.
+      if (v.parentId) await lockAndFindLoop(tx, user.workspaceId, page.id, v.parentId);
+      await lockRows(tx, user.workspaceId);
+      const position = v.beforeId || v.afterId ? await keyForDrop(tx, { table: "pages", where: siblings }, v.beforeId, v.afterId, page.id) : generateKeyBetween(await lastSiblingPosition(home, v.parentId, tx), null);
       const { from } = await reparent(tx, { workspaceId: user.workspaceId, pageId: page.id, parentId: v.parentId, home, set: { position, updatedAt: new Date() } });
       if (movedIntoDb && from !== v.parentId) throw new AppError("VALIDATION", "Add rows to a table from the table itself.");
       if (movedIntoDb) await rowWritten(tx, page.id);

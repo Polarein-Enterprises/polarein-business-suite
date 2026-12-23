@@ -1,6 +1,8 @@
 /* 7.3 MT-5 meeting templates: list (seeding the starters once per workspace), create, edit, duplicate, move, delete. */
 import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
+import { keyForDrop } from "../positions";
+import { lockRows } from "../table-engine";
 import { z } from "zod";
 import { pickNoteKind } from "../../lib/meetings/notes";
 import { STARTER_TEMPLATES, templateInputSchema } from "../../lib/meetings/templates";
@@ -98,9 +100,13 @@ export async function duplicateMeetingTemplate(user: User, id: string) {
 export async function moveMeetingTemplate(user: User, id: string, beforeId: string | null, afterId: string | null) {
   canEdit(user);
   const t = await mine(user, id);
-  const before = beforeId ? (await mine(user, beforeId)).position : null;
-  const after = afterId ? (await mine(user, afterId)).position : null;
-  await db.update(meetingTemplates).set({ position: generateKeyBetween(before, after), updatedBy: user.id, updatedAt: new Date() }).where(eq(meetingTemplates.id, t.id));
+  if (beforeId) await mine(user, beforeId);
+  if (afterId) await mine(user, afterId);
+  await db.transaction(async (tx) => {
+    await lockRows(tx, user.workspaceId);
+    const position = await keyForDrop(tx, { table: "meeting_templates", where: sql`workspace_id = ${user.workspaceId} and deleted_at is null` }, beforeId, afterId, t.id);
+    await tx.update(meetingTemplates).set({ position, updatedBy: user.id, updatedAt: new Date() }).where(eq(meetingTemplates.id, t.id));
+  });
 }
 
 export async function deleteMeetingTemplate(user: User, id: string) {
