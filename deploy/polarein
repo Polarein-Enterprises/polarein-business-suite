@@ -267,13 +267,16 @@ set_collab_memory() {
 
 # A daily database dump, and a restart of any part whose health check fails (Docker alone does not). Safe to repeat.
 install_timers() {
-  if [ ! -d /run/systemd/system ]; then say "No systemd here: no daily backup and no automatic restart were set up."; return 0; fi
-  local d=/etc/systemd/system
-  printf '[Unit]\nDescription=PBS daily database dump\n[Service]\nType=oneshot\nEnvironment="PBS_BACKUP_DIR=%s"\nExecStart="%s/deploy/polarein" backup --daily\n' "$BACKUPS" "$ROOT" > "$d/pbs-backup.service"
-  printf '[Unit]\nDescription=PBS daily database dump\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$d/pbs-backup.timer"
-  printf '[Unit]\nDescription=PBS restart unhealthy parts\n[Service]\nType=oneshot\nExecStart=/bin/sh -c "docker ps -q -f health=unhealthy -f label=com.docker.compose.project=pbs-dedicated | xargs -r docker restart"\n' > "$d/pbs-health.service"
-  printf '[Unit]\nDescription=PBS restart unhealthy parts\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=1min\n[Install]\nWantedBy=timers.target\n' > "$d/pbs-health.timer"
-  { systemctl daemon-reload && systemctl enable --now pbs-backup.timer pbs-health.timer; } || say "The timers could not be started. Run: sudo deploy/polarein timers"
+  local d="${PBS_SYSTEMD_DIR:-/etc/systemd/system}" # another folder only in the tests
+  if [ -z "${PBS_SYSTEMD_DIR:-}" ] && [ ! -d /run/systemd/system ]; then say "No systemd here: no daily backup and no automatic restart were set up."; return 0; fi
+  # Whatever fails here is told, and never stops an install or update.
+  {
+    printf '[Unit]\nDescription=PBS daily database dump\n[Service]\nType=oneshot\nEnvironment="PBS_BACKUP_DIR=%s"\nExecStart="%s/deploy/polarein" backup --daily\n' "$BACKUPS" "$ROOT" > "$d/pbs-backup.service" &&
+    printf '[Unit]\nDescription=PBS daily database dump\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$d/pbs-backup.timer" &&
+    printf '[Unit]\nDescription=PBS restart unhealthy parts\n[Service]\nType=oneshot\nExecStart=/bin/sh -c "docker ps -q -f health=unhealthy -f label=com.docker.compose.project=pbs-dedicated | xargs -r docker restart"\n' > "$d/pbs-health.service" &&
+    printf '[Unit]\nDescription=PBS restart unhealthy parts\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=1min\n[Install]\nWantedBy=timers.target\n' > "$d/pbs-health.timer" &&
+    systemctl daemon-reload && systemctl enable --now pbs-backup.timer pbs-health.timer
+  } || say "The timers could not be started. Run: sudo deploy/polarein timers"
 }
 
 require_root() { [ "$(id -u)" = 0 ] || die "Run this with sudo."; }

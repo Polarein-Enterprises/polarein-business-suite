@@ -50,7 +50,7 @@ if [ "$CUT" = "$name" ] && [ $have = 0 ]; then head -c 3 "$S/remote/$name" > "$o
 tail -c +$((have + 1)) "$S/remote/$name" >> "$out"
 `;
 const DF = `#!/bin/sh\necho head\necho "fs 1 1 \${DF_FREE:-99999999} 1% /"\n`;
-const stubs: Record<string, string> = { docker: DOCKER, curl: CURL, df: DF, id: "#!/bin/sh\necho 0\n", chown: "#!/bin/sh\n", sleep: "#!/bin/sh\n" };
+const stubs: Record<string, string> = { docker: DOCKER, curl: CURL, df: DF, id: "#!/bin/sh\necho 0\n", chown: "#!/bin/sh\n", sleep: "#!/bin/sh\n", systemctl: '#!/bin/sh\necho "systemctl $*" >> "$S/log"\n[ -z "$NO_TIMERS" ]\n' };
 
 const dirs: string[] = [];
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -61,6 +61,7 @@ function server() {
   cpSync(join(process.cwd(), "deploy"), join(root, "deploy"), { recursive: true });
   const bin = join(root, "bin");
   mkdirSync(bin);
+  mkdirSync(join(root, "systemd"));
   for (const [name, body] of Object.entries(stubs)) {
     writeFileSync(join(bin, name), body);
     chmodSync(join(bin, name), 0o755);
@@ -75,7 +76,7 @@ function server() {
       const r = spawnSync("bash", [at(`deploy/${script}`), ...args], {
         encoding: "utf8",
         input: "",
-        env: { PATH: `${bin}:${process.env.PATH}`, S: root, PBS_BACKUP_DIR: at("backups"), PBS_DOMAIN: "zz.example.test", PBS_HEALTH_TRIES: "2", PBS_MODELS_DIR: at("zz models"), NODE_ENV: "test", ...env },
+        env: { PATH: `${bin}:${process.env.PATH}`, S: root, PBS_BACKUP_DIR: at("backups"), PBS_SYSTEMD_DIR: at("systemd"), PBS_DOMAIN: "zz.example.test", PBS_HEALTH_TRIES: "2", PBS_MODELS_DIR: at("zz models"), NODE_ENV: "test", ...env },
       });
       return { code: r.status, out: r.stdout + r.stderr };
     },
@@ -159,7 +160,7 @@ test("update: backup read back before anything, then migrate and restart", () =>
   assert.equal(r.code, 0, r.out);
   order(s.log(), "pg_dump", "pg_restore -f /dev/null", "build web", "scripts/migrate.ts", "up -d --no-build --force-recreate");
   assert.match(r.out, /database WAS changed \(1 migrations applied\)/);
-  assert.equal(readdirSync(s.at("backups")).filter((f) => f.endsWith(".dump")).length, 1);
+  assert.equal(readdirSync(s.at("backups")).filter((f) => /^pbs-\d.*\.dump$/.test(f)).length, 1);
   assert.equal(statSync(s.at("backups")).mode & 0o777, 0o700, "only root can look in or swap files");
   assert.equal(statSync(s.at(`backups/${readdirSync(s.at("backups"))[0]}`)).mode & 0o777, 0o600);
 });
@@ -191,13 +192,36 @@ test("update: a failing migration says whether the database changed; a failing d
   assert.doesNotMatch(s.log(), /build|migrate/);
 });
 
+test("the timers: a dump and a health check are set up; a failure there never stops the install; daily dumps are pruned apart", () => {
+  const s = server();
+  assert.equal(s.run("install.sh").code, 0);
+  assert.deepEqual(readdirSync(s.at("systemd")).sort(), ["pbs-backup.service", "pbs-backup.timer", "pbs-health.service", "pbs-health.timer"]);
+  assert.match(s.log(), /^systemctl enable --now pbs-backup\.timer pbs-health\.timer$/m);
+
+  for (const env of [{ NO_TIMERS: "1" }, { PBS_SYSTEMD_DIR: "/dev/null/none" }] as Record<string, string>[]) {
+    const r = server().run("install.sh", [], env);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /The timers could not be started/);
+    assert.match(r.out, /ZZ-TOKEN/, "the setup link still comes");
+  }
+
+  const kept = installed();
+  for (const n of ["daily-20200101-000000", "daily-20200102-000000", "20200101-000000"]) writeFileSync(kept.at(`backups/pbs-${n}.dump`), "x");
+  const b = kept.run("polarein", ["backup", "--daily"], { BACKUP_KEEP: "2" });
+  assert.equal(b.code, 0, b.out);
+  const left = readdirSync(kept.at("backups")).filter((f) => f.endsWith(".dump"));
+  assert.equal(left.filter((f) => f.startsWith("pbs-daily-")).length, 2);
+  assert.ok(!left.includes("pbs-daily-20200101-000000.dump"));
+  assert.ok(left.includes("pbs-20200101-000000.dump"), "a full backup is never pushed out by the daily ones");
+});
+
 test("backup keeps BACKUP_KEEP dumps; restore only goes into an empty install", () => {
   const s = installed();
   mkdirSync(s.at("backups"), { recursive: true });
   for (const n of ["20200101-000000", "20200102-000000"]) writeFileSync(s.at(`backups/pbs-${n}.dump`), "x");
   const b = s.run("polarein", ["backup"], { BACKUP_KEEP: "2" });
   assert.equal(b.code, 0, b.out);
-  const left = readdirSync(s.at("backups")).filter((f) => f.endsWith(".dump")).sort();
+  const left = readdirSync(s.at("backups")).filter((f) => /^pbs-\d.*\.dump$/.test(f)).sort();
   assert.equal(left.length, 2);
   assert.equal(left[0], "pbs-20200102-000000.dump");
 

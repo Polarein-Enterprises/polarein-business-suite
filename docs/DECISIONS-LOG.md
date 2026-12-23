@@ -314,4 +314,6 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 - **A row's title can't be made from a hidden column, even through a formula,** because everyone reads titles. Hiding the column, or changing the title or formula, is refused.
 - **A hidden column stays hidden when it is copied, or when a hidden formula is turned into plain values.**
 - **Search entries are built again once** after the update, so old entries don't keep such values.
+- **Not covered:** titles already built from a title template stay as plain text when the template is removed. Hiding that column afterwards does not rewrite them, so they can still be read there.
+- **Deleting something that affects more than 10 items** asks you to type "delete" first.
 

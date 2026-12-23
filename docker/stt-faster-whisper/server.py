@@ -168,7 +168,7 @@ class H(BaseHTTPRequestHandler):
                 segs, info = model.transcribe(audio, **opts)
                 segs = list(segs)
                 if opts["vad_filter"]:
-                    segs = recover(model, audio, segs, opts)
+                    segs = recover(model, audio, segs, {**opts, "language": info.language})
                 hint = ", ".join(opts.get(k, "") for k in ("hotwords", "initial_prompt"))
                 if spoken(hint):
                     segs = unprompted(model, audio, segs, hint, opts)
