@@ -30,6 +30,8 @@ test("long text is refused for every pattern function", () => {
   assert.equal(run("test", "a".repeat(200), "^a+$"), true);
 });
 
+/** Milliseconds of CPU this test file's own process has used: a busy machine stretches the clock, not this. */
+const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 test("fuzz: no accepted short pattern is slow on adversarial text", () => {
   let seed = 7;
   const rnd = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff), (seed >>> 8) % n);
@@ -45,9 +47,9 @@ test("fuzz: no accepted short pattern is slow on adversarial text", () => {
     accepted++;
     const r = new RegExp(p);
     for (const t of texts) {
-      const t0 = performance.now();
+      const t0 = cpu();
       r.test(t);
-      const ms = performance.now() - t0;
+      const ms = cpu() - t0;
       slowest = Math.max(slowest, ms);
       assert.ok(ms < 50, `${p} took ${ms.toFixed(0)} ms`);
     }

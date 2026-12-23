@@ -545,7 +545,7 @@ The sandbox uses the stale host database, and page body editors do not connect t
 
 ```bash
 pnpm typecheck                                              # TypeScript
-pnpm test                                                   # unit tests (DB tests skip)
+pnpm test                                                   # all tests; with DATABASE_URL set, the DB files run one at a time after the others
 pnpm exec tsx --env-file=.env --test src/server/<name>.db.test.ts   # one DB test file at a time
 ```
 

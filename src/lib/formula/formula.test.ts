@@ -380,14 +380,16 @@ test("salary formulas (§2.1) give the checked values", () => {
   assert.deepEqual([Dd.Gross, Dd.PF], [27000, 1800]);
 });
 
+/** Milliseconds of CPU this test file's own process has used: a busy machine stretches the clock, not this. */
+const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 test("one formula over 10,000 rows takes 200 ms or less", () => {
   const ps = [mk("t", "Name", "title"), mk("h", "Hours", "number"), mk("r", "Rate", "number"), mk("s", "PT state", "select", { options: opts })];
   const c = compile('if(prop("PT state") == "Karnataka", round(prop("Hours") * prop("Rate") * 1.18, 2), prop("Hours") * prop("Rate"))', ps);
   const rows = Array.from({ length: 10_000 }, (_, i) => mkRow({ h: i % 40, r: 500 + (i % 7), s: i % 2 ? "o1" : "o2" }));
-  const t0 = performance.now();
+  const t0 = cpu();
   let total = 0;
   for (const row of rows) total += evaluate(c.ast, { row, props: ps }) as number;
-  const took = performance.now() - t0;
+  const took = cpu() - t0;
   assert.ok(total > 0);
   assert.ok(took <= 200, `took ${took.toFixed(1)} ms`);
 });

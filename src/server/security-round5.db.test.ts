@@ -26,13 +26,13 @@ stub("next/server", { after: (task: () => Promise<unknown>) => void later.push(t
 test("sign-in links are sent after the reply, and the mailer refuses a private host", { skip, timeout: 120_000 }, async () => {
   process.env.APP_URL = "http://localhost:3100";
   process.env.PBS_SMTP_HOST = "127.0.0.1"; // the operator's own mailer: allowed on a private address
-  process.env.PBS_SMTP_PORT = "2526";
   process.env.PBS_SMTP_FROM = "pbs@example.com";
   let hits = 0;
   // Takes the connection and never greets: a mail server that is slow to answer.
   const held: net.Socket[] = [];
   const slow = net.createServer((s) => (hits++, held.push(s)));
-  await new Promise<void>((ok) => slow.listen(2526, "127.0.0.1", ok));
+  await new Promise<void>((ok) => slow.listen(0, "127.0.0.1", ok)); // any free port: a fixed one may be taken
+  process.env.PBS_SMTP_PORT = String((slow.address() as net.AddressInfo).port);
   const { makeWorld } = load<typeof import("./notify-world.test")>("notify-world.test");
   const Au = load<typeof import("./auth-actions")>("auth-actions");
   const M = load<typeof import("./mailer")>("mailer");
