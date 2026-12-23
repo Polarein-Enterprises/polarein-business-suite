@@ -47,9 +47,10 @@ test("fuzz: no accepted short pattern is slow on adversarial text", () => {
     accepted++;
     const r = new RegExp(p);
     for (const t of texts) {
-      const t0 = cpu();
-      r.test(t);
-      const ms = cpu() - t0;
+      const took = () => { const t0 = cpu(); r.test(t); return cpu() - t0; };
+      // The first run also pays for the engine compiling the pattern (25 ms and more here, 4 ms after); a slow pattern is slow again.
+      let ms = took();
+      if (ms >= 50) ms = took();
       slowest = Math.max(slowest, ms);
       assert.ok(ms < 50, `${p} took ${ms.toFixed(0)} ms`);
     }
