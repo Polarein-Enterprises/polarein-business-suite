@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import type { PlatformId } from "@/lib/integrations";
-import { formatTime } from "@/lib/format";
+import { formatDate, formatTime } from "@/lib/format";
 import type { MeetingListItem } from "@/server/meetings/service";
 import { useWords, type Tr } from "../words";
 import { canJoin, meetingTitle, shortDate, startsIn, statusChip, timeText, type Tone } from "./sections";
@@ -62,10 +62,13 @@ export function ContextChip({
   type,
   name,
   className,
+  plain = false,
 }: {
   type: string;
   name?: string | null;
   className?: string;
+  /** Icon and name only, no pill: its icon then starts at the text's own left edge. */
+  plain?: boolean;
 }) {
   const t = useTranslations("meetings.row");
   const [Icon, fallback] = (
@@ -79,7 +82,8 @@ export function ContextChip({
   return (
     <span
       className={cx(
-        "inline-flex h-5 max-w-44 min-w-0 shrink items-center gap-1 rounded-xs bg-surface-sunken px-1.5 text-xs font-medium text-ink-2",
+        "inline-flex h-5 max-w-44 min-w-0 shrink items-center gap-1 font-medium text-ink-2",
+        plain ? "text-sm" : "rounded-xs bg-surface-sunken px-1.5 text-xs",
         className,
       )}
     >
@@ -89,14 +93,6 @@ export function ContextChip({
       </span>
     </span>
   );
-}
-
-const BAR = ["blue", "purple", "green", "teal", "orange", "pink", "amber"] as const;
-/** A calendar-like colour per place (teamspace, page, client); personal meetings use the accent. Decoration only: the place is also written out. */
-function barColour(m: MeetingListItem) {
-  if (m.contextType === "personal" || !m.contextId) return "var(--accent)";
-  const h = [...m.contextId].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0);
-  return `var(--tag-${BAR[h % BAR.length]})`;
 }
 
 const clockMs = (ms: number) => {
@@ -109,7 +105,11 @@ export function rsvpText(r: MeetingListItem["rsvp"], t: Tr) {
   return [r.yes ? t("yes", { count: r.yes }) : null, r.maybe ? t("maybe", { count: r.maybe }) : null, r.no ? t("no", { count: r.no }) : null, r.awaiting ? t("awaiting", { count: r.awaiting }) : null].filter(Boolean).join(" · ");
 }
 
-/** One meeting card: colour bar, time and length, title, logo, place, one status chip, guests with replies, Join. */
+/**
+ * One meeting: time and length, title, logo, place, one status chip, guests with replies, Join.
+ * `card` is the home's strip card (fixed width set by the strip, equal heights, the whole card opens the meeting);
+ * without it, a row for the short lists in a teamspace, on a page and in the meeting_list block.
+ */
 export function MeetingRow({
   m,
   i = 0,
@@ -117,6 +117,7 @@ export function MeetingRow({
   now,
   withDate = false,
   showContext = false,
+  card = false,
 }: {
   m: MeetingListItem;
   i?: number;
@@ -125,6 +126,8 @@ export function MeetingRow({
   withDate?: boolean;
   /** Name the place (teamspace, page, client); off inside a place's own list. */
   showContext?: boolean;
+  /** A card in a sideways strip (the Meetings home). */
+  card?: boolean;
 }) {
   const t = useTranslations("meetings.row");
   const words = useWords();
@@ -142,7 +145,7 @@ export function MeetingRow({
   const replies = planned ? rsvpText(m.rsvp, t) : m.rsvp.yes ? t("yes", { count: m.rsvp.yes }) : "";
   const tasks = !planned && !live && m.actionItemsTotal > 0 ? t("tasksSent", { sent: m.actionItemsSent, total: m.actionItemsTotal }) : null;
   const joinButton = join ? (
-    <Button asChild size="md" variant={m.status === "scheduled" && !soon ? "secondary" : "primary"} className="shrink-0 pointer-coarse:h-11">
+    <Button asChild size="md" variant={m.status === "scheduled" && !soon ? "secondary" : "primary"} className="relative z-10 shrink-0 pointer-coarse:h-11">
       <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={t("joinNamed", { title })}>
         {platform ? <ServiceLogo id={platform} size={16} decorative /> : <IconVideo size={14} />}
         {t("join")}
@@ -150,14 +153,28 @@ export function MeetingRow({
     </Button>
   ) : null;
 
+  const style = { "--i": Math.min(i, 12) } as CSSProperties;
+  const chips = (
+    <>
+      {platform ? (
+        <span className="inline-flex shrink-0 items-center">
+          <ServiceLogo id={platform} size={16} />
+        </span>
+      ) : null}
+      {showContext ? <ContextChip type={m.contextType} name={m.contextName} plain /> : null}
+      {soon ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-info-soft px-2 text-xs font-medium text-info-ink">{soon}</span> : null}
+    </>
+  );
+  const tasksChip = tasks ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-success-soft px-2 text-xs font-medium text-success-ink">{tasks}</span> : null;
+
   if (live)
     return (
-      <li style={{ "--i": Math.min(i, 12) } as CSSProperties} className="enter">
-        <div className="flex items-center gap-3 rounded-md bg-danger-soft px-4 py-3 has-focus-visible:outline-2 has-focus-visible:outline-(--accent-mark)">
-          <Link href={`/meetings/${m.id}`} data-row className="flex min-w-0 flex-1 items-center gap-4 rounded-sm outline-none max-sm:flex-col max-sm:items-start max-sm:gap-0.5">
-            <StatusChip m={m} now={now} className="shrink-0 bg-transparent px-0 text-sm" />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-md font-medium text-ink">{title}</span>
+      <li style={style} className={cx("enter", card && "flex h-full")}>
+        <div className={cx("flex w-full gap-3 rounded-md bg-danger-soft p-4 has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-(--accent-mark)", card ? "min-h-[124px] items-start" : "items-center py-3")}>
+          <Link href={`/meetings/${m.id}`} data-row className={cx("flex min-w-0 flex-1 rounded-sm outline-none", card ? "h-full flex-col gap-2" : "items-center gap-4 max-sm:flex-col max-sm:items-start max-sm:gap-0.5")}>
+            <StatusChip m={m} now={now} className={cx("shrink-0 bg-transparent px-0", card ? "justify-start" : "text-sm")} />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className={cx("text-md text-ink", card ? "line-clamp-2 font-semibold" : "truncate font-medium")}>{title}</span>
               <span className="num truncate text-sm text-ink-2">
                 {t("started", { time })}
                 {m.recordedMs > 0 ? t("recorded", { time: clockMs(m.recordedMs) }) : ""}
@@ -169,17 +186,58 @@ export function MeetingRow({
       </li>
     );
 
+  if (card) {
+    // Nothing to answer or join (most past meetings): the guests sit at the end of the chips' row, so the card has no hollow middle.
+    const oneRow = !replies && !joinButton;
+    const day = withDate ? `${formatDate(at, words.loc, { locale: "en-GB", timeZone }, { weekday: "short", day: "numeric", month: "short" })} · ` : "";
+    return (
+      <li style={style} className="enter flex h-full">
+        {/* The title is the link and its ::after covers the card, so the whole card opens the meeting; Join sits above it. */}
+        <div className="relative flex min-h-[124px] w-full flex-col gap-2 rounded-md bg-surface p-4 transition-colors hover:bg-hover has-[[data-row]:focus-visible]:outline-2 has-[[data-row]:focus-visible]:-outline-offset-2 has-[[data-row]:focus-visible]:outline-(--accent-mark)">
+          <span className="flex min-h-5 items-start gap-2">
+            <span className={cx("num min-w-0 flex-1 text-xs/5 font-medium text-ink-3", cancelled && "line-through")}>
+              {day}
+              {timeText(m, timeZone, words)}
+            </span>
+            <StatusChip m={m} now={now} />
+          </span>
+          <Link href={`/meetings/${m.id}`} data-row title={title} className={cx("line-clamp-2 text-md font-semibold text-ink outline-none after:absolute after:inset-0 after:rounded-md", cancelled && "text-ink-3 line-through")}>
+            {title}
+          </Link>
+          {!planned && m.overview ? <p className="line-clamp-2 text-sm text-ink-2">{m.overview}</p> : null}
+          <span className="mt-auto flex flex-col gap-2 pt-1">
+            <span className="flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-sm text-ink-3">
+              {chips}
+              {tasksChip}
+              {oneRow && m.attendeeCount ? (
+                <span className="ml-auto shrink-0">
+                  <AvatarStack people={m.attendees} total={m.attendeeCount} ring="ring-surface" />
+                </span>
+              ) : null}
+            </span>
+            {!oneRow ? (
+              <span className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+                <AvatarStack people={m.attendees} total={m.attendeeCount} ring="ring-surface" />
+                <span className="num min-w-0 flex-1 truncate text-xs text-ink-3">{replies}</span>
+                {joinButton}
+              </span>
+            ) : null}
+          </span>
+        </div>
+      </li>
+    );
+  }
+
   return (
-    <li style={{ "--i": Math.min(i, 12) } as CSSProperties} className="enter flex flex-col gap-1">
-      <div className="group relative flex items-center gap-3 overflow-hidden rounded-md bg-surface py-2.5 pr-3 pl-4 transition-colors hover:bg-hover has-focus-visible:bg-hover max-sm:py-3">
-        <span aria-hidden className="absolute inset-y-2 left-0 w-1 rounded-r-full" style={{ background: barColour(m) }} />
+    <li style={style} className="enter">
+      <div className="group flex items-center gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-hover has-[[data-row]:focus-visible]:bg-hover max-sm:py-3">
         <Link
           href={`/meetings/${m.id}`}
           data-row
           className="flex min-w-0 flex-1 items-center gap-4 rounded-sm py-0.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark)"
         >
-          <span className="num flex w-[88px] shrink-0 flex-col max-sm:hidden">
-            <span className={cx("text-md font-medium text-ink", cancelled && "line-through")}>{withDate ? date : range.split(" – ")[0]}</span>
+          <span className="num flex w-[72px] shrink-0 flex-col max-sm:hidden">
+            <span className={cx("text-base font-medium text-ink", cancelled && "line-through")}>{withDate ? date : range.split(" – ")[0]}</span>
             <span className="truncate text-sm text-ink-3">{withDate ? time : (length ?? "")}</span>
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -189,25 +247,19 @@ export function MeetingRow({
                 {withDate ? `${date}, ` : ""}
                 {timeText(m, timeZone, words)}
               </span>
-              {platform ? (
-                <span className="inline-flex shrink-0 items-center">
-                  <ServiceLogo id={platform} size={16} />
-                </span>
-              ) : null}
-              {showContext ? <ContextChip type={m.contextType} name={m.contextName} className="bg-transparent px-0 text-sm text-ink-2" /> : null}
-              {soon ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-info-soft px-2 text-xs font-medium text-info-ink">{soon}</span> : null}
+              {chips}
               <StatusChip m={m} now={now} />
-              {tasks ? <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-success-soft px-2 text-xs font-medium text-success-ink">{tasks}</span> : null}
+              {tasksChip}
             </span>
+            {!planned && m.overview ? <p className="line-clamp-1 text-sm text-ink-2">{m.overview}</p> : null}
           </span>
         </Link>
         <span className="flex shrink-0 flex-col items-end gap-0.5 max-md:hidden">
-          <AvatarStack people={m.attendees} total={m.attendeeCount} ring="ring-surface" />
-          {replies ? <span className="num text-sm text-ink-3">{replies}</span> : null}
+          <AvatarStack people={m.attendees} total={m.attendeeCount} ring="ring-canvas" />
+          {replies ? <span className="num text-xs text-ink-3">{replies}</span> : null}
         </span>
         {joinButton}
       </div>
-      {!planned && m.overview ? <p className="line-clamp-1 pl-4 text-base text-ink-2 sm:pl-[120px]">{m.overview}</p> : null}
     </li>
   );
 }

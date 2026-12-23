@@ -20,7 +20,7 @@ import { useUserLocale } from "@/i18n/user-locale";
 import { formatDateTime } from "@/lib/format";
 import { AttendeePicker, type Attendee } from "./AttendeePicker";
 import { PagePicker, type PageRef } from "./PagePicker";
-import { attendeesFor, autoTitle, checkboxClass, LanguageSelect, TemplateSelect, type Language, type MeetingFormContext } from "./StartDialog";
+import { attendeesFor, autoTitle, checkboxClass, LanguageSelect, stickyFooter, TemplateSelect, type Language, type MeetingFormContext } from "./StartDialog";
 import { errorText } from "@/lib/refusal";
 
 const EXTS = ["mp3", "m4a", "wav", "ogg", "webm", "mp4", "mov", "aac", "flac"]; // UPLOAD_EXTS in server/meetings/service.ts
@@ -297,7 +297,7 @@ function UploadForm({ templates, people, defaultLanguage, timeZone, maxUploadMb,
         </p>
       ) : null}
 
-      <div className="flex justify-end gap-2 pt-1">
+      <div className={cx(stickyFooter, "justify-end")}>
         <Button variant="ghost" onClick={close}>
           {t("cancel")}
         </Button>

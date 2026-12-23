@@ -362,7 +362,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
               {!wide && canWatch ? (
                 <div role="tablist" aria-label={t("panes")} className="flex gap-1">
                   {(["notes", "transcript"] as const).map((p) => (
-                    <Button key={p} size="sm" variant="ghost" role="tab" aria-selected={pane === p} aria-pressed={pane === p} onClick={() => setPane(p)}>
+                    <Button key={p} size="sm" variant={pane === p ? "secondary" : "ghost"} className="pointer-coarse:min-h-10" role="tab" aria-selected={pane === p} aria-pressed={pane === p} onClick={() => setPane(p)}>
                       {p === "notes" ? t("notepad") : t("transcript")}
                     </Button>
                   ))}

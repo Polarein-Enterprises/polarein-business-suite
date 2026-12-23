@@ -88,7 +88,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
           <IconButton label={copied ? t("copied") : t("copy")} icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void copy(url).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 2000)))} />
         </div>
         {canEdit ? (
-          <div role="toolbar" aria-label={t("actions")} className="-mx-1 flex flex-wrap items-center gap-1">
+          <div role="toolbar" aria-label={t("actions")} className="-mx-1.5 -my-1 flex flex-wrap items-center gap-0.5">
             {others > 0 ? <IconButton label={t("shareAttendees")} icon={<IconShare size={16} />} disabled={busy} onClick={() => void act(shareJoinLink(view.id), fail).then((r) => r && setShared(t("sent", { count: r.notified, who: t("person", { count: r.notified }) })))} /> : null}
             <ShareLinkTo view={view} fail={fail} onSaid={setShared} iconOnly />
             <ShareLinkTo view={view} fail={fail} email onSaid={setShared} iconOnly />

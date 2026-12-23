@@ -31,7 +31,7 @@ import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
 import { useWords } from "../words";
 import { ContextChip } from "../list/MeetingRow";
 import { statusChip, timeText, type Tone } from "../list/sections";
-import { BeginDialog, RescheduleDialog } from "./Planned";
+import { BeginDialog, RescheduleDialog, SinceLastTime } from "./Planned";
 import { MoveDialog } from "./MoveDialog";
 import { HistoryPanel } from "@/components/page-tools/HistoryPanel";
 import { AskBox } from "@/components/meetings/list/AskBox";
@@ -121,6 +121,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
         </Link>
         <span className="ml-auto flex items-center gap-1">
           {badge}
+          {live ? null : <span className="mr-1 flex"><StatusPill label={chipState.label} tone={chipState.tone} /></span>}
           {canEdit ? null : <span className="text-sm text-ink-3">{t("viewOnly")}</span>}
           {view.level === "full" ? <MeetingShare view={view} font={me.notesFont} exports={exports.links(exportRow)} fail={fail} /> : null}
           {menu ? (
@@ -129,6 +130,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
                 <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => copy(md)).then((ok) => (ok ? notify(t("copied")) : fail(t("copyFailed"))), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
               ) : null}
               {exports.links(menuItem)}
+              <div role="separator" className="mx-2 my-1 h-px bg-line-faint" />
               {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>{t("history")}</button> : null}
               {view.summary && view.scope.summary && canEdit && view.linkedPage?.id ? <button type="button" onClick={() => void act(copySummaryToPage(view.id), fail).then((r) => r !== undefined && notify(t("addedTo", { title: view.linkedPage?.title || t("theProjectPage") })))} className={menuItem}>{t("addToProject")}</button> : null}
               {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>{t("askMenu")}</button> : null}
@@ -146,6 +148,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
                   {t("takeOver")}
                 </button>
               ) : null}
+              {view.level === "full" ? <div role="separator" className="mx-2 my-1 h-px bg-line-faint" /> : null}
               {planned && view.level === "full" ? <button type="button" onClick={() => setDialog("cancel")} className={menuItem}>{t("cancelMenu")}</button> : null}
               {view.level === "full" ? <button type="button" onClick={() => setDialog("trash")} className={cx(menuItem, "text-danger-ink")}>{t("moveToTrash")}</button> : null}
             </Popover>
@@ -166,13 +169,12 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
           aria-label={t("titleLabel")}
           className={cx("min-w-0 flex-1 basis-64 bg-transparent text-title font-semibold text-ink outline-none placeholder:text-ink-4", m.status === "cancelled" && "line-through decoration-ink-3")}
         />
-        {live ? null : <StatusPill label={chipState.label} tone={chipState.tone} />}
       </div>
 
       {live ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-base text-ink-2">
           <span className="num flex items-center gap-2"><IconClock size={16} className="shrink-0 text-ink-3" />{whenLive}</span>
-          <ContextChip type={view.context.type} name={view.context.name} className="h-auto bg-transparent px-0 text-base text-inherit" />
+          <ContextChip type={view.context.type} name={view.context.name} className="h-auto! gap-2! bg-transparent! px-0! text-base! font-normal! text-inherit! [&_svg]:size-4" />
           <AvatarStack people={view.attendees.slice(0, 4)} total={view.attendees.length} />
           {extra}
         </div>
@@ -204,12 +206,12 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
               </span>
             ) : null}
             {view.isOwner ? (
-              <button type="button" onClick={() => setDialog("move")} title={t("moveTitle")} aria-label={t("whereLives", { name: view.context.name ?? view.context.type })} className="-ml-1 flex items-center gap-2 rounded-sm px-1 py-0.5 hover:bg-hover">
-                <ContextChip type={view.context.type} name={view.context.name} className="h-auto max-w-72 bg-transparent px-0 text-base text-inherit [&_svg]:size-[18px]" />
-                <IconChevronDown size={16} className="shrink-0 text-ink-3" />
+              <button type="button" onClick={() => setDialog("move")} title={t("moveTitle")} aria-label={t("whereLives", { name: view.context.name ?? view.context.type })} className="-mx-1 flex min-w-0 items-center gap-1 rounded-sm px-1 py-0.5 hover:bg-hover">
+                <ContextChip type={view.context.type} name={view.context.name} className="h-auto! max-w-72! gap-2! bg-transparent! px-0! text-base! font-normal! text-inherit! [&_svg]:size-[18px]" />
+                <IconChevronDown size={14} className="shrink-0 text-ink-3" />
               </button>
             ) : (
-              <ContextChip type={view.context.type} name={view.context.name} className="h-auto max-w-72 bg-transparent px-0 text-base text-inherit [&_svg]:size-[18px]" />
+              <ContextChip type={view.context.type} name={view.context.name} className="h-auto! max-w-72! gap-2! bg-transparent! px-0! text-base! font-normal! text-inherit! [&_svg]:size-[18px]" />
             )}
           </div>
           {m.location ? (
@@ -222,7 +224,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
       )}
 
       {!live && (joinable || startable || view.attendees.some((a) => a.userId === me.id)) ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 empty:hidden">
           {joinable ? (
             <Button asChild size="lg" variant="primary">
               <a href={m.joinUrl!} target="_blank" rel="noopener noreferrer" aria-label={t("joinNamed", { name: m.platform === "other" ? t("otherLink") : (PLATFORM_LABEL[m.platform as PlatformId] ?? t("call")) })}>
@@ -462,8 +464,9 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
           {tab === "details" ? (
             <div className="flex flex-col gap-6">
               {m.agenda || m.location || (canEdit && planned) ? <Agenda view={view} canEdit={canEdit} onChanged={refresh} fail={fail} /> : null}
-              {wide ? null : <div className="flex flex-col gap-4">{side}</div>}
+              {m.status === "scheduled" && !me.guest ? <SinceLastTime view={view} /> : null}
               {detailsPanel}
+              {wide ? null : <div className="flex flex-col gap-4">{side}</div>}
             </div>
           ) : null}
         </div>
@@ -538,7 +541,7 @@ function Agenda({ view, canEdit, onChanged, fail }: { view: View; canEdit: boole
       <Extras m={m} />
       <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">
         {t("agenda")}
-        <Textarea value={agenda} rows={8} maxLength={5000} placeholder={t("agendaPlaceholder")} onChange={(e) => setAgenda(e.target.value)} onBlur={() => agenda !== (m.agenda ?? "") && save({ agenda: agenda.trim() || null })} className="font-normal" />
+        <Textarea value={agenda} rows={4} maxLength={5000} placeholder={t("agendaPlaceholder")} onChange={(e) => setAgenda(e.target.value)} onBlur={() => agenda !== (m.agenda ?? "") && save({ agenda: agenda.trim() || null })} className="field-sizing-content max-h-[60dvh] font-normal" />
       </label>
       <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">
         {t("placeLabel")}

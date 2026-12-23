@@ -20,8 +20,8 @@ import { FilterBar } from "./FilterBar";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { Kbd } from "@/components/ui/Kbd";
-import { IconAtRisk, IconCalendar, IconChevronDown, IconMenu, IconPlus, IconSearch, IconUpload, IconVideo } from "@/components/ui/icons";
-import { formatDate } from "@/lib/format";
+import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
+import { IconAtRisk, IconCalendar, IconChevronDown, IconChevronLeft, IconChevronRight, IconMenu, IconPlus, IconSearch, IconUpload, IconVideo } from "@/components/ui/icons";
 import type { HomeRails } from "@/server/meetings/home";
 import { deleteMeetingForever, listMeetings, restoreMeeting, searchMeetings } from "@/server/meeting-actions";
 import type { PlatformId } from "@/lib/integrations";
@@ -199,25 +199,20 @@ export function MeetingsHome({
       {g.items.map((m, i) => <MeetingRow key={m.id} m={m} i={start + i} timeZone={ctx.timeZone} now={now} showContext />)}
     </AgendaDay>
   );
-  const showMain = hits === null && !filter.trash;
+  const searching = hits === null && Boolean(q.trim()); // typed, first answer not here yet
+  const showMain = hits === null && !searching && !filter.trash;
   let n = 0;
   const strip = (title: string, items: MeetingListItem[], dated: boolean, tail?: React.ReactNode) =>
     items.length || tail || title === t("today") ? (
-      <section key={title} aria-label={title} className="flex min-w-0 flex-col gap-2">
-        <h2 className="text-sm font-medium text-ink-3">{title}</h2>
-        <div className="pbs-scroll-fade -mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
-          {items.map((m) => (
-            <div key={m.id} className="flex w-[360px] max-w-[85vw] shrink-0 snap-start flex-col gap-1">
-              {dated ? <p className="num px-1 text-xs font-medium text-ink-3">{formatDate(tzAt(m), words.loc, { locale: "en-GB", timeZone: ctx.timeZone }, { weekday: "short", day: "numeric", month: "short" })}</p> : null}
-              <ul className="flex flex-col">
-                <MeetingRow m={m} i={n++} timeZone={ctx.timeZone} now={now} showContext />
-              </ul>
-            </div>
-          ))}
-          {!items.length && !tail ? <p className="px-1 py-3 text-sm text-ink-3">{t("nothingToday")}</p> : null}
-          {tail}
-        </div>
-      </section>
+      <Strip key={title} title={title} count={items.length}>
+        {items.map((m) => (
+          <ul key={m.id} className="flex w-[340px] max-w-[calc(100vw-56px)] shrink-0 snap-start flex-col">
+            <MeetingRow m={m} i={n++} timeZone={ctx.timeZone} now={now} withDate={dated} showContext card />
+          </ul>
+        ))}
+        {!items.length && !tail ? <p className="text-sm text-ink-3">{t("nothingToday")}</p> : null}
+        {tail}
+      </Strip>
     ) : null;
 
   return (
@@ -278,6 +273,15 @@ export function MeetingsHome({
           <div className="min-[1024px]:col-span-full">
             <TrashList items={initial.items} timeZone={ctx.timeZone} onChanged={(m) => (show(m), router.refresh())} />
           </div>
+        ) : searching ? (
+          <SkeletonGroup className="flex max-w-[760px] flex-col gap-5 py-2.5 min-[1024px]:col-span-full">
+            {[38, 52, 30].map((w) => (
+              <div key={w} className="flex flex-col gap-2">
+                <Skeleton className="h-4" w={`${w}%`} />
+                <Skeleton className="h-3.5" w={`${w + 40}%`} />
+              </div>
+            ))}
+          </SkeletonGroup>
         ) : hits !== null ? (
           <div className="min-[1024px]:col-span-full">
             <SearchResults q={q.trim()} hits={hits} error={searchError} timeZone={ctx.timeZone} />
@@ -294,7 +298,7 @@ export function MeetingsHome({
 
               {empty ? (
                 filtered ? (
-                  <p className="py-6 text-base text-ink-2">{t("noMatchFilters")}</p>
+                  <p className="py-2 text-base text-ink-2">{t("noMatchFilters")}</p>
                 ) : (
                   <EmptyState canStart={canStart} />
                 )
@@ -308,7 +312,7 @@ export function MeetingsHome({
                     sections.past.flatMap((g) => g.items),
                     true,
                     page.nextCursor ? (
-                      <div className="flex w-40 shrink-0 snap-start flex-col items-center justify-center gap-2">
+                      <div className="flex w-40 shrink-0 snap-start flex-col items-center justify-center gap-2 rounded-md bg-surface-sunken p-4">
                         <Button onClick={() => void loadMore()} disabled={more.busy}>
                           {more.busy ? t("loading") : t("loadMore")}
                         </Button>
@@ -318,7 +322,7 @@ export function MeetingsHome({
                   )}
                 </>
               )}
-              <Link href="/meetings?trash=1" className="w-fit rounded-xs px-1 text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline">
+              <Link href="/meetings?trash=1" className="w-fit rounded-xs text-sm text-ink-3 underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-(--accent-mark) pointer-coarse:py-3">
                 {t("trash")}
               </Link>
             </div>
@@ -348,6 +352,55 @@ export function MeetingsHome({
       ) : null}
       <UndoStatus status={toast} toast />
     </div>
+  );
+}
+
+/*
+ * One section of the home: a heading and a row that scrolls sideways (Rohit's review, 21 Dec). The row snaps to cards and
+ * fades where it is cut; the two arrows (only when something is off-screen) page it for mouse and keyboard, and
+ * focusing a card scrolls it into view. On phones the row runs to the screen edges and cards start on the page's inset.
+ */
+function Strip({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
+  const t = useTranslations("meetings.home");
+  const ref = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState({ back: false, on: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => {
+      const next = { back: el.scrollLeft > 4, on: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 };
+      setEdge((e) => (e.back === next.back && e.on === next.on ? e : next));
+    };
+    read();
+    el.addEventListener("scroll", read, { passive: true });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => (el.removeEventListener("scroll", read), ro.disconnect());
+  }, [count]);
+  const page = (dir: 1 | -1) => ref.current?.scrollBy({ left: dir * Math.max(240, ref.current.clientWidth - 120), behavior: "smooth" });
+  const arrow = "inline-grid size-7 place-items-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-(--accent-mark) disabled:opacity-30 disabled:hover:bg-transparent pointer-coarse:hidden";
+  return (
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
+      <div className="flex h-7 items-center gap-1">
+        <h2 className="flex-1 text-sm font-medium text-ink-3">
+          {title}
+          {count > 1 ? <span className="num ml-1.5 font-normal text-ink-4">{count}</span> : null}
+        </h2>
+        {edge.back || edge.on ? (
+          <>
+            <button type="button" aria-label={t("stripBack", { section: title })} disabled={!edge.back} onClick={() => page(-1)} className={arrow}>
+              <IconChevronLeft size={14} />
+            </button>
+            <button type="button" aria-label={t("stripOn", { section: title })} disabled={!edge.on} onClick={() => page(1)} className={arrow}>
+              <IconChevronRight size={14} />
+            </button>
+          </>
+        ) : null}
+      </div>
+      <div ref={ref} className="pbs-scroll-fade flex snap-x snap-proximity items-stretch gap-3 overflow-x-auto max-sm:-mx-(--main-px) max-sm:scroll-px-(--main-px) max-sm:px-(--main-px)">
+        {children}
+      </div>
+    </section>
   );
 }
 
@@ -404,13 +457,13 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
   if (error) return <p role="alert" className="text-sm text-danger-ink">{error}</p>;
   if (!hits.length)
     return (
-      <div className="flex flex-col gap-1 py-6" aria-live="polite">
+      <div className="flex flex-col gap-1 py-2" aria-live="polite">
         <p className="text-base text-ink-2">{t("searchNone", { query: q })}</p>
         {/[a-z]/i.test(q) ? <p className="text-sm text-ink-3">{t("hindi")}</p> : null}
       </div>
     );
   return (
-    <ul className="flex max-w-[760px] flex-col" aria-live="polite" aria-label={t("results")}>
+    <ul className="-mx-2 flex max-w-[776px] flex-col gap-0.5" aria-live="polite" aria-label={t("results")}>
       {hits.map((h) => {
         const at = new Date(h.heldAt);
         const where = (h.where === "Transcript" || h.where === "Speaker") && h.atMs !== null ? t("whereAt", { where: t(`where.${h.where}`), time: clock(h.atMs) }) : t(`where.${h.where}`);
@@ -422,8 +475,8 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
                 <span className="min-w-0 flex-1 truncate text-base font-medium text-ink">{meetingTitle(h.title, at, timeZone, words)}</span>
                 <span className="num shrink-0 text-sm text-ink-3">{shortDate(at, timeZone, words.loc)}</span>
               </span>
-              <span className="flex items-baseline gap-2 text-sm">
-                <span className="num shrink-0 rounded-sm bg-accent-soft px-1.5 py-px text-xs font-medium text-accent-text">{where}</span>
+              <span className="flex items-start gap-2 text-sm">
+                <span className="num inline-flex h-5 shrink-0 items-center rounded-full bg-accent-soft px-2 text-xs font-medium text-accent-text">{where}</span>
                 {h.where === "Title" ? null : <span className="line-clamp-2 text-ink-2">{h.snippet}</span>}
               </span>
             </Link>
@@ -438,7 +491,7 @@ function SearchResults({ q, hits, error, timeZone }: { q: string; hits: MeetingS
 function EmptyState({ canStart }: { canStart: boolean }) {
   const t = useTranslations("meetings.home");
   return (
-    <div className="flex flex-col items-start gap-3 py-8">
+    <div className="flex flex-col items-start gap-2 py-2">
       <h2 className="text-md font-semibold text-ink">{canStart ? t("emptyOwn") : t("emptyShared")}</h2>
       {canStart ? null : <p className="max-w-md text-base text-ink-3">{t("emptyHint")}</p>}
     </div>

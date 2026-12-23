@@ -163,6 +163,32 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
         ) : null}
       </div>
 
+      {/* Time zone sits with the time, and the kind of meeting comes before the platform it shows or hides. */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("timeZone")}>
+          {(f) => (
+            <select {...f} value={tz} onChange={(e) => setTz(e.target.value)} className={selectClass}>
+              {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((z) => (
+                <option key={z} value={z}>
+                  {z.replace(/_/g, " ")}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label={t("kindLabel")}>
+          {(f) => (
+            <select {...f} value={kind} onChange={(e) => setKind(e.target.value as MeetingKind)} className={selectClass}>
+              {MEETING_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`kind.${k}`)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      </div>
+
       {kind === "video" ? (
         <>
           <Field label={t("platform")}>{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
@@ -176,19 +202,6 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
       </div>
 
       <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={t("kindLabel")}>
-              {(f) => (
-                <select {...f} value={kind} onChange={(e) => setKind(e.target.value as MeetingKind)} className={selectClass}>
-                  {MEETING_KINDS.map((k) => (
-                    <option key={k} value={k}>
-                      {t(`kind.${k}`)}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
-          </div>
           {kind === "phone" ? <Field label={t("dialIn")}>{(f) => <Input {...f} value={dialIn} maxLength={80} placeholder={t("dialInPlaceholder")} onChange={(e) => setDialIn(e.target.value)} />}</Field> : null}
           {kind !== "video" || platform === "none" ? <Field label={kind === "in_person" ? t("room") : t("placeOptional")}>{(f) => <Input {...f} value={location} maxLength={300} placeholder={t("placePlaceholder")} onChange={(e) => setLocation(e.target.value)} />}</Field> : null}
           <Field label={<span className="inline-flex items-center gap-1">{t("where")} <InfoTip text={contextHint(context, tc)} /></span>}>{(f) => <ContextPicker id={f.id} value={context} onChange={setContext} teamspaces={teamspaces} />}</Field>
@@ -225,17 +238,6 @@ function ScheduleForm({ templates, people, timeZone, platforms, isAdmin, teamspa
               <Field label={<span className="inline-flex items-center gap-1">{t("count")} <InfoTip text={t("countTip", { max: MAX_OCCURRENCES })} /></span>}>{(f) => <Input {...f} type="number" min={2} max={MAX_OCCURRENCES} value={times} onChange={(e) => setTimes(Math.min(MAX_OCCURRENCES, Math.max(2, Number(e.target.value) || 2)))} className="num" />}</Field>
             </div>
           ) : null}
-          <Field label={t("timeZone")}>
-            {(f) => (
-              <select {...f} value={tz} onChange={(e) => setTz(e.target.value)} className={selectClass}>
-                {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map((z) => (
-                  <option key={z} value={z}>
-                    {z.replace(/_/g, " ")}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
           {video ? (
             <label title={notetaker.name} className="flex w-fit items-center gap-2 text-ink-2">
               <IconNotetaker size={18} />

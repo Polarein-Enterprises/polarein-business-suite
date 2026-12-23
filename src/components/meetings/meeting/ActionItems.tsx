@@ -12,7 +12,8 @@ import { addActionItem, listActionItems, listTaskTargets, sendActionItems, setAc
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconPlus, IconWarning } from "@/components/ui/icons";
+import { checkClass, selectClass } from "@/components/ui/Input";
+import { IconArrowUpRight, IconCheck, IconPlus, IconWarning } from "@/components/ui/icons";
 import { Chips } from "./Summary";
 import { ReviewTasks } from "./ReviewTasks";
 import { TargetDialog } from "@/components/settings/meetings/TaskTargets";
@@ -62,95 +63,104 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
     const off = !canEdit || isSent || item.status === "dismissed";
     const owners = view.attendees.filter((a) => a.userId);
     return (
-      <li key={item.id} className={cx("flex flex-wrap items-start gap-x-2 gap-y-1 border-b border-line-faint py-2", item.status === "dismissed" && "opacity-60")}>
-        <input
-          type="checkbox"
-          aria-label={t("doneNamed", { text: item.text })}
-          title={t("done")}
-          disabled={!canEdit}
-          checked={Boolean(item.doneAt)}
-          onChange={(e) => void tick(item.id, e.target.checked)}
-          className="mt-2 size-4 rounded-full accent-(--color-accent)"
-        />
-        <input
-          type="checkbox"
-          aria-label={t("selectNamed", { text: item.text })}
-          title={t("selectToSend")}
+      <li key={item.id} className={cx("grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2 border-b border-line-faint py-2.5", item.status === "dismissed" && "opacity-60")}>
+        {/* Two ticks that mean different things: the round one on the left is "done", the square one on the right picks the row for sending. */}
+        <label title={t("done")} className={cx("flex h-8 w-6 items-center", canEdit ? "cursor-pointer" : "opacity-50")}>
+          <input type="checkbox" aria-label={t("doneNamed", { text: item.text })} disabled={!canEdit} checked={Boolean(item.doneAt)} onChange={(e) => void tick(item.id, e.target.checked)} className="peer sr-only" />
+          <span className="grid size-[18px] place-items-center rounded-full border border-line-strong text-transparent transition-colors peer-checked:border-accent peer-checked:bg-accent peer-checked:text-accent-ink peer-focus-visible:outline-3 peer-focus-visible:outline-(--accent-ring) peer-enabled:hover:border-accent">
+            <IconCheck size={12} />
+          </span>
+        </label>
+        <textarea
+          defaultValue={item.text}
+          key={item.text}
           disabled={off}
-          checked={picked.has(item.id)}
-          onChange={(e) => setPicked((s) => (e.target.checked ? new Set(s).add(item.id) : new Set([...s].filter((x) => x !== item.id))))}
-          className="mt-2 accent-(--color-accent)"
+          rows={1}
+          maxLength={300}
+          aria-label={t("item")}
+          onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== item.text && void patch(item.id, { text: e.target.value.trim() })}
+          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), e.currentTarget.blur())}
+          className={cx(cell, "field-sizing-content h-auto min-h-8 w-full resize-none py-1.5 text-base leading-5 font-medium", item.doneAt && "text-ink-3 line-through")}
         />
-        <div className="flex min-w-0 flex-1 basis-64 flex-col">
+        <label title={t("selectToSend")} className={cx("flex h-8 w-6 items-center justify-end", off ? "opacity-40" : "cursor-pointer")}>
           <input
-            defaultValue={item.text}
-            key={item.text}
+            type="checkbox"
+            aria-label={t("selectNamed", { text: item.text })}
             disabled={off}
-            maxLength={300}
-            aria-label={t("item")}
-            onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== item.text && void patch(item.id, { text: e.target.value.trim() })}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            className={cx(cell, "w-full text-base", item.doneAt && "text-ink-3 line-through")}
+            checked={picked.has(item.id)}
+            onChange={(e) => setPicked((s) => (e.target.checked ? new Set(s).add(item.id) : new Set([...s].filter((x) => x !== item.id))))}
+            className={checkClass}
           />
-          <span className="flex flex-wrap items-center gap-x-2 px-1.5 text-xs text-ink-3">
-            {item.source === "ai" ? t("fromNotes") : t("byHand")}
-            {item.priority ? <span className="capitalize">· {["low", "medium", "high", "urgent"].includes(item.priority) ? t(`priority.${item.priority}`) : item.priority}</span> : null}
+        </label>
+        {/* Under the text: where it came from, then owner and date, then the one action. On a phone the owner and date take their own line. */}
+        <div className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 gap-y-1 pl-1.5 text-xs text-ink-3">
+            <span className="whitespace-nowrap">
+              {item.source === "ai" ? t("fromNotes") : t("byHand")}
+              {item.priority ? <span className="capitalize"> · {["low", "medium", "high", "urgent"].includes(item.priority) ? t(`priority.${item.priority}`) : item.priority}</span> : null}
+            </span>
             {item.status === "suggested" ? <span className="text-warning-ink">{t("suggested")}</span> : null}
             <Chips ids={item.sourceSegmentIds} startOf={startOf} onJump={onJump} />
+            {item.dueText ? <span>{t("quoted", { text: item.dueText })}</span> : null}
+            {item.dueDate && item.dueDate < heldOn ? <span className="flex items-center gap-1 text-warning-ink"><IconWarning size={12} />{t("beforeMeeting")}</span> : null}
             {item.sendError && !isSent ? <span className="text-danger-ink">{item.sendError}</span> : null}
           </span>
-        </div>
-        <select
-          aria-label={t("owner")}
-          disabled={off}
-          value={item.ownerUserId ?? ""}
-          onChange={(e) => void patch(item.id, e.target.value ? { ownerUserId: e.target.value, ownerName: people.find((p) => p.id === e.target.value)?.name ?? null } : { ownerUserId: null, ownerName: null })}
-          className={cx(cell, "w-40", !item.ownerUserId && item.ownerName && "text-warning-ink")}
-        >
-          <option value="">{item.ownerName && !item.ownerUserId ? t("pickWho", { name: item.ownerName }) : t("noOwner")}</option>
-          {owners.map((a) => <option key={a.userId!} value={a.userId!}>{a.name}</option>)}
-          {people.filter((p) => !owners.some((a) => a.userId === p.id)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <span className="flex flex-col">
-          <input
-            type="date"
-            aria-label={t("due")}
-            disabled={off}
-            value={item.dueDate ?? ""}
-            onChange={(e) => void patch(item.id, { dueDate: e.target.value || null })}
-            className={cx(cell, "w-36 num")}
-          />
-          {item.dueText ? <span className="px-1.5 text-xs text-ink-3">{t("quoted", { text: item.dueText })}</span> : null}
-          {item.dueDate && item.dueDate < heldOn ? <span className="flex items-center gap-1 px-1.5 text-xs text-warning-ink"><IconWarning size={12} />{t("beforeMeeting")}</span> : null}
-        </span>
-        <span className="flex h-8 w-32 items-center justify-end gap-1 text-sm">
-          {isSent ? (
-            taskClosed && !taskDeleted ? (
-              <span className="text-ink-3">{t("taskCreated")}</span>
-            ) : item.taskRowId && !taskDeleted ? (
-              <Link href={`/p/${item.taskRowId}`} className="flex items-center gap-1 rounded-xs text-accent-text hover:underline" title={taskTitle ?? undefined}>
-                {t("openTask")} <IconArrowUpRight size={12} />
-              </Link>
+          <span className="order-3 flex min-w-0 basis-full items-center gap-1 sm:order-2 sm:basis-auto">
+            <select
+              aria-label={t("owner")}
+              title={t("owner")}
+              disabled={off}
+              value={item.ownerUserId ?? ""}
+              onChange={(e) => void patch(item.id, e.target.value ? { ownerUserId: e.target.value, ownerName: people.find((p) => p.id === e.target.value)?.name ?? null } : { ownerUserId: null, ownerName: null })}
+              className={cx(cell, "min-w-0 flex-1 sm:w-36 sm:flex-none", !item.ownerUserId && "text-ink-3", !item.ownerUserId && item.ownerName && "text-warning-ink")}
+            >
+              <option value="">{item.ownerName && !item.ownerUserId ? t("pickWho", { name: item.ownerName }) : t("noOwner")}</option>
+              {owners.map((a) => <option key={a.userId!} value={a.userId!}>{a.name}</option>)}
+              {people.filter((p) => !owners.some((a) => a.userId === p.id)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            {/* An empty date reads "No date", not the browser's mm/dd/yyyy; the field itself shows once it has the focus. */}
+            <span className="group/due relative flex min-w-0 flex-1 sm:flex-none">
+              <input
+                type="date"
+                aria-label={t("due")}
+                title={t("due")}
+                disabled={off}
+                value={item.dueDate ?? ""}
+                onChange={(e) => void patch(item.id, { dueDate: e.target.value || null })}
+                className={cx(cell, "w-full min-w-0 num sm:w-36", !item.dueDate && "[&:not(:focus)]:text-transparent")}
+              />
+              {item.dueDate ? null : <span aria-hidden className="pointer-events-none absolute inset-y-0 left-1.5 flex items-center text-sm text-ink-3 group-focus-within/due:hidden pointer-coarse:text-base">{t("noDue")}</span>}
+            </span>
+          </span>
+          <span className="order-2 flex h-8 shrink-0 items-center justify-end gap-2 text-sm whitespace-nowrap sm:order-3 sm:min-w-24">
+            {isSent ? (
+              taskClosed && !taskDeleted ? (
+                <span className="text-ink-3">{t("taskCreated")}</span>
+              ) : item.taskRowId && !taskDeleted ? (
+                <Link href={`/p/${item.taskRowId}`} className="flex items-center gap-1 rounded-xs text-accent-text hover:underline" title={taskTitle ?? undefined}>
+                  {t("openTask")} <IconArrowUpRight size={12} />
+                </Link>
+              ) : (
+                <span className="text-ink-3">{t("removed")}</span>
+              )
+            ) : canEdit ? (
+              <Button size="sm" variant="ghost" className="-mr-2 text-ink-3" onClick={() => void patch(item.id, { status: item.status === "dismissed" ? "proposed" : "dismissed" })}>
+                {item.status === "dismissed" ? t("restore") : t("dismiss")}
+              </Button>
             ) : (
-              <span className="text-ink-3">{t("removed")}</span>
-            )
-          ) : canEdit ? (
-            <Button size="sm" variant="ghost" onClick={() => void patch(item.id, { status: item.status === "dismissed" ? "proposed" : "dismissed" })}>
-              {item.status === "dismissed" ? t("restore") : t("dismiss")}
-            </Button>
-          ) : (
-            <span className="text-ink-3">{t("proposed")}</span>
-          )}
-          {isSent ? <span className="ml-1 rounded-full bg-success-soft px-1.5 text-xs text-success-ink">{t("sent")}</span> : null}
-        </span>
+              <span className="text-ink-3">{t("proposed")}</span>
+            )}
+            {isSent ? <span className="inline-flex h-5 items-center rounded-full bg-success-soft px-2 text-xs font-medium text-success-ink">{t("sent")}</span> : null}
+          </span>
+        </div>
       </li>
     );
   };
 
   return (
     <section aria-label={t("title")} className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold text-ink">{t("title")}</h2>
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
+        <h2 className="mr-2 text-lg font-semibold text-ink">{t("title")}</h2>
         <span className="mr-auto text-sm text-ink-3 num">{live.length ? t("sentOf", { sent, total: live.length }) : ""}</span>
         {canEdit ? (
           <>
@@ -158,14 +168,15 @@ export function ActionItems({ view, isAdmin, people, startOf, onJump, notify, fa
             <Button size="sm" variant="ghost" disabled={!sendable.length} onClick={() => (picked.size || setPicked(new Set(sendable.map((r) => r.item.id))), setSendOpen(true))}>
               {t("oneTable")}
             </Button>
-            <Button size="sm" variant="primary" disabled={!live.some((r) => r.item.status !== "sent")} onClick={() => setReviewOpen(true)}>
+            {/* Nothing left to send: the button stays, quiet. */}
+            <Button size="sm" variant={live.some((r) => r.item.status !== "sent") ? "primary" : "secondary"} className="ml-1" disabled={!live.some((r) => r.item.status !== "sent")} onClick={() => setReviewOpen(true)}>
               {t("review")}
             </Button>
           </>
         ) : null}
       </div>
-      {!live.length ? <p className="text-sm text-ink-3">{t("none", { found: view.meeting.summaryStatus === "ready" ? "yes" : "no" })}</p> : null}
-      <ul className="flex flex-col">{live.map(renderRow)}</ul>
+      {!live.length ? <p className="py-6 text-center text-sm text-ink-3">{t("none", { found: view.meeting.summaryStatus === "ready" ? "yes" : "no" })}</p> : null}
+      <ul className="flex flex-col border-t border-line-faint">{live.map(renderRow)}</ul>
       {dismissed.length ? (
         <div>
           <button type="button" className="rounded-xs text-sm text-ink-3 hover:text-ink" aria-expanded={showDismissed} onClick={() => setShowDismissed(!showDismissed)}>
@@ -241,7 +252,7 @@ function SendDialog({ view, isAdmin, rows, picked, setPicked, onClose, onSent, f
           <div className="flex items-end gap-2">
             <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm text-ink-3">
               {t("destination")}
-              <select value={targetId} onChange={(e) => setTargetId(e.target.value)} className="h-8 rounded-sm border border-line-input bg-field px-2 text-sm text-ink">
+              <select value={targetId} onChange={(e) => setTargetId(e.target.value)} className={selectClass}>
               {targets.map((x) => (
                 <option key={x.id} value={x.id} disabled={!x.canAdd}>
                   {t("option", { name: x.name, table: x.tableTitle })}{x.canAdd ? "" : t("cannotAdd")}
@@ -269,7 +280,7 @@ function SendDialog({ view, isAdmin, rows, picked, setPicked, onClose, onSent, f
         <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto">
           {rows.map(({ item }) => (
             <li key={item.id} className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-1 accent-(--color-accent)" checked={picked.has(item.id)} aria-label={t("sendNamed", { text: item.text })} onChange={(e) => setPicked(e.target.checked ? new Set(picked).add(item.id) : new Set([...picked].filter((x) => x !== item.id)))} />
+              <input type="checkbox" className={cx(checkClass, "mt-0.5")} checked={picked.has(item.id)} aria-label={t("sendNamed", { text: item.text })} onChange={(e) => setPicked(e.target.checked ? new Set(picked).add(item.id) : new Set([...picked].filter((x) => x !== item.id)))} />
               <span className="min-w-0 flex-1">
                 {item.text}
                 {!item.ownerUserId ? <span className="ml-1.5 text-xs text-warning-ink">{t("noOwner")}</span> : null}

@@ -96,7 +96,7 @@ export function Summary({ view, userName, font, onChanged, fail }: { view: View;
       ) : null}
       {s && canWrite && !pending ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
+          <Button size="sm" variant={changed ? "secondary" : "ghost"} className={changed ? undefined : "-ml-2.5"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
             {t("regenerate")}
           </Button>
           <select
@@ -110,7 +110,7 @@ export function Summary({ view, userName, font, onChanged, fail }: { view: View;
               if (view.notesEdited) setConfirmRegen(true);
               else void regenerate("regenerate", lang);
             }}
-            className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm pointer-coarse:h-11"
+            className="h-7 rounded-sm border border-line-input bg-field px-1.5 text-sm text-ink-2 transition-colors hover:text-ink focus-visible:border-accent pointer-coarse:h-11"
           >
             <option value="en">{tl("en")}</option>
             <option value="hi">{tl("hi")}</option>

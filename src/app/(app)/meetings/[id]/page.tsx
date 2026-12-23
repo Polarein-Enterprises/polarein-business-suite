@@ -7,6 +7,7 @@ import { db, schema } from "@/server/db";
 import { workspacePeople } from "@/server/databases";
 import { MeetingError } from "@/server/meetings/core";
 import { getMeeting } from "@/server/meetings/service";
+import { getMyGoogleStatus } from "@/server/google/connection";
 import { teamspaceChoices } from "@/server/meetings/home";
 import { consentFor } from "@/lib/meetings/settings";
 import { workspaceMeta } from "@/server/meetings/core";
@@ -41,7 +42,10 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const [teamspaces, { settings }, ws] = await Promise.all([teamspaceChoices(user), workspaceMeta(user.workspaceId), getWorkspace(user.workspaceId)]);
   const mine = resolveSettings(DEFAULTS, ws?.settings, user.settings);
   const [notesFont, exportTranscript] = (["meetings.notesFont", "meetings.exportTranscript"] as const).map((k) => mine[k] ?? DEFAULTS[k]);
-  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin, guest: user.role === "guest", notesFont, exportTranscript }} teamspaces={teamspaces} consentText={consentFor(settings)} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200), tab: /^[a-z]{4,12}$/.test(tab) ? tab : null }} />;
+  // Nothing Google-only is shown to someone who never connected Google (22 Dec 2026). A connection that needs renewing keeps the row: the server says "Reconnect".
+  const g = user.role === "guest" ? null : await getMyGoogleStatus(user.workspaceId, user.id);
+  const google = !g || g.state === "disconnected" ? "off" : g.state === "connected" && !g.caps?.driveWrite ? "allow" : "on";
+  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin, guest: user.role === "guest", notesFont, exportTranscript, google }} teamspaces={teamspaces} consentText={consentFor(settings)} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200), tab: /^[a-z]{4,12}$/.test(tab) ? tab : null }} />;
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {

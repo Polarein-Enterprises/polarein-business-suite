@@ -53,7 +53,13 @@ export function AttendeePicker({ people, value, onChange }: { people: Person[]; 
       <Popover
         open={open}
         onOpenChange={setOpen}
-        className="w-80 p-1"
+        // Never taller than the room the popover has: the whole panel scrolls, so "outside the firm" stays reachable.
+        className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain p-1"
+        // The search field, not "Add everyone": typing a name and pressing Enter must never invite the whole firm.
+        onOpenAutoFocus={(e) => {
+          const search = (e.currentTarget as HTMLElement).querySelector("input");
+          if (search) (e.preventDefault(), search.focus());
+        }}
         trigger={
           <Button size="sm" variant="ghost" icon={<IconUserPlus size={14} />}>
             {value.length ? t("add") : t("addAttendees")}

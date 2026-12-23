@@ -14,6 +14,14 @@
     "exportMarkdown": "Export Markdown",
     "exportWord": "Export Word",
     "exportPdf": "Export PDF…",
+    "exportGoogleDoc": "Export Google Doc",
+    "allowDrive": "Allow saving to Drive",
+    "googleDocSaving": "Saving to Google Docs…",
+    "googleDocOpen": "Open the Google Doc",
+    "googleDocOpenShort": "Open",
+    "googleDocSaved": "Saved to Google Docs",
+    "googleDocUpdated": "Google Doc updated",
+    "googleDocCopy": "The earlier Google Doc was edited, so a new one was made",
     "history": "Version history",
     "addedTo": "Added to {title}",
     "theProjectPage": "the project page",
@@ -145,7 +153,21 @@
     "input": "Ask your meetings",
     "asking": "Asking…",
     "ask": "Ask",
-    "at": " at {time}"
+    "at": " at {time}",
+    "kind": {
+      "transcript": "Transcript",
+      "summary": "Summary",
+      "keypoint": "Key point",
+      "decision": "Decision",
+      "question": "Open question",
+      "discussion": "Discussion",
+      "action": "Action item"
+    },
+    "state": {
+      "open": "Open",
+      "sent": "Sent to tasks",
+      "done": "Done"
+    }
   },
   "filters": {
     "label": "Filters",
@@ -228,6 +250,8 @@
     "upcoming": "Upcoming",
     "past": "Past",
     "nothingToday": "Nothing today.",
+    "stripBack": "{section}: earlier cards",
+    "stripOn": "{section}: more cards",
     "view": "Meetings view",
     "list": "List",
     "calendar": "Calendar",
@@ -610,6 +634,7 @@
     "pickWho": "{name} (pick who)",
     "noOwner": "No owner",
     "due": "Due date",
+    "noDue": "No date",
     "quoted": "“{text}”",
     "beforeMeeting": "Before the meeting",
     "openTask": "Open task",
@@ -673,6 +698,7 @@
     "pickWho": "{name} (pick who)",
     "noAssignee": "No assignee",
     "due": "Due date",
+    "noDue": "No date",
     "priorityLabel": "Priority",
     "noPriority": "No priority",
     "priority": {
@@ -692,7 +718,14 @@
     "askMember": "Ask a member to create one.",
     "tableFor": "Task table for {name}",
     "useAnother": "Use another table…",
-    "untitled": "Untitled"
+    "untitled": "Untitled",
+    "already": "Already a task: {title}",
+    "alreadyFor": "Task that is already there for {text}",
+    "updateIt": "Update it",
+    "makeNew": "Make a new one",
+    "moveDue": "Move the due date to {date}",
+    "update": "{count, plural, one {Update {count} task} other {Update {count} tasks}}",
+    "updatedN": "{count, plural, one {{count} task} other {{count} tasks}} updated"
   },
   "language": {
     "en": "English",
@@ -805,6 +838,15 @@
     "callNoAudio": "No sound in that share. Pick the call's Chrome tab and tick Also share tab audio.",
     "unsupported": "This browser can't record audio. Try Chrome, Edge or Safari.",
     "insecure": "The microphone only works over a secure address. Open PBS with https, or with localhost on the computer it runs on."
+  },
+  "brief": {
+    "title": "Since last time",
+    "untitled": "Untitled meeting",
+    "open": "Still open",
+    "decided": "Decided",
+    "questions": "Questions",
+    "due": "Due {date}",
+    "overdue": "Overdue since {date}"
   },
   "planned": {
     "reschedule": "Reschedule",

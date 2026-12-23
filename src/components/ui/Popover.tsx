@@ -18,15 +18,18 @@ export interface PopoverProps {
   anchorOnly?: boolean;
   /** The panel's accessible name. */
   label?: string;
+  /** What gets the focus when it opens. Without it, the first control. */
+  onOpenAutoFocus?: (e: Event) => void;
 }
 
-export function Popover({ trigger, children, side = "bottom", align = "start", className, anchorOnly, label, ...root }: PopoverProps) {
+export function Popover({ trigger, children, side = "bottom", align = "start", className, anchorOnly, label, onOpenAutoFocus, ...root }: PopoverProps) {
   return (
     <RP.Root {...root}>
       {anchorOnly ? <RP.Anchor asChild>{trigger}</RP.Anchor> : <RP.Trigger asChild>{trigger}</RP.Trigger>}
       <RP.Portal>
         <RP.Content
           aria-label={label}
+          onOpenAutoFocus={onOpenAutoFocus}
           side={side}
           align={align}
           sideOffset={6}

@@ -40,10 +40,14 @@ export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: ()
     if (r !== undefined) onChanged();
   };
   return (
-    <section aria-label={n.name} className="flex flex-col gap-2 rounded-md border border-line bg-surface-raised p-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <section aria-label={n.name} className="flex flex-col gap-3 rounded-md border border-line bg-surface-raised p-4">
+      {/* The switch sits on the title's line; the state and the buttons that act on it share the line under it. */}
+      <div className="flex min-h-7 items-center gap-2">
         <IconNotetaker size={18} className="shrink-0 text-ink-3" />
-        <span className="text-sm font-medium text-ink">{n.name}</span>
+        <h3 className="min-w-0 flex-1 truncate text-md font-semibold text-ink">{n.name}</h3>
+        {canEdit && open ? <Switch checked={n.enabled} disabled={busy} aria-label={t("joins", { name: n.name })} onChange={(e) => void run(() => setNotetaker(view.id, e.target.checked))} /> : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 empty:hidden">
         {n.label ? (
           <span role="status" className="flex items-center gap-1.5 text-sm text-ink-2">
             <span aria-hidden className={cx("size-2 rounded-full", TONE[n.state!])} />
@@ -54,12 +58,9 @@ export function Notetaker({ view, onChanged, fail }: { view: View; onChanged: ()
         ) : view.meeting.status === "scheduled" ? (
           <span className="text-sm text-ink-3">{view.meeting.options.autoTranscribe ? t("joinsAt", { time: fmtTime(view.meeting.heldAt, view.timeZone, loc) }) : t("joinsBefore")}</span>
         ) : null}
-        <span className="ml-auto flex items-center gap-2">
-          {n.canRemove && canEdit ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => removeNotetaker(view.id))}>{t("remove")}</Button> : null}
-          {n.canRetry && canEdit && n.state && n.state !== "skipped" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>{t("retry")}</Button> : null}
-          {n.canRetry && canEdit && !n.state && live ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>{t("sendNow")}</Button> : null}
-          {canEdit && open ? <Switch checked={n.enabled} disabled={busy} aria-label={t("joins", { name: n.name })} onChange={(e) => void run(() => setNotetaker(view.id, e.target.checked))} /> : null}
-        </span>
+        {n.canRemove && canEdit ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => removeNotetaker(view.id))}>{t("remove")}</Button> : null}
+        {n.canRetry && canEdit && n.state && n.state !== "skipped" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>{t("retry")}</Button> : null}
+        {n.canRetry && canEdit && !n.state && live ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => retryNotetaker(view.id))}>{t("sendNow")}</Button> : null}
       </div>
       {n.error && n.state === "failed" ? <p role="alert" className="text-sm text-danger-ink">{n.error}</p> : null}
       {n.announcedAt ? <p className="text-sm text-ink-3">{t("announced", { time: fmtTime(n.announcedAt, view.timeZone, loc) })}</p> : null}

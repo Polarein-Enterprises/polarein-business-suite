@@ -8,11 +8,14 @@ import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { clock } from "@/lib/meetings/transcript";
+import { formatDate } from "@/lib/format";
+import { useUserLocale } from "@/i18n/user-locale";
 import { askMeetings } from "@/server/meeting-actions";
 import type { AskResult } from "@/server/meetings/ask";
 
 export function AskBox({ meetingId }: { meetingId?: string } = {}) {
   const t = useTranslations("meetings.ask");
+  const loc = useUserLocale();
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<AskResult | null>(null);
@@ -50,6 +53,7 @@ export function AskBox({ meetingId }: { meetingId?: string } = {}) {
                     <Link href={s.segmentId ? `/meetings/${s.meetingId}?seg=${s.segmentId}` : `/meetings/${s.meetingId}`} className="min-w-0 text-ink-2 hover:text-ink hover:underline">
                       <span className="font-medium">{s.title}</span>
                       {s.atMs !== null ? <span className="num text-ink-3">{t("at", { time: clock(s.atMs) })}</span> : null}
+                      <span className="block text-xs text-ink-3">{[t(`kind.${s.kind}`), formatDate(s.day, loc, { locale: "en-GB", timeZone: "UTC" }, { day: "numeric", month: "short", year: "numeric" }), s.kind === "action" && s.state ? t(`state.${s.state}`) : null, s.owner, s.due].filter(Boolean).join(" · ")}</span>
                       <span className="line-clamp-2 block text-ink-3">{s.text}</span>
                     </Link>
                   </li>

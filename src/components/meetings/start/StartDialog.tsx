@@ -46,7 +46,7 @@ export type MeetingFormContext = { templates: TemplateOption[]; people: Person[]
 export const selectClass = cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8");
 export const checkboxClass = "mt-0.5 size-4 shrink-0 accent-(--accent)";
 /** Footer that stays at the bottom of the scrolling dialog (Dialog pads p-6, p-5 on phones). */
-export const stickyFooter = "sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-line bg-overlay px-5 py-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6";
+export const stickyFooter = "sticky -bottom-5 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-line bg-overlay px-5 py-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6 pointer-coarse:[&_button]:h-11 pointer-coarse:[&_button[type=submit]]:min-w-28";
 
 /** A small (i) whose text lives in a tooltip, for help that would otherwise be a line under a field. */
 export { InfoTip };
@@ -177,13 +177,6 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
     <form onSubmit={start} className="flex flex-col gap-4">
       <Input aria-label={t("titleLabel")} placeholder={t("titleLabel")} value={shownTitle} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
 
-      {mode === "online" ? (
-      <div className="flex flex-col gap-1.5">
-        <Field label={t("videoLink")}>{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
-        {platform === "other" ? <Field label={t("meetingLink")}>{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
-      </div>
-      ) : null}
-
       <fieldset className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <Segmented
@@ -197,8 +190,14 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
           />
           {mode === "online" ? <InfoTip text={t("captureHelp")} /> : null}
         </div>
-        
       </fieldset>
+
+      {mode === "online" ? (
+      <div className="flex flex-col gap-4">
+        <Field label={t("videoLink")}>{(f) => <div className="flex flex-col items-start gap-2"><PlatformSelect {...f} value={platform} onChange={onPlatform} platforms={platforms} /><PlatformNote choice={platform} platforms={platforms} isAdmin={isAdmin} /></div>}</Field>
+        {platform === "other" ? <Field label={t("meetingLink")}>{(f) => <Input {...f} value={customUrl} maxLength={1000} placeholder="https://" onChange={(e) => setCustomUrl(e.target.value)} />}</Field> : null}
+      </div>
+      ) : null}
 
       <div className="flex flex-col gap-1.5">
         <span className="text-sm font-medium text-ink-2">{t("attendees")}</span>
@@ -218,7 +217,7 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
           <Switch checked={bot} onChange={(e) => setBot(e.target.checked)} aria-label={notetaker.name} />
         </label>
       ) : null}
-      <label title={consentText} className="flex cursor-pointer items-start gap-2.5 text-sm font-medium text-ink">
+      <label title={consentText} className="flex cursor-pointer items-start gap-2.5 rounded-md border border-line bg-surface p-3 text-sm font-medium text-ink">
         <input type="checkbox" required className={checkboxClass} checked={consent} onChange={(e) => setConsent(e.target.checked)} />
         {t("consent")}
       </label>

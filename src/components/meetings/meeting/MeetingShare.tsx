@@ -210,8 +210,9 @@ function ShareRow({ r, today, cap, busy, onLevel, onScope, onEnds, onRemove, onP
   const levels = LEVELS.filter((l) => !r.guest || RANK[l] <= RANK[cap]);
   return (
     <div className="flex flex-col">
-      <div className="flex min-h-9 flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm text-ink max-sm:basis-full">
+      {/* Phone: the name and Remove on one line, the access and what they see under the name. */}
+      <div className="flex min-h-9 flex-wrap items-center gap-x-2">
+        <span className="min-w-0 flex-1 truncate text-sm text-ink">
           <span className="mr-2.5 inline-grid size-6 place-items-center align-middle text-ink-3" role="img" aria-label={t(`kind.${r.kind}`)}>
             {r.kind === "user" ? <Avatar name={r.name} /> : r.kind === "team" ? <IconUsers size={16} /> : <IconWorkspace size={16} />}
           </span>
@@ -219,29 +220,31 @@ function ShareRow({ r, today, cap, busy, onLevel, onScope, onEnds, onRemove, onP
           {r.guest ? <span className="ml-1.5 rounded-full bg-surface-sunken px-1.5 py-0.5 text-xs text-ink-2">{t("client")}</span> : null}
           {r.kind !== "user" ? <span className="ml-1.5 text-xs text-ink-3">{t(`kind.${r.kind}`)} · {t("members", { count: r.members ?? "", who: t("member", { count: r.members ?? 0 }) })}</span> : null}
         </span>
-        <select aria-label={t("accessFor", { name: r.name })} value={r.level} disabled={busy} onChange={(e) => onLevel(e.target.value as Row["level"])} className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm pointer-coarse:h-11">
+        <span className="order-3 flex basis-full items-center gap-2 pb-1 pl-8.5 sm:order-none sm:basis-auto sm:pb-0 sm:pl-0">
+        <select aria-label={t("accessFor", { name: r.name })} value={r.level} disabled={busy} onChange={(e) => onLevel(e.target.value as Row["level"])} className="h-7 rounded-sm border border-line-input bg-field px-1.5 text-sm text-ink pointer-coarse:h-11">
           {levels.map((l) => <option key={l} value={l}>{t(`level.${l}`)}</option>)}
           {!levels.includes(r.level as (typeof LEVELS)[number]) ? <option value={r.level}>{t(`level.${r.level}`)}</option> : null}
         </select>
         <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={more} onClick={() => setMore(!more)}>{more ? t("hide") : t("whatSee")}</Button>
-        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={busy} onClick={onRemove}>{t("remove")}</Button>
+        </span>
+        <Button size="sm" variant="ghost" className="order-2 -mr-2.5 text-ink-3 sm:order-none pointer-coarse:min-h-11" disabled={busy} onClick={onRemove}>{t("remove")}</Button>
       </div>
       {more ? (
         <fieldset className="flex flex-col gap-1.5 pb-2 pl-8.5">
           <legend className="sr-only">{t("canSee", { name: r.name })}</legend>
           <span className="text-xs text-ink-3">{t("summaryAlways")}</span>
-          <span className="flex flex-wrap gap-x-3 gap-y-1">
+          <span className="flex flex-wrap gap-x-4 gap-y-1">
             {PARTS.map((k) => (
-              <label key={k} className="flex min-h-6 items-center gap-1.5 text-sm text-ink-2 pointer-coarse:min-h-11">
-                <input type="checkbox" checked={r.scope[k]} disabled={busy} onChange={(e) => onScope(k, e.target.checked)} className="accent-(--color-accent)" />
+              <label key={k} className="flex min-h-6 items-center gap-2 text-sm text-ink-2 pointer-coarse:min-h-11">
+                <input type="checkbox" checked={r.scope[k]} disabled={busy} onChange={(e) => onScope(k, e.target.checked)} className="size-4 shrink-0 accent-(--color-accent)" />
                 {t(`part.${k}`)}
               </label>
             ))}
           </span>
           <span className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-1.5 text-sm text-ink-2">
+            <label className="flex items-center gap-2 text-sm text-ink-2">
               {t("endsOn")}
-              <input type="date" aria-label={t("endDate", { name: r.name })} value={r.expiresOn ?? ""} min={today} onChange={(e) => onEnds(e.target.value)} className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm pointer-coarse:h-11" />
+              <input type="date" aria-label={t("endDate", { name: r.name })} value={r.expiresOn ?? ""} min={today} onChange={(e) => onEnds(e.target.value)} className="h-7 rounded-sm border border-line-input bg-field px-1.5 text-sm text-ink num pointer-coarse:h-11" />
             </label>
             {r.guest ? <Button size="sm" variant="ghost" onClick={onPreview}>{t("viewAs", { name: r.name })}</Button> : null}
           </span>
@@ -405,7 +408,7 @@ function SharePicker({ view, font, picker, targets, shared, access, busy, refuse
           {mail ? <Button size="sm" variant="ghost" aria-expanded={Boolean(pictures)} className="pointer-coarse:min-h-11" onClick={showMail}>{pictures ? t("hidePreview") : t("previewMail")}</Button> : null}
           <span className="ml-auto flex items-center gap-2">
             {sharing ? (
-              <select aria-label={t("accessLevel")} title={sel.some((o) => o.guest) ? t("clientHint", { level: t(`level.${picker.clientMaxLevel}`) }) : undefined} value={level} onChange={(e) => setWanted(e.target.value as Access)} className="h-8 rounded-sm border border-line-input bg-surface px-1.5 text-sm pointer-coarse:h-11">
+              <select aria-label={t("accessLevel")} title={sel.some((o) => o.guest) ? t("clientHint", { level: t(`level.${picker.clientMaxLevel}`) }) : undefined} value={level} onChange={(e) => setWanted(e.target.value as Access)} className="h-8 rounded-sm border border-line-input bg-field px-1.5 text-sm text-ink pointer-coarse:h-11">
                 {levels.map((l) => <option key={l} value={l}>{t(`level.${l}`)}</option>)}
               </select>
             ) : null}

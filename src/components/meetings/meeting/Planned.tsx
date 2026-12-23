@@ -3,8 +3,10 @@
 /*
  * 7.3 Planned meetings on their page: Reschedule (date, start, length) and Begin recording (consent first, as Start).
  * The microphone is asked for before beginScheduledMeeting, so a refusal leaves the meeting planned.
+ * "Since last time": what the earlier meetings of this kind left open, read after the page is shown.
  */
 import { useEffect, useId, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/Button";
@@ -12,12 +14,14 @@ import { Dialog, DialogClose } from "@/components/ui/Dialog";
 import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconAtRisk } from "@/components/ui/icons";
-import { beginScheduledMeeting, updateMeetingDetails } from "@/server/meeting-actions";
+import { beginScheduledMeeting, meetingBrief, updateMeetingDetails } from "@/server/meeting-actions";
+import type { BriefPoint, MeetingBrief } from "@/server/meetings/brief";
+import { useUserLocale } from "@/i18n/user-locale";
 import { acquireCapture, hasMicrophone, NO_MIC, setPendingCapture, type CaptureMode } from "../live/capture";
 import { useCaptureText } from "../live/captureText";
 import { dayKey } from "../list/group";
 import { zonedToUtc } from "../list/sections";
-import { act, type View } from "./shared";
+import { act, fmtDate, type View } from "./shared";
 import { useErrorText } from "@/components/ui/useErrorText";
 
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180];
@@ -176,5 +180,72 @@ function BeginForm({ view, consentText, onDone }: { view: View; consentText: str
         </Button>
       </div>
     </form>
+  );
+}
+
+const briefLink = "flex min-h-11 flex-col justify-center rounded-sm py-1 text-sm text-ink hover:underline focus-visible:outline-2 focus-visible:outline-(--accent-mark) min-[768px]:min-h-0";
+
+/**
+ * What the earlier meetings of this kind left behind: the last one, what is still open, what was decided and asked.
+ * It is read after the page is shown and takes no room until there is something to show.
+ */
+export function SinceLastTime({ view }: { view: View }) {
+  const t = useTranslations("meetings.brief");
+  const loc = useUserLocale();
+  const ids = useId();
+  const [brief, setBrief] = useState<MeetingBrief | null>(null);
+  useEffect(() => {
+    let on = true;
+    void meetingBrief(view.id).then((r) => on && r.ok && setBrief(r.data), () => {});
+    return () => void (on = false);
+  }, [view.id]);
+  if (!brief) return null;
+  const day = (iso: string) => fmtDate(iso, view.timeZone, { day: "numeric", month: "short" }, loc);
+  const list = (title: string, points: BriefPoint[]) =>
+    points.length ? (
+      <div className="flex flex-col">
+        <h3 className="text-xs font-medium text-ink-3">{title}</h3>
+        <ul>
+          {points.map((p, i) => (
+            <li key={i}><Link href={p.href} className={briefLink}>{p.text}</Link></li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+  return (
+    <section aria-labelledby={ids} className="flex flex-col gap-3 border-t border-line-faint pt-4">
+      <h2 id={ids} className="text-sm font-medium text-ink-2">{t("title")}</h2>
+      <Link href={`/meetings/${brief.last.id}`} className={briefLink}>
+        <span><span className="font-medium">{brief.last.title || t("untitled")}</span> <span className="num text-ink-3">{day(brief.last.heldAt)}</span></span>
+        {brief.last.line ? <span className="text-ink-2">{brief.last.line}</span> : null}
+      </Link>
+      {brief.open.length ? (
+        <div className="flex flex-col">
+          <h3 className="text-xs font-medium text-ink-3">{t("open")}</h3>
+          <ul>
+            {brief.open.map((i) => {
+              const due = i.due ? (/^\d{4}-\d\d-\d\d$/.test(i.due) ? day(i.due) : i.due) : null;
+              const meta = [i.owner, i.task?.status].filter(Boolean).join(" · ");
+              return (
+                <li key={i.id}>
+                  <Link href={i.href} className={briefLink}>
+                    <span>{i.task?.title ?? i.text}</span>
+                    {meta || due ? (
+                      <span className="text-xs text-ink-3">
+                        {meta}
+                        {meta && due ? " · " : null}
+                        {due ? <span className={i.overdue ? "text-danger-ink" : undefined}>{i.overdue ? t("overdue", { date: due }) : t("due", { date: due })}</span> : null}
+                      </span>
+                    ) : null}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+      {list(t("decided"), brief.decisions)}
+      {list(t("questions"), brief.questions)}
+    </section>
   );
 }

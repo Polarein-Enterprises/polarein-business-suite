@@ -64,8 +64,8 @@ export function ControlBar({ paused, levels, canPause, mics, micLabel, onPause, 
   };
   const current = mics?.devices.find((d) => d.id === mics.current)?.label ?? micLabel ?? t("microphone");
   return (
-    <div ref={bar} role="toolbar" aria-label={t("controls")} onKeyDown={onKey} className="fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-2 rounded-full border border-line-faint bg-overlay p-2 shadow-lg max-[767px]:bottom-[4.5rem]">
-      <span className={cx("relative flex h-11 items-center gap-2 rounded-full bg-active pr-4 pl-3 text-sm text-ink-2 max-sm:h-10 max-sm:px-3", mics && mics.devices.length > 1 && "hover:bg-line-strong focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-(--accent-mark)")}>
+    <div ref={bar} role="toolbar" aria-label={t("controls")} onKeyDown={onKey} className="fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-2 rounded-full border border-line-faint bg-overlay p-2 shadow-lg max-[767px]:bottom-[4.5rem] max-sm:gap-1.5 max-sm:p-1.5">
+      <span className={cx("relative flex h-11 items-center gap-2 rounded-full bg-active pr-4 pl-3 text-sm text-ink-2 max-sm:h-10 max-sm:px-2.5", mics && mics.devices.length > 1 && "hover:bg-line-strong focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-(--accent-mark)")}>
         <IconMic size={16} className="shrink-0" />
         {paused ? null : levels.map((l) => <Level key={l.label} label={l.label} value={l.value} />)}
         <span className="max-w-32 truncate max-sm:hidden">{current}</span>
@@ -99,7 +99,7 @@ export function ControlBar({ paused, levels, canPause, mics, micLabel, onPause, 
           </button>
         </Tooltip>
       ) : null}
-      <button type="button" onClick={onStop} className="ml-1 inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-danger-fill px-5 text-sm font-medium text-white transition-colors hover:bg-danger-fill-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark) max-sm:h-10 max-sm:px-4">
+      <button type="button" onClick={onStop} className="ml-1 inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-danger-fill px-5 text-sm font-medium text-white transition-colors hover:bg-danger-fill-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent-mark) max-sm:ml-0.5 max-sm:h-10 max-sm:px-3.5">
         <IconStop size={14} />
         {t("stop")}
       </button>

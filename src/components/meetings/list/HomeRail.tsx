@@ -38,7 +38,7 @@ export function HomeRail({
   const { items, itemsTotal, attention } = rails;
   if (!items.length && !attention.length) return null; // nothing to follow up: the list takes the full width
   return (
-    <aside aria-label={t("label")} className="flex flex-col gap-8">
+    <aside aria-label={t("label")} className="-mx-2 flex flex-col gap-6">
       {items.length ? (
         <section aria-labelledby="rail-items" className="flex flex-col gap-1">
           <h2 id="rail-items" className="px-2 text-md font-semibold text-ink">
