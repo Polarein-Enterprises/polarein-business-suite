@@ -177,7 +177,11 @@ export async function gmailSender(ctx: PlatformCtx, f: Fetch = fetch): Promise<{
     from: c.accountEmail ?? ctx.email,
     send: async (raw) => {
       const r = await f(GMAIL_SEND, { method: "POST", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify({ raw }), signal: AbortSignal.timeout(60_000) });
-      if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "Gmail refused to send. Connect Google again." : "Gmail couldn't send this. Try again.");
+      if (r.ok) return;
+      const why = await r.text().catch(() => "");
+      // Google says this when the API was never turned on for the OAuth client's project: connecting again can't help.
+      if (r.status === 403 && /SERVICE_DISABLED|accessNotConfigured/.test(why)) throw new Error("The Gmail API is off in PBS's Google Cloud project. Turn it on there, wait a few minutes and send again.");
+      throw new Error(r.status === 401 || r.status === 403 ? "Gmail refused to send. Connect Google again." : "Gmail couldn't send this. Try again.");
     },
   };
 }
