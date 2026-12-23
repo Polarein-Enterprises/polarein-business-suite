@@ -219,3 +219,11 @@ A button went only where the other way to do the same thing is on screen at the 
 - **Deleted columns come back through the table's Page history,** not through a separate "Deleted fields" list. A short history setting for the workspace also shortens the time they can be brought back.
 - **No switch for languages and no language choice at sign-in** while English is the only language.
 - **There is no PRD file for 7.1 in the repository.** 7.1 was checked against the planning documents, the 16 December review and the way it worked before.
+
+## Speed for large organisations (23 Dec 2026)
+
+Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy test machine.
+
+- **A cell edit no longer reloads the whole page for everyone looking at the table.** Only the table reloads. A row someone moves out of a table shows in other people's sidebars the next time they open a page.
+- **Meeting search** looks through the 400 newest meetings a person may open.
+- **Proposed, not built:** loading the sidebar level by level, and searching for the place in "Move to" instead of listing every page. Both would change how the app loads its pages.
