@@ -67,6 +67,8 @@ test("files of copies and of pages deleted for good", { skip: !process.env.DATAB
       const secretPage = () => page({ teamspaceId: null, ownerId: ann.id });
       const upload = (pageId: string | null) => F.saveFileBytes(ws.id, ann.id, { bytes: new TextEncoder().encode("zz"), name: "zz.txt", mime: "text/plain", pageId });
       const onDisk = (key: string | null) => existsSync(path.join(uploads, key!));
+      // The bytes go a week after the rows (FL-5).
+      const weekLater = () => asSystem(() => R.sweepRemovedFiles(new Date(Date.now() + 8 * 86_400_000), [ws.id]));
       const rowsOf = async (pageId: string) => db.select().from(files).where(eq(files.pageId, pageId));
       const rowExists = async (id: string) => (await db.select().from(files).where(eq(files.id, id))).length === 1;
       const docOf = async (pageId: string) => R.linkedFiles(new Uint8Array((await db.select().from(pageDocs).where(eq(pageDocs.pageId, pageId)))[0].state));
@@ -109,7 +111,9 @@ test("files of copies and of pages deleted for good", { skip: !process.env.DATAB
       for (const f of own) await F.requireFile(bob, f.id);
       as(ann);
       await forEver(copy.id);
-      for (const f of [inBody, linked, cover, cell]) assert.equal(onDisk(f.storageKey), false);
+      await weekLater();
+      for (const f of [inBody, linked, cover]) assert.equal(onDisk(f.storageKey), false);
+      assert.ok(onDisk(cell.storageKey), "the table's saved version still holds the cell (FL-1)");
       assert.ok(onDisk(secret.storageKey) && (await rowExists(secret.id)));
 
       // In use elsewhere: a link in another page's body, its saved version, its cell or a template keeps row and bytes.
@@ -123,6 +127,7 @@ test("files of copies and of pages deleted for good", { skip: !process.env.DATAB
       await forEver(holder.id);
       for (const f of [a1, a2, a3, a4]) assert.ok((await rowExists(f.id)) && onDisk(f.storageKey), "linked: kept");
       assert.equal(await rowExists(free.id), false);
+      await weekLater();
       assert.equal(onDisk(free.storageKey), false);
 
       // A Drive file: only its row goes (there are no bytes, and Drive isn't called).
@@ -245,6 +250,7 @@ test("files of copies and of pages deleted for good", { skip: !process.env.DATAB
       await page({ props: { x: [{ name: "c", url: `/api/files/${used.id}` }] } });
       await asSystem(() => F.sweepFormUploads(Date.now() + 2 * 3_600_000));
       assert.equal(await rowExists(lost.id), false);
+      await weekLater();
       assert.equal(onDisk(lost.storageKey), false);
       assert.ok((await rowExists(used.id)) && onDisk(used.storageKey));
 
@@ -255,6 +261,7 @@ test("files of copies and of pages deleted for good", { skip: !process.env.DATAB
       assert.equal((await asSystem(() => fileLeftovers(ws.id))).files, 1);
       assert.ok((await rowExists(stale.id)) && onDisk(stale.storageKey));
       await asSystem(() => fileLeftovers(ws.id, { remove: true }));
+      await weekLater();
       assert.equal(onDisk(stale.storageKey), false);
       assert.ok(onDisk(shownOn.storageKey) && onDisk(recent.storageKey));
 

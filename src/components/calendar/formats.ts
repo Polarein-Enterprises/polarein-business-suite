@@ -14,6 +14,10 @@ export const useCalendarLocale = () => {
 /** The calendar screens format as en-GB, in the zone given (dates without a time: UTC). */
 export const gb = (timeZone = "UTC") => ({ locale: "en-GB", timeZone });
 
+/** The first of a month reads "1 Jan". `text` is the day number in the calendar's zone; `date` is that day's midnight there. */
+export const monthStartLabel = (date: Date, text: string, timeZone: string) =>
+  text === "1" ? `1 ${new Intl.DateTimeFormat("en", { month: "short", timeZone }).format(date)}` : text;
+
 /*
  * The grid's hour labels and event times. Nothing chosen: what it always showed (24-hour events, "10 AM" labels).
  * A chosen 12-hour or 24-hour clock applies to both, as it does in the agenda and the event drawer.

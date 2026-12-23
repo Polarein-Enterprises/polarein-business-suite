@@ -71,6 +71,8 @@ export async function transferOwnership(me: Me, targetId: string, keepMe: boolea
 export async function setOrgDeleted(me: Me, deleted: boolean, q: Q): Promise<void> {
   const purgeAfter = sql`case when ${workspaces.deletedAt} is null then now() + make_interval(days => ${DELETE_GRACE_DAYS}) else ${workspaces.purgeAfter} end`;
   await q.update(workspaces).set({ deletedAt: deleted ? sql`coalesce(${workspaces.deletedAt}, now())` : null, purgeAfter: deleted ? purgeAfter : null }).where(eq(workspaces.id, me.workspaceId));
+  // D-2: nothing was pushed to Google meanwhile (calendar/push.ts); the next pick-up backfills.
+  if (!deleted) await q.execute(sql`update calendar_sources set push_status = 'backfilling', updated_at = now() where workspace_id = ${me.workspaceId} and push_enabled and deleted_at is null and push_status = 'active'`);
   await q.insert(auditLog).values({ workspaceId: me.workspaceId, actorId: me.id, action: deleted ? "org.delete" : "org.restore", detail: {} });
 }
 

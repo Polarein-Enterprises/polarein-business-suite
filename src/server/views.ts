@@ -20,10 +20,11 @@ import { STOPPED } from "@/lib/recurrence";
 import { defaultSpec, readViewSpec, type ViewSpec } from "@/lib/views/spec";
 import { db, schema } from "./db";
 import { getProps, workspacePeople } from "./databases";
-import { hiddenPropIds, mergeHiddenRules, stripHidden, withoutHidden } from "./hidden-props";
-import { AppError, pageAccess } from "./pages";
+import { addsHiddenRule, filterFits, hasHiddenPart, hiddenPropIds, mergeHiddenRules, stripHidden, withoutHidden } from "./hidden-props";
+import { AppError, pageAccess, requireNotTrashed } from "./pages";
 import { attachLinks, withReadValues } from "./relations";
 import { INDEX_FROM_ROWS, noteViewFields, viewPlan } from "./views-sql";
+import { onReadIds } from "./table-engine";
 import { isClient } from "@/lib/access";
 import type { CurrentUser } from "./session";
 
@@ -36,7 +37,7 @@ export async function workspaceTimeZone(workspaceId: string): Promise<string> {
 }
 export const WEEK_START = "monday" as const;
 
-export type ViewTab = { id: string | null; name: string; personal: boolean; spec: ViewSpec; /** TB-3 logic 12: filter conditions on deleted fields. */ broken?: number; /** Shared with clients, who see no rows because of it. */ clientsSeeNothing?: FilterProblem };
+export type ViewTab = { id: string | null; name: string; personal: boolean; spec: ViewSpec; /** TB-3 logic 12: filter conditions on deleted fields. */ broken?: number; /** Shared with clients, who see no rows because of it. */ clientsSeeNothing?: FilterProblem; /** The filter has conditions on columns hidden from this person. */ hiddenFilter?: boolean };
 /** `cover*`: the row page's cover, for gallery and board card previews (3A). `repeat` (7.2.18): the next copy's day,
  * "" when the series is over, "paused", or absent when the row doesn't repeat. */
 export type TableRow = Row & { iconEmoji: string | null; coverUrl?: string | null; coverPosition?: number; repeat?: string };
@@ -58,7 +59,8 @@ export async function listViews(user: CurrentUser, databaseId: string, props: Pi
     .orderBy(sql`${databaseViews.position} collate "C"`);
   const broken = await brokenCounter(databaseId, props);
   const blocked = await blockedClientViews(user, databaseId, rows.map((v) => v.id));
-  const tabs = rows.map((v) => ({ id: v.id, name: v.name, personal: v.ownerId !== null, spec: readViewSpec(v.spec, props), broken: broken(v.spec), ...(blocked.has(v.id) ? { clientsSeeNothing: blocked.get(v.id) } : {}) }));
+  const hidden = await hiddenPropIds(user, databaseId);
+  const tabs = rows.map((v) => ({ hiddenFilter: hasHiddenPart((v.spec as { filter?: unknown }).filter, hidden), id: v.id, name: v.name, personal: v.ownerId !== null, spec: readViewSpec(v.spec, props), broken: broken(v.spec), ...(blocked.has(v.id) ? { clientsSeeNothing: blocked.get(v.id) } : {}) }));
   // Only personal views (a view-only person saved a quick filter, TB-4): the unsaved "Table" tab stays in front of them.
   return tabs.some((t) => !t.personal) ? tabs : [defaultTab(props), ...tabs];
 }
@@ -70,6 +72,7 @@ export async function listViews(user: CurrentUser, databaseId: string, props: Pi
  */
 export async function viewSave(user: CurrentUser, databaseId: string, raw: unknown, next: ViewSpec, props: Prop[], { dropBroken = false, base }: { dropBroken?: boolean; /** The saved view the sender's screen started from: only what differs from it is written. */ base?: unknown } = {}) {
   const hidden = await hiddenPropIds(user, databaseId);
+  if (addsHiddenRule(next, hidden)) throw new AppError("NOT_FOUND", GONE_COLUMN);
   const stored = readViewSpec(raw, props);
   if (base !== undefined) {
     const visible = withoutHidden(props, hidden);
@@ -88,8 +91,11 @@ export async function viewSave(user: CurrentUser, databaseId: string, raw: unkno
   const held = sharedChanged(readViewSpec(raw, withoutHidden(props, hidden)), next, unlisted) || (dropBroken && gone.size > 0);
   const kept = dropBroken || !gone.size ? stored : readViewSpec(raw, [...props, ...[...gone].map((id) => ({ id }))]);
   const spec = mergeHiddenRules(kept, next, new Set([...hidden, ...(dropBroken ? [] : gone)]));
+  if (!filterFits(spec.filter)) throw new AppError("VALIDATION", "This filter has too many groups or conditions to save.");
   return { held, spec: { ...spec, filter: stampFilter(spec.filter, (raw as Partial<ViewSpec> | null)?.filter, props) } };
 }
+/** For a column hidden from the person: said as for one that was deleted, and not named. */
+export const GONE_COLUMN = "That column no longer exists.";
 export const VIEW_MOVED_ON = "Someone else saved this view while you were changing it. Your changes are still here: Reset shows theirs, Save again replaces them with yours.";
 
 /**
@@ -251,13 +257,33 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
     }
   }
 
-  const [storedAll, people] = await Promise.all([loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
+  const effective =
+    spec.type === "chart"
+      ? chartApplySpec(spec, props)
+      : spec.type === "number"
+        ? chartApplySpec({ ...spec, chart: { ...resolveChartConfig(spec, props), kind: "number", x: undefined, split: undefined } }, props)
+        : spec;
+  // Where the view is filtered, sorted, grouped, totalled and searched on values the database holds, every row is read
+  // with just those values, and only the rows on screen are then read in full. The same applyView decides both ways.
+  const used = opts.ordered || spec.type === "calendar" || spec.type === "timeline" || spec.subItems === "top" ? null : await storedColumns(databaseId, effective, props, search);
+  const [storedAll, people] = await Promise.all([used ? loadValues(databaseId, used) : loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
   const stored = stripHidden(storedAll, hidden);
-  const rowTitles = await attachLinks(user, props, stored);
+  const rowTitles = await attachLinks(user, used ?? props, stored);
   const ctx: ViewCtx = { me: user.id, databaseId, timeZone, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
   // Volatile formulas (now/today) and values read across tables some viewers can't open (C1) aren't stored:
   // the table engine evaluates them here, on read, for this viewer.
-  let rows = await withReadValues(user, databaseId, stored, props, people, ctx.now);
+  let rows = used ? stored : await withReadValues(user, databaseId, stored, props, people, ctx.now);
+  /** The rows about to be sent, read in full. */
+  const inFull = async (result: ViewData): Promise<ViewData> => {
+    if (!used) return result;
+    const ids = result.groups.flatMap((g) => [...g.rows, ...(g.sub?.flatMap((s) => s.rows) ?? [])].map((r) => r.id));
+    const found = ids.length ? stripHidden(await loadRows(databaseId, { covers: needsCovers, where: sql`${pages.id} in (select jsonb_array_elements_text(${JSON.stringify([...new Set(ids)])}::jsonb)::uuid)` }), hidden) : [];
+    await attachLinks(user, props, found);
+    const byId = new Map((await withReadValues(user, databaseId, found, props, people, ctx.now)).map((r) => [r.id, r]));
+    // A row deleted between the two reads is left out.
+    const take = (rows: TableRow[]) => rows.flatMap((r) => byId.get(r.id) ?? []);
+    return { ...result, groups: result.groups.map((g) => ({ ...g, rows: take(g.rows), ...(g.sub ? { sub: g.sub.map((s) => ({ ...s, rows: take(s.rows) })) } : {}) })) };
+  };
   // M4: a calendar gets the rows on its days (plus undated ones), all of them, instead of the first 500.
   let window: DateWindow | undefined;
   const calProp = spec.type === "calendar" ? calendarProp(spec, props) : undefined;
@@ -280,18 +306,12 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
       return !span || (span.end >= window!.start && span.start <= window!.end);
     });
   }
-  const effective =
-    spec.type === "chart"
-      ? chartApplySpec(spec, props)
-      : spec.type === "number"
-        ? chartApplySpec({ ...spec, chart: { ...resolveChartConfig(spec, props), kind: "number", x: undefined, split: undefined } }, props)
-        : spec;
   const full = applyView(rows, props, effective, ctx, search);
-  opts.ordered?.(full.groups[0].rows, ctx, rows as ViewResult["groups"][number]["rows"]);
+  opts.ordered?.(full.groups[0]?.rows ?? [], ctx, rows as ViewResult["groups"][number]["rows"]);
   if (opts.groupKey !== undefined) {
     const offset = Math.max(0, opts.offset ?? 0);
     const cut = (g: ViewResult["groups"][number], path: string) => ({ ...g, rows: path === opts.groupKey ? g.rows.slice(offset, offset + effective.loadLimit) : [] });
-    return { ...full, all: rows.length, window, timeZone, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData;
+    return inFull({ ...full, all: rows.length, window, timeZone, groups: full.groups.map((g) => (g.sub ? { ...g, rows: [], sub: g.sub.map((s) => cut(s, groupPath(g.key, s.key))) } : cut(g, g.key))) } as ViewData);
   }
   // Calendar and timeline (both windowed above) draw every row they get; charts and numbers only need the groups.
   const slicedSpec =
@@ -300,7 +320,36 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
       : spec.type === "chart" || spec.type === "number"
         ? { ...effective, loadLimit: 0 as never }
         : effective;
-  return { ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length, window, timeZone } as ViewData;
+  return inFull({ ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length, window, timeZone } as ViewData);
+}
+
+/** Columns whose values are put together when a row is read: a view that looks at one reads every row in full. */
+const BUILT_ON_READ = new Set<Prop["type"]>(["created_by", "subtable", "status_history", "sla", "button"]);
+
+/** The columns this view filters, sorts, groups, totals or searches, when each one's value is stored; else null. */
+async function storedColumns(databaseId: string, spec: ViewSpec, props: Prop[], search: string): Promise<Prop[] | null> {
+  const ids = new Set<string>();
+  const walk = (g: ViewSpec["filter"]) => g.children.forEach((c) => ("children" in c ? walk(c) : ids.add(c.propId)));
+  walk(spec.filter);
+  for (const s of spec.sorts) ids.add(s.propId);
+  for (const id of [spec.group?.propId, spec.subGroup?.propId, spec.columnTotal?.propId, ...Object.keys(spec.calcs)]) if (id) ids.add(id);
+  const used = search ? props : props.filter((p) => ids.has(p.id));
+  if (used.some((p) => BUILT_ON_READ.has(p.type))) return null;
+  const onRead = used.some((p) => p.type === "formula" || p.type === "rollup") ? await onReadIds(db, databaseId, props) : new Set<string>();
+  return used.some((p) => onRead.has(p.id)) ? null : used;
+}
+
+/** Every live row with the values of `columns` alone (and its title, number and who changed it when), in table order. */
+async function loadValues(databaseId: string, columns: Prop[]): Promise<TableRow[]> {
+  // A long text in a column nobody is looking at isn't worth sending 20,000 times.
+  const only = (column: SQL) => (columns.length > 8 ? column : sql.join([sql`'{}'::jsonb`, ...columns.map((p) => sql`case when ${column} ? ${p.id} then jsonb_build_object(${p.id}::text, ${column} -> ${p.id}::text) else '{}'::jsonb end`)], sql` || `));
+  // The two times are turned into text row by row, so they are read only for a view that looks at one.
+  const times = columns.some((p) => p.type === "created_time" || p.type === "edited_time");
+  const found = await db.execute<{ id: string; title: string; props: Record<string, unknown> | null; computed: Record<string, unknown> | null; createdAt: string | null; createdBy: string; editedAt: string | null; editedBy: string | null; number: number | null }>(sql`
+    select id, title, ${only(sql`props`)} as props, ${only(sql`computed`)} as computed, ${times ? sql`created_at` : sql`null`} as "createdAt", created_by as "createdBy", ${times ? sql`last_edited_at` : sql`null`} as "editedAt", last_edited_by as "editedBy", row_number as "number"
+    from pages where parent_id = ${databaseId} and deleted_at is null order by position collate "C"`);
+  const iso = (at: string) => new Date(at).toISOString();
+  return [...found].map((r) => ({ id: r.id, title: r.title, iconEmoji: null, props: r.props ?? {}, computed: r.computed ?? {}, meta: { createdAt: r.createdAt ? iso(r.createdAt) : "", createdBy: r.createdBy, editedAt: r.editedAt ? iso(r.editedAt) : null, editedBy: r.editedBy, number: r.number } }));
 }
 
 /** A saved view I can open: its table must be viewable, and a personal view must be mine. */
@@ -311,6 +360,7 @@ export async function requireView(user: CurrentUser, viewId: string, need: "view
   // A personal view is its owner's to change at any level; a shared one needs Can edit on the table.
   const ok = a?.level && (need === "view" || view.ownerId === user.id || atLeast(a.level, "edit"));
   if (!ok) throw new AppError(a?.level ? "FORBIDDEN" : "NOT_FOUND", a?.level ? "You can't change this view." : "That view no longer exists.");
+  if (need === "edit") requireNotTrashed(a!.page);
   return view;
 }
 

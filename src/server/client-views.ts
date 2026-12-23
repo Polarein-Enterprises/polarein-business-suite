@@ -11,8 +11,9 @@ import "server-only";
 import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { isClient } from "@/lib/access";
 import { canShareWithClients } from "@/lib/org-security";
-import { csvCell, BOM } from "@/lib/csv";
-import { approvalState, currencyConfig, currencyText, progressConfig, progressOf, STATE_OPTIONS } from "@/lib/props/more";
+import { toCsv } from "@/lib/csv";
+import { approvalState, progressConfig, progressOf, STATE_OPTIONS } from "@/lib/props/more";
+import { REGISTRY, textOf } from "@/lib/props/registry";
 import { titleFor, titleParts } from "@/lib/title";
 import type { Prop, PropOption } from "@/lib/props/types";
 import { applyView, type ViewCtx } from "@/lib/views/apply";
@@ -23,13 +24,13 @@ import { db, schema } from "./db";
 import { teamIdsOf } from "./meetings/core";
 import { getProps } from "./databases";
 import { orgSecurity } from "./org-security";
-import { hiddenPropIds } from "./hidden-props";
+import { hasHiddenPart, hiddenPropIds, mergeFilter, pruneHidden } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
 import { ALLOWED_TYPES, companyRowIds, readRelations, searchNames, strictConditions } from "./row-match";
-import { recompute, lockRows } from "./table-engine";
+import { recompute, lockRows, filterPropIds } from "./table-engine";
 import { limitProblem } from "./limit-problem";
 import type { CurrentUser } from "./session";
-import { loadRows, WEEK_START, workspaceTimeZone } from "./views";
+import { GONE_COLUMN, loadRows, WEEK_START, workspaceTimeZone } from "./views";
 import { expiryDay } from "../lib/access";
 
 const { viewShares, clientViewScopes, databaseViews, pages, teams, users, clientCompanies } = schema;
@@ -77,6 +78,43 @@ function cleanScope(input: ScopeInput, props: Prop[], stored?: unknown): ScopeIn
 }
 
 /* ---------- sharing (members) ---------- */
+
+/**
+ * 7.6 AC-25: the columns a sharer may not reach through a client: those hidden from them, and a progress column that reads
+ * one. Owners and admins: none.
+ */
+async function hiddenFromSharer(user: CurrentUser, databaseId: string, props: Prop[]): Promise<Set<string>> {
+  const hidden = await hiddenPropIds(user, databaseId);
+  if (!hidden.size) return hidden;
+  return new Set([...hidden, ...props.filter((p) => p.type === "progress" && hidden.has(p.config?.progress?.source ?? "")).map((p) => p.id)]);
+}
+
+/** Refuses what the sharer's own screen never offered: a shown column, a condition or an approval on a hidden one. */
+function refuseHiddenScope(scope: Partial<ScopeInput>, hidden: Set<string>) {
+  const ids = [...(scope.fieldIds ?? []), ...filterPropIds(scope.extraFilter), ...(scope.allowApproveProp ? [scope.allowApproveProp] : [])];
+  if (ids.some((id) => hidden.has(id))) throw new AppError("NOT_FOUND", GONE_COLUMN);
+}
+
+type Pruned = Parameters<typeof pruneHidden>[0];
+/** A stored extra filter in the shape a sent one has, so an unchanged group can be told. */
+const storedFilter = (raw: unknown, props: Prop[]) => readViewSpec({ filter: raw }, props).filter as unknown as Pruned;
+
+/**
+ * The sharer's change on top of what is stored: what they can't see stays (shown columns, conditions, the approval), and
+ * nothing they change shows the client a row the stored hidden conditions kept out (mergeFilter).
+ */
+function keepUnseen(cur: typeof clientViewScopes.$inferSelect, patch: Partial<ScopeInput>, hidden: Set<string>, props: Prop[]): Partial<ScopeInput> {
+  if (!hidden.size) return patch;
+  const out = { ...patch };
+  if (patch.fieldIds) out.fieldIds = [...patch.fieldIds, ...cur.fieldIds.filter((id) => hidden.has(id) && props.some((p) => p.id === id))];
+  if (patch.extraFilter && filterPropIds(cur.extraFilter).some((id) => hidden.has(id))) {
+    const stored = storedFilter(cur.extraFilter, props);
+    const next = patch.extraFilter as unknown as Pruned;
+    out.extraFilter = mergeFilter(stored, next, hidden) as unknown as FilterGroup;
+  }
+  if (patch.allowApproveProp === null && cur.allowApproveProp && hidden.has(cur.allowApproveProp)) out.allowApproveProp = cur.allowApproveProp;
+  return out;
+}
 
 /** The table behind a saved shared view, for someone who has Full access to it. */
 async function requireShareableView(user: CurrentUser, viewId: string) {
@@ -134,6 +172,7 @@ export async function shareViewWithClient(user: CurrentUser, viewId: string, who
   await assertClientPrincipal(user, who);
   if (expiresAt && expiresAt.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick an end date in the future.");
   const props = await getProps(database.id);
+  refuseHiddenScope(scope, await hiddenFromSharer(user, database.id, props));
   const clean = cleanScope(scope, props);
   return db.transaction(async (tx) => {
     const [dupe] = await tx.select({ id: viewShares.id }).from(viewShares).where(and(eq(viewShares.viewId, view.id), who.userId ? eq(viewShares.userId, who.userId) : eq(viewShares.teamId, who.teamId!)));
@@ -154,6 +193,9 @@ export async function updateClientViewScope(user: CurrentUser, viewShareId: stri
     const [cur] = await tx.select().from(clientViewScopes).where(eq(clientViewScopes.viewShareId, share.id)).for("update");
     if (!cur) throw new AppError("NOT_FOUND", "That share has no scope.");
     const props = await getProps(database.id);
+    const hidden = await hiddenFromSharer(user, database.id, props);
+    refuseHiddenScope(patch, hidden);
+    patch = keepUnseen(cur, patch, hidden, props);
     const clean = cleanScope({ extraFilter: patch.extraFilter ?? (cur.extraFilter as FilterGroup), fieldIds: patch.fieldIds ?? cur.fieldIds, companyMode: patch.companyMode ?? cur.companyMode, allowRowPeek: patch.allowRowPeek ?? cur.allowRowPeek, allowExport: patch.allowExport ?? cur.allowExport, allowApproveProp: patch.allowApproveProp === undefined ? cur.allowApproveProp : patch.allowApproveProp }, props, cur.extraFilter);
     await tx.update(clientViewScopes).set({ ...clean, updatedAt: new Date() }).where(eq(clientViewScopes.id, cur.id));
     if (patch.expiresAt !== undefined) await tx.update(viewShares).set({ expiresAt: patch.expiresAt }).where(eq(viewShares.id, share.id));
@@ -178,7 +220,11 @@ export async function viewShareExpiry(workspaceId: string, viewShareId: string):
 /** What the scope editor needs: this view's shares with their scopes, the choosable fields and who it can be shared with. */
 export async function listClientViewShares(user: CurrentUser, viewId: string) {
   const { database } = await requireShareableView(user, viewId);
-  const props = await getProps(database.id);
+  const every = await getProps(database.id);
+  // 7.6 AC-25: a column hidden from the person is not named, in the lists or in what an owner stored on a share.
+  const hidden = await hiddenFromSharer(user, database.id, every);
+  const props = every.filter((p) => !hidden.has(p.id));
+  const seenFilter = (raw: unknown) => (hidden.size ? (pruneHidden(storedFilter(raw, every), hidden) as unknown as FilterGroup) : (raw as FilterGroup));
   const shares = await db
     .select({ id: viewShares.id, userId: viewShares.userId, teamId: viewShares.teamId, expiresAt: viewShares.expiresAt, userName: users.name, teamName: teams.name, scope: clientViewScopes })
     .from(viewShares)
@@ -195,7 +241,7 @@ export async function listClientViewShares(user: CurrentUser, viewId: string) {
     today: new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date()),
     fields: props.map((p) => ({ id: p.id, name: p.name, type: p.type, allowed: ALLOWED_TYPES.has(p.type) })),
     filterProps: props.filter((p) => ALLOWED_TYPES.has(p.type)).map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: {}, description: null }) as Prop),
-    shares: shares.map((s) => ({ id: s.id, label: s.userName ?? s.teamName ?? "", kind: s.userId ? ("person" as const) : ("group" as const), expiresOn: s.expiresAt ? expiryDay(s.expiresAt, zone) : null, scope: { extraFilter: s.scope.extraFilter as FilterGroup, fieldIds: s.scope.fieldIds, companyMode: s.scope.companyMode, allowRowPeek: s.scope.allowRowPeek, allowExport: s.scope.allowExport, allowApproveProp: s.scope.allowApproveProp } })),
+    shares: shares.map((s) => ({ id: s.id, label: s.userName ?? s.teamName ?? "", kind: s.userId ? ("person" as const) : ("group" as const), expiresOn: s.expiresAt ? expiryDay(s.expiresAt, zone) : null, hiddenFilter: hasHiddenPart(s.scope.extraFilter, hidden), scope: { extraFilter: seenFilter(s.scope.extraFilter), fieldIds: s.scope.fieldIds.filter((id) => !hidden.has(id)), companyMode: s.scope.companyMode, allowRowPeek: s.scope.allowRowPeek, allowExport: s.scope.allowExport, allowApproveProp: s.scope.allowApproveProp && hidden.has(s.scope.allowApproveProp) ? null : s.scope.allowApproveProp } })),
     clients,
     groups,
   };
@@ -234,6 +280,25 @@ export async function resolveClientViewScope(user: CurrentUser, viewShareId: str
 type Resolved = Awaited<ReturnType<typeof resolveClientViewScope>>;
 
 /**
+ * 7.6 AC-13 with AC-25: whether the client's view would tell the previewer something of a column hidden from them: a column
+ * it shows, a condition of the view or the share, the view's saved search (it looks in every column) or the company rule.
+ */
+export async function previewTellsHidden(previewer: CurrentUser, r: Resolved, shownIds: string[]): Promise<boolean> {
+  const props = await getProps(r.database.id);
+  const hidden = await hiddenFromSharer(previewer, r.database.id, props);
+  if (!hidden.size) return false;
+  const read = [...shownIds, ...filterPropIds((r.view.spec as { filter?: unknown } | null)?.filter), ...filterPropIds(r.scope.extraFilter)];
+  // A title made from other columns carries them into any condition on it.
+  const madeFromHidden = titleParts(props).some((id) => hidden.has(id)) && read.some((id) => !shownIds.includes(id) && props.find((p) => p.id === id)?.type === "title");
+  return (
+    madeFromHidden ||
+    read.some((id) => hidden.has(id)) ||
+    Boolean(readViewSpec(r.view.spec, props).search.trim()) ||
+    (r.scope.companyMode && props.some((p) => p.type === "relation" && hidden.has(p.id)))
+  );
+}
+
+/**
  * What a client may see of one cell. Only the parts listed here leave the server: approvals show the state only (no
  * approver, no comment), and anything that isn't the column's own shape (a leftover of another type) is nothing.
  */
@@ -242,11 +307,21 @@ function cellOut(p: Prop, v: unknown): unknown {
   const isOption = (x: unknown) => p.options.some((o) => o.id === x);
   if (p.type === "select" || p.type === "status") return isOption(v) ? v : null;
   if (p.type === "multi_select") return Array.isArray(v) ? v.filter(isOption) : null;
-  if (typeof v !== "object" || v === null) return v ?? null;
-  // Stored as an object, sent as the text staff read.
-  if (p.type === "place") return typeof (v as { address?: unknown }).address === "string" ? (v as { address: string }).address : null;
-  if (p.type === "currency") return currencyText(currencyConfig(p.config), v) || null;
-  return null;
+  // A place gives its address only: never its coordinates or who set it.
+  if (p.type === "place") return typeof (v as { address?: unknown } | null)?.address === "string" ? (v as { address: string }).address : typeof v === "string" ? v : null;
+  // Sent as the text staff read (R35-8): rupees, percent, hh:mm, a readable date.
+  if (p.type === "currency") return textOf(p, v) || null;
+  if (v === null || v === undefined || typeof v === "object") return null;
+  return AS_TEXT.has(p.type) ? textOf(p, v, { now: new Date() }) || null : v;
+}
+const AS_TEXT = new Set<Prop["type"]>(["number", "date", "duration", "progress", "rating", "time"]);
+
+/** One cell of the client's CSV: what the staff table's "Export CSV" writes for the column (its stored, plain value). */
+function cellFile(p: Prop, v: unknown): string {
+  const shown = cellOut(p, v);
+  if (shown === null) return "";
+  if (p.type === "place") return shown as string;
+  return REGISTRY[p.type].csvOut(p, p.type === "multi_select" ? shown : v);
 }
 
 /** The column a progress column reads, when the client isn't shown it: then they aren't shown the progress either. */
@@ -265,7 +340,7 @@ async function scopedRows(user: CurrentUser, r: Resolved) {
   const hidden = await hiddenPropIds(user, r.database.id);
   const ticked = props.filter((p) => r.scope.fieldIds.includes(p.id) && ALLOWED_TYPES.has(p.type) && !hidden.has(p.id));
   const fields = ticked.filter((p) => !hiddenSource(p, props, new Set(ticked.map((f) => f.id))));
-  const none = { props, fields, rows: [] as { id: string; cells: Record<string, unknown> }[], total: 0 };
+  const none = { props, fields, rows: [] as { id: string; cells: Record<string, unknown>; file: string[] }[], total: 0 };
   // A broken limit (the scope's or the view's own) shows nothing instead of everything.
   const extra = r.scope.extraFilter as FilterGroup;
   if (!fields.length || !strictConditions(extra, props)) return none;
@@ -291,7 +366,11 @@ async function scopedRows(user: CurrentUser, r: Resolved) {
   if (base.search.trim()) Object.assign(ctx, await searchNames(user.workspaceId, stored, props));
   const result = applyView(stored, props, spec, ctx); // the view's saved search narrows their rows too
   // The company and unworked rows go after the engine ran, so "top level only" sees parents as staff see them.
-  const rows = result.groups.flatMap((g) => g.rows).filter((row) => (!company || company.has(row.id)) && workedOut(row.computed, computed)).map((row) => ({ id: row.id, cells: Object.fromEntries(fields.map((p) => [p.id, cellOut(p, p.type === "title" ? titled(row) : p.type === "progress" ? progressOf(row, p.id, progressConfig(p.config)) : row.props[p.id])])) }));
+  // `file`: the CSV's cells, in the fields' order. It stays on the server.
+  const rows = result.groups.flatMap((g) => g.rows).filter((row) => (!company || company.has(row.id)) && workedOut(row.computed, computed)).map((row) => {
+    const values = fields.map((p) => (p.type === "title" ? titled(row) : p.type === "progress" ? progressOf(row, p.id, progressConfig(p.config)) : row.props[p.id]));
+    return { id: row.id, cells: Object.fromEntries(fields.map((p, i) => [p.id, cellOut(p, values[i])])), file: fields.map((p, i) => cellFile(p, values[i])) };
+  });
   return { props, fields, rows, total: rows.length };
 }
 
@@ -321,7 +400,7 @@ export async function readClientView(user: CurrentUser, viewShareId: string, off
     name: r.view.name,
     table: r.database.title,
     fields: s.fields.map((p) => fieldOut(p, s.rows)),
-    rows: s.rows.slice(start, start + PAGE_SIZE),
+    rows: s.rows.slice(start, start + PAGE_SIZE).map(({ id, cells }) => ({ id, cells })),
     total: s.total,
     can: { peek: r.scope.allowRowPeek, export: r.scope.allowExport, approveProp: r.scope.allowApproveProp && s.fields.some((f) => f.id === r.scope.allowApproveProp) ? r.scope.allowApproveProp : null },
   };
@@ -335,7 +414,7 @@ export async function peekClientRow(user: CurrentUser, viewShareId: string, rowI
     return (await scopedRows(user, r)).rows.find((x) => x.id === rowId);
   });
   if (!row) throw new AppError("NOT_FOUND", "That row isn't in this view.");
-  return row;
+  return { id: row.id, cells: row.cells };
 }
 
 /** The scoped rows as CSV, shown fields only, formula-safe cells; refused unless the scope allows export. */
@@ -346,16 +425,8 @@ export async function exportClientView(user: CurrentUser, viewShareId: string) {
     return { r, s: await scopedRows(user, r) };
   });
   if (s.total > EXPORT_MAX) throw new AppError("LIMIT", `This view has more than ${EXPORT_MAX} rows.`);
-  const text = (p: Prop, v: unknown) => {
-    const name = (id: unknown) => (p.type === "approval" ? STATE_OPTIONS.approval! : p.options).find((o) => o.id === id)?.name ?? "";
-    if (p.type === "approval") return name((v as { state: string }).state);
-    if (p.type === "select" || p.type === "status") return name(v);
-    if (p.type === "multi_select") return Array.isArray(v) ? v.map(name).join(", ") : "";
-    return v;
-  };
-  const lines = [s.fields.map((p) => p.name), ...s.rows.map((row) => s.fields.map((p) => text(p, row.cells[p.id])))];
   await db.transaction((tx) => writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "client.exported", pageId: r.database.id, targetType: "view", targetId: r.view.id, targetLabel: r.view.name, detail: { rows: s.total } }));
-  return BOM + lines.map((l) => l.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return toCsv([s.fields.map((p) => p.name), ...s.rows.map((row) => row.file)]);
 }
 
 const DECISIONS = { approve: "approved", send_back: "changes" } as const;

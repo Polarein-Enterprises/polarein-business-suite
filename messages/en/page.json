@@ -131,6 +131,7 @@
     "unlockFirst": "Unlock the table to restore a version",
     "working": "Working…",
     "restore": "Restore this version",
+    "leftElsewhere": "Restored. {count} {count, plural, one {row has moved out of this table since and was left where it is} other {rows have moved out of this table since and were left where they are}}.",
     "none": "No versions yet. Change the table and one is saved, or press Save version.",
     "versions": "Versions",
     "automatic": "Automatic",

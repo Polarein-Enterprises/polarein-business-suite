@@ -38,17 +38,17 @@ export type LinkItem = { id: string; title: string; restricted?: boolean; /** Se
 export async function viewableRowIds(user: CurrentUser, targetRows: { id: string; parentId: string | null; accessRestricted: boolean }[]): Promise<Set<string>> {
   if (!targetRows.length) return new Set();
   const ids = [...new Set(targetRows.map((r) => r.id))];
-  const chain = await db.execute<{ id: string; parent_id: string | null; teamspace_id: string | null; owner_id: string | null; kind: string; access_restricted: boolean }>(sql`
-    with recursive up as (
-      select id, parent_id, teamspace_id, owner_id, kind, access_restricted, 0 as depth from pages where workspace_id = ${user.workspaceId} and id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
-      union
-      select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
-    ) select distinct id, parent_id, teamspace_id, owner_id, kind, access_restricted from up`);
+  // Pages with nothing of their own (no restriction, no share, not a meeting) have one level per home, so one of them
+  // answers for all: a cell with 20,000 linked rows of one table is one page to work out, not 20,000.
+  const found = await db.execute<{ id: string; ids: string[]; parent_id: string | null; teamspace_id: string | null; owner_id: string | null; kind: string; access_restricted: boolean }>(sql`
+    select (array_agg(p.id))[1] as id, array_to_json(array_agg(p.id)) as ids, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted
+    from pages p where p.workspace_id = ${user.workspaceId} and p.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
+    group by case when p.access_restricted or p.kind = 'meeting' or exists (select 1 from page_shares s where s.page_id = p.id) then p.id end, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted`);
   const levels = await pageLevels(
     user,
-    [...chain].map((c) => ({ id: c.id, parentId: c.parent_id, teamspaceId: c.teamspace_id, ownerId: c.owner_id, kind: c.kind, accessRestricted: c.access_restricted })),
+    [...found].map((c) => ({ id: c.id, parentId: c.parent_id, teamspaceId: c.teamspace_id, ownerId: c.owner_id, kind: c.kind, accessRestricted: c.access_restricted })),
   );
-  return new Set(ids.filter((id) => atLeast(levels.get(id), "view")));
+  return new Set([...found].filter((c) => atLeast(levels.get(c.id), "view")).flatMap((c) => c.ids));
 }
 
 /**
@@ -94,7 +94,7 @@ export async function onlyViewable<T extends { id: string }>(user: CurrentUser, 
 export async function withReadValues<R extends Row>(user: CurrentUser, databaseId: string, rows: R[], props: Prop[], people: { id: string; name: string }[], now = new Date()): Promise<R[]> {
   const ctx: EngineCtx = { people: new Map(people.map((p) => [p.id, { name: p.name, email: "" }])), now };
   // Sub-table counts go in before the on-read pass, so formulas over them see them.
-  return withOnRead(db, databaseId, await attachFormOrigins(await attachStatusHistory(await attachSubtables(rows, props), props), props), props, ctx, (targets) => viewableRowIds(user, targets));
+  return withOnRead(db, databaseId, await attachFormOrigins(await attachStatusHistory(await attachSubtables(rows, props, () => hiddenPropIds(user)), props), props), props, ctx, (targets) => viewableRowIds(user, targets));
 }
 
 /** Rows made by a form show "Form: <name>" in their Created by column (the origin is in page_origins). Skipped when the table has no such column. */
@@ -115,6 +115,9 @@ async function attachFormOrigins<R extends Row>(rows: R[], props: Prop[]): Promi
   return rows.map((r) => (via.has(r.id) ? { ...r, meta: { ...r.meta, createdVia: via.get(r.id)! } } : r));
 }
 
+/** More rows than this are most of their table: its links are read by column alone, and only the ones for `rows` are used. */
+const MANY = 5000;
+
 /**
  * Loads `row_links` for all relation columns of `props` on `rows` in one indexed query, attaching
  * `LinkItem[]` in memory on `row.props[prop.id]` and returning a `rowTitles` map for `applyView`.
@@ -132,11 +135,11 @@ export async function attachLinks<R extends Pick<Row, "id" | "props">>(
   const rowIds = rows.map((r) => r.id);
   // One parameter however many ids: a table's every row, or a cell with thousands of links.
   const among = (column: AnyColumn, ids: string[]) => sql`${column} in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
-  const links = await db
-    .select({ propId: rowLinks.propId, fromRowId: rowLinks.fromRowId, toRowId: rowLinks.toRowId, position: rowLinks.position })
-    .from(rowLinks)
-    .where(and(inArray(rowLinks.propId, relIds), among(rowLinks.fromRowId, rowIds)))
-    .orderBy(sql`${rowLinks.position} collate "C"`);
+  // Plain SQL: a cell can hold thousands of links, and building each row through the query builder cost more than reading it.
+  const list = (ids: string[]) => sql`(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
+  const links = [...(await db.execute<{ propId: string; fromRowId: string; toRowId: string; position: string }>(sql`
+    select prop_id as "propId", from_row_id as "fromRowId", to_row_id as "toRowId", position from row_links
+    where prop_id in ${list(relIds)} ${rowIds.length > MANY ? sql`` : sql`and from_row_id in ${list(rowIds)}`} order by position collate "C"`))];
   const objs = anyIds.size
     ? await db
         .select({ propId: objectLinks.propId, fromRowId: objectLinks.fromRowId, teamspaceId: objectLinks.teamspaceId, userId: objectLinks.userId, position: objectLinks.position })
@@ -146,11 +149,11 @@ export async function attachLinks<R extends Pick<Row, "id" | "props">>(
   if (!links.length && !objs.length) return rowTitles;
 
   const toIds = [...new Set(links.map((l) => l.toRowId))];
+  type Target = { id: string; title: string; parentId: string | null; accessRestricted: boolean; kind: string; iconEmoji: string | null; parentKind: string | null };
   const targetRows = toIds.length
-    ? await db
-        .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted, kind: pages.kind, iconEmoji: pages.iconEmoji, parentKind: sql<string | null>`(select d.kind from pages d where d.id = pages.parent_id)` })
-        .from(pages)
-        .where(and(among(pages.id, toIds), isNull(pages.deletedAt)))
+    ? [...(await db.execute<Target>(sql`
+        select p.id, p.title, p.parent_id as "parentId", p.access_restricted as "accessRestricted", p.kind, p.icon_emoji as "iconEmoji", d.kind as "parentKind"
+        from pages p left join pages d on d.id = p.parent_id where p.id in ${list(toIds)} and p.deleted_at is null`))]
     : [];
 
   const allowed = await viewableRowIds(user, targetRows);

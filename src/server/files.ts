@@ -3,7 +3,7 @@ import "server-only";
  * WS-6 file storage and access.
  * ponytail: local disk only (UPLOAD_DIR, default <repo>/uploads). Saving to Drive comes with 7.5;
  * swap saveFile/openFile then, the rows and routes stay.
- * Copies and deleting for good: src/server/file-rows.ts.
+ * Copies, deleting for good and the 7 days before bytes go: src/server/file-rows.ts.
  * ponytail: a file merely removed from a page keeps its row and bytes until the page is deleted for good
  * (form uploads that never got a page are swept). Page-less signed-in uploads are also teamspace icons and covers.
  * ponytail: no virus scanning. Types are checked by content and risky ones download as attachments.
@@ -14,12 +14,12 @@ import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { fileIdOf, ICON_IMAGE_TYPES } from "@/lib/teamspace-icon";
+import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
 import { crossOrg, db, schema } from "./db";
 import { isClient } from "@/lib/access";
 import { AppError, myTeamspaceIds, pageAccess, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
-import { dropFiles } from "./file-rows";
+import { dropFiles, removalOf } from "./file-rows";
 import { storageKeyFor, uploadDir } from "./upload-paths";
 
 
@@ -104,13 +104,16 @@ async function shownToEveryone(user: CurrentUser, id: string) {
  */
 export async function requireFile(user: CurrentUser, id: string) {
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.workspaceId, user.workspaceId)));
+  // A file kept without its page (file-rows.ts).
+  const removed = file?.pageId ? undefined : await removalOf(user.workspaceId, id);
   if (!file) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
   if (file.pageId) {
     const page = await requirePage(user, file.pageId, "view");
     // 7.6 AC-11: a client opens only what their own copy of the page shows, never a file attached to an internal comment.
     if (isClient(user) && !(await (await import("./client-shell")).clientMayOpenFile(user, page, id))) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
   }
-  else if (file.createdBy !== user.id && !(await shownToEveryone(user, id))) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
+  // Kept without its page: only those who could open it on that page, whatever else shows it now; never someone who became a client since (R38-3).
+  else if (removed ? isClient(user) || !removed.viewers?.includes(user.id) : file.createdBy !== user.id && !(await shownToEveryone(user, id))) throw new AppError("NOT_FOUND", "This file doesn't exist or you can't open it.");
   return file;
 }
 
@@ -121,6 +124,14 @@ export async function openFile(storageKey: string | null) {
   const s = await stat(full).catch(() => null);
   if (!s?.isFile()) return null;
   return { size: s.size, stream: (range?: { start: number; end: number }) => Readable.toWeb(createReadStream(full, range)) as ReadableStream<Uint8Array> };
+}
+
+/**
+ * A cover, icon, photo or logo shows its file to everyone who sees that place, so changing one to a file of ours needs
+ * someone who may open the file (R38-4, R38-7). Forms send the old value along: what is already there stays.
+ */
+export async function requireNewFile(user: CurrentUser, next: string | null | undefined, current: string | null | undefined) {
+  if (next && next !== current && isFileUrl(next)) await requireFile(user, fileIdOf(next));
 }
 
 /** The file if it's the logo (Settings ▸ Organisation ▸ General) of an organisation this email is an active member of; else null. */

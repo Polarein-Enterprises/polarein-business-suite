@@ -319,8 +319,12 @@ cmd_backup() {
   dump_database || die "The backup failed; no usable dump was written. Check the free disk space."
   say "Database: $DUMP"
   local files="${DUMP%.dump}.files.tar.gz"
-  (umask 077 && tar -czf "$files.partial" -C "$ROOT" uploads data && mv "$files.partial" "$files") ||
+  # tar answers 1 when a file changed while it was read (PBS keeps running): the archive is whole. 2 and more is a failure.
+  local rc=0
+  (umask 077 && tar -czf "$files.partial" -C "$ROOT" uploads data) || rc=$?
+  { [ "$rc" -le 1 ] && mv "$files.partial" "$files"; } ||
     { rm -f "$files.partial"; die "The backup is not complete: the database is saved, but the files (uploads, data) are not. Run it again."; }
+  [ "$rc" = 0 ] || say "Note: some files changed while they were being copied. The archive holds them as they were at that moment."
   say "Files:    $files"
   say "Keep a private copy of .env with them, away from this server."
   local keep="${BACKUP_KEEP:-$(env_get BACKUP_KEEP)}" old
@@ -386,7 +390,7 @@ cmd_restore() {
     die "The restored database could not be brought up to this version, and the old one could not be put back. It is kept, unchanged, as $kept."
   fi
   if [ -f "$files" ]; then
-    tar -xzf "$files" -C "$ROOT" uploads data || die "The database is restored, but not all files: unpack $files into $ROOT again. The database from before is kept as $kept."
+    tar -xzf "$files" -C "$ROOT" uploads data || die "The database is restored, but not all files, and PBS is stopped. Finish with: sudo tar -xzf $files -C $ROOT uploads data && sudo chown -R 1000:1000 $ROOT/uploads $ROOT/data && sudo deploy/polarein restart . The database from before is kept as $kept."
     chown -R 1000:1000 "$ROOT/uploads" "$ROOT/data"
   else
     say "No files archive beside the dump, so only the database was restored."

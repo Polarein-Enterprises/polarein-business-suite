@@ -115,7 +115,7 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
             </fieldset>
             <div className="flex items-center justify-between gap-3 text-sm text-ink">
               {t("matching")}
-              <FilterEditor props={(data?.filterProps ?? []) as Prop[]} people={[]} filter={scope.extraFilter as FilterGroup} onChange={(f) => patch({ extraFilter: f })} />
+              <FilterEditor partHidden={data?.shares.find((x) => x.id === editing)?.hiddenFilter} props={(data?.filterProps ?? []) as Prop[]} people={[]} filter={scope.extraFilter as FilterGroup} onChange={(f) => patch({ extraFilter: f })} />
             </div>
             {sw(t("companyOnly"), "companyMode")}
             {sw(t("openRow"), "allowRowPeek")}

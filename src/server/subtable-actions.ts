@@ -10,7 +10,7 @@ import { SUBTABLE_TEMPLATES, resolveSubtable, templateOf } from "@/lib/subtable"
 import { appendBlocks } from "./collab-append";
 import { db, schema } from "./db";
 import { insertInlineDatabase } from "./inline-table";
-import { AppError, requirePage } from "./pages";
+import { AppError, requirePage, requireUnlocked } from "./pages";
 import { hiddenPropIds } from "./hidden-props";
 import { getCurrentUser } from "./session";
 import { tableNotify, lockRows } from "./table-engine";
@@ -48,6 +48,7 @@ export async function ensureRowTable(input: { rowId: string; propId?: string }):
         return { ok: true, data: { databaseId: found, viewId: await firstViewId(found), created: false, placed: true } };
       }
     }
+    requireUnlocked(row); // only from here on is the row's body written
     const blockId = crypto.randomUUID();
     const made = await db.transaction(async (tx) => {
       await lockRows(tx, user.workspaceId);

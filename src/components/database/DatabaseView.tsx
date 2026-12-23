@@ -561,7 +561,7 @@ function DatabaseViewInner({
           <span className="ml-auto flex flex-wrap items-center gap-0.5 py-1 max-sm:ml-0 max-sm:w-full max-sm:flex-nowrap max-sm:pt-0 @min-[1100px]:shrink-0 @min-[1100px]:flex-nowrap">
           <span className="pbs-scroll-fade [scrollbar-width:none] flex flex-wrap items-center gap-0.5 max-sm:min-w-0 max-sm:flex-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain @min-[1100px]:flex-nowrap">
             <SearchBox initial={search} onSearch={(s) => setParams((q) => (q.delete("more"), s ? q.set("q", s) : q.delete("q")))} />
-            <FilterEditor props={state.props} people={people} filter={spec.filter} onChange={(filter) => setSpec({ filter })} />
+            <FilterEditor partHidden={active.hiddenFilter} props={state.props} people={people} filter={spec.filter} onChange={(filter) => setSpec({ filter })} />
             <SortEditor props={state.props} sorts={spec.sorts} onChange={(sorts) => setSpec({ sorts })} />
             <GroupEditor props={state.props} group={spec.group} subGroup={spec.subGroup} onChange={(group, subGroup) => setSpec({ group, subGroup })} />
             <PropertiesMenu props={state.props} value={spec.props} onChange={(p) => setSpec({ props: p })} disabled={specReadOnly} />

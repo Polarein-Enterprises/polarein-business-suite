@@ -9,6 +9,7 @@ import { getProps } from "./databases";
 import { limitProblem } from "./limit-problem";
 import { requirePage } from "./pages";
 import type { CurrentUser } from "./session";
+import { hiddenPropIds } from "./hidden-props";
 
 /** Rows left out for clients because a worked-out column their filter reads failed or has no value. */
 async function failedRows(databaseId: string, spec: unknown, extra: unknown, props: Prop[]): Promise<number> {
@@ -34,12 +35,14 @@ export async function blockedClientViews(user: CurrentUser, databaseId: string, 
   const database = await requirePage(user, databaseId, "full").catch(() => null);
   if (!database) return out;
   const props = (await getProps(databaseId)) as Prop[];
+  const hidden = await hiddenPropIds(user, databaseId); // AC-25: a problem never names a column this person can't see
+  const unnamed = new Set(props.filter((p) => hidden.has(p.id)).map((p) => p.name));
   for (const s of shared) {
     const known = out.get(s.viewId);
     if (known && known.reason !== "rows_failed") continue;
     const problem = await limitProblem(database, s.spec, s.extra, props);
     const count = problem ? 0 : await failedRows(databaseId, s.spec, s.extra, props);
-    if (problem) out.set(s.viewId, problem);
+    if (problem) out.set(s.viewId, problem.column && unnamed.has(problem.column) ? { ...problem, column: "Hidden column" } : problem);
     else if (count > (known?.count ?? 0)) out.set(s.viewId, { reason: "rows_failed", count });
   }
   return out;

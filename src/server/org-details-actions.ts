@@ -7,9 +7,9 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { allSettingsSchema } from "@/lib/appearance";
-import { billingSchema, COMPANY_KEYS, companyIssues, companySchema, CURRENCIES, ORG_DEFAULTS, orgDetailsSchema } from "@/lib/org";
+import { billingSchema, COMPANY_KEYS, companyIssues, companySchema, CURRENCIES, ORG_DEFAULTS, orgDetailsSchema, orgMark } from "@/lib/org";
 import { db, schema } from "./db";
-import { checkIconFile } from "./files";
+import { checkIconFile, requireNewFile } from "./files";
 import { dropPublicBranding } from "./general/public-branding";
 import { audit, requireAdmin, run } from "./org-run";
 import { AppError } from "./pages";
@@ -81,7 +81,11 @@ export async function saveOrgGeneral(input: z.input<typeof generalPatch>) {
   return run(async () => {
     const user = await requireAdmin();
     const v = generalPatch.parse(input);
-    if (v.details?.logoUrl) await checkIconFile(user.workspaceId, v.details.logoUrl);
+    if (v.details?.logoUrl) {
+      await checkIconFile(user.workspaceId, v.details.logoUrl);
+      const [ws] = await db.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, user.workspaceId));
+      await requireNewFile(user, v.details.logoUrl, orgMark(ws?.settings).logoUrl);
+    }
     await editSettings(
       user,
       "org.general",

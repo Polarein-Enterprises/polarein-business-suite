@@ -44,6 +44,7 @@ export async function purgeWorkspace(sql: Sql, workspaceId: string, env: Record<
       uploads: [
         ...(await list(tx`select storage_key as k from files where workspace_id = ${w}`)),
         ...(await list(tx`select source_storage_key as k from file_moves where workspace_id = ${w}`)),
+        ...(await list(tx`select storage_key as k from removed_files where workspace_id = ${w}`)),
       ],
       meetings: [
         ...(await list(tx`select c.storage_key as k from recording_chunks c join recordings r on r.id = c.recording_id join meetings m on m.id = r.meeting_id where m.workspace_id = ${w}`)),
@@ -111,7 +112,7 @@ export async function finishPurges(sql: Sql): Promise<void> {
     }
     const plan = JSON.parse(await readFile(planFile(id), "utf8")) as Plan;
     // A key another organisation's row still uses is left alone.
-    const shared = new Set((await sql`select storage_key from files where storage_key = any(${plan.uploads}::text[])`).map((r) => r.storage_key as string));
+    const shared = new Set((await sql`select storage_key from files where storage_key = any(${plan.uploads}::text[]) union select storage_key from removed_files where storage_key = any(${plan.uploads}::text[])`).map((r) => r.storage_key as string));
     const remove = async (root: string, keys: string[]) => {
       for (const key of keys) {
         const full = await inside(root, key);

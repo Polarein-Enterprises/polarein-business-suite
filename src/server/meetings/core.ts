@@ -262,6 +262,9 @@ export async function pageLevel(user: User, pageId: string): Promise<{ level: Le
 
 /* Settings ------------------------------------------------------------------------------------------------- */
 
+/** An organisation that is being deleted gets no Notetaker, and nothing more is written down for it. A cancelled deletion brings it back. */
+export const orgStaying = sql<boolean>`exists (select 1 from workspaces w where w.id = meetings.workspace_id and w.deleted_at is null)`;
+
 export async function workspaceMeta(workspaceId: string, q: Q = db) {
   const [ws] = await q.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, workspaceId));
   const raw = (ws?.settings ?? {}) as Record<string, unknown>;

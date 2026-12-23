@@ -18,6 +18,16 @@ const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorite
 
 export { AppError };
 
+/** What is in Trash is read-only until it is restored (R36 S-4). */
+export function requireNotTrashed(page: { deletedAt?: Date | null } | null | undefined) {
+  if (page?.deletedAt) throw new AppError("CONFLICT", "Restore this from Trash first.");
+}
+
+/** A locked page's body is read-only on screen, so the app's own actions don't write into it either (R36 S-3). */
+export function requireUnlocked(page: { pageOptions?: { locked?: boolean } | null }) {
+  if (page.pageOptions?.locked) throw new AppError("FORBIDDEN", "This page is locked. Unlock it first.");
+}
+
 /** Database lock (pageOptions.dbLocked): columns, options and shared views can't change; rows still can. */
 export function requireUnlockedSchema(database: { pageOptions?: { dbLocked?: boolean } | null }) {
   if (database.pageOptions?.dbLocked) throw new AppError("FORBIDDEN", "This database is locked. Unlock it to edit columns.");

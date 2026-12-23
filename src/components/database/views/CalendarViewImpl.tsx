@@ -15,7 +15,7 @@ import type { Prop } from "@/lib/props/types";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
 import { addDays } from "@/lib/views/apply";
-import { dropDate, rowDateSpan, todayIn } from "@/lib/views/calendar";
+import { dropDate, resizeDate, rowDateSpan, todayIn } from "@/lib/views/calendar";
 import { visibleProps, type ViewSpec } from "@/lib/views/spec";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
@@ -151,6 +151,18 @@ export default function CalendarViewImpl(v: ViewProps) {
     [rowById, writable, dateProp, setDate, tz],
   );
 
+  /** TB-3: the chip's right edge sets the last day (FullCalendar's end is the day after it). */
+  const onResize = useCallback(
+    (m: MovedItem) => {
+      const row = rowById.get(m.id);
+      if (!row || !writable || !dateProp) return m.revert();
+      const prev = row.props[dateProp.id] ?? null;
+      const next = resizeDate(prev, "end", m.end ? addDays(m.end.slice(0, 10), -1) : m.start.slice(0, 10));
+      if (next !== prev) setDate(row, next);
+    },
+    [rowById, writable, dateProp, setDate],
+  );
+
   const newOn = (day: string) => {
     if (writable && dateProp) newRow(undefined, { [dateProp.id]: day });
   };
@@ -210,6 +222,7 @@ export default function CalendarViewImpl(v: ViewProps) {
                 dayAdd={writable && !phone ? newOn : undefined}
                 noItemsText={t("calendar.noRows")}
                 onItemMove={onMove}
+                onItemResize={onResize}
                 onExternalDrop={writable && !phone ? onDrop : undefined}
                 onRange={onRange}
                 renderItem={(item) => {

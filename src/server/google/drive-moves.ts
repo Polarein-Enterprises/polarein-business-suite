@@ -28,6 +28,7 @@ import { accessNow } from "../access-sql";
 import { withDoc } from "../collab-append";
 import { db, schema } from "../db";
 import { uploadLimit } from "../general/upload-limit";
+import { keyInUse } from "../file-rows";
 import { storageKeyFor, uploadDir } from "../upload-paths";
 import { driveCardToFile, fileBlocksToDriveCard } from "./drive-blocks";
 import { invalidateFolder } from "./drive-list";
@@ -352,7 +353,8 @@ async function toDrive(m: FileMove, file: typeof files.$inferSelect, who: Actor,
   const card = { fileId: file.id, linkId, name: file.name };
   await switchBlocks(m, file, who, (doc) => fileBlocksToDriveCard(doc, card), deps);
   // Only now do the app bytes go, and only if no other file row points at them.
-  const [other] = await db.select({ id: files.id }).from(files).where(and(eq(files.storageKey, m.sourceStorageKey), ne(files.id, file.id))).limit(1);
+  // Any organisation's row, or a removed file still waiting, keeps the bytes (FL-6). This row's key is already null.
+  const other = await keyInUse(m.sourceStorageKey);
   if (!other) await unlink(full).catch(() => {});
 }
 

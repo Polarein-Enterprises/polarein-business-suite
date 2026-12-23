@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dropNeighbours, placement, sortDrop, treeHit, treeShifts, type TreeItemKind, type TreeRow } from "./dnd";
+import { dropNeighbours, placement, sortDrop, treeHit, treeShifts, type TreeItemKind, type TreeRow, mayDragScroll } from "./dnd";
 
 /** Rows 32 px tall from y = 0; kinds default to row. */
 const rows = (n: number, kinds: Record<number, TreeItemKind> = {}) => Array.from({ length: n }, (_, i) => ({ top: i * 32, height: 32, kind: kinds[i] ?? ("row" as const) }));
@@ -85,4 +85,11 @@ test("sortDrop: the dragged item takes the place of the one it is over", () => {
   assert.deepEqual(sortDrop(ids, "a", "c"), { beforeId: "c", afterId: "d" });
   assert.deepEqual(sortDrop(ids, "d", "b"), { beforeId: "a", afterId: "b" });
   assert.equal(sortDrop(ids, "b", "b"), null);
+});
+
+test("a drag over the sidebar never scrolls the page under it; its own lists and the page beside it still scroll", () => {
+  assert.equal(mayDragScroll(true, 40, 240), false);
+  assert.equal(mayDragScroll(true, 600, 240), true);
+  assert.equal(mayDragScroll(false, 40, 240), true);
+  assert.equal(mayDragScroll(true, 40, 0), true); // no sidebar (phone drawer closed)
 });

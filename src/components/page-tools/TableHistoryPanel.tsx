@@ -67,8 +67,10 @@ export function TableHistoryPanel({ tableId, open, onOpenChange, locked, onResto
     start(async () => {
       const r = await restoreTableVersion(selected!);
       if (!r.ok) return setError(r.error);
-      onOpenChange(false);
       onRestored?.();
+      // Stays open to say what was not put back.
+      if (r.data.left) return setError(t("leftElsewhere", { count: r.data.left }));
+      onOpenChange(false);
     });
 
   return (

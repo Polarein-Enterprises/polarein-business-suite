@@ -518,6 +518,8 @@ export async function heartbeatMeeting(meetingId: string) {
  */
 export async function stopMeeting(by: User | null, meetingId: string, reason: "user" | "auto_stale" | "limit_reached" | "error" = "user", opts: { pending?: boolean } = {}) {
   if (by) await requireMeeting(by, meetingId, "full");
+  // A Notetaker's lines since its last poll, saved while the meeting is still open. A failure here never blocks Stop.
+  await (await import("./notetaker")).lastLines(meetingId).catch((e) => console.warn("[notetaker] last lines:", e instanceof Error ? e.message : e));
   const now = new Date();
   const stopped = await db.transaction(async (tx) => {
     const [m] = await tx.select().from(meetings).where(eq(meetings.id, meetingId)).for("update");
@@ -738,7 +740,7 @@ async function retryRecording(user: User, rec: typeof recordings.$inferSelect) {
  * Stores final segments (spec Live logic 5): long ones split at sentence ends, idempotent on (recording, channel,
  * start_ms), counts and the live-text delay updated. Returns the stored rows (new ones only).
  */
-export async function appendTranscriptSegments(meetingId: string, recordingId: string, channel: RecordingChannel, segs: Seg[], source: "live" | "repair" | "upload", opts: { mode: string; offsetMs?: number; delays?: number[] }) {
+export async function appendTranscriptSegments(meetingId: string, recordingId: string, channel: RecordingChannel, segs: Seg[], source: "live" | "repair" | "upload", opts: { mode: string; offsetMs?: number; delays?: number[]; q?: Q }) {
   const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
   if (!t) return [];
   const pieces = segs
@@ -758,8 +760,14 @@ export async function appendTranscriptSegments(meetingId: string, recordingId: s
       confidence: typeof s.confidence === "number" ? s.confidence : null,
       source,
     }));
+  // One start holds one line per channel: a second line in the same millisecond moves on by 1 ms (the same words stay where they are).
+  const at = new Map<number, string>();
+  for (const r of rows) {
+    while (at.has(r.startMs) && at.get(r.startMs) !== r.text) r.endMs = Math.max(r.endMs, ++r.startMs);
+    at.set(r.startMs, r.text);
+  }
   if (!rows.length) return [];
-  return db.transaction(async (tx) => {
+  const save = async (tx: Q) => {
     const saved = await tx.insert(transcriptSegments).values(rows).onConflictDoNothing().returning();
     let metrics = opts.delays?.length ? { ...t.metrics, ...delayMetrics([...(t.metrics.samples ?? []), ...opts.delays]) } : t.metrics;
     // The words the engine doubted, per stored line: the clean-up may correct only these to a name.
@@ -772,7 +780,8 @@ export async function appendTranscriptSegments(meetingId: string, recordingId: s
     // Echo lines only exist on online calls (us and them).
     if (opts.mode === "online") await suppressEchoSegments(tx, t.id);
     return saved;
-  });
+  };
+  return opts.q ? save(opts.q) : db.transaction(save);
 }
 
 export async function suppressEchoSegments(q: Q, transcriptId: string) {

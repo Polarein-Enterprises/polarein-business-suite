@@ -38,6 +38,7 @@ import {
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { animate, motion } from "motion/react";
 import { useTranslations } from "next-intl";
+import { mayDragScroll } from "@/lib/dnd";
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { motionTokens, springs, useMotionTokens } from "@/lib/motion";
@@ -162,6 +163,15 @@ export function DndProvider({ children }: { children: ReactNode }) {
   };
 
   /** The copy settles where the dragged thing now is (its new slot, or home), or shrinks into the target it was dropped on. */
+  // See mayDragScroll: where the pointer is decides whether the page may scroll under a drag.
+  const pointerX = useRef(0);
+  useEffect(() => {
+    const at = (e: PointerEvent) => (pointerX.current = e.clientX);
+    window.addEventListener("pointermove", at, true);
+    return () => window.removeEventListener("pointermove", at, true);
+  }, []);
+  const canScroll = (el: Element) => mayDragScroll(el === document.scrollingElement, pointerX.current, document.querySelector("aside")?.getBoundingClientRect().right ?? 0);
+
   const dropAnimation: DropAnimation = async ({ active, dragOverlay, draggableNodes, measuringConfiguration }) => {
     const into = landing.current;
     landing.current = null;
@@ -202,7 +212,7 @@ export function DndProvider({ children }: { children: ReactNode }) {
         sensors={sensors}
         collisionDetection={collide}
         // Scroll only near the edge (10 %, not dnd-kit's 20 %): the sidebar is short, and the tree reads the pointer.
-        autoScroll={{ threshold: { x: 0.1, y: 0.1 } }}
+        autoScroll={{ threshold: { x: 0.1, y: 0.1 }, canScroll }}
         accessibility={{ announcements, screenReaderInstructions: { draggable: t("instructions") } }}
         onDragStart={({ active }) => {
           dragging = true;

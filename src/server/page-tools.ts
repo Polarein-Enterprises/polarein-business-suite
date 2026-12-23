@@ -4,6 +4,7 @@
  * who is asking, zod, requirePage, one transaction, refresh. Import and export are route handlers
  * (src/app/api/pages/*) because they move files.
  */
+import { requireNewFile } from "./files";
 import { bodyFor } from "./reader-body";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -19,6 +20,7 @@ import { copyFileRows, linkedFiles, relinkDoc, relinkValue } from "./file-rows";
 import { db, schema } from "./db";
 import { changeLiveDoc, replaceBody } from "./live-doc";
 import { insertPages, moveTargets, pageSubtree, resolveHome, touch } from "./page-data";
+import { lockRows } from "./table-engine";
 import { AppError, requirePage, requireTemplateEditor } from "./pages";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { pruneToViewable } from "./relations";
@@ -88,6 +90,7 @@ export async function setPageCover(pageId: string, input: { coverUrl?: string | 
       const [f] = await db.select({ mime: files.mime }).from(files).where(and(eq(files.id, fileIdOf(v.coverUrl)), eq(files.workspaceId, user.workspaceId)));
       if (!f || !ICON_IMAGE_TYPES.includes(f.mime)) throw new AppError("VALIDATION", "Use a PNG, JPEG, WebP or GIF image.");
     }
+    await requireNewFile(user, v.coverUrl, page.coverUrl);
     await db
       .update(pages)
       .set({ ...(v.coverUrl !== undefined ? { coverUrl: v.coverUrl, coverPosition: 50 } : {}), ...(v.coverPosition !== undefined ? { coverPosition: Math.round(v.coverPosition) } : {}), ...touch(user) })
@@ -197,6 +200,7 @@ export async function createPageFromTemplate(input: { teamspaceId?: string | nul
     const home = await resolveHome(user, v);
     const list = instantiatePages(content).map((p) => ({ ...p, coverUrl: p.coverUrl && isCoverValue(p.coverUrl) ? p.coverUrl : null, state: p.state ? new Uint8Array(Buffer.from(p.state, "base64")) : null }));
     const id = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId); // before the file rows below are held, or "Delete forever" at the same moment deadlocks
       // R34-6: each new page gets its own rows for the files its template page held. Older templates list none:
       // there a file is copied only while the page it was saved from still holds it.
       const newId = new Map(content.map((c, i) => [c.key, list.find((p) => p.key === c.key)!.id]));

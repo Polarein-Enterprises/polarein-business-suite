@@ -30,7 +30,7 @@ export const live = () => and(isNull(shareLinks.revokedAt), or(isNull(shareLinks
 
 /**
  * The live link of a page, or the live link with this token (and a live page). By token is the public path, so
- * it also needs "Allow public share links" on.
+ * it also needs "Allow public share links" on, and an organisation that isn't being deleted.
  */
 /** 7.6 AC-12: a link opens a page only, never a table or a row (one made before the rule stops working). */
 const linkable = () => and(sql`${pages.kind} <> 'database'`, sql`not exists (select 1 from pages up where up.id = ${pages.parentId} and up.kind = 'database')`);
@@ -42,7 +42,7 @@ export async function liveLink(pageId: string | null, token?: string, q: Q = db)
     .from(shareLinks)
     .innerJoin(pages, eq(pages.id, shareLinks.pageId))
     .innerJoin(workspaces, eq(workspaces.id, pages.workspaceId))
-    .where(and(pageId ? eq(shareLinks.pageId, pageId) : eq(shareLinks.token, token ?? ""), live(), isNull(pages.deletedAt), token ? linkable() : undefined))
+    .where(and(pageId ? eq(shareLinks.pageId, pageId) : eq(shareLinks.token, token ?? ""), live(), isNull(pages.deletedAt), token ? linkable() : undefined, token ? isNull(workspaces.deletedAt) : undefined))
     .limit(1));
   if (!row || (!pageId && !readSecurity(row.settings).publicLinks)) return null;
   const { settings, ...link } = row;
@@ -57,7 +57,7 @@ export async function findForm(token: string, q: Q = db) {
     .from(databaseForms)
     .innerJoin(pages, eq(pages.id, databaseForms.databasePageId))
     .innerJoin(workspaces, eq(workspaces.id, pages.workspaceId))
-    .where(and(eq(databaseForms.token, token), isNull(databaseForms.deletedAt))));
+    .where(and(eq(databaseForms.token, token), isNull(databaseForms.deletedAt), isNull(workspaces.deletedAt)))); // S-1: nor while the organisation is being deleted
   if (!row || row.table.kind !== "database" || !readSecurity(row.settings).publicForms) return null;
   return { form: row.form, table: row.table };
 }

@@ -75,7 +75,8 @@ export function messagesOf(payload: unknown, numberId: string): Message[] {
       const written = type === "text" ? str(obj(m.text).body) : type === "button" ? str(obj(m.button).text) : "";
       const caption = str(obj(m[type]).caption);
       const text = written || [say(`whatsapp.${kind ?? "other"}`), caption].filter(Boolean).join(" ");
-      out.push({ id, from, at, text: Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 4000).join("") });
+      // Meta sends the whole number, country code first, without the +.
+      out.push({ id, from: `+${from.replace(/^\+/, "")}`, at, text: Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 4000).join("") });
     }
   }
   return out.sort((a, b) => a.at.getTime() - b.at.getTime());

@@ -12,7 +12,7 @@
  * Pure parts (order, computeRow, rollupValue, findCrossCycle, planPeopleRows) take no database, so the node:test
  * loads this file; no "server-only" import for the same reason. Callers check access first.
  */
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { principalLevels, type Level } from "@/lib/access";
 import { compile, evaluate, formulaConfig } from "@/lib/formula";
@@ -445,22 +445,30 @@ export type LinkedRowMeta = { id: string; parentId: string | null; accessRestric
  * Links of `relIds` from `rowIds`, the live rows they point at and those tables' columns, as the engine reads them.
  * `allowed` (a read for a person, C1): the linked rows they can open; the rest are only counted, as `hidden`.
  */
-async function loadRelCtx(tx: Tx, props: (Prop & { related?: Prop[] })[], relIds: string[], rowIds: string[], allowed?: (rows: LinkedRowMeta[]) => Promise<Set<string>>): Promise<RelCtx> {
+/** `keys`: the only values of the linked rows that will be read (linkedKeys), when that is known. */
+async function loadRelCtx(tx: Tx, props: (Prop & { related?: Prop[] })[], relIds: string[], rowIds: string[], allowed?: (rows: LinkedRowMeta[]) => Promise<Set<string>>, keys?: string[] | null): Promise<RelCtx> {
+  // Plain SQL here and for the rows below: thousands of links, and the query builder cost more than the reading.
+  const list = (ids: string[]) => sql`(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
   const links = rowIds.length
-    ? await tx
-        .select({ prop: rowLinks.propId, from: rowLinks.fromRowId, to: rowLinks.toRowId })
-        .from(rowLinks)
-        .where(and(inArray(rowLinks.propId, relIds), inArray(rowLinks.fromRowId, rowIds)))
-        .orderBy(sql`${rowLinks.position} collate "C"`)
+    ? [...(await tx.execute<{ prop: string; from: string; to: string }>(sql`
+        select prop_id as "prop", from_row_id as "from", to_row_id as "to" from row_links
+        where prop_id in ${list(relIds)} and from_row_id in ${list(rowIds)} order by position collate "C"`))]
     : [];
   const toIds = [...new Set(links.map((l) => l.to))];
   const targets = new Map<string, Row>();
   const metas: LinkedRowMeta[] = [];
-  for (let i = 0; i < toIds.length; i += CHUNK)
-    for (const r of await tx.select({ ...rowCols, parentId: pages.parentId, accessRestricted: pages.accessRestricted }).from(pages).where(and(inArray(pages.id, toIds.slice(i, i + CHUNK)), isNull(pages.deletedAt)))) {
-      targets.set(r.id, toRow(r));
+  // A linked row can carry a long text per column: a rollup over thousands of them reads one or two.
+  const only = (column: SQL) => (keys ? sql.join([sql`'{}'::jsonb`, ...keys.map((k) => sql`case when ${column} ? ${k} then jsonb_build_object(${k}::text, ${column} -> ${k}::text) else '{}'::jsonb end`)], sql` || `) : column);
+  if (toIds.length) {
+    const found = await tx.execute<Omit<RowRec, "createdAt" | "editedAt"> & { createdAt: string; editedAt: string | null; parentId: string | null; accessRestricted: boolean }>(sql`
+      select id, title, ${only(sql`props`)} as props, ${only(sql`computed`)} as computed, created_at as "createdAt", created_by as "createdBy", last_edited_at as "editedAt", last_edited_by as "editedBy", row_number as "number",
+             parent_id as "parentId", access_restricted as "accessRestricted"
+      from pages where id in ${list(toIds)} and deleted_at is null`);
+    for (const r of found) {
+      targets.set(r.id, toRow({ ...r, createdAt: new Date(r.createdAt), editedAt: r.editedAt ? new Date(r.editedAt) : null }));
       metas.push({ id: r.id, parentId: r.parentId, accessRestricted: r.accessRestricted });
     }
+  }
   const ok = allowed ? await allowed(metas) : null;
   const byKey = new Map<string, Row[]>();
   // Appended in place: copying the list per link took seconds for a cell with thousands.
@@ -550,6 +558,21 @@ export async function onReadIds(tx: Tx, tableId: string, props: Prop[]): Promise
 }
 
 /**
+ * The values these columns read from the rows they link to: a rollup's target column and the columns its filter
+ * tests. Null when one of them is a formula, which can read anything.
+ */
+function linkedKeys(columns: Prop[], props: Prop[]): string[] | null {
+  if (columns.some((p) => isFormula(p) && crossRels(p, props).length)) return null;
+  const keys = new Set<string>();
+  const walk = (g?: FilterGroup) => g?.children.forEach((c) => ("children" in c ? walk(c) : keys.add(c.propId)));
+  for (const p of columns.filter(isRollup)) {
+    keys.add(p.config.rollup!.targetPropId);
+    walk(p.config.rollup!.filter as FilterGroup | undefined);
+  }
+  return [...keys];
+}
+
+/**
  * Rows with every on-read column (onReadIds) filled in for one person: volatile formulas, and values read across
  * tables from only the linked rows `allowed` says they can open. Rows are returned as is when there is none.
  */
@@ -559,7 +582,7 @@ export async function withOnRead<R extends Row>(tx: Tx, tableId: string, rows: R
   if (!deferred.size) return rows;
   const relIds = [...new Set(props.filter((p) => deferred.has(p.id)).flatMap((p) => crossRels(p, props)))];
   const zone = ctx.timeZone ?? (await tx.select({ tz: sql<string | null>`${workspaces.settings} ->> 'workspace.timezone'` }).from(pages).innerJoin(workspaces, eq(workspaces.id, pages.workspaceId)).where(eq(pages.id, tableId)))[0]?.tz ?? undefined;
-  const full: EngineCtx = { ...ctx, timeZone: zone, deferred, ...(relIds.length ? { rel: await loadRelCtx(tx, await withRelated(tx, props), relIds, rows.map((r) => r.id), allowed) } : {}) };
+  const full: EngineCtx = { ...ctx, timeZone: zone, deferred, ...(relIds.length ? { rel: await loadRelCtx(tx, await withRelated(tx, props), relIds, rows.map((r) => r.id), allowed, linkedKeys(props.filter((p) => deferred.has(p.id)), props)) } : {}) };
   const order = formulaOrder(props);
   return rows.map((r) => ({ ...r, computed: computeRow(r, props, full, undefined, order, "volatile") }));
 }

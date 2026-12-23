@@ -680,7 +680,7 @@ function TopBar() {
       <IconButton id={MENU_ID} data-tour="sidebar" label={t("openMenu")} noTooltip icon={<IconMenu size={20} />} aria-expanded={drawer} aria-controls={SIDEBAR_ID} onClick={() => setDrawer(true)} className="size-11" />
       <p className="min-w-0 flex-1 truncate px-1 text-md font-semibold text-ink">
         {title || (
-          <Link href="/" aria-label={t("home")} className="inline-flex">
+          <Link href="/" aria-label={t("home")} className="inline-flex h-11 items-center">
             <Logo />
           </Link>
         )}

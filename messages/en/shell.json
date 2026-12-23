@@ -81,7 +81,12 @@
     "addMembers": "Add members",
     "progressBar": "Progress bar",
     "leave": "Leave teamspace",
-    "archive": "Archive"
+    "archive": "Archive",
+    "linkCopied": "Link copied",
+    "copyFailed": "The link couldn't be copied.",
+    "moved": "Moved {title} to Trash",
+    "restored": "Restored {title}",
+    "untitled": "Untitled"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

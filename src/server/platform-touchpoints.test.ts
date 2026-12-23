@@ -43,6 +43,7 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/server/mailer.ts": "audit fix: the retry rule for a mail that surely did not go out (mail-transport-shared safeToRetry)",
   "src/server/page-tools.ts": "audit fix SN-8: a page made from a template is followed by its maker (notify/events)",
   "src/server/template-actions.ts": "audit fix SN-8: a row added from a row template is followed by its maker (notify/events)",
+  "src/components/workspace/widgets.tsx": "click-through fix SN-5: opening an item in the Home Inbox card marks it read, as the bell does (markNotificationsRead in inbox-actions)",
   "src/server/workspace.ts": "audit fix SN-5: the home Inbox card counts and lists only what the person may still open (notify/stream, notify/visible)",
 };
 

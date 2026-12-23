@@ -56,6 +56,7 @@ export const MANIFEST: TableRule[] = [
   via("favorites", "page_id", "pages"),
   ws("drive_file_links"),
   ws("files", { plain: ["storage_key"] }),
+  ws("removed_files", { excluded: "files of deleted pages, gone after 7 days", plain: ["storage_key"] }),
   ws("drive_link_pages"),
   ws("drive_folder_mappings"),
   ws("google_created_files"),
@@ -199,7 +200,7 @@ export const MANIFEST: TableRule[] = [
 /** 7.9 tables: their grants and policies are in the 7.9 migrations (7.9-automations.sql, 7.9-tables.sql), so scripts/make-rls.ts leaves them out of 7.8-rls.sql. */
 export const AUTOMATION_TABLES = new Set([
   "alert_rules", "alert_rule_fires", "alert_rule_mutes", "connections", "connection_secrets", "webhook_endpoints", "connector_events",
-  "webhook_deliveries", "workflows", "workflow_versions", "workflow_runs", "workflow_steps", "outbox_events", "row_change_log", "table_work_values", "view_indexes",
+  "webhook_deliveries", "workflows", "workflow_versions", "workflow_runs", "workflow_steps", "outbox_events", "row_change_log", "table_work_values", "view_indexes", "removed_files",
 ]);
 
 /** A column name that has to be listed under `secret` or `plain`. */

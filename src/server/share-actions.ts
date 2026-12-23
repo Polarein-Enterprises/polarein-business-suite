@@ -18,7 +18,7 @@ import { signCollabToken } from "@/lib/collab-token";
 import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
-import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes, openPageIds } from "./pages";
+import { AppError, chainOf, emailFor, pageAccess, requireNotTrashed, requireSharer, toNodes, openPageIds } from "./pages";
 import { withoutOutsideMentions } from "./outsiders";
 import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
@@ -589,6 +589,7 @@ export async function commentOp(pageId: string, input: CommentOp): Promise<Resul
     if (isClient(user)) throw new AppError("FORBIDDEN", "You can view this page but not comment on it.");
     const a = await pageAccess(user, uuid.parse(pageId));
     if (!a?.level || !atLeast(a.level, "comment")) throw new AppError("FORBIDDEN", "You can view this page but not comment on it.");
+    requireNotTrashed(a.page);
     const v = op.parse(input);
     // Mentions of people outside the workspace are dropped; the comment itself still saves.
     if ("body" in v) v.body = (await withoutOutsideMentions(user.workspaceId, v.body)) as typeof v.body;

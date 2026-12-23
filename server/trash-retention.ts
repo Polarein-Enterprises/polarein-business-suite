@@ -11,7 +11,7 @@ import { sql } from "drizzle-orm";
 import { readGeneralSettings } from "../src/lib/general-settings";
 import { db, schema } from "../src/server/db";
 import { lockRows, rowsChanged } from "../src/server/table-engine";
-import { filesOfDeleted } from "../src/server/file-rows";
+import { filesOfDeleted, sweepRemovedFiles } from "../src/server/file-rows";
 import { withWorkspace } from "../src/server/db/tenant";
 
 export const TRASH_GRACE_DAYS = 7;
@@ -71,9 +71,17 @@ export async function purgeTrash(now = new Date(), only?: string[]): Promise<Rec
   return out;
 }
 
+/** Removed files' bytes, once nothing has used them for 7 days (src/server/file-rows.ts): now, then daily. */
+function startFileSweep() {
+  const tick = () => void sweepRemovedFiles().catch((e) => console.error("[files] sweep", e instanceof Error ? e.message : e));
+  tick();
+  setInterval(tick, DAY).unref();
+}
+
 /** Runs now and then every hour. */
 export function startTrashRetention(every = 3_600_000) {
   const tick = () => void purgeTrash().catch((e) => console.error("[trash-retention]", e instanceof Error ? e.message : e));
   tick();
+  startFileSweep();
   return setInterval(tick, every).unref();
 }

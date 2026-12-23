@@ -107,6 +107,7 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       graphCalls++;
       return got.headers.authorization === "Bearer zz-meta-token" ? { body: { id: NUMBER_ID } } : { status: 401, body: {} };
     }
+    if (got.path.includes("gone")) return { status: 404, body: {} };
     if (redirect && !got.path.includes("moved")) return { status: 302, headers: { location: redirect }, body: "" };
     mostAtOnce = Math.max(mostAtOnce, ++fetching);
     if (slow) await new Promise((r) => setTimeout(r, slow));
@@ -407,6 +408,32 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       P.limits.unknownKept = 20;
     });
 
+    await t.test("R33-1: only never-tried calls hold a waiting place, and the next call starts as one finishes", async () => {
+      P.limits.unconfirmed = 3;
+      for (let i = 0; i < 3; i++) assert.equal((await hook({ CallSid: `zzagain-000000${i}` })).status, 200);
+      assert.equal((await hook({ CallSid: "zzagain-0000009" })).status, 429);
+      // A call with no recording (missed, busy) is one of those tried: it holds no place while it waits.
+      await work();
+      calls.set("zzcall-000083", { From: "09000000001", To: "08000000000", Direction: "inbound", StartTime: nowText(), RecordingUrl: "" });
+      assert.equal((await hook({ CallSid: "zzcall-000083" })).status, 200, "the places are free once tried");
+      await work();
+      for (let i = 0; i < 3; i++) assert.equal((await hook({ CallSid: `zzagain-000001${i}` })).status, 200);
+      await work();
+      await due();
+      await work();
+      P.limits.unconfirmed = 100;
+      // Two calls, one look at the inbox: the second starts when the first finishes, not at the next look.
+      call("zzcall-000084");
+      call("zzcall-000085");
+      await hook({ CallSid: "zzcall-000084" });
+      await hook({ CallSid: "zzcall-000085" });
+      const again = () => void R.tick(uploads, again);
+      await R.tick(uploads, again);
+      const made = async () => (await Promise.all(["zzcall-000084", "zzcall-000085"].map((x) => lineOf(phoneConn, `call:${x}`)))).filter((l) => l.rowIds.length && l.work === null).length;
+      for (let i = 0; i < 100 && (await made()) < 2; i++) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(await made(), 2);
+    });
+
     await t.test("Q7: a death before the meeting was noted still leaves one meeting", async () => {
       call("zzcall-000090");
       await hook({ CallSid: "zzcall-000090" });
@@ -463,7 +490,8 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       await get({ customer_number: "+919000000088", caller_id: "+919000000001", resource_url: "https://sr.knowlarity.com/r/0.wav", start_time: nowText() });
       assert.equal((await phoneMeetings()).filter((m) => m.m.linkedPageId === client.id).length, linked(), "only the customer's number");
       // Q6: the same recording with a new signature is the same call; another recording id is not.
-      const signed = async (query: string) => get({ customer_number: "+919000000088", resource_url: `https://sr.knowlarity.com/r/9.wav?${query}`, start_time: nowText() });
+      const startedAt = nowText();
+      const signed = async (query: string) => get({ customer_number: "+919000000088", resource_url: `https://sr.knowlarity.com/r/9.wav?${query}`, start_time: startedAt });
       const n = (await phoneMeetings()).length;
       await signed("id=1&Signature=aaa&Expires=1");
       await signed("id=1&Signature=bbb&Expires=2");
@@ -480,6 +508,12 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       await get({ customer_number: "+919000000077", resource_url: "https://sr.knowlarity.com/r/7.wav?token=three", start_time: nowText(60_000) });
       assert.equal((await phoneMeetings()).length, before + 3);
       before += 3;
+      // A recording Knowlarity doesn't have is given up at the second try.
+      await get({ uuid: "zzgone-1", customer_number: "+919000000001", resource_url: "https://sr.knowlarity.com/r/gone.wav", start_time: nowText() });
+      await due();
+      await work();
+      const lost = await lineOf(made.id, "call:zzgone-1");
+      assert.deepEqual([lost.status, lost.attempts, lost.nextAt], ["failed", 2, null]);
       assert.equal((await get({ customer_number: "+919000000001", resource_url: "https://sr.knowlarity.com/r/1.wav", start_time: nowText() })).status, 200);
       assert.equal((await phoneMeetings()).length, before + 1);
     });

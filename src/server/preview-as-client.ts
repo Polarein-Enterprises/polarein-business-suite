@@ -17,7 +17,7 @@ import { deriveClientState, needsOf } from "@/lib/client-doc";
 import { canManageOrg } from "@/lib/org";
 import { writeAudit } from "./audit";
 import { listClientNav, type ClientNav } from "./client-shell";
-import { readClientView, resolveClientViewScope } from "./client-views";
+import { previewTellsHidden, readClientView, resolveClientViewScope } from "./client-views";
 import { db, schema } from "./db";
 import { AppError, pageAccess } from "./pages";
 import type { CurrentUser } from "./session";
@@ -152,6 +152,8 @@ export async function previewView(previewer: CurrentUser, s: Subject, viewShareI
   const r = await resolveClientViewScope(sub.user, viewShareId).catch(() => null);
   if (!r || !(await mayPreviewPage(previewer, r.database.id))) throw GONE();
   const out = await readClientView(sub.user, viewShareId);
+  // 7.6 AC-25: the client may see more than the previewer.
+  if (await previewTellsHidden(previewer, r, out.fields.map((f) => f.id))) throw new AppError("FORBIDDEN", "You can't preview this view: it uses a column that is hidden from you.");
   await audit(previewer, sub.label, r.database.id, "view");
   return { as: sub.label, ...out };
 }

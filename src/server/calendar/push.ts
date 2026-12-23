@@ -281,6 +281,7 @@ export async function drainPushQueue(opts: { fresh?: boolean; pushCalendarId?: s
         ${opts.fresh ? sql`and attempts = 0` : sql``}
         ${opts.pushCalendarId ? sql`and push_calendar_id = ${opts.pushCalendarId}` : sql``}
         ${d?.workspaceId ? sql`and source_id in (select id from calendar_sources where workspace_id = ${d.workspaceId})` : sql``}
+        and source_id in (select s.id from calendar_sources s where ${standing})
       order by updated_at limit ${opts.limit ?? 200} for update skip locked)
     returning source_id, row_id`);
   const results: Record<string, number> = {};
@@ -319,8 +320,12 @@ const TRASHED = "The table is in Trash";
  * What a change of single rows doesn't show: a pushed table that went to Trash or is gone (its events are removed), one that
  * came back (they are pushed again), and rows deleted for good, which no longer have a page to have changed.
  */
+/** For a query over calendar_sources s: its organisation isn't being deleted. */
+const standing = sql`not exists (select 1 from workspaces w where w.id = s.workspace_id and w.deleted_at is not null)`;
+
 async function followTables(d?: PushDeps) {
-  const mine = d?.workspaceId ? sql`and s.workspace_id = ${d.workspaceId}` : sql``;
+  // An organisation being deleted is left alone (D-2).
+  const mine = d?.workspaceId ? sql`and s.workspace_id = ${d.workspaceId} and ${standing}` : sql`and ${standing}`;
   const gone = sql`not exists (select 1 from pages t where t.id = s.table_id and t.deleted_at is null)`;
   await db.execute(sql`
     update calendar_push_items i set status = 'pending', attempts = 0, next_attempt_at = null, last_error = null, updated_at = now()
@@ -351,7 +356,7 @@ export async function pickUpChanges(since: Date, d?: PushDeps): Promise<{ queued
     select s.id, p.id, s.push_calendar_id, encode(sha256((s.id::text || ':' || p.id::text)::bytea), 'hex')
     from calendar_sources s
     join pages p on p.parent_id = s.table_id
-    where ${d?.workspaceId ? sql`s.workspace_id = ${d.workspaceId} and` : sql``} s.push_enabled and s.deleted_at is null and s.push_calendar_id is not null and s.push_status in ('active', 'backfilling')
+    where ${d?.workspaceId ? sql`s.workspace_id = ${d.workspaceId} and` : sql``} s.push_enabled and s.deleted_at is null and s.push_calendar_id is not null and s.push_status in ('active', 'backfilling') and ${standing}
       and greatest(p.updated_at, coalesce(p.deleted_at, 'epoch'::timestamptz)) > ${since.toISOString()}::timestamptz
       and greatest(p.updated_at, coalesce(p.deleted_at, 'epoch'::timestamptz)) <= ${upper.toISOString()}::timestamptz
       and (p.props ? s.date_field_id::text or p.computed ? s.date_field_id::text

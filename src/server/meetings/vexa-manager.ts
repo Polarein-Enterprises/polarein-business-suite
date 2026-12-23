@@ -6,7 +6,7 @@
 import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { endOf, MAX_AUTO_TRIES, noBotReason, readNt } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
-import { workspaceMeta } from "./core";
+import { orgStaying, workspaceMeta } from "./core";
 import { decideVexa, probeVexa, startVexa, stopVexa, vexaCfg, type Probe, type VexaCfg } from "./vexa-stack";
 
 const { meetings, pages, auditLog, workspaces } = schema;
@@ -22,7 +22,7 @@ export async function neededMeetings(now: Date, windowMs?: number, limit = 50, w
     .select({ m: meetings })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, windowMs === undefined ? undefined : lte(meetings.heldAt, new Date(now.getTime() + windowMs)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined))
+    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, windowMs === undefined ? undefined : lte(meetings.heldAt, new Date(now.getTime() + windowMs)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), orgStaying, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined))
     .orderBy(meetings.heldAt)
     .limit(limit);
   const cache = new Map<string, Awaited<ReturnType<typeof workspaceMeta>>["settings"]>();

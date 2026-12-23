@@ -10,7 +10,7 @@ import { and, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { labelFor, splitLong, wordCount } from "../../lib/meetings/transcript";
 import { botConfigured, botConsentText, dueForDispatch, LEAVE_FOR_MS, LOOKBACK_MS, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
-import { MeetingError, notify, requireMeeting, workspaceMeta } from "./core";
+import { MeetingError, notify, orgStaying, requireMeeting, workspaceMeta } from "./core";
 import { vexaBlocking, vexaTick } from "./vexa-manager";
 import { botAdapter, BotUnavailable, type BotLine } from "./notetaker-bot";
 import { appendTranscriptSegments, heartbeatMeeting, openRecording, providerFor, stopMeeting } from "./service";
@@ -54,14 +54,14 @@ export async function notetakerTick(now = new Date(), workspaceId?: string) {
     .select({ m: meetings })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
+    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), orgStaying, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   for (const { m } of planned) {
     if (vexaBlocking()) break; // the stack is still starting: a join now would fail for good, so wait for the next tick
     if (!dueForDispatch(now, m, await settingsOf(m.workspaceId))) continue;
     if (await dispatch(m, (await settingsOf(m.workspaceId)).notetakerName, now)) out.dispatched++;
   }
   const active = await db
-    .select({ m: meetings, gone: pages.deletedAt })
+    .select({ m: meetings, gone: sql<boolean>`${pages.deletedAt} is not null or not ${orgStaying}` })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
     .where(and(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
@@ -103,6 +103,15 @@ async function fail(id: string, e: unknown, now: Date) {
   });
 }
 
+/** One last look before the bot is no longer followed (Stop, Remove): what was said since the last tick would be lost. */
+export async function lastLines(meetingId: string) {
+  const [m] = await db.select().from(meetings).where(and(eq(meetings.id, meetingId), orgStaying));
+  const nt = m && readNt(m.options);
+  if (!nt?.ref || !nt.capture || nt.state !== "in_call") return;
+  const poll = await botAdapter().poll(nt.ref, Math.max(0, (nt.cursorMs ?? 0) - LOOKBACK_MS), nt.name ?? "").catch(() => null);
+  if (poll) await ingest(m, nt, poll.lines);
+}
+
 /** Looks after one bot: its state, the meeting it belongs to, the lines it has heard. */
 async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) {
   const nt = readNt(m.options);
@@ -127,7 +136,10 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
     await mutate(m.id, (_c, cur) => (cur ? { ...cur, state, error, since: nowIso(), retryAt: undefined, leavingSince: undefined, attempts: state === "failed" ? MAX_AUTO_TRIES : cur.attempts } : undefined));
   };
   // The meeting was cancelled, trashed or stopped by a person, or it ran long past its end without the bot being let in.
-  if (!live) return leave("left");
+  if (!live) {
+    if (!trashed) await lastLines(m.id);
+    return leave("left");
+  }
   if (nt.state !== "in_call" && overdue(now, m)) return leave("failed", "The meeting ended before the notetaker was let in.");
 
   const poll = await botAdapter().poll(ref, Math.max(0, (nt.cursorMs ?? 0) - LOOKBACK_MS), nt.name ?? name).catch(() => null);
@@ -288,6 +300,7 @@ export async function setMeetingNotetaker(user: Parameters<typeof requireMeeting
 async function leaveNow(m: MeetingRow) {
   const nt = readNt(m.options);
   if (!nt?.ref || !["requested", "lobby", "in_call"].includes(nt.state)) return;
+  await lastLines(m.id);
   try {
     await botAdapter().leave(nt.ref);
   } catch {

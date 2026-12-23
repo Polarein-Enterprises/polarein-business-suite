@@ -62,7 +62,7 @@
     "tallyUnreadable": "{count, plural, one {# amount} other {# amounts}} could not be read in Tally ({kind}); the old values were kept.",
     "notWriter": "Rows named only in a branch or title were not moved: the pull request's author could not be confirmed as having write access.",
     "tooManyRows": "A merge moves at most 5 rows; the rest were left.",
-    "callLimit": "Refused: more than {max} calls in a day, the limit. Later calls are not added until tomorrow.",
+    "callLimit": "Waiting: {max} calls have been added in the last day, the limit. Later calls are added as room opens.",
     "tallyZeroed": "{count, plural, one {# amount set to 0.} other {# amounts set to 0.}}",
     "tallyCancelled": "{count, plural, one {# cancelled or deleted receipt set to 0.} other {# cancelled or deleted receipts set to 0.}}",
     "tallyRemoved": "{count, plural, one {# ledger is no longer in the chosen groups in Tally; its row was left as it is.} other {# ledgers are no longer in the chosen groups in Tally; their rows were left as they are.}}"

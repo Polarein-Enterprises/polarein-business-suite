@@ -10,10 +10,12 @@ export async function startConnectorInbox() {
   const uploads = await import("../src/server/meetings/service");
   await run.clearIncoming();
   let looking = false;
-  setInterval(() => {
+  // Also the moment something finishes, so a queue doesn't wait for the next look between calls.
+  const look = () => {
     if (looking) return;
     looking = true;
-    void run.tick(uploads).catch((e) => console.error("[connector-inbox]", (e as Error).name)).finally(() => (looking = false));
-  }, EVERY_MS).unref();
+    void run.tick(uploads, look).catch((e) => console.error("[connector-inbox]", (e as Error).name)).finally(() => (looking = false));
+  };
+  setInterval(look, EVERY_MS).unref();
   setInterval(() => void forgetOld().catch((e) => console.error("[connector-inbox]", (e as Error).name)), 3_600_000).unref();
 }

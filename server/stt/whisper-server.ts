@@ -75,7 +75,10 @@ export function ensureServer(env = process.env): Promise<void> {
     });
     proc = p;
     // Port taken by someone else's instance: they won the race; use theirs. Otherwise wait for the model to load.
-    for (let i = 0; i < 240; i++) {
+    // The model is loaded before the server answers: about a minute on a busy 4-core server, more on a smaller one.
+    // A process that dies ends the wait at once.
+    const until = t0 + (Number(env.WHISPER_START_TIMEOUT_MS) || 10 * 60_000);
+    while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, 250));
       if (await alive(serverUrl(env))) {
         serverStats.starts++;

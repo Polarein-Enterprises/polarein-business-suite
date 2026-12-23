@@ -10,7 +10,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { removeMemberError } from "@/lib/teamspace-roles";
 import { isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
-import { checkIconFile } from "./files";
+import { checkIconFile, requireNewFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
 import { filesOfDeleted } from "./file-rows";
@@ -58,6 +58,7 @@ export async function createTeamspace(input: { name: string; iconEmoji?: string 
     const cant = await createTeamspaceError(user);
     if (cant) throw new AppError("FORBIDDEN", cant);
     await checkIconFile(user.workspaceId, v.iconUrl);
+    await requireNewFile(user, v.iconUrl, null);
     return db.transaction(async (tx) => {
       const taken = await tx.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), sql`lower(${teamspaces.name}) = lower(${v.name})`));
       if (taken.length) throw new AppError("CONFLICT", "A teamspace with this name already exists.");
@@ -128,6 +129,7 @@ export async function updateTeamspace(
     await requireTeamspace(user, id);
     if (v.name !== undefined || v.iconEmoji !== undefined || v.iconUrl !== undefined || v.visibility !== undefined) await requireTeamspaceManager(user, id);
     await checkIconFile(user.workspaceId, v.iconUrl);
+    if (v.iconUrl) await requireNewFile(user, v.iconUrl, (await db.select({ iconUrl: teamspaces.iconUrl }).from(teamspaces).where(eq(teamspaces.id, id)))[0]?.iconUrl);
     if (v.progressTable) {
       const [t] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.id, v.progressTable), eq(pages.teamspaceId, id), eq(pages.kind, "database"), isNull(pages.deletedAt)));
       if (!t) throw new AppError("VALIDATION", "Pick a table in this teamspace for progress.");
@@ -418,6 +420,10 @@ export async function restorePage(pageId: string) {
     }
     await db.transaction(async (tx) => {
       await lockRows(tx, user.workspaceId);
+      // Read again under the lock: it may have been deleted for good meanwhile (FL-2).
+      const [fresh] = await tx.select({ parentId: pages.parentId, deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.id));
+      if (!fresh) throw new AppError("CONFLICT", "This page was deleted for good, so it can't be restored.");
+      if (!fresh.deletedAt) return;
       let detached = false;
       if (page.parentId) {
         const [parent] = await tx.select({ deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.parentId));
@@ -449,6 +455,9 @@ export async function deletePageForever(pageId: string) {
     // Returns every id deleted (subpages and synced blocks included), so the browser drops their offline copies (M6).
     return db.transaction(async (tx) => {
       await lockRows(tx, user.workspaceId);
+      // Read again under the lock: a restore may have won (FL-2).
+      const [fresh] = await tx.select({ deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.id));
+      if (!fresh?.deletedAt) throw new AppError("CONFLICT", "This page is no longer in Trash, so it was not deleted.");
       // H3: recompute what reads these rows before their links cascade away with them.
       const gone = await tx.execute<{ id: string }>(sql`
         with recursive sub as (select id from pages where id = ${page.id} union select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);

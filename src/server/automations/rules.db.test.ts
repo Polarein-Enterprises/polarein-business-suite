@@ -200,7 +200,19 @@ test("7.9 alert rules", { skip, timeout: 280_000 }, async (t) => {
       assert.deepEqual((await rule(personal)).recipients.userIds, [member.id], "a personal rule tells its creator");
       for (const bad of [{ messageTemplate: "{field:Secret}" }, { filter: { op: "and", children: [{ propId: secret.id, op: "empty" }] } }, { triggerKind: "field_changed_to", triggerConfig: { propId: secret.id, value: "x" } }]) {
         const out = await A.saveAlertRule({ tableId: table.id, name: "ZZ no", scope: "personal", recipients: { userIds: [member.id] }, channels: ["inbox"], triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "todo" }, ...bad });
-        assert.ok(!out.ok && /hidden from you/.test(out.error), JSON.stringify(out));
+        // Answered as for a column that isn't there (R36 S-5).
+        assert.ok(!out.ok && /no longer exists|No column is called Secret/.test(out.error) && !/hidden/.test(out.error), JSON.stringify(out));
+      }
+      // Not even by a column of a name that may or may not exist, or by one that can't be used that way.
+      const answers = [];
+      for (const messageTemplate of ["{field:Secret}", "{field:Nothing}"]) {
+        const out = await A.saveAlertRule({ tableId: table.id, name: "ZZ no", scope: "personal", recipients: { userIds: [member.id] }, channels: ["inbox"], triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "todo" }, messageTemplate });
+        answers.push(!out.ok && out.error.replace(/Secret|Nothing/, "X"));
+      }
+      assert.equal(answers[0], answers[1]);
+      for (const bad of [{ triggerKind: "date_reached", triggerConfig: { propId: secret.id } }, { triggerKind: "number_crosses", triggerConfig: { propId: secret.id, op: "gt", value: 1 } }]) {
+        const out = await A.saveAlertRule({ tableId: table.id, name: "ZZ no", scope: "personal", recipients: { userIds: [member.id] }, channels: ["inbox"], ...bad });
+        assert.ok(!out.ok && !/Secret/.test(out.error), JSON.stringify(out));
       }
       const notMine = await A.saveAlertRule({ tableId: table.id, name: "ZZ no", scope: "table", recipients: { userIds: [member.id] }, channels: ["inbox"], ...entering });
       assert.ok(!notMine.ok, "a table rule needs full access");

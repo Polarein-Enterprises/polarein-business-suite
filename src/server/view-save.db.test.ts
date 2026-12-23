@@ -68,6 +68,22 @@ test("views: who saves, broken filters, the last tab, the workspace time zone", 
     const mine = await A.createView(table.id, { name: "Mine", personal: true });
     assert.equal(mine.ok, true);
 
+    // R32-2: a personal view doesn't open by id for anyone else, and isn't copied out into a block.
+    const mineId = (mine as { data: string }).data;
+    const opened = async () => {
+      const r = await L.loadLinkedView({ viewId: mineId });
+      assert.ok(r.ok);
+      return r.data.status;
+    };
+    assert.equal(await opened(), "ready", "its owner");
+    me = owner;
+    assert.equal(await opened(), "missing", "someone else");
+    const host = await db.insert(pages).values({ workspaceId: ws.id, createdBy: owner.id, position: "a1", title: "ZZ host", teamspaceId: ts.id }).returning().then((r) => r[0]);
+    const claimed = await L.claimEmbeddedView({ viewId: mineId, hostPageId: host.id, hostBlockId: "b1" });
+    assert.equal(claimed.ok, false);
+    assert.equal((await db.select().from(databaseViews).where(eq(databaseViews.hostPageId, host.id))).length, 0);
+    me = member;
+
     // The deleted field's condition stays through a save, is counted, and goes when someone removes it.
     await db.delete(databaseProps).where(eq(databaseProps.id, gone.id));
     me = owner;

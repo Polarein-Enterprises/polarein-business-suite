@@ -10,7 +10,7 @@ import { addRow } from "./database-actions";
 import { updatePageMeta } from "./actions";
 import { appendBlocks, type AppendBlock } from "./collab-append";
 import { requireFile } from "./files";
-import { AppError, requirePage } from "./pages";
+import { AppError, requirePage, requireUnlocked } from "./pages";
 import { getCurrentUser } from "./session";
 
 const input = z.object({
@@ -36,6 +36,7 @@ export async function capture(raw: z.input<typeof input>): Promise<{ ok: true; d
     const v = input.parse(raw);
     const dest = await requirePage(user, v.destId);
     if (dest.deletedAt) throw new AppError("CONFLICT", "That page is in Trash. Choose another.");
+    if (dest.kind !== "database") requireUnlocked(dest); // a table takes a new row, which has its own body
     const lines = v.text.split("\n").map((l) => l.trimEnd()).filter(Boolean);
     const blocks: AppendBlock[] = lines.map((text) => ({ type: "paragraph", text }));
     if (v.fileUrl) {

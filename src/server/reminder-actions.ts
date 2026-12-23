@@ -9,7 +9,7 @@ import { z } from "zod";
 import { DEFAULTS, readWorkspaceSettings } from "@/lib/appearance";
 import { DATE_OFFSETS, initialSent, propRemindAt } from "@/lib/reminders";
 import { db, schema } from "./db";
-import { AppError, requirePage } from "./pages";
+import { AppError, requirePage, requireNotTrashed } from "./pages";
 import { refuseHidden } from "./prop-access";
 import { getCurrentUser } from "./session";
 
@@ -42,6 +42,7 @@ export async function setDateReminder(rowId: string, propId: string, offset: num
   try {
     const v = ids.extend({ offset: z.number().int().refine((n) => DATE_OFFSETS.some((o) => o.min === n), "Pick a reminder from the list.").nullable() }).parse({ rowId, propId, offset });
     const { user, row } = await load(v.rowId, v.propId);
+    requireNotTrashed(row);
     const where = and(eq(reminders.userId, user.id), eq(reminders.pageId, v.rowId), eq(reminders.sourceId, `prop:${v.propId}`));
     if (v.offset === null) {
       await db.delete(reminders).where(where);

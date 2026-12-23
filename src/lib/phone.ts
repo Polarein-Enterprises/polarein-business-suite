@@ -7,19 +7,19 @@
 /** PBS has no country setting yet; its organisations are in India. */
 const COUNTRY = "91";
 
-// "+91 (0) 98…": the (0) is dialled only inside the country.
-const digits = (s: string) => s.replace(/^(\s*\+[^(]*)\(0\)/, "$1").replace(/\D/g, "").replace(/^0+/, "");
+// "+91 (0) 98…": the (0) is dialled only inside the country. A leading + is kept: the country code is there already.
+const digits = (s: string) => (s.trim().startsWith("+") ? "+" : "") + s.replace(/^(\s*\+[^(]*)\(0\)/, "$1").replace(/\D/g, "").replace(/^0+/, "");
 
 /** The numbers a cell holds, as digits, without extensions; anything too short to mean anyone is left out. */
 const numbers = (s: string) =>
   s
     .split(/[/,;]/)
     .map((part) => digits(part.replace(/\s*(?:extension|extn?\.?|x|#)\s*\d{1,6}\s*$/i, "")))
-    .filter((n) => n.length >= 7);
+    .filter((n) => n.replace("+", "").length >= 7);
 
-/** The same number on both sides. A 10-digit number takes the country code; two full international numbers must be equal. */
+/** The same number on both sides. A 10-digit number without + takes the country code; two full international numbers must be equal. */
 export function samePhone(a: string, b: string, country = COUNTRY): boolean {
-  const full = (n: string) => (n.length === 10 ? country + n : n);
+  const full = (n: string) => (n.startsWith("+") ? n.slice(1) : n.length === 10 ? country + n : n);
   const theirs = numbers(b).map(full);
   return numbers(a).some((n) => theirs.includes(full(n)));
 }

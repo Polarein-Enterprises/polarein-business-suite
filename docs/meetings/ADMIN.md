@@ -147,7 +147,7 @@ Limits: a line two people share goes to the louder one, and similar voices can m
 
 The notetaker is a bot that joins scheduled video meetings as "Polarein Notetaker". PBS decides when and where; the bot itself is the self-hosted open-source Vexa (Apache-2.0), which runs in Docker. PBS drives it through its REST API and answers its speech requests with the local Whisper. Design: decision D-NT in `DECISIONS.md`, behaviour: spec MT-23.
 
-**What you need (none of it is set up on this Mac as of 16 Dec 2026; no real call has been joined):**
+**What you need:**
 
 1. **Docker** (Docker Engine 26 or newer; Docker Desktop on a Mac, Docker Engine on Linux). Linux (Ubuntu 24.04) is Vexa's production target. Install it yourself; PBS does not.
 2. **The Vexa stack.** `git clone https://github.com/Vexa-ai/vexa.git && cd vexa && make all` pulls the released images (bot included) and prints the API gateway URL (default `http://localhost:18056`) and an API key. Building from source (`make dev`) wants 8 vCPUs and 16 GB of RAM; pulling the images does not.
@@ -162,7 +162,7 @@ The notetaker is a bot that joins scheduled video meetings as "Polarein Notetake
 
 **The bot's Google account (Meet).** A bot that joins Meet without signing in has to knock and be admitted by the host, and meetings restricted to the organisation's accounts refuse it. For those, create a Google Workspace user named "Polarein Notetaker" (for example `notetaker@yourdomain`), sign the bot in once with Vexa's authenticated-bot flow (Vexa docs: "Authenticated bots", the saved bot account), and keep that account out of any other use. Calendar invitations are not needed: PBS sends the link. Teams meetings that only allow signed-in people need the same with a Microsoft account; Zoom needs the Meeting SDK app.
 
-**Resources per concurrent meeting.** Each bot is its own container with a headless Chromium: plan on about 1 vCPU and 1.5 to 2 GB of RAM per meeting at the same time, plus Vexa's own services (about 2 GB). Speech uses the Whisper process PBS already runs; a busy day with several bots at once makes live lines arrive a few seconds later, not wrong. The bot's audio recording stays in Vexa's storage (Vexa's retention settings apply, not PBS's audio retention); PBS keeps only the transcript.
+**Resources per concurrent meeting.** Each bot is its own container with a headless Chromium: plan on about 1 vCPU and 1.5 to 2 GB of RAM per meeting at the same time, plus Vexa's own services (about 2 GB). Speech uses the Whisper process PBS already runs; a busy day with several bots at once makes live lines arrive a few seconds later, not wrong. The bot's audio recording stays in Vexa's storage: Vexa's own retention settings apply to it, and PBS's deletion of audio does not reach it. PBS keeps only the transcript.
 
 **Consent.** The bot's name in the participant list is the notice. Settings, Meetings, "Notetaker" sets the name (keep "Notetaker" or "Recorder" in it), and turns the notetaker off for the whole organisation; the switch on a meeting turns it off for that meeting. Tell clients and guests before the first call that a recording bot may join.
 
@@ -279,8 +279,7 @@ Meetings, Schedule a meeting: kind (video, in person, phone with dial-in), platf
 | Speech service | Status of local Whisper + sherpa, with a Test button (no choice: there is one engine) |
 | AI summaries | The model and the notes behaviour |
 | Consent notice | The text shown before recording starts |
-| Audio retention | How long audio is kept before deletion is due |
-| Audio waiting for deletion | Audio due for deletion, with delete-now and extend |
+| Audio waiting for deletion | Audio PBS still holds (transcription failed, no speech found, or removal failed), with delete-now. There is no retention setting: audio is deleted once the transcript is final |
 | Ask across meetings | Turns the Ask box on or off for everyone |
 | Limits | Meeting limits set by the organisation |
 

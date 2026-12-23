@@ -209,9 +209,12 @@ test("outbox: organisations take turns; a deleted one is skipped", { skip }, asy
     for (let i = 0; i < 3; i++) await a.row();
     await b.row();
     const order: string[] = [];
+    // One lane shows the order; and time enough for whatever else the database holds, so a slow machine can't end the tick early.
     a.E.pace.lanes = 1;
+    a.E.pace.tickMs = 600_000;
     await a.E.outboxTick(new Date(Date.now() + 11_000), [async (e) => void ((e.workspaceId === a.ws.id || e.workspaceId === b.ws.id) && order.push(e.workspaceId === a.ws.id ? "a" : "b"))]);
     a.E.pace.lanes = 4;
+    a.E.pace.tickMs = 20_000;
     assert.deepEqual(order, ["a", "b", "a", "a"]);
     await a.row();
     await db.update(workspaces).set({ deletedAt: new Date() }).where(eq(workspaces.id, a.ws.id));
@@ -340,20 +343,27 @@ test("writeRow by key: two calls at once make one row; a caller's transaction ro
     assert.deepEqual(both.map((x) => x.created).sort(), [false, true]);
     const byTitle = await s.R.writeRow({ ...input, key: { propId: "title", value: "Acme" }, values: {} });
     assert.equal((await db.select().from(pages).where(eq(pages.id, byTitle.rowId)))[0].title, "Acme");
+    // As every caller of writeRow is: inside its organisation. With row security on, a transaction opened for no organisation
+    // is on another connection, which writeRow's own can't join.
+    const { withWorkspace } = await import("../db/tenant");
     await assert.rejects(
-      db.transaction(async () => {
-        await s.R.writeRow({ ...input, key: { propId: s.text.id, value: "INV-2" }, values: {} });
-        throw new Error("stop");
-      }),
+      withWorkspace(s.ws.id, () =>
+        db.transaction(async () => {
+          await s.R.writeRow({ ...input, key: { propId: s.text.id, value: "INV-2" }, values: {} });
+          throw new Error("stop");
+        }),
+      ),
       /stop/,
     );
     assert.equal(await s.R.findRowByKey(s.ws.id, s.table.id, s.text.id, "INV-2"), null);
     // The next statement of a caller is not attributed to the source.
-    await db.transaction(async () => {
-      await s.R.writeRow({ ...input, values: { [s.num.id]: 3 } });
-      const [{ v }] = await db.execute<{ v: string }>(sql`select current_setting('pbs.change_source', true) as v`);
-      assert.equal(v, "");
-    });
+    await withWorkspace(s.ws.id, () =>
+      db.transaction(async () => {
+        await s.R.writeRow({ ...input, values: { [s.num.id]: 3 } });
+        const [{ v }] = await db.execute<{ v: string }>(sql`select current_setting('pbs.change_source', true) as v`);
+        assert.equal(v, "");
+      }),
+    );
   } finally {
     await s.end();
   }

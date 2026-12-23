@@ -266,6 +266,27 @@ export const files = pgTable("files", {
   createdAt: createdAt(),
 }, (t) => [index("files_page").on(t.pageId)]);
 
+/** Files removed with their page: the bytes stay 7 days, and what it takes to give the file back (src/server/file-rows.ts). */
+export const removedFiles = pgTable("removed_files", {
+  fileId: uuid("file_id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  /** The page it was on; not a foreign key, the page is deleted. */
+  pageId: uuid("page_id"),
+  /** Who could open that page when it was deleted: a row kept without a page opens for them only. */
+  viewers: uuid("viewers").array(),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  /** As on files: a Drive file has no bytes here (storageKey null). */
+  storage: text("storage").notNull().default("app").$type<"app" | "drive">(),
+  storageKey: text("storage_key"),
+  driveFileId: text("drive_file_id"),
+  driveLinkId: uuid("drive_link_id"),
+  createdBy: uuid("created_by").notNull(),
+  fileCreatedAt: timestamp("file_created_at", { withTimezone: true }).notNull(),
+  removedAt: timestamp("removed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("removed_files_ws").on(t.workspaceId, t.removedAt), index("removed_files_key").on(t.storageKey)]);
+
 /* 7.2 Databases ------------------------------------------------------ */
 
 /** A database's columns. The "title" column is the row page's own title; every other value lives in pages.props. */

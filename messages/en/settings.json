@@ -1346,6 +1346,7 @@
     "clientIdleDays": "Guests: sign out after days unused",
     "clientMaxDays": "Guests: longest session, days",
     "daysRange": "{min} to {max} days.",
+    "wholeNumber": "Enter a whole number from {min} to {max}.",
     "people": "People",
     "sharingOutsideTheOrganisation": "Sharing outside the organisation",
     "canView": "Can view",

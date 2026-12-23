@@ -373,6 +373,7 @@ export async function pollCalendars(deps: SyncDeps = {}, concurrency = 4): Promi
     from google_calendars c
     join users u on u.id = c.user_id and u.active and u.removed_at is null
     join user_connections k on k.id = c.connection_id and k.status = 'connected'
+    join workspaces w on w.id = c.workspace_id and w.deleted_at is null
     where c.is_shown and c.deleted_at is null${scoped(deps, "c.workspace_id")}
       and (c.last_synced_at is null
         or (c.last_synced_at < ${pollAt.toISOString()}::timestamptz and exists (select 1 from sessions s where lower(s.email) = lower(u.email) and s.last_seen > ${seenAt.toISOString()}::timestamptz))
@@ -405,7 +406,7 @@ export function rollKey(now: Date): string | null {
 
 /** CA-1 logic 10: full syncs on every shown calendar spread over `spreadMs` (an hour), so the 90 back / 400 ahead window keeps moving. */
 export async function rollSyncWindow(deps: SyncDeps = {}, spreadMs = 3_600_000): Promise<number> {
-  const cals = await db.select({ id: gc.id }).from(gc).innerJoin(uc, and(eq(uc.id, gc.connectionId), eq(uc.status, "connected"))).where(and(eq(gc.isShown, true), isNull(gc.deletedAt), deps.workspaceId ? eq(gc.workspaceId, deps.workspaceId) : undefined));
+  const cals = await db.select({ id: gc.id }).from(gc).innerJoin(uc, and(eq(uc.id, gc.connectionId), eq(uc.status, "connected"))).innerJoin(schema.workspaces, and(eq(schema.workspaces.id, gc.workspaceId), isNull(schema.workspaces.deletedAt))).where(and(eq(gc.isShown, true), isNull(gc.deletedAt), deps.workspaceId ? eq(gc.workspaceId, deps.workspaceId) : undefined));
   const gap = cals.length > 1 ? Math.floor(spreadMs / cals.length) : 0;
   for (const [n, c] of cals.entries()) {
     if (n > 0 && gap) await sleepOf(deps)(gap);

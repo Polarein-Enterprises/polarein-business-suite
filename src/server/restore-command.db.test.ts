@@ -99,6 +99,32 @@ test("restore swaps only after a good restore; a cut-off or unrestorable backup 
     const whole = run(["backup"]);
     assert.equal(whole.code, 0, whole.out);
     assert.deepEqual(readdirSync(join(root, "backups")).map((f) => f.replace(/^pbs-[\d-]+/, "")).sort(), [".dump", ".files.tar.gz"]);
+
+    // FL-4: tar's "a file changed while it was read" (1) still gives a backup, and says so; anything worse does not.
+    writeFileSync(join(root, "bin", "tar"), `#!/bin/bash\nif [ "$1" = "$TAR_FAILS" ]; then /usr/bin/tar "$@"; [ -z "$TAR_RC" ] || exit "$TAR_RC"; exit; fi\nexec /usr/bin/tar "$@"\n`);
+    chmodSync(join(root, "bin", "tar"), 0o755);
+    rmSync(join(root, "backups"), { recursive: true, force: true });
+    const changed = run(["backup"], { TAR_FAILS: "-czf", TAR_RC: "1" });
+    assert.equal(changed.code, 0, changed.out);
+    assert.match(changed.out, /changed while/);
+    assert.equal(readdirSync(join(root, "backups")).length, 2);
+    rmSync(join(root, "backups"), { recursive: true, force: true });
+    const broken = run(["backup"], { TAR_FAILS: "-czf", TAR_RC: "2" });
+    assert.notEqual(broken.code, 0);
+    assert.match(broken.out, /not complete/);
+    assert.deepEqual(readdirSync(join(root, "backups")).map((f) => f.replace(/^pbs-[\d-]+/, "")), [".dump"]);
+
+    // FL-7: a restore whose files do not unpack says how to finish it and start PBS again.
+    writeFileSync(join(root, "uploads", "zz"), "zz");
+    assert.equal(run(["backup"]).code, 0);
+    rmSync(join(root, "uploads", "zz"));
+    const dumpFile = readdirSync(join(root, "backups")).filter((f) => f.endsWith(".dump") && readdirSync(join(root, "backups")).includes(f.replace(/dump$/, "files.tar.gz"))).sort().at(-1)!;
+    psql("postgres", `drop database ${scratch} with (force)`);
+    psql("postgres", `create database ${scratch}`);
+    psql(scratch, "create table workspaces (name text)");
+    const unpack = run(["restore", join(root, "backups", dumpFile), "--yes"], { TAR_FAILS: "-xzf", TAR_RC: "2" });
+    assert.notEqual(unpack.code, 0);
+    assert.match(unpack.out, /sudo tar -xzf[\s\S]*sudo deploy\/polarein restart/);
   } finally {
     for (const db of databases().filter(Boolean)) psql("postgres", `drop database if exists ${db} with (force)`);
     rmSync(root, { recursive: true, force: true });

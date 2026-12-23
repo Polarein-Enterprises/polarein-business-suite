@@ -21,6 +21,7 @@ import { db, schema } from "./db";
 import { hiddenPropIds } from "./hidden-props";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { GONE_COLUMN } from "./views";
 
 const { alertRules, alertRuleFires, alertRuleMutes, databaseViews, notifications, pages, users } = schema;
 
@@ -128,12 +129,11 @@ async function checkRule(user: CurrentUser, input: AlertRuleParsed, table: Table
     if (!v || (v.ownerId && (v.ownerId !== user.id || input.scope !== "personal"))) fail("Choose a view of this table.");
     viewFilter = (v!.spec as { filter?: unknown }).filter;
   }
-  const names = new Set(table.props.map((p) => p.name));
+  const hidden = await hiddenPropIds(user, table.id);
+  const names = new Set(table.props.filter((p) => !hidden.has(p.id)).map((p) => p.name));
   const unknown = templateFields(input.messageTemplate ?? "").find((n) => !names.has(n));
   if (unknown !== undefined) fail(`No column is called ${unknown}.`);
-  const hidden = await hiddenPropIds(user, table.id);
-  const secret = ruleColumns(next, viewFilter, table.props).find((id) => hidden.has(id));
-  if (secret) fail(`${byId.get(secret)!.name} is hidden from you, so an alert can't use it.`);
+  if (ruleColumns(next, viewFilter, table.props).some((id) => hidden.has(id))) throw new AppError("NOT_FOUND", GONE_COLUMN); // a view's filter
 
   const userIds = next.recipients.userIds ?? [];
   if (userIds.length) {
@@ -161,6 +161,10 @@ export async function saveAlertRule(raw: unknown) {
     if (!old && (await rulesOf(user.workspaceId, table.id)).length >= MAX_RULES) throw new AppError("LIMIT", `A table holds at most ${MAX_RULES} alerts.`);
     // A personal rule tells its creator and nobody else, whatever was sent.
     const recipients = input.scope === "personal" ? { personProps: [], roles: [], userIds: [user.id], rowClient: false } : input.recipients;
+    // S-5: a column hidden from you is answered as one that isn't there, before any check that could name it.
+    const hidden = await hiddenPropIds(user, table.id);
+    const named = ruleColumns({ triggerKind: input.triggerKind, triggerConfig: input.triggerConfig, filter: input.filter, recipients, messageTemplate: null } as unknown as Parameters<typeof ruleColumns>[0], null, table.props);
+    if (named.some((id) => hidden.has(id))) throw new AppError("NOT_FOUND", GONE_COLUMN);
     const values = {
       name: input.name,
       triggerKind: input.triggerKind,

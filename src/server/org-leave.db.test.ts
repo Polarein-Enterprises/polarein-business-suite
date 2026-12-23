@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { and, eq } from "drizzle-orm";
-import { apiTokens, auditLog, mcpGrants, mcpOauthClients, pushSubscriptions, userConnections, users, voiceProfiles, workspaces } from "./db/schema";
+import { apiTokens, auditLog, databaseForms, shareLinks, mcpGrants, mcpOauthClients, pushSubscriptions, userConnections, users, voiceProfiles, workspaces } from "./db/schema";
 import { API_TOKEN_PREFIX } from "../lib/api/token";
 import { load, makeWorld } from "./search/test-world";
 
@@ -85,6 +85,68 @@ test("R33-6: leaving is removal", { skip: !process.env.DATABASE_URL }, async (t)
       assert.deepEqual(await left(back), { removed: false, ...KEPT });
       assert.deepEqual(await left(away), { removed: false, ...KEPT });
       assert.equal(await cleanUpLeavers(), 0, "nothing on a second run");
+    });
+
+    await t.test("R36-E: the same Google account connected elsewhere keeps Google's consent", async () => {
+      const { revokeGoogleConnection } = load<typeof import("./google/connection")>("google/connection");
+      const { seal } = load<typeof import("./secret-box")>("secret-box");
+      const person = async (workspaceId: string, name: string) => (await w.db.insert(users).values({ workspaceId, email: `${name}-${w.tag}@example.com`, name }).returning())[0]!;
+      const [a, b, c, d] = [await person(w.A.id, "subA"), await person(w.B.id, "subB"), await person(w.A.id, "mailA"), await person(w.B.id, "mailB")];
+      const connect = (u: typeof a, v: { googleSub?: string; accountEmail: string }) => w.db.insert(userConnections).values({ workspaceId: u.workspaceId, userId: u.id, provider: "google", status: "connected", refreshSealed: seal("zz-refresh"), ...v });
+      let revokes = 0;
+      const f = (async () => (revokes++, new Response("{}"))) as typeof fetch;
+      const rows = async (u: typeof a) => (await w.db.select().from(userConnections).where(eq(userConnections.userId, u.id))).length;
+      await connect(a, { googleSub: `sub-${w.tag}`, accountEmail: "one@example.com" });
+      await connect(b, { googleSub: `sub-${w.tag}`, accountEmail: "one@example.com" });
+      await revokeGoogleConnection(w.A.id, a.id, f);
+      assert.deepEqual([revokes, await rows(a), await rows(b)], [0, 0, 1], "only the row goes");
+      await revokeGoogleConnection(w.B.id, b.id, f);
+      assert.equal(revokes, 1, "the last one revokes");
+      // Connections made before Google's account id was kept go by the address.
+      await connect(c, { accountEmail: `Two-${w.tag}@example.com` });
+      await connect(d, { accountEmail: `two-${w.tag}@example.com`, googleSub: `sub2-${w.tag}` });
+      await revokeGoogleConnection(w.A.id, c.id, f);
+      assert.equal(revokes, 1);
+      await revokeGoogleConnection(w.B.id, d.id, f);
+      assert.equal(revokes, 2);
+    });
+
+    await t.test("R36-F: a clean-up cut off halfway is picked up again", async () => {
+      const [half] = await w.db.insert(users).values({ workspaceId: w.A.id, email: `half-${w.tag}@example.com`, name: "half" }).returning();
+      await furnish(half!);
+      await w.db.insert(auditLog).values({ workspaceId: w.A.id, actorId: half!.id, action: "org.leave", detail: {} });
+      // Marked removed, and the process died before anything else was done.
+      await w.db.update(users).set({ active: false, removedAt: new Date() }).where(eq(users.id, half!.id));
+      const { cleanUpLeavers } = load<typeof import("./left-cleanup")>("left-cleanup");
+      assert.equal(await cleanUpLeavers(), 1);
+      assert.deepEqual(await left(half!), GONE);
+      assert.equal(await cleanUpLeavers(), 0);
+    });
+
+    await t.test("S-1: an organisation being deleted answers no public link or form, until it is cancelled", async () => {
+      const { liveLink, findForm } = load<typeof import("./org-security")>("org-security");
+      const { openDueForms } = load<typeof import("../../server/forms-opening")>("../../server/forms-opening");
+      const page = await w.mk({});
+      const table = await w.mk({ kind: "database" });
+      const tok = () => randomBytes(32).toString("base64url");
+      const [link, open, waiting] = [tok(), tok(), tok()];
+      await w.db.insert(shareLinks).values({ token: link, pageId: page.id, level: "view", createdBy: w.owner.id });
+      await w.db.insert(databaseForms).values({ databasePageId: table.id, token: open, title: "ZZ", name: "ZZ", status: "open", enabled: true, access: "public", createdBy: w.owner.id });
+      const [due] = await w.db.insert(databaseForms).values({ databasePageId: table.id, token: waiting, title: "ZZ", name: "ZZ", status: "draft", enabled: false, opensAt: new Date(Date.now() - 60_000), createdBy: w.owner.id }).returning();
+      const sql = (globalThis as unknown as { sql: Parameters<typeof openDueForms>[0] }).sql;
+      await w.db.update(workspaces).set({ deletedAt: new Date() }).where(eq(workspaces.id, w.A.id));
+      try {
+        assert.equal(await liveLink(null, link), null, "the link");
+        assert.equal(await findForm(open), null, "the form");
+        assert.equal(await openDueForms(sql, new Date(), [due!.id]), 0, "a form's opening time waits");
+      } finally {
+        await w.db.update(workspaces).set({ deletedAt: null }).where(eq(workspaces.id, w.A.id));
+      }
+      assert.ok(await liveLink(null, link));
+      assert.ok(await findForm(open));
+      assert.equal(await openDueForms(sql, new Date(), [due!.id]), 1);
+      await w.db.delete(databaseForms).where(eq(databaseForms.databasePageId, table.id));
+      await w.db.delete(shareLinks).where(eq(shareLinks.pageId, page.id));
     });
 
     await t.test("deleted organisation: owners only", async () => {

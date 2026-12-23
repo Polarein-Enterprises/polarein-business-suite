@@ -89,10 +89,12 @@ export async function restoreTableVersion(versionId: string) {
     const { user, page, version } = await requireVersion(versionId);
     if (page.pageOptions?.dbLocked) throw new AppError("CONFLICT", "This table is locked. Unlock it to restore a version.");
     await refuseHiddenRestore(user, page.id, (version.snapshot as unknown as TableSnapshot).props);
+    let left = 0;
     await changeColumns([page.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
-      await restoreSnapshot(tx, page, version.snapshot as unknown as TableSnapshot, user);
+      ({ left } = await restoreSnapshot(tx, page, version.snapshot as unknown as TableSnapshot, user));
     }, { discardStuck: true }); // a version from before a change that wouldn't finish is the way out of it
+    return { left };
   });
 }
 

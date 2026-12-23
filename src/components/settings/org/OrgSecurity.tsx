@@ -78,7 +78,9 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
                 defaultValue={v[k]}
                 onBlur={(e) => {
                   const n = e.target.valueAsNumber;
-                  if (Number.isInteger(n) && n !== v[k]) put(k, n);
+                  const [min, max] = SESSION_FIELDS[k];
+                  if (Number.isInteger(n) && n >= min && n <= max) put(k, n);
+                  else commit(k, {}, t("wholeNumber", { min, max }));
                 }}
                 className={`${selectClass} w-20`}
               />

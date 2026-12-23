@@ -10,7 +10,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -112,8 +112,19 @@ export function wavPcm(buf: Buffer): Buffer {
   return Buffer.alloc(0);
 }
 
+/**
+ * Where whole recordings are unpacked while they are transcribed. One folder per install (by its data folder), so that
+ * clearing what a killed process left behind never touches another program's files.
+ */
+export const workDir = () => path.join(tmpdir(), `pbs-work-${createHash('sha256').update(process.env.MEETINGS_DATA_DIR || process.cwd()).digest('hex').slice(0, 12)}`);
+async function ownWorkDir() {
+  await mkdir(workDir(), { recursive: true, mode: 0o700 });
+  return workDir();
+}
+export const clearWorkDir = () => rm(workDir(), { recursive: true, force: true });
+
 async function runCli(pcm: Buffer, language: Language, offsetMs: number): Promise<SttSegment[]> {
-  const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-'));
+  const dir = await mkdtemp(path.join(await ownWorkDir(), 'pbs-whisper-'));
   const outBase = path.join(dir, 'out');
   try {
     const wav = path.join(dir, 'in.wav');
@@ -265,7 +276,7 @@ export async function transcribeLong(pcm: Buffer, language: Language, vocabulary
 const ffmpegLimit = (signal?: AbortSignal) => ({ timeout: Number(process.env.PBS_FFMPEG_TIMEOUT_MS) || 15 * 60_000, killSignal: 'SIGKILL' as const, signal });
 
 async function toWav(input: string, audioFilter?: string, signal?: AbortSignal): Promise<{ wav: string; dir: string; pcm: Buffer; durationMs: number }> {
-  const dir = await mkdtemp(path.join(tmpdir(), 'pbs-whisper-in-'));
+  const dir = await mkdtemp(path.join(await ownWorkDir(), 'pbs-whisper-in-'));
   const wav = path.join(dir, 'in.wav');
   try {
     await exec(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-vn', ...(audioFilter ? ['-af', audioFilter] : []), '-ac', '1', '-ar', '16000', wav], { maxBuffer: 16 * 1024 * 1024, ...ffmpegLimit(signal) });

@@ -25,5 +25,5 @@ for (const w of organisations) {
   bytes += l.bytes;
 }
 console.log(`${dryRun ? "Would add" : "Added"} ${added} file row(s). ${unproved} link(s) to another page's file have no proof of a copy and were left as they are.`);
-console.log(`${left} leftover file(s), ${(bytes / 1048576).toFixed(1)} MB: ${remove ? "deleted" : "kept (--delete-leftovers removes them)"}.`);
+console.log(`${left} leftover file(s), ${(bytes / 1048576).toFixed(1)} MB: ${remove ? "removed (the bytes go after 7 days)" : "kept (--delete-leftovers removes them)"}.`);
 process.exit(0);

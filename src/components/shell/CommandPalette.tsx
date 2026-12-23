@@ -23,6 +23,7 @@ import { CALENDAR_COMMANDS, GO_TO_DATE_PREFIX, calendarDateHref, dateCommandLabe
 import type { NewItemDraft } from "@/lib/calendar/contracts";
 import { CHOICES } from "@/lib/appearance";
 import { mayLeave } from "@/lib/leave-guard";
+import { SAY_EVENT, type Said } from "@/lib/say";
 import type { SearchHit } from "@/lib/search";
 import { formatKeys, isMac, keysOf, PALETTE_EVENT, shortcutFor, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
 import { openSend } from "@/components/share/SendDialog";
@@ -59,6 +60,15 @@ export function CommandPalette() {
   const [active, setActive] = useState(0);
   const [queued, setQueued] = useState<{ newTab: boolean } | null>(null);
   const toast = useUndo(2500);
+  const said = useUndo(); // other menus' messages: long enough to reach Undo
+  const sayIt = useEffectEvent((e: Event) => {
+    const { text, undo } = (e as CustomEvent<Said>).detail;
+    said.show(text, undo);
+  });
+  useEffect(() => {
+    window.addEventListener(SAY_EVENT, sayIt);
+    return () => window.removeEventListener(SAY_EVENT, sayIt);
+  }, []);
   // The calendar part of the palette: null for guests (and until the answer arrives), else the zone typed times are read in.
   const [cal, setCal] = useState<{ zone: string } | null>(null);
   const commandMode = q.startsWith(">");
@@ -346,6 +356,7 @@ export function CommandPalette() {
       </RD.Root>
       <ShortcutSheet />
       <UndoStatus status={toast.status} toast />
+      <UndoStatus status={said.status} toast />
     </>
   );
 }

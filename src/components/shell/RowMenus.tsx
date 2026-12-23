@@ -9,8 +9,9 @@
 import type { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { say } from "@/lib/say";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
-import { setFavorite, setTeamspaceShowProgress, trashPage } from "@/server/actions";
+import { restorePage, setFavorite, setTeamspaceShowProgress, trashPage } from "@/server/actions";
 import { pageLastEdited } from "@/server/sidebar-actions";
 import { useFormatWhen } from "@/components/page-tools/HistoryPanel";
 import { itemClass } from "@/components/database/AddMenu";
@@ -21,7 +22,8 @@ export type Prim = typeof DM;
 
 const Hint = ({ children }: { children: ReactNode }) => <span className="ml-auto pl-4 text-xs text-ink-3">{children}</span>;
 
-const copy = (path: string) => void navigator.clipboard.writeText(new URL(path, location.origin).href);
+const copy = (path: string, done: string, failed: string) =>
+  void Promise.resolve(navigator.clipboard?.writeText(new URL(path, location.origin).href) ?? Promise.reject()).then(() => say(done), () => say(failed));
 
 /** "Last edited by X · time", fetched when the menu opens (the sidebar doesn't carry it for every page). */
 function LastEdited({ pageId }: { pageId: string }) {
@@ -45,7 +47,7 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
       <P.Item className={itemClass} onSelect={() => start(async () => void (await setFavorite(node.id, !fav)))}>
         <IconStar size={15} /> {fav ? t("removeFavorite") : t("addFavorite")}
       </P.Item>
-      <P.Item className={itemClass} onSelect={() => copy(`/p/${node.id}`)}>
+      <P.Item className={itemClass} onSelect={() => copy(`/p/${node.id}`, t("linkCopied"), t("copyFailed"))}>
         <IconLink size={15} /> {t("copyLink")}
       </P.Item>
       <P.Item className={itemClass} onSelect={() => router.push(`/p/${node.id}/copy`)}>
@@ -75,8 +77,10 @@ export function PageMenuItems({ P, node, fav, onRename, onIcon, onMove }: { P: P
             onSelect={() =>
               start(async () => {
                 const r = await trashPage(node.id);
-                if (!r.ok) alert(r.error);
-                else if (location.pathname === `/p/${node.id}`) router.push("/");
+                if (!r.ok) return alert(r.error);
+                if (location.pathname === `/p/${node.id}`) router.push("/");
+                const title = node.title || t("untitled");
+                say(t("moved", { title }), () => void restorePage(node.id).then((u) => say(u.ok ? t("restored", { title }) : u.error)));
               })
             }
           >
@@ -116,7 +120,7 @@ export function TeamspaceMenuItems({ P, ts, isAdmin, href, showProgress, onRenam
           </P.Item>
         </>
       ) : null}
-      <P.Item className={itemClass} onSelect={() => copy(`/t/${ts.id}`)}>
+      <P.Item className={itemClass} onSelect={() => copy(`/t/${ts.id}`, t("linkCopied"), t("copyFailed"))}>
         <IconLink size={15} /> {t("copyLink")}
       </P.Item>
       {ts.canManagePeople ? (

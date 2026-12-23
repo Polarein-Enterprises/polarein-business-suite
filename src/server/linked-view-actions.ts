@@ -19,7 +19,7 @@ import { defaultSpec, kindOf, LOAD_LIMITS, readViewSpec, validateViewSpec, VIEW_
 import { ME, parseConfig, TODAY, type Config } from "@/lib/components";
 import { db, schema } from "./db";
 import { getProps, getVisibleProps, workspacePeople } from "./databases";
-import { AppError, lastSiblingPosition, pageAccess, pageLevels, requireDownload, requirePage, requireUnlockedSchema } from "./pages";
+import { AppError, lastSiblingPosition, pageAccess, pageLevels, requireDownload, requirePage, requireNotTrashed, requireUnlocked, requireUnlockedSchema } from "./pages";
 import { copyPageTree } from "./duplicate";
 import { reparent } from "./page-tree";
 import { insertInlineDatabase, startTemplate, type InlineSeed } from "./inline-table";
@@ -28,7 +28,8 @@ import { blockedClientViews } from "./client-limit";
 import { getCurrentUser } from "./session";
 import { parseSpreadsheetBuffer, SpreadsheetError } from "./spreadsheet";
 import { SAVE_VIEW_LEVEL } from "@/lib/views/draft";
-import { brokenCounter, CANT_SAVE_VIEW, runView, takeTab, viewSave, type QueryOpts, type TableRow } from "./views";
+import { addsHiddenRule, hiddenPropIds, hasHiddenPart } from "./hidden-props";
+import { brokenCounter, CANT_SAVE_VIEW, runView, GONE_COLUMN, takeTab, viewSave, type QueryOpts, type TableRow } from "./views";
 
 const { pages, databaseViews } = schema;
 const uuid = z.uuid();
@@ -178,6 +179,7 @@ export async function createLinkedView(input: { hostPageId: string; hostBlockId:
       })
       .parse(input);
     const host = await requirePage(user, v.hostPageId, "edit");
+    requireUnlocked(host);
     const dbPage = await requirePage(user, v.databaseId, "view");
     if (dbPage.kind !== "database" || dbPage.deletedAt) throw new AppError("NOT_FOUND", "Target table no longer exists.");
     const props = await getProps(dbPage.id);
@@ -250,9 +252,12 @@ type ViewRow = typeof databaseViews.$inferSelect;
 async function viewEditAccess(user: Awaited<ReturnType<typeof getCurrentUser>>, view: ViewRow) {
   const tableAccess = await pageAccess(user, view.databasePageId);
   if (!tableAccess?.level) throw new AppError("NOT_FOUND", "No access");
-  const hostLevel = view.hostPageId ? (await pageAccess(user, view.hostPageId))?.level : null;
+  const host = view.hostPageId ? await pageAccess(user, view.hostPageId) : null;
+  const hostLevel = host?.level ?? null;
   const ok = view.hostPageId ? Boolean(hostLevel && atLeast(hostLevel, "edit")) || atLeast(tableAccess.level, "edit") : atLeast(tableAccess.level, "edit");
   if (!ok) throw new AppError("FORBIDDEN", view.hostPageId ? "You can't change this linked view." : "You need Can edit on this table to change its views.");
+  requireNotTrashed(tableAccess.page);
+  requireNotTrashed(host?.page);
   return tableAccess;
 }
 
@@ -344,6 +349,7 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
     const user = await getCurrentUser();
     const v = z.object({ viewId: uuid.optional(), databaseId: uuid.optional(), opts: queryOpts.optional(), specOverride: z.record(z.string().max(40), z.unknown()).optional() }).parse(input);
     let [view] = v.viewId ? await db.select().from(databaseViews).where(eq(databaseViews.id, v.viewId)) : [];
+    if (view?.ownerId && view.ownerId !== user.id) view = undefined as never; // R32-2: another person's personal view isn't there
     // An inline database block remembers its current view, but the views belong to the database: when that view is gone
     // (deleted on the full page) or never set, show the database's first one.
     if (v.databaseId && (!view || view.databasePageId !== v.databaseId || view.hostPageId || view.ownerId)) {
@@ -369,7 +375,8 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
     const broken = await brokenCounter(view.databasePageId, props);
     const listed = siblings.length ? siblings : [{ id: view.id, name: view.name, spec: view.spec }];
     const blocked = await blockedClientViews(user, view.databasePageId, listed.map((t) => t.id));
-    const tabs = listed.map((t) => ({ id: t.id as string | null, name: t.name, personal: false, spec: readViewSpec(t.spec, props), broken: broken(t.spec), ...(blocked.has(t.id) ? { clientsSeeNothing: blocked.get(t.id) } : {}) }));
+    const unseen = await hiddenPropIds(user, view.databasePageId);
+    const tabs = listed.map((t) => ({ hiddenFilter: hasHiddenPart((t.spec as { filter?: unknown }).filter, unseen), id: t.id as string | null, name: t.name, personal: false, spec: readViewSpec(t.spec, props), broken: broken(t.spec), ...(blocked.has(t.id) ? { clientsSeeNothing: blocked.get(t.id) } : {}) }));
     const canSaveView = view.hostPageId ? Boolean(hostLevel && atLeast(hostLevel, "edit")) || atLeast(tableAccess.level, "edit") : atLeast(tableAccess.level, "edit");
     return {
       status: "ready" as const,
@@ -439,6 +446,7 @@ export async function claimEmbeddedView(input: { viewId: string; hostPageId: str
     const v = z.object({ viewId: uuid, hostPageId: uuid, hostBlockId: z.string().min(1).max(80) }).parse(input);
     const [view] = await db.select().from(databaseViews).where(eq(databaseViews.id, v.viewId));
     if (!view || (view.hostPageId === v.hostPageId && view.hostBlockId === v.hostBlockId)) return { viewId: v.viewId };
+    if (view.ownerId && view.ownerId !== user.id) throw new AppError("NOT_FOUND", "View not found."); // R32-2: nor copied into a block
     await requirePage(user, v.hostPageId, "edit");
     if (!(await pageAccess(user, view.databasePageId))?.level) throw new AppError("FORBIDDEN", "No access");
     const [copy] = await db
@@ -459,11 +467,12 @@ export async function migrateTableComponent(input: { hostPageId: string; hostBlo
     const v = z.object({ hostPageId: uuid, hostBlockId: z.string().min(1).max(80), config: z.string().max(20_000) }).parse(input);
     const c = parseConfig(v.config);
     if (!c.tableId) throw new AppError("VALIDATION", "Choose a table first.");
-    await requirePage(user, v.hostPageId, "edit");
+    requireUnlocked(await requirePage(user, v.hostPageId, "edit"));
     const table = await requirePage(user, c.tableId, "view");
     if (table.kind !== "database" || table.deletedAt) throw new AppError("NOT_FOUND", "Target table no longer exists.");
     const props = (await getProps(table.id)) as Prop[];
     const spec = await blankOutsiders(user.workspaceId, validateViewSpec(legacyTableSpec(c, props), props));
+    if (addsHiddenRule(spec, await hiddenPropIds(user, table.id))) throw new AppError("NOT_FOUND", GONE_COLUMN); // 7.6 AC-25
     const [row] = await db
       .insert(databaseViews)
       .values({ databasePageId: table.id, hostPageId: v.hostPageId, hostBlockId: v.hostBlockId, name: c.title || table.title || "Table", spec, position: "a0", createdBy: user.id })

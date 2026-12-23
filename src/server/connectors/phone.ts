@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open as openFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { and, eq, gt, like, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, like, ne, sql } from "drizzle-orm";
 import { translator } from "../../i18n/translator";
 import { cappedBytes, isTooLarge } from "../../lib/capped-body";
 import { db, schema } from "../db";
@@ -54,7 +54,7 @@ function keyFor(provider: "exotel" | "knowlarity", url: URL, secrets: Record<str
 export const incomingDir = () => path.join(dataRoot(), "incoming-calls");
 
 /** Streams the recording into `file`, checking the host of every hop. */
-async function download(provider: "exotel" | "knowlarity", from: string, secrets: Record<string, string>, file: string): Promise<void> {
+async function download(provider: "exotel" | "knowlarity", from: string, secrets: Record<string, string>, file: string, attempts: number): Promise<void> {
   let next = from;
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     let url: URL;
@@ -66,7 +66,8 @@ async function download(provider: "exotel" | "knowlarity", from: string, secrets
     if (!recordingAllowed(provider, url)) throw new Stop(say("log.recordingHost", { host: url.hostname.slice(0, 100) }), { final: true });
     try {
       const res = await pinnedRequest(url.href, { headers: keyFor(provider, url, secrets), maxBytes: MAX_RECORDING, timeoutMs: 120_000, toFile: file }, outbound);
-      if (res.status !== 200) throw new Stop(say("log.recordingFailed"));
+      // Knowlarity has no record to ask: an address it doesn't have is given up at the second try.
+      if (res.status !== 200) throw new Stop(say("log.recordingFailed"), { final: provider === "knowlarity" && res.status === 404 && attempts >= 2 });
       return;
     } catch (e) {
       if (e instanceof OutboundError && e.code === "REDIRECT" && e.location) next = new URL(e.location, url).href;
@@ -154,9 +155,10 @@ function knowlarityCall(params: Record<string, string>): Call | null {
   const first = (...names: string[]) => names.map((n) => params[n]?.trim()).find((v) => v && v !== "None") ?? "";
   const recordingUrl = first("resource_url", "call_recording", "recording_url");
   if (!recordingUrl) return null;
-  const id = first("uuid", "callid", "call_id") || createHash("sha256").update(unsigned(recordingUrl)).digest("hex");
   const us = ourChannel(first("call_direction", "direction"));
   const number = first("customer_number") || (us === 1 ? first("caller_id") : us === 0 ? first("destination") : "");
+  // Without an id of its own a call is its recording, start time and number: addresses may differ only in a token.
+  const id = first("uuid", "callid", "call_id") || createHash("sha256").update([unsigned(recordingUrl), first("start_time"), number].join("\n")).digest("hex");
   return { id: id.slice(0, 150), recordingUrl, startedAt: callTime(first("start_time")), number, us };
 }
 
@@ -250,10 +252,12 @@ export async function processCall(connection: Connection, line: Line, uploads: U
     const number = call.number || null;
     // A try that died before the meeting was noted on the line.
     if (!line.rowIds[0] && line.attempts > 1) await dropLeftovers(user.id, call.startedAt);
+    if (await waitsForRoom(connection, line)) return;
     await mkdir(incomingDir(), { recursive: true });
-    await download(provider, call.recordingUrl, secrets, file);
+    await download(provider, call.recordingUrl, secrets, file, line.attempts);
     const meetingId = await toMeeting(uploads, user, line, call, file, client, number);
     await finish(line.id, say(client ? "log.callAdded" : several ? "log.callManyRows" : "log.callAddedUnlinked"), [meetingId]);
+    await db.update(schema.connectorEvents).set({ at: new Date() }).where(eq(schema.connectorEvents.id, line.id)); // counts from when it was added
     await markOk(connection.id);
   } catch (e) {
     // A meeting rule's message (size limit, no speech service) is a plain sentence; anything else is not shown or logged.
@@ -262,29 +266,56 @@ export async function processCall(connection: Connection, line: Line, uploads: U
     const stop = e instanceof Stop ? e : new Stop(known ? (e as Error).message : say("log.failed"));
     if (!stop.how.quiet) await markFailed(connection.id, stop.message);
     await failTry(connection, line, stop);
+    if (stop.how.final && stop.message === say("log.callNotFound")) await trimUnknown(connection.id);
   } finally {
     await rm(file, { force: true });
   }
 }
 
-/** A test lowers this. Each call becomes a meeting that is transcribed and summarised, so a flood costs money. */
-export const limits = { callsADay: 300 };
+/**
+ * A test lowers these. Each call becomes a meeting that is transcribed and summarised, so a flood costs money: at most
+ * `callsADay` calls are added in 24 hours, and the rest wait. Anyone with the address can name calls that don't exist, so
+ * calls not yet checked have a small limit of their own, and only the newest few unknown ones stay in the log.
+ */
+export const limits = { callsADay: 300, unconfirmed: 100, unknownKept: 20 };
 
-/** True for a new call past the day's number; the owners and admins are told, once a day. */
-async function overDailyLimit(connection: Connection, key: string): Promise<boolean> {
+const HOUR = 3_600_000;
+const callsOf = (connectionId: string) => and(eq(schema.connectorEvents.connectionId, connectionId), eq(schema.connectorEvents.direction, "in"), like(schema.connectorEvents.externalEventId, "call:%"));
+
+/** True when the day's number is reached: this call stays waiting, without using up a try, and the admins are told once a day. */
+async function waitsForRoom(connection: Connection, line: Line): Promise<boolean> {
   const ev = schema.connectorEvents;
-  const mine = and(eq(ev.connectionId, connection.id), eq(ev.direction, "in"));
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(ev).where(and(mine, like(ev.externalEventId, "call:%"), gt(ev.at, new Date(Date.now() - 86_400_000))));
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(ev)
+    .where(and(callsOf(connection.id), sql`cardinality(${ev.rowIds}) > 0`, gt(ev.at, new Date(Date.now() - 24 * HOUR)), ne(ev.id, line.id)));
   if (n < limits.callsADay) return false;
-  const [known] = await db.select({ id: ev.id }).from(ev).where(and(mine, eq(ev.externalEventId, key), eq(ev.status, "ok"))).limit(1);
-  if (known) return false;
   const message = say("log.callLimit", { max: limits.callsADay });
+  await db.update(ev).set({ summary: message, nextAt: new Date(Date.now() + HOUR), attempts: line.attempts - 1 }).where(eq(ev.id, line.id));
   const day = new Date().toISOString().slice(0, 10);
-  if ((await hit(`phone-limit:${connection.id}`, new Date(`${day}T00:00:00Z`))) === 1) {
-    await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: message });
+  if ((await hit(`phone-limit:${connection.id}`, new Date(`${day}T00:00:00Z`))) === 1)
     await db.transaction((tx) => tellAdmins(tx, connection.workspaceId, `connector:${connection.id}:limit:${day}`, { subject: say("notice.connectorSubject", { name: connection.name }), message, label: say("notice.connectorLabel") }));
-  }
   return true;
+}
+
+/** True for a new call while too many are still waiting to be checked. */
+async function tooManyUnchecked(connection: Connection, key: string): Promise<boolean> {
+  const ev = schema.connectorEvents;
+  // Never tried: once looked at, a call (invented, or missed with no recording yet) holds no place while it waits.
+  const waiting = and(callsOf(connection.id), eq(ev.status, "ok"), isNotNull(ev.work), eq(ev.attempts, 0));
+  // Calls waiting only for room under the day's limit are checked ones.
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(ev).where(and(waiting, ne(ev.summary, say("log.callLimit", { max: limits.callsADay }))));
+  if (n < limits.unconfirmed) return false;
+  const [known] = await db.select({ id: ev.id }).from(ev).where(and(eq(ev.connectionId, connection.id), eq(ev.externalEventId, key), eq(ev.status, "ok"))).limit(1);
+  return !known;
+}
+
+/** Calls the provider does not know: only the newest few lines are kept. */
+async function trimUnknown(connectionId: string): Promise<void> {
+  const ev = schema.connectorEvents;
+  const unknown = and(callsOf(connectionId), eq(ev.status, "failed"), eq(ev.summary, say("log.callNotFound")));
+  const old = db.select({ id: ev.id }).from(ev).where(unknown).orderBy(desc(ev.at), desc(ev.id)).offset(limits.unknownKept);
+  await db.delete(ev).where(sql`${ev.id} in ${old}`);
 }
 
 /** Stores what is needed of the webhook and answers: the fetching happens later, so a slow or failing service loses nothing. */
@@ -302,9 +333,12 @@ async function store(connection: Connection, params: Record<string, string>): Pr
   } else {
     const call = knowlarityCall(params);
     if (!call) return refused(say("log.noRecording"), 200);
+    // Knowlarity has no record to check a call against: an address on another host is refused before anything is stored.
+    const at = URL.canParse(call.recordingUrl) ? new URL(call.recordingUrl) : null;
+    if (!at || !recordingAllowed("knowlarity", at)) return refused(say("log.recordingHost", { host: at?.hostname.slice(0, 100) ?? "" }), 200);
     [id, work] = [call.id, { call }];
   }
-  if (await overDailyLimit(connection, `call:${id}`)) return answer(429, { ok: false, error: say("log.callLimit", { max: limits.callsADay }) });
+  if (await tooManyUnchecked(connection, `call:${id}`)) return answer(429, { ok: false, error: say("error.tooMany") });
   const added = await enqueue(connection, `call:${id}`, say("log.receivingCall"), work);
   return answer(200, added === "new" ? { ok: true } : { ok: true, duplicate: true });
 }

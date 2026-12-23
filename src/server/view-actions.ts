@@ -20,7 +20,8 @@ import { getProps } from "./databases";
 import { blankOutsiders } from "./outsiders";
 import { AppError, pageAccess, requireUnlockedSchema } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
-import { CANT_SAVE_VIEW, requireView, runView, takeTab, viewSave, type QueryOpts } from "./views";
+import { addsHiddenRule, hiddenPropIds } from "./hidden-props";
+import { CANT_SAVE_VIEW, GONE_COLUMN, requireView, runView, takeTab, viewSave, type QueryOpts } from "./views";
 
 const { databaseViews } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -78,6 +79,8 @@ export async function createView(databaseId: string, input: { name: string; type
     const table = await requireTable(user, databaseId, v.personal ? "view" : "edit");
     if (!v.personal) requireUnlockedSchema(table);
     const props = await getProps(table.id);
+    const hidden = await hiddenPropIds(user, table.id); // 7.6 AC-25
+    if (v.spec !== undefined && addsHiddenRule(validateViewSpec(v.spec, props), hidden)) throw new AppError("NOT_FOUND", GONE_COLUMN);
     // Date views keep the date columns they open with (pinViewDates), so a column added later doesn't move them.
     const spec = await blankOutsiders(user.workspaceId, pinViewDates(validateViewSpec(v.spec ?? readViewSpec(defaultSpec(v.type), props), props), props));
     spec.filter = stampFilter(spec.filter, null, props);
@@ -110,6 +113,7 @@ export async function updateView(databaseId: string, viewId: string | null, patc
       const table = await requireTable(user, databaseId, "edit");
       requireUnlockedSchema(table);
       const props = await getProps(table.id);
+      if (v.spec !== undefined && addsHiddenRule(validateViewSpec(v.spec, props), await hiddenPropIds(user, table.id))) throw new AppError("NOT_FOUND", GONE_COLUMN);
       const spec = await blankOutsiders(user.workspaceId, validateViewSpec(v.spec ?? readViewSpec(defaultSpec(), props), props));
       spec.filter = stampFilter(spec.filter, null, props);
       if (sharedChanged(readViewSpec(defaultSpec(), props), spec)) await requireSave(user, table.id);

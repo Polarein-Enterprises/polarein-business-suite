@@ -45,8 +45,8 @@ async function work(workspaceId: string, ids: string[], uploads: Uploads) {
   });
 }
 
-/** Starts what is due and has room, without waiting for it. True when it started something. */
-export async function tick(uploads: Uploads): Promise<boolean> {
+/** Starts what is due and has room, without waiting for it. True when it started something. `finished`: a place came free. */
+export async function tick(uploads: Uploads, finished?: () => void): Promise<boolean> {
   const due = await dueLines();
   if (!due.length) return false;
   let started = false;
@@ -61,6 +61,7 @@ export async function tick(uploads: Uploads): Promise<boolean> {
         busy.delete(slot);
         if (isCall) calls--;
         running.delete(job);
+        finished?.();
       });
     running.add(job);
   };

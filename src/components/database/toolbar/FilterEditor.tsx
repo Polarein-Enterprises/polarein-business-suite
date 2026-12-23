@@ -38,7 +38,7 @@ const STATUS_GROUPS = ["todo", "in_progress", "complete"] as const;
 
 export const countConditions = (g: FilterGroup): number => g.children.reduce((n, c) => n + (isGroup(c) ? countConditions(c) : 1), 0);
 
-export function FilterEditor({ props, people, filter, onChange, disabled }: { props: Prop[]; people: Person[]; filter: FilterGroup; onChange: (f: FilterGroup) => void; disabled?: boolean }) {
+export function FilterEditor({ props, people, filter, onChange, disabled, partHidden }: { props: Prop[]; people: Person[]; filter: FilterGroup; onChange: (f: FilterGroup) => void; disabled?: boolean; /** It also has conditions on columns hidden from this person. */ partHidden?: boolean }) {
   const t = useTranslations("databaseViews");
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(filter);
@@ -73,7 +73,8 @@ export function FilterEditor({ props, people, filter, onChange, disabled }: { pr
       </RP.Trigger>
       <RP.Portal>
         <RP.Content align="end" sideOffset={4} collisionPadding={12} className={widePopClass} aria-label={t("filter.popover")}>
-          {draft.children.length ? null : <p className="text-sm text-ink-3">{t("filter.empty")}</p>}
+          {partHidden ? <p className="mb-1.5 text-sm text-ink-3">{t("filter.partHidden")}</p> : null}
+          {draft.children.length || partHidden ? null : <p className="text-sm text-ink-3">{t("filter.empty")}</p>}
           <GroupBox group={draft} depth={1} props={props} people={people} onChange={change} />
         </RP.Content>
       </RP.Portal>

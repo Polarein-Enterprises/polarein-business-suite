@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { AppError, requirePage } from "./pages";
+import { AppError, requirePage, requireNotTrashed } from "./pages";
 import { getCurrentUser } from "./session";
 
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -27,7 +27,7 @@ export async function setVerification(pageId: string, days: number | null): Prom
   try {
     const v = z.object({ pageId: z.uuid(), days: z.union([z.literal(0), z.literal(7), z.literal(30), z.literal(90)]).nullable() }).parse({ pageId, days });
     const user = await getCurrentUser();
-    await requirePage(user, v.pageId, "edit");
+    requireNotTrashed(await requirePage(user, v.pageId, "edit"));
     const until = v.days ? new Date(Date.now() + v.days * 86_400_000) : null;
     await db.update(pages).set(v.days === null ? { verifiedBy: null, verifiedUntil: null } : { verifiedBy: user.id, verifiedUntil: until }).where(eq(pages.id, v.pageId));
     revalidatePath(`/p/${v.pageId}`);

@@ -222,7 +222,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await db.update(meetingJobs).set({ runAt: new Date() }).where(sql`${meetingJobs.payload}->>'recordingId' = ${recordingId}`);
     for (let i = 0; i < 20; i++) {
       await db.update(meetingJobs).set({ runAt: new Date() }).where(eq(meetingJobs.status, "queued"));
-      await db.update(meetingSummaries).set({ createdAt: new Date(0) }).where(eq(meetingSummaries.meetingId, meetingId)); // don't wait 60 s for repairs
+      await db.update(meetingSummaries).set({ createdAt: new Date(0) }).where(eq(meetingSummaries.meetingId, meetingId)); // an old request: only queued or running transcription still holds the notes back
       await drain();
       const [mm] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
       const [n] = await db.select().from(schema.meetingNotes).where(and(eq(schema.meetingNotes.meetingId, meetingId), eq(schema.meetingNotes.userId, owner.id)));
@@ -288,10 +288,11 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.ok(enhanced.some((b) => b.ai));
     // Prompts: transcript cached, salary title never sent.
     assert.ok(seen.length >= 2);
-    assert.ok(JSON.parse(seen.find((x) => x.tool === "submit_meeting_notes")!.body).stream === true && JSON.parse(seen[0].body).max_tokens >= 32000, "the notes request streams with room for a long answer");
+    const asked = JSON.parse(seen.find((x) => x.tool === "submit_meeting_notes")!.body); // the clean-up of the ready transcript may ask first
+    assert.ok(asked.stream === true && asked.max_tokens >= 32000, "the notes request streams with room for a long answer");
     for (const s of seen) {
       assert.ok(!s.body.includes("Team Salaries"));
-      assert.match(s.body, /"cache_control":\{"type":"ephemeral"\}/);
+      if (s.tool !== "submit_clean_lines") assert.match(s.body, /"cache_control":\{"type":"ephemeral"\}/);
     }
 
     // Fix the transcript → banner → regenerate keeps sent items.

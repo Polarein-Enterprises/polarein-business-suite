@@ -124,7 +124,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
               <div className="flex flex-col pt-2">
                 <h3 className="pb-1 text-xs font-medium text-ink-3">{t("recent")}</h3>
                 {recent.map((p) => (
-                  <Link key={p.id} href={`/p/${p.id}`} className="-mx-2 flex h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+                  <Link key={p.id} href={`/p/${p.id}`} className="-mx-2 flex h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink pointer-coarse:h-11">
                     <span className="w-4 shrink-0 text-center text-sm">{p.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
                     <span className="min-w-0 flex-1 truncate">{p.title || t("untitled")}</span>
                     <span className="num shrink-0 text-sm text-ink-3">{when(p.lastEditedAt!)}</span>

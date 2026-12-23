@@ -315,7 +315,7 @@ export function EmbeddedDatabaseView({
 
   const tools = (
     <>
-      <FilterEditor props={viewState.props} people={payload.people} filter={spec.filter} onChange={(filter) => applySpecPatch({ filter })} />
+      <FilterEditor partHidden={active.hiddenFilter} props={viewState.props} people={payload.people} filter={spec.filter} onChange={(filter) => applySpecPatch({ filter })} />
       <SortEditor props={viewState.props} sorts={spec.sorts} onChange={(sorts) => applySpecPatch({ sorts })} />
     </>
   );

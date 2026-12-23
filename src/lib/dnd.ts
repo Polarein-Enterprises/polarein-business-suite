@@ -100,3 +100,10 @@ export function sortDrop(ids: string[], dragId: string, overId: string) {
   return dropNeighbours(ids, dragId, overId, ids.indexOf(dragId) < ids.indexOf(overId) ? "after" : "before");
 }
 
+
+/**
+ * Whether a drag may auto-scroll this element. The sidebar is sticky: scrolling the page under a drag over it moves dnd-kit's
+ * idea of its rows and targets away from where they are (a drop on Trash landed in the tree), so the page itself only
+ * scrolls while the pointer is beside the sidebar.
+ */
+export const mayDragScroll = (isPage: boolean, pointerX: number, sidebarRight: number) => !isPage || pointerX > sidebarRight;

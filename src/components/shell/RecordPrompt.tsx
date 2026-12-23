@@ -101,7 +101,7 @@ export function RecordPrompt({ enabled }: { enabled: boolean }) {
             {t.rich("failed", { title: a.title, reason: failed[a.id], b: (c) => <span className="font-semibold">{c}</span> })}
           </p>
           <div className="flex justify-end">
-            <Button variant="primary" size="sm" onClick={() => router.push(`/meetings/${a.id}?begin=1`)}>{t("start")}</Button>
+            <Button variant="primary" size="sm" onClick={() => (setFailed((f) => Object.fromEntries(Object.entries(f).filter(([id]) => id !== a.id))), router.push(`/meetings/${a.id}?begin=1`))}>{t("start")}</Button>
           </div>
         </div>
       ))}

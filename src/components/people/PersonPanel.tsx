@@ -154,7 +154,7 @@ export function PersonDetails({ data, teamspace, onChanged, panel = false }: { d
       <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-2 text-base">
         <dt className="text-ink-3">{t("email")}</dt>
         <dd className="truncate">
-          <a href={`mailto:${person.email}`} className="text-accent-text underline-offset-4 hover:underline">
+          <a href={`mailto:${person.email}`} className="text-accent-text underline-offset-4 hover:underline pointer-coarse:inline-block pointer-coarse:py-3">
             {person.email}
           </a>
         </dd>

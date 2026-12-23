@@ -172,7 +172,7 @@ export function InboxList({ initial, userId }: { initial: InboxPage; userId: str
               aria-selected={on}
               onClick={() => keep(id)}
               className={cx(
-                "group/tab relative -mb-px flex h-10 shrink-0 items-center text-sm outline-none max-sm:h-11 focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
+                "group/tab relative -mb-px flex h-10 shrink-0 items-center text-sm outline-none max-sm:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
                 on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
               )}
             >
@@ -293,9 +293,9 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
       ) : null}
       {/* Hover actions: a small floating toolbar on desktop; always there on touch screens. */}
       <div className={cx("flex shrink-0 items-center gap-0.5 pointer-coarse:self-center pointer-fine:absolute pointer-fine:top-2 pointer-fine:rounded-md pointer-fine:border pointer-fine:border-line pointer-fine:bg-surface-raised pointer-fine:p-0.5 pointer-fine:opacity-0 pointer-fine:shadow-xs pointer-fine:transition-opacity pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100", i.expandable ? "pointer-fine:right-10" : "pointer-fine:right-2")}>
-        <IconButton size="sm" label={unread ? t("markRead") : t("markUnread")} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
+        <IconButton size="sm" className="pointer-coarse:size-11" label={unread ? t("markRead") : t("markUnread")} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
         {i.params?.event === "alert.fired" && i.params.ruleId ? <MuteRule ruleId={i.params.ruleId} muted={Boolean(i.params.muted)} /> : null}
-        <IconButton size="sm" label={i.archivedAt ? t("moveToInbox") : t("archive")} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
+        <IconButton size="sm" className="pointer-coarse:size-11" label={i.archivedAt ? t("moveToInbox") : t("archive")} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
       </div>
       {open && targets ? (
         <ul className="order-last flex basis-full flex-col pb-2 pl-[60px]">

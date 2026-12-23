@@ -4,7 +4,7 @@
  * ever touches my own rows: another person's id is silently ignored, as in editor-actions. Items are listed newest first (a folded
  * item by its last alert), 30 per cursor page, filtered by the access I have now; items on a trashed page stay, marked "In Trash".
  */
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { inTab, type InboxDetail, type InboxTab } from "@/lib/inbox";
@@ -35,32 +35,20 @@ export type InboxQuery = z.input<typeof listInput>;
  * afterwards (firstVisible), of as few as the answer needs. Titles, names and details are loaded for the page shown (`full`).
  */
 async function index(user: CurrentUser) {
-  const n = schema.notifications;
   // ponytail: reads all my rows (purged after 90 and 30 days); page in SQL if inboxes pass hundreds of thousands.
-  const rows = await db
-    .select({
-      id: n.id, kind: n.kind, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`,
-      category: n.category, groupCount: n.groupCount, reviewState: n.reviewState,
-      // Access reads an alert's `params`, and the form link that keeps an item whose table I can't open.
-      params: sql<unknown>`case when ${n.kind} = 'alert' then ${n.params} end`,
-      detail: sql<unknown>`case when ${n.detail} ->> 'href' like '/f/%' then jsonb_build_object('href', ${n.detail} ->> 'href') end`,
-    })
-    .from(n)
-    .where(eq(n.userId, user.id));
-  return rows
-    .map((r) => ({
-      id: r.id,
-      pageId: r.pageId,
-      params: r.params,
-      detail: r.detail,
-      kind: r.kind,
-      category: (r.category ?? categoryOf(r.kind)) as NotifyCategory,
-      readAt: r.readAt?.toISOString() ?? null,
-      archivedAt: r.archivedAt?.toISOString() ?? null,
-      reviewState: r.reviewState,
-      // Where the item sits: a folded one rises with its last alert.
-      at: (r.groupCount > 1 ? r.updatedAt : r.createdAt).toISOString(),
-    }))
+  // Plain SQL, times as text in the shape toISOString gives: thousands of rows built one by one cost more than reading them.
+  const iso = (column: SQL) => sql`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+  const rows = await db.execute<{ id: string; kind: string; pageId: string; category: string | null; reviewState: string | null; params: unknown; detail: unknown; readAt: string | null; archivedAt: string | null; at: string }>(sql`
+    select id, kind, coalesce(page_id::text, '') as "pageId", category, review_state as "reviewState",
+      -- Access reads an alert's params, and the form link that keeps an item whose table I can't open.
+      case when kind = 'alert' then params end as params,
+      case when detail ->> 'href' like '/f/%' then jsonb_build_object('href', detail ->> 'href') end as detail,
+      ${iso(sql`read_at`)} as "readAt", ${iso(sql`archived_at`)} as "archivedAt",
+      -- Where the item sits: a folded one rises with its last alert.
+      ${iso(sql`case when group_count > 1 then updated_at else created_at end`)} as at
+    from notifications where user_id = ${user.id}`);
+  return [...rows]
+    .map((r) => ({ ...r, category: (r.category ?? categoryOf(r.kind as Parameters<typeof categoryOf>[0])) as NotifyCategory }))
     .sort((a, b) => (key(a) < key(b) ? 1 : -1));
 }
 

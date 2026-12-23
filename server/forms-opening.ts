@@ -43,7 +43,7 @@ export async function openDueForms(sql: postgres.Sql, now = new Date(), only?: s
     const due = await tx<{ id: string; opens_at: Date; opens_repeat: "daily" | "weekly" | "monthly" | null; name: string; database_page_id: string; chosen: string[]; token: string; workspace_id: string; time_zone: string | null }[]>`
       select f.id, f.opens_at, f.opens_repeat, f.name, f.database_page_id, f.chosen_user_ids as chosen, f.token, p.workspace_id, w.settings ->> 'workspace.timezone' as time_zone
       from database_forms f join pages p on p.id = f.database_page_id and p.deleted_at is null
-      join workspaces w on w.id = p.workspace_id
+      join workspaces w on w.id = p.workspace_id and w.deleted_at is null
       where f.deleted_at is null and f.opens_at is not null and f.opens_at <= ${now.toISOString()}::timestamptz
         and (${only ?? null}::text[] is null or f.id::text = any(${only ?? null}::text[]))
       for update of f skip locked`;

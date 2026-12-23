@@ -14,7 +14,7 @@ import { heroPosSchema, isCoverValue, type HeroPos } from "@/lib/page-options";
 import { checkCoverLink } from "@/lib/ssrf";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
-import { saveFile } from "./files";
+import { saveFile, requireNewFile } from "./files";
 import { uploadLimit } from "./general/upload-limit";
 import { normalizeImage } from "./heic";
 import { AppError, requireTeamspace } from "./pages";
@@ -103,6 +103,8 @@ export async function setTeamspaceCover(teamspaceId: string, input: { coverUrl?:
     if (v.coverUrl && isFileUrl(v.coverUrl)) {
       const [f] = await db.select({ mime: schema.files.mime, ws: schema.files.workspaceId }).from(schema.files).where(eq(schema.files.id, fileIdOf(v.coverUrl)));
       if (!f || f.ws !== user.workspaceId || !ICON_IMAGE_TYPES.includes(f.mime)) return fail("Use a PNG, JPEG, WebP or GIF image.");
+      const [now] = await db.select({ coverUrl: schema.teamspaces.coverUrl }).from(schema.teamspaces).where(eq(schema.teamspaces.id, v.id));
+      await requireNewFile(user, v.coverUrl, now?.coverUrl);
     }
     await db
       .update(schema.teamspaces)

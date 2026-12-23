@@ -6,6 +6,7 @@
  */
 import { sql } from "drizzle-orm";
 import { canManageOrg, type OrgRole } from "../lib/org";
+import { MAX_CONDITIONS, MAX_DEPTH } from "../lib/views/spec";
 import { db } from "./db";
 import { crossReads, filterPropIds } from "./table-engine";
 import { unsettledColumns } from "./table-work";
@@ -95,21 +96,82 @@ type Group = { op: "and" | "or"; children: (Record<string, unknown> | Group)[] }
 const isGroup = (c: unknown): c is Group => !!c && typeof c === "object" && "children" in c;
 const touches = (c: Record<string, unknown> | Group, hidden: Set<string>): boolean => (isGroup(c) ? c.children.some((x) => touches(x, hidden)) : hidden.has(String(c.propId)));
 /** The group as readViewSpec shows it to someone who can't see `hidden`. */
-const prune = (g: Group, hidden: Set<string>): Group => ({ op: g.op, children: g.children.filter((c) => isGroup(c) || !hidden.has(String(c.propId))).map((c) => (isGroup(c) ? prune(c, hidden) : c)) });
+export const pruneHidden = (g: Group, hidden: Set<string>): Group => ({ op: g.op, children: g.children.filter((c) => isGroup(c) || !hidden.has(String(c.propId))).map((c) => (isGroup(c) ? pruneHidden(c, hidden) : c)) });
 
-/** The filter the saver sent, plus the stored conditions on hidden columns. A mixed group they left unchanged comes back whole.
- * ponytail: a mixed group the saver edited keeps only what they saw; hidden conditions inside it are lost (rare; needs a tree diff). */
-function mergeFilter(stored: Group, next: Group, hidden: Set<string>): Group {
-  const children = [...next.children];
-  for (const s of stored.children) {
-    if (!touches(s, hidden)) continue;
-    if (!isGroup(s)) { children.push(s); continue; }
-    const seen = JSON.stringify(prune(s, hidden));
-    const at = children.findIndex((c) => isGroup(c) && JSON.stringify(c) === seen);
-    if (at >= 0) children[at] = s;
-    else if (!prune(s, hidden).children.length) children.push(s);
+/** A group without its empty groups; null when nothing is left. Screens may keep or drop those. */
+const bare = (g: Group): Group | null => {
+  const children = g.children.flatMap((c) => (isGroup(c) ? (bare(c) ?? []) : [c]));
+  return children.length ? { op: g.op, children } : null;
+};
+/** As a screen sends it: the column type stamped on a stored condition (stampFilter), and the order of keys, don't count. */
+const shape = (g: Group | null): unknown => g && [g.op, g.children.map((c) => (isGroup(c) ? shape(c) : [c.propId, c.op, c.value ?? null]))];
+const same = (a: Group, b: Group) => JSON.stringify(shape(bare(a))) === JSON.stringify(shape(bare(b)));
+
+/** What of a stored group must still hold: of an "all of" group its hidden conditions, an "any of" group only whole. */
+function hiddenPart(g: Group, hidden: Set<string>): Group | null {
+  if (!touches(g, hidden)) return null;
+  if (g.op === "or") return g;
+  return { op: "and", children: g.children.flatMap((c) => (isGroup(c) ? (hiddenPart(c, hidden) ?? []) : hidden.has(String(c.propId)) ? [c] : [])) };
+}
+
+/**
+ * The filter to store when someone who can't see `hidden` saves `next` over `stored`. What they saw, unchanged: the stored
+ * filter, whole. Changed: all of what they sent AND the stored part that holds hidden conditions, so nothing they do takes
+ * a row in that the hidden conditions kept out (R36 S-2: clients see the rows).
+ */
+export function mergeFilter(stored: Group, next: Group, hidden: Set<string>): Group {
+  if (!touches(stored, hidden)) return next;
+  // Switching "all of" to "any of" around one group is that group: kept wrapped, every switch would add a level.
+  while (next.op === "or" && next.children.length === 1 && isGroup(next.children[0])) next = next.children[0];
+  if (same(pruneHidden(stored, hidden), next)) return stored;
+  let children: Group["children"] = next.op === "and" ? [...next.children] : bare(next) ? [next] : [];
+  if (stored.op === "or") children.push(stored);
+  else {
+    for (const s of stored.children) {
+      if (!touches(s, hidden)) continue;
+      // A group they left as their screen showed it goes back whole; one of theirs beside it would only narrow it.
+      const at = isGroup(s) && next.op === "and" ? children.findIndex((c) => isGroup(c) && bare(pruneHidden(s, hidden)) !== null && same(pruneHidden(s, hidden), c)) : -1;
+      if (at >= 0) children[at] = s;
+      else if (!isGroup(s)) children.push(s);
+      else {
+        const part = hiddenPart(s, hidden)!;
+        children = children.concat(part.op === "and" ? part.children : [part]);
+      }
+    }
   }
-  return { op: next.op, children };
+  return { op: "and", children: unique(children) };
+}
+
+/** A AND A is A: an old condition isn't kept once more with every edit. */
+function unique(children: Group["children"]): Group["children"] {
+  const seen = new Set<string>();
+  return children.filter((c) => {
+    const key = JSON.stringify(shape(isGroup(c) ? bare(c) : { op: "and", children: [c] }));
+    return !seen.has(key) && Boolean(seen.add(key));
+  });
+}
+
+/** Whether a stored filter has parts this person can't see (their screen says so, without naming them). */
+export const hasHiddenPart = (filter: unknown, hidden: Set<string>): boolean => hidden.size > 0 && isGroup(filter) && touches(filter, hidden);
+
+/** Whether a filter is small enough to be read back whole (readViewSpec cuts what is deeper or longer, which would widen it). */
+export function filterFits(g: unknown, depth = 1, count = { n: 0 }): boolean {
+  return depth <= MAX_DEPTH && (g as Group).children.every((c) => (isGroup(c) ? filterFits(c, depth + 1, count) : ++count.n <= MAX_CONDITIONS));
+}
+
+/**
+ * True when what someone sends holds a rule on a column they can't see. Their screen never had such a column, so the rule
+ * is new and theirs; the stored ones are put back by mergeHiddenRules.
+ */
+export function addsHiddenRule(spec: Parameters<typeof mergeHiddenRules>[0], hidden: Set<string>): boolean {
+  return (
+    hidden.size > 0 &&
+    (touches(spec.filter as Group, hidden) ||
+      spec.sorts.some((s) => hidden.has(s.propId)) ||
+      [spec.group, spec.subGroup, spec.columnTotal].some((g) => g && hidden.has(g.propId)) ||
+      Object.keys(spec.calcs).some((id) => hidden.has(id)) ||
+      spec.colorRules.some((c) => hidden.has(c.target) || touches(c.filter as Group, hidden)))
+  );
 }
 
 /** `next` (validated, from a client that never saw the hidden columns) with every rule `stored` holds on a hidden column put back. Same object when nothing is hidden. */
@@ -119,7 +181,7 @@ export function mergeHiddenRules<S extends { filter: unknown; sorts: { propId: s
   for (const c of stored.colorRules) {
     if (hidden.has(c.target)) colorRules.push(c);
     else if (touches(c.filter as Group, hidden)) {
-      const seen = JSON.stringify(prune(c.filter as Group, hidden));
+      const seen = JSON.stringify(pruneHidden(c.filter as Group, hidden));
       const at = colorRules.findIndex((n) => n.target === c.target && JSON.stringify(n.filter) === seen);
       if (at >= 0) colorRules[at] = c;
     }

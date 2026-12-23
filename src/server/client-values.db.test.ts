@@ -134,7 +134,7 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
     await use([cond(sum.id, "neq", 5)]);
     assert.deepEqual(await why(), { reason: "rows_failed", count: 3 });
 
-    // Place and per-cell currency reach the client as text, on screen and in the CSV.
+    // Place and per-cell currency reach the client as text on screen; the CSV writes them as the staff CSV does.
     const fee = await prop("Fee", "currency", { config: { currency: { code: "INR", perCell: true } } });
     await db.update(pages).set({ props: sql`props || jsonb_build_object(${fee.id}::text, '{"a": 12, "c": "USD"}'::jsonb)` }).where(eq(pages.id, good.id));
     await db.update(clientViewScopes).set({ fieldIds: [...fieldIds, fee.id] });
@@ -142,7 +142,7 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
     const goodRow = (await read()).rows.find((r) => r.id === good.id)!;
     assert.match(goodRow.cells[fee.id] as string, /^\$12/);
     const file = await V.exportClientView(client, share);
-    assert.match(file, /\$12/);
+    assert.match(file, /12 USD/); // R35-8: as the staff table's CSV writes it
     assert.match(file, /Pune/);
     assert.doesNotMatch(file, /object Object/);
 
@@ -174,7 +174,7 @@ test("errors, unfinished work, the saved search and the payload", { skip, timeou
     assert.deepEqual(without.rows.map((r) => r.id), unsorted, "no order from a column they can't see");
     await db.update(clientViewScopes).set({ fieldIds: [title.id, effort.id, done.id] });
     const shownDone = (await read()).rows;
-    assert.equal(shownDone.find((r) => r.id === good.id)!.cells[done.id], 90);
+    assert.equal(shownDone.find((r) => r.id === good.id)!.cells[done.id], "90%"); // R35-8: as staff read it
     assert.ok(shownDone.findIndex((r) => r.id === broke.id) < shownDone.findIndex((r) => r.id === good.id), "sorted by it");
 
     // "Top level only" holds for a client too.

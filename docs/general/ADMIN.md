@@ -174,7 +174,7 @@ All commands run as `sudo deploy/polarein <command>`:
 | `speech-models` | Downloads the missing speech model files and checks each against a fixed checksum. Safe to run again; a broken download continues where it stopped. `update` runs it only when a file is missing. |
 | `setup-token` | A new setup link, while setup is not finished |
 | `emergency-admin <email>` | A one-time sign-in link for an existing owner or admin, valid 15 minutes. It creates no account and changes no role. Use it when email and Google sign-in are broken. |
-| `backup` | A database dump and an archive of uploads and data. The dump is read back before it gets its name; if either part is incomplete the command fails and leaves no file for that part |
+| `backup` | A database dump and an archive of uploads and data. The dump is read back before it gets its name; if either part is incomplete the command fails and leaves no file for that part. A file that changed while it was copied does not fail the backup; the command says so |
 | `restore <file.dump>` | Puts a backup into an empty install. The backup is first restored into a new database beside the one in use, which is renamed, not dropped, only after that has worked; its name (`pbs_before_restore_…`) is printed. A backup that does not restore changes nothing. |
 | `import <export.tar.gz>` | Loads a full export of one organisation (Settings, Data) into an empty install, keeping every id. Run it straight after `install.sh`. It refuses a server that already has an organisation. It needs free disk space of about the size of the export in `/var/tmp`. Afterwards setup is finished, so the printed setup link no longer works: sign in with Google, or use `emergency-admin`. |
 
@@ -186,14 +186,22 @@ Dedicated backups go to `/var/lib/pbs-backups` (set with `PBS_BACKUP_DIR`). The 
 
 ## Files of copies and of deleted pages (once, after this update)
 
-A copy (duplicate, Make a copy, a template) now gets its own entry for each file, and "Delete forever" removes a page's files. Copies and deletions made before this version need one look, once:
+A copy (duplicate, Make a copy, a template) now gets its own entry for each file, and "Delete forever" removes a page's files (see below for when their bytes go). Copies and deletions made before this version need one look, once:
 
 1. Take a backup (section 4).
 2. See what it would do, changing nothing: `docker compose run --rm --no-deps -T web pnpm exec tsx scripts/repair-copied-files.ts --dry-run </dev/null`
 3. Give the older copies their own file entries (adds entries only, safe to run again): the same command without `--dry-run`. This keeps the bytes with the copy. It does not change the link inside the copy, which still points at the original: someone who cannot open the original still cannot open the file from an older copy, and after the original is deleted for good only the person who uploaded it can. To fix such a file, upload it again on the copy.
-4. The second line it prints is the number of leftover files (no page, more than 30 days old, linked from nowhere) and their size. Nothing deletes them on its own. To delete them for good: the same command with `--delete-leftovers`.
+4. The second line it prints is the number of leftover files (no page, more than 30 days old, linked from nowhere) and their size. Nothing deletes them on its own. To delete them: the same command with `--delete-leftovers`. Their entries go at once; their bytes go 7 days later, as below.
 
-It also says how many links to another page's file it could not prove were copies (for example a duplicated page whose only file is in a table cell, or a link pasted by hand). Those are left alone too. A file that something still links to is kept on disk when its page is deleted for good, and a line `[files] kept …` is written to the log.
+It also says how many links to another page's file it could not prove were copies (for example a duplicated page whose only file is in a table cell, or a link pasted by hand). Those are left alone too. A file that something still links to is kept when its page is deleted for good, and a line `[files] kept …` is written to the log. "Something" includes saved table versions, saved components, button and column settings, workflows, teamspace links and meeting notes.
+
+**When a deleted file's bytes go.** "Delete forever" (and the Trash period) removes the file and every right to it at once, but the bytes stay on disk for 7 days. If a saved table version brings back the deleted row with the file in its cells, the file works again there (while its bytes are there; nothing else brings a file back). A link pasted on another page never gives the file. What still shows the file elsewhere (a saved component, a button, a workflow, a teamspace link) keeps opening it for the people who could open the deleted page, and nobody else.
+
+**Getting a removed file back by hand** (for example: someone cut it, pasted it on another page and deleted the old page). The bytes are there for 7 days, longer while something still links to them.
+
+1. Find it. On the Mac: `docker exec pbs-db-1 psql -U pbs -d pbs -c "select name, size, removed_at, storage_key from removed_files where name ilike '%part of the name%'"`. On a dedicated server: `sudo docker compose -f deploy/compose.dedicated.yaml --env-file .env exec db psql -U pbs -d pbs -c "…"` with the same query. It lists every organisation's files, so check the name and size.
+2. A file stored in Drive has no `storage_key`: it is still in Drive, untouched. Otherwise copy `uploads/<storage_key>` (in the repository folder) to a file with the file's name.
+3. Give it to the person who is allowed to have it, or upload it on the page where it belongs. The old link stays broken. After 7 days a daily sweep in the `collab` process removes the bytes if nothing uses them, and writes `[files] removed the bytes of …` to the log. Purging a whole organisation (section 5) does not wait.
 
 The numbers for your server have not been taken: only the command on that server can count them.
 

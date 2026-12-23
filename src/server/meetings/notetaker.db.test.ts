@@ -167,6 +167,50 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     await nt.notetakerTick(at(5 * 60_000), ws.id); // planned end is 30 minutes in
     assert.equal((await row(early)).status, "processing", "stopped long before the planned end");
 
+    // R37-3: what was said after the last poll is saved when a person stops the meeting or removes the bot
+    for (const how of ["stop", "remove"] as const) {
+      const last = await plan({ title: `last lines ${how}` });
+      reset();
+      await nt.notetakerTick(closeTo(0), ws.id);
+      fake.status = { state: "active" };
+      fake.lines = [{ speaker: "Ana Rao", text: "First part.", startMs: 1000, endMs: 2000 }];
+      await nt.notetakerTick(closeTo(1000), ws.id);
+      fake.lines.push({ speaker: "Ana Rao", text: "And one last thing.", startMs: 9000, endMs: 10000 });
+      if (how === "stop") await svc.stopMeeting(owner, last);
+      else await nt.removeNotetaker(owner, last);
+      const [t] = await db.select().from(schema.transcripts).where(eq(schema.transcripts.meetingId, last));
+      const said = (await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, t!.id))).map((r) => r.text);
+      assert.ok(said.includes("And one last thing."), `${how}: the last line is saved`);
+      if (how === "remove") await svc.stopMeeting(owner, last);
+    }
+
+    // D-1: an organisation being deleted gets no bot; one already in a call leaves; after a cancel, bots are sent again
+    const { neededMeetings } = await import("./vexa-manager");
+    const deleting = (on: boolean) => db.update(schema.workspaces).set({ deletedAt: on ? new Date() : null }).where(eq(schema.workspaces.id, ws.id));
+    const running = await plan({ title: "org deleted in call" });
+    reset();
+    await nt.notetakerTick(closeTo(0), ws.id);
+    fake.status = { state: "active" };
+    fake.lines = [{ speaker: "Ana Rao", text: "Before.", startMs: 1000, endMs: 2000 }];
+    await nt.notetakerTick(closeTo(1000), ws.id);
+    const next = await plan({ title: "org deleted planned" });
+    await deleting(true);
+    fake.lines.push({ speaker: "Ana Rao", text: "After the deletion.", startMs: 9000, endMs: 10000 });
+    const joined = fake.joins.length;
+    assert.ok(!(await neededMeetings(closeTo(2000), undefined, 50, ws.id)).some((m) => m.id === next), "no stack is started for it");
+    await nt.notetakerTick(closeTo(2000), ws.id);
+    assert.equal(fake.joins.length, joined, "no bot joins");
+    assert.ok(fake.leaves >= 1, "the bot in the call leaves");
+    assert.equal((await state(running))!.state, "left");
+    const [kept] = await db.select().from(schema.transcripts).where(eq(schema.transcripts.meetingId, running));
+    assert.deepEqual((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, kept!.id))).map((r) => r.text), ["Before."], "nothing more is written down");
+    await deleting(false);
+    await nt.notetakerTick(closeTo(3000), ws.id);
+    assert.equal(fake.joins.length, joined + 1, "joined again after the cancel");
+    await svc.stopMeeting(owner, next); // the rejoined bot had taken it
+    await svc.stopMeeting(owner, running);
+    await nt.notetakerTick(closeTo(3500), ws.id); // the bot of the stopped meeting leaves here, not in a later section's count
+
     // Retries
     reset();
     const r = await plan({ title: "retry" });

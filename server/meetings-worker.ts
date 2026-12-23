@@ -14,6 +14,7 @@ import { db } from "../src/server/db";
 import { enqueue } from "../src/server/meetings/core";
 import { RetryLater } from "../src/server/meetings/summary";
 import { rlsOn, withWorkspace } from "../src/server/db/tenant";
+import { clearWorkDir } from "./stt/whisper";
 
 type Job = { id: string; kind: string; payload: Record<string, unknown>; attempts: number };
 const CONCURRENCY = 4;
@@ -107,20 +108,33 @@ async function finish(job: Job, error?: unknown) {
   const done = job.attempts + 1 >= 3;
   await db.execute(sql`update meeting_jobs set status = ${done ? "failed" : "queued"}, attempts = attempts + 1, last_error = ${msg},
     run_at = now() + make_interval(secs => ${(BACKOFF[job.attempts] ?? 900_000) / 1000}), updated_at = now() where id = ${job.id}`);
-  // Out of tries on the audio itself: say so on the meeting instead of leaving it "processing" forever.
-  if (done && AUDIO_JOBS.has(job.kind)) {
-    const { giveUp } = await import("../src/server/meetings/jobs");
-    const fail = () => giveUp(String(job.payload.recordingId), "The recording couldn't be processed. The audio is kept, so you can try again.");
-    const workspaceId = rlsOn() ? await workspaceOf(job) : null;
-    await (workspaceId ? withWorkspace(workspaceId, fail) : fail());
-  }
+  if (done) await outOfTries(job);
+}
+
+/** Out of tries on the audio itself: say so on the meeting instead of leaving it "processing" forever. */
+async function outOfTries(job: Job) {
+  if (!AUDIO_JOBS.has(job.kind)) return;
+  const { giveUp } = await import("../src/server/meetings/jobs");
+  const fail = () => giveUp(String(job.payload.recordingId), "The recording couldn't be processed. The audio is kept, so you can try again.");
+  const workspaceId = rlsOn() ? await workspaceOf(job) : null;
+  await (workspaceId ? withWorkspace(workspaceId, fail) : fail());
+}
+
+/**
+ * Jobs still "running" whose process is gone (at start, or past `where`) are queued again, and that run counts as a try:
+ * a job that kills the process (out of memory) would otherwise repeat for ever.
+ */
+export async function requeueInterrupted(where = sql``) {
+  const rows = await db.execute<Job>(sql`update meeting_jobs j set attempts = attempts + 1, status = case when attempts + 1 >= 3 then 'failed' else 'queued' end,
+    last_error = 'The process stopped while this job ran.', updated_at = now() where j.status = 'running'${where}${scopeFilter()} returning id, kind, payload, attempts`);
+  for (const job of [...rows]) if (job.attempts >= 3) await outOfTries(job);
 }
 
 /** One pass: requeue stuck jobs, then fill the free lanes with what's due. Resolves when the jobs it took are done, and returns how many. Exported for tests. */
 export async function drain(max = 50) {
   // Never a job this process is still running, however long it takes.
   const mine = running.size ? sql` and id not in (${sql.join([...running.keys()].map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
-  await db.execute(sql`update meeting_jobs set status = 'queued', updated_at = now() where status = 'running'${mine} and locked_at < now() - make_interval(mins => case when kind in ('repair_gaps', 'transcribe_upload') then ${STUCK_MINUTES.long}::int else ${STUCK_MINUTES.other}::int end)`);
+  await requeueInterrupted(sql`${mine} and j.locked_at < now() - make_interval(mins => case when j.kind in ('repair_gaps', 'transcribe_upload') then ${STUCK_MINUTES.long}::int else ${STUCK_MINUTES.other}::int end)`);
   let ran = 0;
   const lane = async () => {
     while (ran < max) {
@@ -166,7 +180,7 @@ export function startMeetingsWorker(every = 2000, notetaker?: () => Promise<void
     }
   };
   // ponytail: one worker process. With two, a start would re-run the other's jobs: then drop this and rely on STUCK_MINUTES.
-  void db.execute(sql`update meeting_jobs j set status = 'queued', updated_at = now() where j.status = 'running'${scopeFilter()}`).catch((e) => console.error("[meetings]", e)).then(tick);
+  void clearWorkDir().then(() => requeueInterrupted()).catch((e) => console.error("[meetings]", e)).then(tick);
   // Notes written before they were pages get their page once (the collab server is listening by now).
   setTimeout(() => void import("../src/server/meetings/summary").then((m) => m.backfillNotesPages()).catch((e) => console.error("[meetings] notes pages:", e instanceof Error ? e.message : e)), 15_000);
   return setInterval(tick, every);

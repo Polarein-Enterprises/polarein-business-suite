@@ -259,3 +259,56 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     await db.delete(workspaces).where(eq(workspaces.id, ws.id));
   }
 });
+
+test("R33-3: a task table that is closed to someone isn't taken for a missing one", { skip, timeout: 60_000 }, async () => {
+  const { db, schema } = await import("../db");
+  const svc = await import("./service");
+  const tasks = await import("./tasks");
+  const { workspaces, users, pages, teamspaces, teamspaceMembers, teamspaceTaskTables, meetingActionItems } = schema;
+  const tag = `zz-r333-${Date.now()}`;
+  const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}` }).returning();
+  try {
+    const person = async (name: string, role: "admin" | "member") => (await db.insert(users).values({ workspaceId: ws.id, email: `${name}-${tag}@example.com`, name, role }).returning())[0]!;
+    const me = await person("member", "member");
+    const admin = await person("admin", "admin");
+    const other = await person("other", "member");
+    const [t] = await db.insert(teamspaces).values({ workspaceId: ws.id, name: `ZZ ${tag}`, createdBy: other.id }).returning();
+    for (const u of [me, admin, other]) await db.insert(teamspaceMembers).values({ teamspaceId: t!.id, userId: u.id, role: "member", sidebarPosition: "a0" });
+    // The chosen table sits under a restricted page that neither of them can open.
+    const [closed] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: t!.id, kind: "page", title: "ZZ closed", accessRestricted: true, position: "a0", createdBy: other.id }).returning();
+    const [chosen] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: t!.id, parentId: closed!.id, kind: "database", title: "Tasks", position: "a0", createdBy: other.id }).returning();
+    await db.insert(teamspaceTaskTables).values({ teamspaceId: t!.id, tableId: chosen!.id, fieldMap: { title: "title" }, setBy: other.id });
+    const unchanged = async () => {
+      assert.equal((await db.select().from(pages).where(and(eq(pages.teamspaceId, t!.id), eq(pages.kind, "database")))).length, 1, "no other table is made");
+      assert.equal((await db.select().from(teamspaceTaskTables).where(eq(teamspaceTaskTables.teamspaceId, t!.id)))[0]!.tableId, chosen!.id, "the choice stays");
+    };
+
+    const CLOSED = /This teamspace's task table isn't open to you/;
+    for (const who of [me, admin]) await assert.rejects(tasks.createTasksTable(who, t!.id), CLOSED);
+    await unchanged();
+    const { meetingId } = await svc.startMeeting(me, { title: "ZZ closed table", mode: "notes_only", language: "en", consent: true });
+    const [item] = await db.insert(meetingActionItems).values({ meetingId, source: "person", text: "ZZ do it", position: "a0" }).returning();
+    for (const createTables of [undefined, [t!.id]]) {
+      const r = await tasks.confirmActionItems(me, meetingId, { items: [{ id: item!.id, teamspaceId: t!.id }], createTables });
+      assert.equal(r.results[0]!.ok, false);
+      assert.match(r.results[0]!.error!, CLOSED);
+    }
+    await unchanged();
+    // The same without a chosen table: one named "Tasks" that they can't open.
+    await db.delete(teamspaceTaskTables).where(eq(teamspaceTaskTables.teamspaceId, t!.id));
+    await assert.rejects(tasks.createTasksTable(me, t!.id), CLOSED);
+  } finally {
+    const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
+    await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
+    await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspace_task_tables where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from teamspace_members where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspaces where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);
+    if (ids.length) await db.delete(users).where(inArray(users.id, ids));
+    await db.delete(workspaces).where(eq(workspaces.id, ws.id));
+  }
+});

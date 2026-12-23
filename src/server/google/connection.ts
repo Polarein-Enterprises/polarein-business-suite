@@ -5,7 +5,8 @@
  * revoke them at Google, and nothing returned from this file holds one. No "server-only": the collab process loads it too.
  * Import rule: this file must not import server/calendar or server/meetings at the top (platforms.ts imports it).
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { asSystem } from "../db/tenant";
 import { googleCaps, googleFeatures, type GoogleCaps, type GoogleFeature } from "../../lib/google-scopes";
 import { db, schema } from "../db";
 import { open } from "../secret-box";
@@ -76,11 +77,16 @@ export async function markConnectionBroken(by: { connectionId: string } | { user
  * data in Google are untouched. `f` is injectable so tests never reach Google.
  */
 export async function revokeGoogleConnection(workspaceId: string, userId: string, f: Fetch = fetch): Promise<{ revoked: boolean }> {
-  const [c] = await db.select({ id: uc.id, refresh: uc.refreshSealed }).from(uc).where(and(eq(uc.workspaceId, workspaceId), eq(uc.userId, userId), eq(uc.provider, "google")));
+  const [c] = await db.select({ id: uc.id, refresh: uc.refreshSealed, sub: uc.googleSub, email: uc.accountEmail }).from(uc).where(and(eq(uc.workspaceId, workspaceId), eq(uc.userId, userId), eq(uc.provider, "google")));
   if (!c) return { revoked: false };
   // First, while the token still works (it stops the watches at Google). Dynamic import: calendar/sync reaches platforms.ts, which imports this file.
   await (await import("../calendar/sync")).removeCalendarDataForUser(userId).catch((e) => console.error("[google] calendar cleanup", e instanceof Error ? e.message : e));
-  if (c.refresh) {
+  // R36-E: Google's consent is the account's, not this row's. While the same account is connected in another organisation,
+  // revoking would cut that one off too, so only this row goes. (Before 7.5 no account id was kept: the address then.)
+  const [elsewhere] = await asSystem(() =>
+    db.select({ id: uc.id }).from(uc).where(and(eq(uc.provider, "google"), ne(uc.id, c.id), ne(uc.status, "revoked"), sql`case when ${uc.googleSub} is not null and ${c.sub}::text is not null then ${uc.googleSub} = ${c.sub} else lower(${uc.accountEmail}) = lower(${c.email}) end`)).limit(1),
+  );
+  if (c.refresh && !elsewhere) {
     try {
       await f(REVOKE_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: open(c.refresh) }), signal: AbortSignal.timeout(10_000) });
     } catch {

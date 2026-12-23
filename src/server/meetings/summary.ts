@@ -385,6 +385,8 @@ export async function copySummaryToPage(user: User, meetingId: string, pageId?: 
   if (!target) throw new MeetingError("VALIDATION", "Link the meeting to a project or client page first.");
   const p = await pageLevel(user, uuid.parse(target));
   if (!p?.level || p.deleted || !["edit", "full"].includes(p.level)) throw new MeetingError("FORBIDDEN", "You can't edit that page.");
+  const [host] = await db.select({ pageOptions: pages.pageOptions }).from(pages).where(eq(pages.id, target));
+  if (host?.pageOptions?.locked) throw new MeetingError("FORBIDDEN", "That page is locked. Unlock it to add the summary.");
   const [s] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true)));
   if (!s) throw new MeetingError("CONFLICT", "This meeting has no summary yet.");
   const items = a.scope.action_items ? await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`) : [];
@@ -572,14 +574,21 @@ export function mappingProblems(map: z.infer<typeof targetSchema>["fieldMap"], p
   return out;
 }
 
+type FieldMap = z.infer<typeof targetSchema>["fieldMap"];
+/** A mapping without the columns in `hidden`: what someone who can't see them is told (AC-25). */
+const seenMap = (map: FieldMap, hidden: Set<string>) =>
+  ({ ...Object.fromEntries(Object.entries(map).filter(([k, v]) => k !== "fixed" && !hidden.has(v as string))), ...(map.fixed ? { fixed: map.fixed.filter((f) => !hidden.has(f.field_id)) } : {}) }) as FieldMap;
+
 export async function listTaskTargets(user: User) {
   const rows = await db.select({ t: meetingTaskTargets, table: pages.title }).from(meetingTaskTargets).innerJoin(pages, eq(pages.id, meetingTaskTargets.tableId)).where(and(eq(meetingTaskTargets.workspaceId, user.workspaceId), isNull(meetingTaskTargets.deletedAt), isNull(pages.deletedAt)));
   const out = [];
   for (const r of rows) {
     const lvl = await pageLevel(user, r.t.tableId);
     if (!lvl?.level) continue;
-    const props = await loadProps(db as never, r.t.tableId);
-    out.push({ ...r.t, tableTitle: r.table, canManage: isAdmin(user) || r.t.createdBy === user.id, canSetDefault: isAdmin(user), canAdd: ["edit", "full"].includes(lvl.level), problems: mappingProblems(r.t.fieldMap, props), props: props.map((p) => ({ id: p.id, name: p.name, type: p.type })) });
+    const hidden = await hiddenPropIds(user, r.t.tableId);
+    const props = (await loadProps(db as never, r.t.tableId)).filter((p) => !hidden.has(p.id));
+    const fieldMap = seenMap(r.t.fieldMap as FieldMap, hidden);
+    out.push({ ...r.t, fieldMap, tableTitle: r.table, canManage: isAdmin(user) || r.t.createdBy === user.id, canSetDefault: isAdmin(user), canAdd: ["edit", "full"].includes(lvl.level), problems: mappingProblems(fieldMap, props), props: props.map((p) => ({ id: p.id, name: p.name, type: p.type })) });
   }
   return out;
 }
@@ -604,16 +613,28 @@ export async function saveTaskTarget(user: User, raw: unknown) {
     if (t && t.by !== user.id) throw new MeetingError("FORBIDDEN", OTHERS_TARGET);
   }
   await requireTable(user, input.tableId);
-  const problems = mappingProblems(input.fieldMap, await loadProps(db as never, input.tableId));
+  const hidden = await hiddenPropIds(user, input.tableId);
+  const problems = mappingProblems(input.fieldMap, (await loadProps(db as never, input.tableId)).filter((p) => !hidden.has(p.id)));
   if (problems.length) throw new MeetingError("VALIDATION", problems[0]);
+  let fieldMap = input.fieldMap;
+  if (input.id && hidden.size) {
+    // What is stored about columns this person never saw stays as it was.
+    const [old] = await db.select({ map: meetingTaskTargets.fieldMap }).from(meetingTaskTargets).where(and(eq(meetingTaskTargets.id, input.id), eq(meetingTaskTargets.workspaceId, user.workspaceId), eq(meetingTaskTargets.tableId, input.tableId)));
+    const map = old?.map as FieldMap | undefined;
+    if (map) {
+      const kept = Object.entries(map).filter(([k, v]) => k !== "fixed" && hidden.has(v as string));
+      const fixed = [...(fieldMap.fixed ?? []), ...(map.fixed ?? []).filter((f) => hidden.has(f.field_id))];
+      fieldMap = { ...fieldMap, ...Object.fromEntries(kept), ...(fixed.length ? { fixed } : {}) };
+    }
+  }
   return db.transaction(async (tx) => {
     if (input.isDefault) await tx.update(meetingTaskTargets).set({ isDefault: false }).where(and(eq(meetingTaskTargets.workspaceId, user.workspaceId), eq(meetingTaskTargets.isDefault, true)));
-    const values = { name: input.name, tableId: input.tableId, fieldMap: input.fieldMap, isDefault: input.isDefault ?? false, updatedAt: new Date() };
+    const values = { name: input.name, tableId: input.tableId, fieldMap, isDefault: input.isDefault ?? false, updatedAt: new Date() };
     try {
       if (input.id) {
         const r = await tx.update(meetingTaskTargets).set(values).where(and(eq(meetingTaskTargets.id, input.id), eq(meetingTaskTargets.workspaceId, user.workspaceId))).returning();
         if (!r.length) throw new MeetingError("NOT_FOUND", "This destination is gone.");
-        return r[0];
+        return { ...r[0], fieldMap: seenMap(r[0].fieldMap as FieldMap, hidden) };
       }
       return (await tx.insert(meetingTaskTargets).values({ ...values, workspaceId: user.workspaceId, createdBy: user.id }).returning())[0];
     } catch (e) {
@@ -653,7 +674,8 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
   if (!target) throw new MeetingError("NOT_FOUND", "This destination was removed.");
   await requireTable(user, target.tableId, target.name);
   const props = await loadProps(db as never, target.tableId);
-  const warnings = mappingProblems(target.fieldMap, props);
+  const hidden = await hiddenPropIds(user, target.tableId); // the warnings go back to the sender
+  const warnings = mappingProblems(seenMap(target.fieldMap as FieldMap, hidden), props.filter((p) => !hidden.has(p.id)));
   const meeting = await factsOf(meetingId);
   // The column map is the destination's; priority has no field there, so it goes to the table's Priority column.
   const dest = { tableId: target.tableId, fieldMap: { priority: autoFieldMap(props).priority, ...target.fieldMap } };

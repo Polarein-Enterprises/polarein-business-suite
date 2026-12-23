@@ -12,6 +12,7 @@ import { db, schema } from "./db";
 import { listCalendarSyncsForField } from "./calendar/sources";
 import { AppError, pageAccess } from "./pages";
 import type { CurrentUser } from "./session";
+import { hiddenPropIds } from "./hidden-props";
 
 const { pages, databaseProps, databaseViews } = schema;
 
@@ -101,7 +102,10 @@ export async function propImpactFor(user: CurrentUser, prop: { id: string }, dat
       }
     }),
   };
-  const impact = analyzePropImpact(redactImpactInput(input, user.id, canOpen));
+  // AC-25: a column hidden from this person still counts as a dependant, but isn't named.
+  const hidden = await hiddenPropIds(user);
+  const unnamed = (list: ImpactProp[]) => (hidden.size ? list.map((p) => (hidden.has(p.id) ? { ...p, name: "Hidden column" } : p)) : list);
+  const impact = analyzePropImpact(redactImpactInput({ ...input, props: unnamed(input.props), remoteProps: unnamed(input.remoteProps), remoteButtons: unnamed(input.remoteButtons) }, user.id, canOpen));
   // 7.4: calendar sources on this column (the source breaks if the column goes). They sit on this table, which the person can open.
   const calendars = (await listCalendarSyncsForField(prop.id)).map((n) => `Calendar: ${n}`);
   return calendars.length ? { ...impact, blocks: [...impact.blocks, ...calendars], total: impact.total + calendars.length } : impact;

@@ -7,10 +7,11 @@
  * ponytail: row bodies (the row page's text) are not in a snapshot, and a restored hard-deleted row comes back without its
  * body; two-way relation partners in other tables are not re-synced. Add when someone needs them.
  */
-import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, sql, ne, or } from "drizzle-orm";
 import { readWorkspaceSettings } from "@/lib/appearance";
 import { AppError } from "./app-error";
 import { afterCommit, db, schema } from "./db";
+import { giveBackToRows } from "./file-rows";
 import { homeUnder } from "./page-tree";
 
 import { keepFilterType } from "./filter-types";
@@ -118,7 +119,7 @@ export async function autoSnapshot(_tx: Tx, tableId: string) {
 
 const day = (d: unknown) => (d ? new Date(d as string) : null);
 
-/** Puts the table back to a snapshot, in the caller's transaction. Saves the current state first and returns that version's id. */
+/** Puts the table back to a snapshot, in the caller's transaction. Saves the current state first and returns that version's id (`before`). */
 export async function restoreSnapshot(tx: Tx, table: { id: string; workspaceId: string; teamspaceId: string | null; ownerId: string | null }, snap: TableSnapshot, by: { id: string }) {
   const before = await saveVersion(tx, table, by.id, { auto: false, label: "Before restore" });
   const now = new Date();
@@ -144,6 +145,14 @@ export async function restoreSnapshot(tx: Tx, table: { id: string; workspaceId: 
     await tx.insert(databaseViews).values({ id: v.id, databasePageId: table.id, hostPageId: null, ownerId: null, createdBy: v.createdBy, createdAt: day(v.createdAt)!, ...set }).onConflictDoUpdate({ target: databaseViews.id, set });
   }
 
+  // Rows that have since been moved out of this table (to another table, or onto a page the person restoring may not
+  // be able to open) stay as they are: no cells, title, files or links of theirs are written. Locked, so a move can't
+  // land between this read and the writes below.
+  const snapped = snap.rows.map((r) => r.id);
+  const elsewhere = new Set(
+    snapped.length ? (await tx.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, snapped), or(isNull(pages.parentId), ne(pages.parentId, table.id)))).for("update")).map((r) => r.id) : [],
+  );
+
   // Rows made after the snapshot go to Trash (nothing is hard-deleted); the rest take their old cells, order and trashed state back.
   const keep = snap.rows.map((r) => r.id);
   const home = await homeUnder(tx, table.id);
@@ -151,7 +160,9 @@ export async function restoreSnapshot(tx: Tx, table: { id: string; workspaceId: 
     .update(pages)
     .set({ deletedAt: now, deletedBy: by.id, trashRootId: sql`${pages.id}` })
     .where(and(eq(pages.parentId, table.id), isNull(pages.deletedAt), keep.length ? notInArray(pages.id, keep) : undefined));
+  const there = new Set(snapped.length ? (await tx.select({ id: pages.id }).from(pages).where(inArray(pages.id, snapped))).map((r) => r.id) : []);
   for (const r of snapshotRows(snap)) {
+    if (elsewhere.has(r.id)) continue;
     const set = { title: r.title, props: r.props, computed: r.computed, position: r.position, iconEmoji: r.iconEmoji, deletedAt: day(r.deletedAt), deletedBy: r.deletedBy, trashRootId: r.trashRootId, lastEditedBy: by.id, lastEditedAt: now, updatedAt: now };
     await tx
       .insert(pages)
@@ -159,16 +170,26 @@ export async function restoreSnapshot(tx: Tx, table: { id: string; workspaceId: 
       .onConflictDoUpdate({ target: pages.id, set });
   }
 
-  // Links of this table's relation columns, for rows that still exist.
+  // Rows created again get back the files their restored cells show (file-rows.ts).
+  await giveBackToRows(tx, table.workspaceId, snapshotRows(snap).filter((r) => !there.has(r.id)));
+
+  // Links of this table's relation columns, for rows that still exist. A link from or to a row that lives elsewhere now
+  // is left as it is.
   if (propIds.length) {
-    await tx.delete(rowLinks).where(inArray(rowLinks.propId, propIds));
+    const away = [...elsewhere];
+    const untouched = away.length ? [notInArray(rowLinks.fromRowId, away), notInArray(rowLinks.toRowId, away)] : [];
+    await tx.delete(rowLinks).where(and(inArray(rowLinks.propId, propIds), ...untouched));
     const ends = [...new Set(snap.links.flatMap((l) => [l.fromRowId, l.toRowId]))];
     const alive = new Set(ends.length ? (await tx.select({ id: pages.id }).from(pages).where(inArray(pages.id, ends))).map((r) => r.id) : []);
-    const ok = snap.links.filter((l) => alive.has(l.fromRowId) && alive.has(l.toRowId));
+    // A one-row relation that still holds its link to a row that moved takes no second one.
+    const single = new Set(snap.props.filter((p) => (p.config as { relation?: { limit?: number | null } } | null)?.relation?.limit === 1).map((p) => p.id));
+    const full = new Set(away.length ? (await tx.select({ prop: rowLinks.propId, from: rowLinks.fromRowId }).from(rowLinks).where(inArray(rowLinks.propId, propIds))).filter((l) => single.has(l.prop)).map((l) => `${l.prop}:${l.from}`) : []);
+    const ok = snap.links.filter((l) => alive.has(l.fromRowId) && alive.has(l.toRowId) && !elsewhere.has(l.fromRowId) && !elsewhere.has(l.toRowId) && !full.has(`${l.propId}:${l.fromRowId}`));
     if (ok.length) await tx.insert(rowLinks).values(ok).onConflictDoNothing();
   }
 
   await tx.update(pages).set({ lastEditedBy: by.id, lastEditedAt: now, updatedAt: now }).where(eq(pages.id, table.id));
   await (await import("./table-engine")).recompute(tx, table, null); // dynamic: table-engine calls autoSnapshot, so no import cycle
-  return before;
+  /** `left`: rows of the version that now live elsewhere and were not touched. */
+  return { before, left: elsewhere.size };
 }

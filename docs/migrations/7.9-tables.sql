@@ -94,3 +94,29 @@ alter table view_indexes enable row level security;
 drop policy if exists pbs_org on view_indexes;
 create policy pbs_org on view_indexes to pbs_app using (workspace_id = (select pbs_ws()))
   with check (workspace_id = (select pbs_ws()) and pbs_sees_pages(database_id));
+
+-- Files removed with their page: the bytes stay 7 days (src/server/file-rows.ts).
+create table if not exists removed_files (
+  file_id uuid primary key,
+  workspace_id uuid not null references workspaces(id) on delete cascade,
+  page_id uuid,
+  viewers uuid[],
+  name text not null,
+  mime text not null,
+  size integer not null,
+  storage text not null default 'app',
+  storage_key text,
+  drive_file_id text,
+  drive_link_id uuid,
+  created_by uuid not null,
+  file_created_at timestamptz not null,
+  removed_at timestamptz not null default now()
+);
+alter table removed_files add column if not exists viewers uuid[];
+create index if not exists removed_files_ws on removed_files (workspace_id, removed_at);
+create index if not exists removed_files_key on removed_files (storage_key);
+grant select, insert, update, delete on removed_files to pbs_app;
+alter table removed_files enable row level security;
+drop policy if exists pbs_org on removed_files;
+create policy pbs_org on removed_files to pbs_app using (workspace_id = (select pbs_ws()))
+  with check (workspace_id = (select pbs_ws()));

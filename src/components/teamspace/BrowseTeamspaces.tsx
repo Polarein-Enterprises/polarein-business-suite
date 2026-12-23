@@ -51,7 +51,7 @@ export function BrowseTeamspaces({ rows }: { rows: Row[] }) {
         <li key={r.id} className="flex flex-col gap-2 py-3">
           <div className="flex items-center gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-md bg-hover">
-              <TeamspaceIcon emoji={r.iconEmoji} url={r.iconUrl} size={20} />
+              <TeamspaceIcon emoji={r.iconEmoji} url={r.iconUrl} size={20} fallback={<span className="text-md font-semibold text-ink-2">{r.name.trim().charAt(0)}</span>} />
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-base font-medium text-ink">{r.name}</span>

@@ -140,6 +140,7 @@
     "button": "Filter",
     "popover": "Filters",
     "empty": "No filters. Rows show when they match every rule you add here.",
+    "partHidden": "Part of this filter was set by someone else and can't be changed here.",
     "where": "Where",
     "match": "Match",
     "and": "And",
@@ -499,7 +500,9 @@
     "start": "Start date",
     "end": "End date",
     "sameAsStart": "Same as start",
-    "dependencies": "Dependencies"
+    "dependencies": "Dependencies",
+    "startEdge": "Start of {title}",
+    "endEdge": "End of {title}"
   },
   "workload": {
     "items": "{count, plural, one {{count} item} other {{count} items}}",

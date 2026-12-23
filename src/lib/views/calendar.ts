@@ -125,6 +125,22 @@ export function rescheduleDate(currentValue: unknown, targetDay: string): string
 }
 
 /**
+ * TB-3 and TB-16: an edge dragged to `day` changes the first or the last day and keeps the times. An edge never passes the other
+ * end, and a range pulled back to one day becomes a single date.
+ */
+export function resizeDate(currentValue: unknown, edge: "start" | "end", day: string): string {
+  const p = parseDate(currentValue);
+  if (!p) return day;
+  const first = p.start.slice(0, 10);
+  const last = (p.end ?? p.start).slice(0, 10);
+  const from = edge === "start" ? (day > last ? last : day) : first;
+  const to = edge === "end" ? (day < first ? first : day) : last;
+  const startTime = p.start.slice(10);
+  const endTime = (p.end ?? p.start).slice(10);
+  return from === to ? `${from}${startTime}` : `${from}${startTime}/${to}${endTime}`;
+}
+
+/**
  * A calendar drop (M2): a card grabbed on `grabbedDay` (any day of its range) and dropped on `dropDay` moves the
  * whole value by dropDay - grabbedDay, keeping times and span. No grabbed day: its start lands on `dropDay`.
  */

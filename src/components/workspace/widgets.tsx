@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { createContext, useContext, useEffect, useId, useState, useTransition, type CSSProperties, type ReactNode } from "react";
+import { markNotificationsRead } from "@/server/inbox-actions";
 import { createPageFromTemplate } from "@/server/page-tools";
 import type { HomeExtras, WorkspaceHome } from "@/server/workspace";
 import { Row, Segmented, Select, Settings as ComponentSettings } from "@/components/editor/components/Settings";
@@ -546,7 +547,7 @@ export function Inbox({ data }: { data: HomeData }) {
           <ul className="">
             {latest.map((n) => (
               <li key={n.id} className="border-b border-line">
-                <Link href={inboxHref(n)} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
+                <Link href={inboxHref(n)} onClick={() => void (n.readAt ? null : markNotificationsRead([n.id]))} className={cx("group flex min-h-(--row-list) items-center gap-3 py-2", ROW_HOVER)}>
                   <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-accent")} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm text-ink-2">
