@@ -245,8 +245,8 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 
 ## Phone calls, voice profiles and emergency sign-in (23 Dec 2026)
 
-- **At most 300 calls a day for each phone connection.** Above that, calls are not turned into meetings and the admins are told.
-- **A number written without a country code counts as Indian (+91),** because PBS has no setting for the country.
+- **At most 300 calls in 24 hours for each phone connection.** Only calls the phone service confirms count. Further calls wait their turn, and the admins are told.
+- **A number written without a country code counts as Indian (+91),** because PBS has no setting for the country. So a client's foreign number must be written with "+" and its country code, or calls and WhatsApp messages won't find the client.
 - **A person's voice profile is deleted when they leave the workspace,** as the PRD for meetings asks. Before, it stayed.
 - **Emergency sign-in lasts 2 hours,** shows a red bar, is logged when it's used, and the other admins are told, as the PRD for access asks.
 - **The history of row changes is never cleaned up.** The PRD asks for the history, so nothing is deleted without Aman's word.
