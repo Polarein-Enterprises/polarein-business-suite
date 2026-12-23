@@ -28,6 +28,7 @@ WORKERS = max(1, ARGS.workers)
 
 MAX_HINT_TOKENS = 200  # Whisper keeps at most 223 prompt tokens; faster-whisper would cut a longer hint mid-word
 STEPPED_OVER = 4.0  # seconds of voice without one word
+LONGEST_WORD = 1.5  # seconds. Words that were stepped over are often hidden in the next one, "heard" for ten seconds
 LOADED = {"path": None, "model": None}
 
 
@@ -105,6 +106,7 @@ def unheard(start, end, words):
     """The longest stretch of a voiced part that no word covers."""
     at, gap = start, 0.0
     for a, b in sorted(words):
+        b = min(b, a + LONGEST_WORD)
         if b > start and a < end:
             gap, at = max(gap, a - at), max(at, b)
     return max(gap, end - at)
@@ -112,6 +114,14 @@ def unheard(start, end, words):
 
 def moved(x, by):
     return dataclasses.replace(x, start=x.start + by, end=x.end + by)
+
+
+def within(s, start, end):
+    """The line's words before, inside and after a voiced part, as lines of their own (None where there are none)."""
+    mid = lambda w: (w.start + min(w.end, w.start + LONGEST_WORD)) / 2
+    words = s.words or []
+    split = [w for w in words if mid(w) < start], [w for w in words if start <= mid(w) < end], [w for w in words if mid(w) >= end]
+    return [dataclasses.replace(s, start=ws[0].start, end=ws[-1].end, text="".join(w.word for w in ws), words=ws) if ws else None for ws in split]
 
 
 def recover(model, audio, segs, opts):
@@ -125,14 +135,16 @@ def recover(model, audio, segs, opts):
         start, end = part["start"] / 16000, part["end"] / 16000
         if unheard(start, end, words) < STEPPED_OVER:
             continue
-        mine = [s for s in segs if s.end > start and s.start < end]
-        if any(s.start < start - 0.5 or s.end > end + 0.5 for s in mine):
-            continue  # a line that reaches into the next part would lose its words there
+        touched = [s for s in segs if s.end > start and s.start < end]
+        # A line can reach into the parts beside this one: only its words in here are up for replacement.
+        cut = [within(s, start, end) if s.start < start - 0.5 or s.end > end + 0.5 else [None, s, None] for s in touched]
+        mine = [c[1] for c in cut if c[1]]
         again, _ = model.transcribe(audio[part["start"]:part["end"]], **{**opts, "vad_filter": False, "hotwords": None, "initial_prompt": None})
         again = [s for s in again if s.avg_logprob > -1.0]
         if count(again) >= count(mine) + 3:
             again = [dataclasses.replace(moved(s, start), words=[moved(w, start) for w in (s.words or [])]) for s in again]
-            segs = sorted([s for s in segs if s not in mine] + again, key=lambda s: s.start)
+            beside = [s for c in cut for s in (c[0], c[2]) if s]
+            segs = sorted([s for s in segs if s not in touched] + beside + again, key=lambda s: s.start)
     return segs
 
 

@@ -74,10 +74,15 @@ function voiceAt(w: Word, turns: Turn[]): number {
   return turns.reduce((best, t) => (overlap(t) > overlap(best) ? t : best)).speaker; // no overlap: the nearest
 }
 
-/** Lines cut between words where the voice changes. A lone short word given to someone else is not a change. */
+/**
+ * Lines cut between words where the voice changes. A lone short word given to someone else is not a change. Neither is
+ * a short unfinished lead-in after a pause ("And | it's ..."): turns start a little late, and nobody hands over there.
+ * But a lead that lies mostly inside a turn of its own, one that starts where the lead starts, is another person's
+ * short opening ("main karunga") and keeps its line.
+ */
 export function splitAtTurns(segs: SttSegment[], turns: Turn[]): SttSegment[] {
   if (!turns.length) return segs;
-  return segs.flatMap((s) => {
+  return segs.flatMap((s, i) => {
     if (!s.words?.length) return [s];
     const runs: { voice: number; words: Word[] }[] = [];
     for (const w of s.words) {
@@ -91,6 +96,16 @@ export function splitAtTurns(segs: SttSegment[], turns: Turn[]): SttSegment[] {
       const last = parts.at(-1);
       if (last && (weak || last.voice === r.voice)) last.words.push(...r.words);
       else parts.push({ voice: r.voice, words: [...r.words] });
+    }
+    const [lead, next] = parts;
+    // The engine can stretch a word over the pause, so a new sentence after a finished one counts as one too.
+    const paused = !i || s.words[0].startMs - segs[i - 1].endMs >= 300 || (/[.?!।…]$/.test(segs[i - 1].text.trim()) && /^\P{Ll}/u.test(s.words[0].text.trim()));
+    const [a, b] = [lead.words[0].startMs / 1000, lead.words.at(-1)!.endMs / 1000];
+    // In the lead-in case the lead sits in the tail of the voice before, whose turn began long before it.
+    const own = turns.some((t) => t.speaker === lead.voice && t.start >= a - 0.25 && Math.min(b, t.end) - Math.max(a, t.start) > (b - a) / 2);
+    if (next && paused && !own && lead.words.length <= 2 && lead.words.at(-1)!.endMs - lead.words[0].startMs < 800 && !/[.?!,।]$/.test(lead.words.at(-1)!.text.trim())) {
+      next.words.unshift(...lead.words);
+      parts.shift();
     }
     if (parts.length < 2) return [s];
     return parts.map(({ words }) => ({ ...s, words, text: words.map((w) => w.text).join('').trim(), startMs: words[0].startMs, endMs: words.at(-1)!.endMs }));

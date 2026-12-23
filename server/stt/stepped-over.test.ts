@@ -109,6 +109,14 @@ test('speech nothing was written for at all is decoded again', { skip: !python }
   assert.deepEqual(await hear({ voiced: [[5, 13]], first: [], again: { '5': [[0, 7, 'we ship on Friday']] } }), [[5, 12, 'we ship on Friday']]);
 });
 
+// Seen after a pause in a recording: one line ran across it, and "which" was "heard" for 11 s of speech.
+test('speech hidden in one stretched word, in a line that runs across a pause, is decoded again', { skip: !python }, async () => {
+  const spec = { voiced: [[0, 11], [16, 30]], first: [[1, 8, 'the ice cap is the heart of it'], [9, 27, 'in which']], again: { '16': [[0, 13, 'which you can see on the next slide in red']] } };
+  assert.deepEqual(await hear(spec), [[1, 8, 'the ice cap is the heart of it'], [9, 18, 'in'], [16, 29, 'which you can see on the next slide in red']]);
+  // Nothing better there: the line stays whole.
+  assert.deepEqual(await hear({ ...spec, again: {} }), [[1, 8, 'the ice cap is the heart of it'], [9, 27, 'in which']]);
+});
+
 // The engine reads its hint back where nobody said it (Apex wrote "ZZ, Z," at the end of speech, ZZ from the title).
 // A line of nothing but hint words stands only if the engine hears it without the hint too.
 test('a line of hint words alone goes when the engine hears nothing there without the hint', { skip: !python }, async () => {
