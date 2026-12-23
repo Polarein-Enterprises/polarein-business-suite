@@ -339,7 +339,8 @@ export async function renewCalendarWatches(deps: SyncDeps = {}, env: Record<stri
   const due = await db
     .select({ id: gc.id })
     .from(gc)
-    .where(and(eq(gc.isShown, true), isNull(gc.deletedAt), or(isNull(gc.watchChannelId), lt(gc.watchExpiresAt, new Date(now.getTime() + DAY)))));
+    .where(and(eq(gc.isShown, true), isNull(gc.deletedAt), or(isNull(gc.watchChannelId), lt(gc.watchExpiresAt, new Date(now.getTime() + DAY))), deps.workspaceId ? eq(gc.workspaceId, deps.workspaceId) : undefined,
+      sql`exists (select 1 from workspaces w where w.id = ${gc.workspaceId} and w.deleted_at is null)`));
   for (const c of due) await startCalendarWatch(c.id, deps, env).catch(log);
 }
 const log = (e: unknown) => console.error("[calendar-sync]", e instanceof Error ? e.message : e);
@@ -352,6 +353,8 @@ export async function handleGoogleNotification(input: { workspaceId: string; cha
   const [cal] = await db.select({ id: gc.id, workspaceId: gc.workspaceId }).from(gc).where(eq(gc.watchChannelId, channelId));
   if (cal && cal.workspaceId !== workspaceId) return 401;
   if (!cal || input.resourceState === "sync") return 200; // unknown (renewed-away) channel or the first hello: nothing to do
+  const [ws] = await db.select({ deletedAt: schema.workspaces.deletedAt }).from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
+  if (ws?.deletedAt) return 200; // D-2: an organisation being deleted reads nothing; the poll catches up if it is cancelled
   run(cal.id);
   return 200;
 }
@@ -446,6 +449,7 @@ export async function sweepCalendarAccess(deps: SyncDeps = {}): Promise<void> {
 export async function syncNewConnections(deps: SyncDeps = {}): Promise<void> {
   const fresh = await db.execute<{ user_id: string }>(sql`
     select k.user_id from user_connections k join users u on u.id = k.user_id and u.active and u.removed_at is null
+    join workspaces w on w.id = k.workspace_id and w.deleted_at is null
     where k.provider = 'google' and k.status = 'connected' and not exists (select 1 from google_calendars c where c.user_id = k.user_id)${scoped(deps, "k.workspace_id")}`);
   for (const r of fresh) {
     try {
@@ -460,7 +464,7 @@ export async function syncNewConnections(deps: SyncDeps = {}): Promise<void> {
 
 /** Daily: refresh every connected person's calendar list (new and removed Google calendars). */
 export async function syncAllCalendarLists(deps: SyncDeps = {}): Promise<void> {
-  const people = await db.execute<{ user_id: string }>(sql`select k.user_id from user_connections k join users u on u.id = k.user_id and u.active and u.removed_at is null where k.provider = 'google' and k.status = 'connected'${scoped(deps, "k.workspace_id")}`);
+  const people = await db.execute<{ user_id: string }>(sql`select k.user_id from user_connections k join users u on u.id = k.user_id and u.active and u.removed_at is null join workspaces w on w.id = k.workspace_id and w.deleted_at is null where k.provider = 'google' and k.status = 'connected'${scoped(deps, "k.workspace_id")}`);
   for (const r of people) await syncCalendarList(r.user_id, deps).catch((e) => (e instanceof GoogleReconnect ? handleReconnect(r.user_id, nowOf(deps)) : log(e)));
 }
 

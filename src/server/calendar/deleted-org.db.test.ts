@@ -12,7 +12,7 @@ after(() => (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end());
 test("calendar polling, the weekly roll, push pick-up and the nightly check skip a deleted organisation", { skip, timeout: 60_000 }, async () => {
   const { db, schema } = await import("../db");
   const s = schema;
-  const { pollCalendars, rollSyncWindow } = await import("./sync");
+  const { pollCalendars, rollSyncWindow, handleGoogleNotification, watchToken, renewCalendarWatches, syncNewConnections, syncAllCalendarLists } = await import("./sync");
   const { pickUpChanges, drainPushQueue } = await import("./push");
   const { createPushLoop } = await import("../../../server/calendar-push");
   const { setOrgDeleted } = await import("../org-lifecycle");
@@ -37,6 +37,19 @@ test("calendar polling, the weekly roll, push pick-up and the nightly check skip
     const me = { id: u.id, workspaceId: ws.id } as Parameters<typeof setOrgDeleted>[0];
     await setOrgDeleted(me, true, db);
 
+    // A Google notification, the watch renewals and the calendar lists (someone just connected, and the daily pass).
+    const [newcomer] = await db.insert(s.users).values({ workspaceId: ws.id, email: `n-${tag}@example.com`, name: "ZZ new", role: "member" }).returning();
+    await db.insert(s.userConnections).values({ workspaceId: ws.id, userId: newcomer.id, provider: "google", accountEmail: newcomer.email, scopes: [] });
+    const channel = "22222222-2222-4222-8222-222222222222";
+    await db.update(s.googleCalendars).set({ watchChannelId: channel, watchResourceId: "r", watchExpiresAt: new Date() }).where(eq(s.googleCalendars.workspaceId, ws.id));
+    const ran: string[] = [];
+    assert.equal(await handleGoogleNotification({ workspaceId: ws.id, channelId: channel, resourceState: "exists", token: watchToken(ws.id, channel) }, (id) => ran.push(id)), 200);
+    assert.equal(ran.length, 0, "notification");
+    await renewCalendarWatches(sync, { CALENDAR_WEBHOOK_URL: "https://pbs.example.com/api/google/calendar/notify" });
+    await syncNewConnections(sync);
+    await syncAllCalendarLists(sync);
+    assert.deepEqual(calls, [], "watches and lists");
+
     assert.equal(await pollCalendars(sync), 0, "poll");
     assert.equal(await rollSyncWindow(sync, 0), 0, "weekly roll");
     assert.equal((await pickUpChanges(new Date(0), push)).queued, 0, "pick-up");
@@ -54,6 +67,8 @@ test("calendar polling, the weekly roll, push pick-up and the nightly check skip
     await pickUpChanges(clock(), push); // nothing new since now: only the backfill can queue the row
     assert.equal((await db.select().from(s.calendarPushItems).where(eq(s.calendarPushItems.sourceId, src.id))).length, 1);
     assert.equal(await rollSyncWindow(sync, 0), 1);
+    assert.equal(await handleGoogleNotification({ workspaceId: ws.id, channelId: channel, resourceState: "exists", token: watchToken(ws.id, channel) }, (id) => ran.push(id)), 200);
+    assert.equal(ran.length, 1, "heard again once cancelled");
   } finally {
     await db.delete(s.notifications).where(eq(s.notifications.workspaceId, ws.id));
     await db.delete(s.calendarSources).where(eq(s.calendarSources.workspaceId, ws.id));

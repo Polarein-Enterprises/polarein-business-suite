@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { and, eq, isNotNull, like } from "drizzle-orm";
+import { and, eq, isNotNull, like, sql } from "drizzle-orm";
 import type * as Yjs from "yjs";
 import { connectionSecrets, connections, connectorEvents, meetings, notifications, pages, recordingChunks, recordings, transcriptSegments, transcripts, users } from "./db/schema";
 import { as, load, makeWorld } from "./search/test-world";
@@ -116,6 +116,9 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
   });
   Object.assign(I.outbound, fake.deps);
 
+  // The inbox works every due line in the database: what a killed run of this file left would be asked of this run's fake.
+  await db.execute(sql`update connector_events e set work = null, next_at = null
+    from connections c join workspaces ws on ws.id = c.workspace_id where c.id = e.connection_id and ws.name = 'ZZ search A' and ws.id <> ${w.A.id} and e.work is not null`);
   const table = await w.mk({ title: "ZZ clients", kind: "database" });
   const pPhone = await w.prop(table.id, "Phone", "phone");
   const pOptIn = await w.prop(table.id, "WhatsApp opt-in", "checkbox");
@@ -208,10 +211,11 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       await hook({ CallSid: "zzcall-000010" });
       await work();
       let line = await lineOf(phoneConn, "call:zzcall-000010");
-      assert.ok(line.work && line.attempts === 1 && line.nextAt!.getTime() > Date.now());
+      const state = () => JSON.stringify({ status: line.status, attempts: line.attempts, nextAt: line.nextAt, summary: line.summary, now: new Date() });
+      assert.ok(line.work && line.attempts === 1 && line.nextAt!.getTime() > Date.now(), state());
       for (let i = 0; i < 5; i++) (await due(), await work());
       line = await lineOf(phoneConn, "call:zzcall-000010");
-      assert.deepEqual([line.status, line.attempts, line.nextAt], ["failed", 6, null]);
+      assert.deepEqual([line.status, line.attempts, line.nextAt], ["failed", 6, null], state());
       assert.ok((await notices()).length >= 1, "needs-attention notice");
       // The provider sends it again later: taken as new, and it lands.
       apiDown = false;

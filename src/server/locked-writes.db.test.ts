@@ -45,7 +45,14 @@ test("S-3: the app doesn't write into a locked page", async (t) => {
   refused(await CA.capture({ destId: page.id, text: "ZZ" }), "quick capture");
   refused(await LV.createLinkedView({ hostPageId: page.id, hostBlockId: "zz-b1", databaseId: table.id }), "a linked view");
   refused(await LV.migrateTableComponent({ hostPageId: page.id, hostBlockId: "zz-b2", config: JSON.stringify({ tableId: table.id }) }), "an old table component");
+  refused(await LV.createInlineTable({ hostPageId: page.id, hostBlockId: "zz-b3" }), "a new table in a page");
+  const form = new FormData();
+  form.set("file", new File(["Name\nZZ"], "zz.csv", { type: "text/csv" }));
+  form.set("hostPageId", page.id);
+  form.set("hostBlockId", "zz-b4");
+  refused(await LV.importInlineTable(form), "an imported table in a page");
   assert.deepEqual(written, []);
+  assert.equal((await db.select().from(pages).where(eq(pages.parentId, page.id))).length, 0, "no table was made");
   assert.equal((await db.select().from(databaseViews).where(eq(databaseViews.hostPageId, page.id))).length, 0);
   assert.equal((await db.select().from(pages).where(and(eq(pages.parentId, row.id)))).length, 0, "no table was made");
 
