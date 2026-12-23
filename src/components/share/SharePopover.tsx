@@ -25,6 +25,7 @@ import { setShareSettings, transferOwnership, resolveRequest } from "@/server/ac
 import { rankPeople } from "@/lib/people-search";
 import { explainAccess } from "@/server/access-summary-actions";
 import { getShareState, getShareSummary, invite, setGeneral, setRestricted, setShare, type ShareEntry, type ShareState } from "@/server/share-actions";
+import { useCopy } from "@/lib/use-copy";
 
 /** Opens the page history panel from the Share popover (PageMenu listens). */
 export const OPEN_HISTORY_EVENT = "pbs:open-history";
@@ -189,7 +190,7 @@ function Invite({ state, run }: { state: ShareState; run: (f: () => Promise<{ ok
           {canExpire(lv) ? (
             <label className="flex items-center gap-2 text-sm text-ink-2">
               {t("ends")}
-              <input type="date" aria-label={t("endsOn")} min={new Date().toISOString().slice(0, 10)} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
+              <input type="date" aria-label={t("endsOn")} min={state.today} value={endsOn} onChange={(e) => setEndsOn(e.target.value)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
             </label>
           ) : null}
           {hasClient ? (
@@ -241,6 +242,7 @@ type Run = (f: () => Promise<{ ok: boolean; error?: string }>) => void;
 
 /** Restricted / Anyone in the workspace / Anyone with the link, each with its own role. They are one choice. */
 function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
+  const copy = useCopy();
   const t = useTranslations("share.general");
   const ts = useTranslations("share");
   const link = state.link;
@@ -250,7 +252,7 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
   const inheritedWs = Boolean(ws && ws.from);
   const [copied, setCopied] = useState(false);
   const url = link && typeof window !== "undefined" ? `${window.location.origin}/s/${link.token}` : "";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = state.today;
   const pick = (m: string, lv: LinkLevel, expiresOn: string | null = null) =>
     run(() => setGeneral(state.pageId, m === "restricted" ? { mode: "restricted" } : m === "workspace" ? { mode: "workspace", level: lv } : { mode: "link", level: lv, expiresOn }));
   const disabled = !state.canManage || inheritedWs;
@@ -261,10 +263,11 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
         <select aria-label={t("title")} disabled={disabled} className={cx(selectClass, "min-w-0 flex-1")} value={mode} onChange={(e) => pick(e.target.value, level, null)}>
           <option value="restricted">{t("restricted")}</option>
           <option value="workspace">{t("workspace")}</option>
-          <option value="link">{t("link")}</option>
+          {/* 7.6 AC-12: tables and rows get no public link (one made earlier can still be turned off). */}
+          {link || (state.kind !== "database" && !state.isRow) ? <option value="link">{t("link")}</option> : null}
         </select>
         {mode !== "restricted" ? (
-          <select aria-label={t("role")} disabled={disabled} className={cx(selectClass, "w-auto")} value={level} onChange={(e) => pick(mode, e.target.value as LinkLevel, link?.expiresAt?.slice(0, 10) ?? null)}>
+          <select aria-label={t("role")} disabled={disabled} className={cx(selectClass, "w-auto")} value={level} onChange={(e) => pick(mode, e.target.value as LinkLevel, link?.expiresOn ?? null)}>
             {[...LINK_LEVELS].reverse().map((l) => (
               <option key={l} value={l}>
                 {ts(`role.${l}`)}
@@ -282,7 +285,7 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
               variant="secondary"
               size="sm"
               onClick={async () => {
-                await navigator.clipboard.writeText(url);
+                if (!(await copy(url))) return;
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}
@@ -294,9 +297,9 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
             <div className="flex items-center gap-2 text-sm">
               <label className="flex items-center gap-2 text-ink-2">
                 {t("linkEnds")}
-                <input type="date" min={today} value={link.expiresAt?.slice(0, 10) ?? ""} onChange={(e) => pick("link", link.level, e.target.value || null)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
+                <input type="date" min={today} value={link.expiresOn ?? ""} onChange={(e) => pick("link", link.level, e.target.value || null)} className={cx(fieldClass, "border-line-input h-7 w-auto px-1.5 text-sm dark:[color-scheme:dark]")} />
               </label>
-              {link.expiresAt ? (
+              {link.expiresOn ? (
                 <button type="button" className="rounded-xs px-1 text-ink-3 transition-colors hover:bg-hover hover:text-ink" onClick={() => pick("link", link.level, null)}>
                   {t("never")}
                 </button>
@@ -416,7 +419,7 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
   const tp = useTranslations("share.popover");
   const loc = useUserLocale();
   const editable = state.canManage && (e.kind === "user" || e.kind === "teamspace" || e.kind === "team") && !(e.level === "full" && !state.isFull);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = state.today;
   // A guest (or a clients team) never gets more than Commenter, as in the invite form.
   const isClient = e.kind === "user" ? Boolean(state.people.find((p) => p.id === e.id)?.guest) : e.kind === "team" && Boolean(state.teams.find((t) => t.id === e.id)?.clients);
   const direct = Boolean(e.shareId && e.from.kind === "direct");
@@ -432,7 +435,7 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
     <li className="flex flex-wrap items-center gap-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-hover">
       <div className="flex min-w-0 flex-1 flex-col max-[767px]:basis-full">
         <span className="truncate text-sm text-ink">{e.name}</span>
-        <span className="truncate text-xs text-ink-3 max-[767px]:whitespace-normal">{[fromLabel(e, tp), e.sub, e.expiresAt ? t("ends", { date: formatDate(e.expiresAt, loc, new Intl.DateTimeFormat().resolvedOptions()) }) : ""].filter(Boolean).join(" · ")}</span>
+        <span className="truncate text-xs text-ink-3 max-[767px]:whitespace-normal">{[fromLabel(e, tp), e.sub, e.expiresOn ? t("ends", { date: formatDate(e.expiresOn, loc, new Intl.DateTimeFormat().resolvedOptions()) }) : ""].filter(Boolean).join(" · ")}</span>
       </div>
       {e.kind === "user" && (state.isFull || state.isOwner) && !whyOff ? (
         <button type="button" title={t("why")} aria-label={t("whyName", { name: e.name })} className="grid size-6 shrink-0 place-items-center rounded-xs text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink pointer-coarse:size-11" onClick={() => (why ? setWhy(null) : void askWhy())}>
@@ -450,17 +453,17 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
           ))}
         </div>
       ) : null}
-      {editable && direct && canExpire(e.level) && !e.expiresAt && !ending ? (
+      {editable && direct && canExpire(e.level) && !e.expiresOn && !ending ? (
         <button type="button" className="shrink-0 rounded-xs px-1 text-xs text-ink-3 hover:bg-hover hover:text-ink max-[767px]:min-h-11" onClick={() => setEnding(true)}>
           {t("setEnd")}
         </button>
       ) : null}
-      {editable && direct && canExpire(e.level) && (e.expiresAt || ending) ? (
+      {editable && direct && canExpire(e.level) && (e.expiresOn || ending) ? (
         <input
           type="date"
           aria-label={t("endsFor", { name: e.name })}
           min={today}
-          value={e.expiresAt?.slice(0, 10) ?? ""}
+          value={e.expiresOn ?? ""}
           onChange={(ev) => (setEnding(false), run(() => setShare(state.pageId, e.shareId!, e.level, ev.target.value || null)))}
           className={cx(fieldClass, "border-line-input h-7 w-auto px-1 text-xs dark:[color-scheme:dark]")}
         />
@@ -499,6 +502,7 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
 }
 
 function SharePanel({ pageId }: { pageId: string }) {
+  const copy = useCopy();
   const router = useRouter();
   const t = useTranslations("share.popover");
   const ts = useTranslations("share");
@@ -538,7 +542,7 @@ function SharePanel({ pageId }: { pageId: string }) {
       {state.isRow ? <p className="text-xs text-ink-3">{t("rowFollows")}</p> : null}
       <Requests state={state} run={run} />
       <section className="flex flex-col gap-1">
-        <h3 className="text-xs font-medium text-ink-3">{t("peopleWithAccess")}</h3>
+        {state.entries.length ? <h3 className="text-xs font-medium text-ink-3">{t("peopleWithAccess")}</h3> : null}
         <ul className="-mx-2 flex max-h-64 flex-col overflow-y-auto">
           {state.entries.map((e) => (
             <Person key={e.key} e={e} state={state} run={run} />
@@ -562,7 +566,7 @@ function SharePanel({ pageId }: { pageId: string }) {
           size="sm"
           className="max-[767px]:h-11"
           onClick={async () => {
-            await navigator.clipboard.writeText(`${window.location.origin}/p/${state.pageId}`);
+            if (!(await copy(`${window.location.origin}/p/${state.pageId}`))) return;
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           }}

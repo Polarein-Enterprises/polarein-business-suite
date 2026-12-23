@@ -2,12 +2,13 @@
  * 7.8 GP-3: the one-time setup of a new server: who may see the wizard, the printed token, and the first owner's claim.
  * The rules are in src/lib/setup; this file only reads and writes `setup_state`, always under a row lock when it changes it.
  * A database that already holds a workspace never reaches setup, with or without a row. The token is printed by
- * scripts/setup-token.ts.
+ * scripts/setup-token.ts. Setup belongs to the installation, so each entry runs without organisation separation (7.8 GP-1).
  */
 import "server-only";
 import { and, eq, isNull } from "drizzle-orm";
 import { writeAudit } from "../audit";
 import { db, schema } from "../db";
+import { asSystem } from "../db/tenant";
 import { firstAdminAllowed, UNSAFE_CHARS } from "@/lib/setup/domain";
 import { firmDraftSchema, nextStep, setupAccess, canSaveStep, type SetupStep } from "@/lib/setup/steps";
 import { checkSetupToken, verifySetupCookie } from "@/lib/setup/token";
@@ -32,7 +33,7 @@ async function lockState(tx: Tx) {
 }
 
 /** What this browser may do. Reads only. `admin` is set when the signed-in person is the first owner of an unfinished wizard. */
-export async function setupViewer(cookie: string | undefined, email: string | null) {
+async function setupViewerUnscoped(cookie: string | undefined, email: string | null) {
   const [row] = await db.select().from(setupState).limit(1);
   const exists = await workspaceExists(db);
   let admin: { id: string; name: string; email: string; workspaceId: string } | null = null;
@@ -49,9 +50,10 @@ export async function setupViewer(cookie: string | undefined, email: string | nu
   });
   return { access, row: row ?? null, admin };
 }
+export const setupViewer = (...args: Parameters<typeof setupViewerUnscoped>) => asSystem(() => setupViewerUnscoped(...args));
 
 /** Counts a wrong try (and commits it). "gone" once setup is over or a workspace exists. */
-export async function redeemSetupToken(input: unknown, now = new Date()): Promise<{ ok: true; hash: string } | { ok: false; reason: "gone" | "wrong" | "locked" }> {
+async function redeemSetupTokenUnscoped(input: unknown, now = new Date()): Promise<{ ok: true; hash: string } | { ok: false; reason: "gone" | "wrong" | "locked" }> {
   return db.transaction(async (tx) => {
     const row = await lockState(tx);
     if (row.status === "complete" || (await workspaceExists(tx))) return { ok: false, reason: "gone" } as const;
@@ -64,9 +66,10 @@ export async function redeemSetupToken(input: unknown, now = new Date()): Promis
     return { ok: true, hash: row.setupTokenHash! } as const;
   });
 }
+export const redeemSetupToken = (...args: Parameters<typeof redeemSetupTokenUnscoped>) => asSystem(() => redeemSetupTokenUnscoped(...args));
 
 /** Saves a step and moves on. Only step 1 carries data here; later steps save through their own settings actions. */
-export async function saveStep(step: SetupStep, data: unknown): Promise<{ ok: true; step: SetupStep } | { ok: false; error: string }> {
+async function saveStepUnscoped(step: SetupStep, data: unknown): Promise<{ ok: true; step: SetupStep } | { ok: false; error: string }> {
   let draft: Record<string, unknown> | undefined;
   if (step === "firm") {
     const parsed = firmDraftSchema(SETUP_LANGUAGES).safeParse(data);
@@ -81,13 +84,14 @@ export async function saveStep(step: SetupStep, data: unknown): Promise<{ ok: tr
     return { ok: true, step: next } as const;
   });
 }
+export const saveStep = (...args: Parameters<typeof saveStepUnscoped>) => asSystem(() => saveStepUnscoped(...args));
 
 /**
  * The first owner, from a Google sign-in that carries the wizard's cookie (email already verified by the callback). The row lock
  * makes two claims queue, so one wins. The workspace, its owner and the new status commit together or not at all.
  * "not_setup": not a setup sign-in; the callback carries on as usual.
  */
-export async function claimFirstAdmin(who: { email: string; name?: unknown }, cookie: string): Promise<"claimed" | "domain" | "taken" | "not_setup"> {
+async function claimFirstAdminUnscoped(who: { email: string; name?: unknown }, cookie: string): Promise<"claimed" | "domain" | "taken" | "not_setup"> {
   // Nothing is written or locked without a cookie this server signed, so a junk cookie costs an existing server one read.
   const [seen] = await db.select({ hash: setupState.setupTokenHash, status: setupState.status }).from(setupState).limit(1);
   if (!seen || seen.status === "complete" || !verifySetupCookie(secret(), cookie, seen.hash, new Date())) return "not_setup";
@@ -113,9 +117,10 @@ export async function claimFirstAdmin(who: { email: string; name?: unknown }, co
     return "claimed";
   });
 }
+export const claimFirstAdmin = (...args: Parameters<typeof claimFirstAdminUnscoped>) => asSystem(() => claimFirstAdminUnscoped(...args));
 
 /** Locks the wizard for good: the token and every cookie stop working. The caller has checked that `admin` is the first owner. */
-export async function finishSetup(admin: { id: string; name: string; workspaceId: string }): Promise<boolean> {
+async function finishSetupUnscoped(admin: { id: string; name: string; workspaceId: string }): Promise<boolean> {
   return db.transaction(async (tx) => {
     const row = await lockState(tx);
     if (row.status !== "workspace_created" || row.firstAdminId !== admin.id) return false;
@@ -125,3 +130,4 @@ export async function finishSetup(admin: { id: string; name: string; workspaceId
     return true;
   });
 }
+export const finishSetup = (...args: Parameters<typeof finishSetupUnscoped>) => asSystem(() => finishSetupUnscoped(...args));

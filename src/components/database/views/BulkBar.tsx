@@ -23,12 +23,13 @@ import type { Prop, PropOption } from "@/lib/props/types";
 import { bulkValues, canAdd, nextSelection, type BulkMode, type CellSnap } from "@/lib/bulk-edit";
 import { tableChanged } from "@/components/editor/components/data";
 import { Button } from "@/components/ui/Button";
-import { IconChevronDown, IconChevronLeft, IconClose, IconCopy, IconPencil, IconText, IconTrash } from "@/components/ui/icons";
+import { IconArrowUpRight, IconChevronDown, IconChevronLeft, IconClose, IconCopy, IconPencil, IconText, IconTrash } from "@/components/ui/icons";
 import { chevTrigger, cx } from "@/components/ui/cx";
 import { Cell, TYPE_ICON } from "../cells";
 import { typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import type { T } from "./labels";
+import { useMoveRows, useTrashConfirm } from "./RowDialogs";
 
 type CellWrite = { rowId: string; propId: string; value: unknown };
 type Act = ViewProps["act"];
@@ -53,11 +54,11 @@ export function writeCells(t: T, act: Act, databaseId: string, cells: CellWrite[
         return cp || nt !== undefined ? { ...r, ...(nt !== undefined ? { title: nt } : {}), ...(cp ? { props: { ...r.props, ...cp } } : {}) } : r;
       }),
     async () => {
-      const r = await setCells(databaseId, { cells, titles });
+      const r = await setCells(databaseId, { cells, titles }, true);
       if (!r.ok) return r;
-      // The rest were saved (the route refresh brings them in); the view's act shows this as a toast.
+      // The rest were saved (the view's reload brings them in); the view's act shows this as a toast.
       const n = r.data.rejected.length;
-      if (n) return { ok: false as const, error: t("bulk.cellsFailed", { count: n, error: r.data.rejected[0].error }) };
+      if (n) return { ok: false as const, local: true, error: t("bulk.cellsFailed", { count: n, error: r.data.rejected[0].error }) };
       return r;
     },
   );
@@ -76,7 +77,7 @@ export function applyToRows(t: T, act: Act, databaseId: string, rows: Pick<Table
       // ponytail: links live in row_links, not setCells, so one setRelationLinks per row; add a batch action if bulk link edits get large.
       let last: Awaited<ReturnType<typeof setRelationLinks>> | null = null;
       for (const [rowId, v] of by) {
-        last = await setRelationLinks(rowId, prop.id, (Array.isArray(v) ? v : []).map(linkId));
+        last = await setRelationLinks(rowId, prop.id, (Array.isArray(v) ? v : []).map(linkId), true);
         if (!last.ok) return last;
       }
       for (const id of new Set([databaseId, prop.config?.relation?.databaseId])) if (id) tableChanged(id);
@@ -172,7 +173,15 @@ export function useBulkRows(v: ViewProps, sel: RowSelection, onTrashed?: (ids: s
         return { ok: true as const };
       },
     );
-  const trash = () => {
+  const confirm = useTrashConfirm();
+  const moving = useMoveRows((target) => {
+    sel.clear();
+    tableChanged(v.databaseId);
+    tableChanged(target);
+  });
+  const move = () => void moving.open(ids, v.databaseId);
+  const trash = () => void confirm.ask(ids, trashNow);
+  const trashNow = (withSubItems: boolean) => {
     const gone = new Set(ids);
     sel.clear();
     void v.act(
@@ -182,7 +191,7 @@ export function useBulkRows(v: ViewProps, sel: RowSelection, onTrashed?: (ids: s
       }),
       async () => {
         for (const id of ids) {
-          const r = await trashPage(id);
+          const r = await trashPage(id, withSubItems);
           if (!r.ok) return r;
         }
         onTrashed?.(ids);
@@ -191,20 +200,24 @@ export function useBulkRows(v: ViewProps, sel: RowSelection, onTrashed?: (ids: s
       },
     );
   };
-  return { rows, duplicate, trash };
+  return { rows, duplicate, trash, move, dialogs: <>{confirm.dialog}{moving.dialog}</> };
 }
 
 /** The floating bar for 1+ selected rows (as Notion). Hidden for read-only viewers. */
 export function BulkBar({ v, sel, onStep, onTrashed, menu }: { v: ViewProps; sel: RowSelection; onStep?: OnStep; onTrashed?: (ids: string[]) => void; menu?: ReturnType<typeof useCardMenu> }) {
   const t = useTranslations("databaseViews");
-  const { rows, duplicate, trash } = useBulkRows(v, sel, onTrashed);
-  if (v.readOnly || !rows.length) return null;
+  const { rows, duplicate, trash, move, dialogs } = useBulkRows(v, sel, onTrashed);
+  if (v.readOnly || !rows.length) return <>{dialogs}</>;
   return (
     <>
+    {dialogs}
     {menu ? (
       <MenuAt at={menu.at} close={menu.close}>
         <DM.Item className={itemClass} onSelect={() => void duplicate()}>
           <IconCopy size={14} /> {t("bulk.duplicate")}
+        </DM.Item>
+        <DM.Item className={itemClass} onSelect={move}>
+          <IconArrowUpRight size={14} /> {t("bulk.move")}
         </DM.Item>
         <DM.Item className={cx(itemClass, "text-danger-ink")} onSelect={trash}>
           <IconTrash size={14} /> {t("bulk.trash")}
@@ -221,6 +234,9 @@ export function BulkBar({ v, sel, onStep, onTrashed, menu }: { v: ViewProps; sel
         <EditProperty v={v} rows={rows} onStep={onStep} />
         <Button variant="ghost" size="sm" onClick={() => void duplicate()}>
           <IconCopy size={14} /> {t("bulk.duplicate")}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={move}>
+          <IconArrowUpRight size={14} /> {t("bulk.move")}
         </Button>
         <Button variant="ghost" size="sm" onClick={trash} className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink">
           <IconTrash size={14} /> {t("bulk.trash")}

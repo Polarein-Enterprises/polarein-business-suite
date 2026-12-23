@@ -39,6 +39,9 @@ export function sendVerdict(status: number, hashMatches: boolean): "ack" | "drop
   return [403, 404, 409, 413].includes(status) ? "drop" : "retry";
 }
 
+/** The local copy goes only once the server has the piece: a refused piece may be the only copy of that audio. */
+export const mayDeleteLocal = (v: ReturnType<typeof sendVerdict>) => v === "ack";
+
 /** Stretches between a channel's pieces that no piece covers (a missing piece), to be reported as gaps. */
 export function pieceHoles(list: Piece[], minMs = 1000): { channel: string; startMs: number; endMs: number }[] {
   const out: { channel: string; startMs: number; endMs: number }[] = [];
@@ -50,4 +53,29 @@ export function pieceHoles(list: Piece[], minMs = 1000): { channel: string; star
     }
   }
   return out;
+}
+
+type Held = Piece & { recordingId: string; blob: Blob; session?: number; sent?: boolean };
+
+/**
+ * The first piece of each recorder start holds the file's header: without it no later piece can be opened. It stays on
+ * the device, marked sent, until nothing of the recording is left to send.
+ */
+export const keepAfterAck = (p: { seq: number; session?: number }) => p.seq === p.session;
+
+/**
+ * Pieces the server refused (the recording was already closed) as files that open: one per recorder start, its first
+ * piece in front, so the audio can be saved from this device and uploaded as a new recording.
+ */
+export function pieceFiles<T extends Held>(list: T[]): { name: string; blob: Blob }[] {
+  const group = (p: T) => `${p.recordingId}|${p.channel}|${p.session ?? "-"}`;
+  const unsent = inSendOrder(list.filter((p) => !p.sent));
+  return [...new Set(unsent.map(group))].map((g) => {
+    const mine = unsent.filter((p) => group(p) === g);
+    const head = list.find((p) => group(p) === g && keepAfterAck(p));
+    const all = head && !mine.includes(head) ? [head, ...mine] : mine;
+    const type = all[0].blob.type || "audio/webm";
+    const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+    return { name: `recording-${all[0].recordingId.slice(0, 8)}-${all[0].channel}-${all[0].seq}.${ext}`, blob: new Blob(all.map((p) => p.blob), { type }) };
+  });
 }

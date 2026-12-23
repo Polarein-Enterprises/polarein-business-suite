@@ -18,10 +18,13 @@ import { hit } from "../rate-limit";
 import { getPlatformSettings } from "../platform-settings";
 type CurrentUser = typeof schema.users.$inferSelect; // the session type, without importing the session (platform-gate rule 3)
 import { revokeGrant } from "./grants";
+import { asSystem, setWorkspace } from "../db/tenant";
 
 export const CODE_TTL_MS = 60_000;
 export const ACCESS_TTL_S = 3600;
 export const REFRESH_TTL_S = 30 * 86_400;
+/** However often it is refreshed, a grant ends this long after the person signed in; then they connect again. */
+export const GRANT_MAX_TTL_S = 180 * 86_400;
 export const TOKEN_PER_MINUTE = 60;
 /** Failed exchanges per minute: per client and address (TOKEN_PER_MINUTE) and per address (below); ten times as many when no address is known. */
 export const TOKEN_FAIL_PER_MINUTE = 30;
@@ -143,6 +146,9 @@ async function issue(g: typeof schema.mcpGrants.$inferSelect, from: { status: "p
   const scopes = g.scopes.filter((s) => s === "read" || settings.mcpAllowWrite);
   const access = generateToken(MCP_TOKEN_PREFIX), refresh = generateToken(MCP_TOKEN_PREFIX);
   const now = Date.now();
+  const end = g.createdAt.getTime() + GRANT_MAX_TTL_S * 1000;
+  if (now >= end) return fail("invalid_grant");
+  const expiresIn = Math.ceil(Math.min(ACCESS_TTL_S, (end - now) / 1000));
   const t = schema.mcpGrants;
   const where = from.status === "pending" ? and(eq(t.id, g.id), eq(t.status, "pending")) : and(eq(t.id, g.id), eq(t.status, "active"), eq(t.refreshHash, from.refreshHash!));
   const rows = await db
@@ -152,9 +158,9 @@ async function issue(g: typeof schema.mcpGrants.$inferSelect, from: { status: "p
       scopes,
       codeExpiresAt: null,
       accessHash: access.hash,
-      accessExpiresAt: new Date(now + ACCESS_TTL_S * 1000),
+      accessExpiresAt: new Date(now + expiresIn * 1000),
       refreshHash: refresh.hash,
-      refreshExpiresAt: new Date(now + REFRESH_TTL_S * 1000),
+      refreshExpiresAt: new Date(Math.min(now + REFRESH_TTL_S * 1000, end)),
       prevRefreshHash: from.status === "active" ? from.refreshHash! : null,
       updatedAt: new Date(),
     })
@@ -165,7 +171,7 @@ async function issue(g: typeof schema.mcpGrants.$inferSelect, from: { status: "p
     await revokeFor(g, "token_reuse");
     return fail("invalid_grant");
   }
-  return { status: 200, body: { access_token: access.token, token_type: "Bearer", expires_in: ACCESS_TTL_S, refresh_token: refresh.token, scope: scopes.join(" ") } };
+  return { status: 200, body: { access_token: access.token, token_type: "Bearer", expires_in: expiresIn, refresh_token: refresh.token, scope: scopes.join(" ") } };
 }
 
 export async function exchangeToken(form: URLSearchParams, ip: string | null): Promise<TokenResult> {
@@ -192,8 +198,9 @@ async function exchange(form: URLSearchParams, clientId: string | null): Promise
   if (type === "authorization_code") {
     const code = str(form.get("code"), 200), verifier = str(form.get("code_verifier"), 200), redirectUri = str(form.get("redirect_uri"));
     if (!code || !verifier || !redirectUri) return fail("invalid_request");
-    const [g] = await db.select().from(t).where(eq(t.codeHash, hashToken(code))).limit(1);
+    const [g] = await asSystem(() => db.select().from(t).where(eq(t.codeHash, hashToken(code))).limit(1)); // whose code is it?
     if (!g || !safeEqual(g.clientId, clientId)) return fail("invalid_grant");
+    setWorkspace(g.workspaceId);
     // Prove the caller holds the verifier first: a replayed code with a wrong one is only refused, it never revokes the grant it made.
     if (!g.redirectUri || !safeEqual(g.redirectUri, redirectUri) || !verifyPkce(verifier, g.codeChallenge, "S256")) return fail("invalid_grant");
     if (g.status !== "pending") {
@@ -210,12 +217,16 @@ async function exchange(form: URLSearchParams, clientId: string | null): Promise
     const rt = str(form.get("refresh_token"), 200);
     if (!rt) return fail("invalid_request");
     const h = hashToken(rt);
-    const [g] = await db.select().from(t).where(eq(t.refreshHash, h)).limit(1);
+    const [g] = await asSystem(() => db.select().from(t).where(eq(t.refreshHash, h)).limit(1));
     if (!g) {
-      const [old] = await db.select().from(t).where(eq(t.prevRefreshHash, h)).limit(1);
-      if (old && safeEqual(old.clientId, clientId)) await revokeFor(old, "token_reuse"); // an already-rotated token came back
+      const [old] = await asSystem(() => db.select().from(t).where(eq(t.prevRefreshHash, h)).limit(1));
+      if (old && safeEqual(old.clientId, clientId)) {
+        setWorkspace(old.workspaceId);
+        await revokeFor(old, "token_reuse"); // an already-rotated token came back
+      }
       return fail("invalid_grant");
     }
+    setWorkspace(g.workspaceId);
     if (!safeEqual(g.clientId, clientId) || g.status !== "active" || !g.refreshExpiresAt || g.refreshExpiresAt.getTime() < Date.now()) return fail("invalid_grant");
     return (await stillAllowed(g)) ?? (await issue(g, { status: "active", refreshHash: h }));
   }
@@ -227,8 +238,9 @@ export async function revokeToken(token: string | null, clientId: string | null)
   if (!token || token.length > 200 || !clientId) return;
   const h = hashToken(token);
   const t = schema.mcpGrants;
-  const [g] = (await db.select().from(t).where(eq(t.accessHash, h)).limit(1)).concat(await db.select().from(t).where(eq(t.refreshHash, h)).limit(1));
+  const [g] = await asSystem(async () => (await db.select().from(t).where(eq(t.accessHash, h)).limit(1)).concat(await db.select().from(t).where(eq(t.refreshHash, h)).limit(1)));
   if (!g || !safeEqual(g.clientId, clientId)) return;
+  setWorkspace(g.workspaceId);
   const [c] = await db.select({ name: schema.mcpOauthClients.clientName }).from(schema.mcpOauthClients).where(eq(schema.mcpOauthClients.clientId, g.clientId)).limit(1);
   await db.transaction((tx) => revokeGrant(tx, { ...g, clientName: c?.name }, { id: null }, "client"));
 }

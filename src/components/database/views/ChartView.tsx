@@ -20,11 +20,12 @@ import { IconSliders } from "@/components/ui/icons";
 import { formatNumber } from "@/lib/number-format";
 import { numberFormatOf } from "@/lib/props/registry";
 import type { CalcFn, Prop } from "@/lib/props/types";
-import { extractChartGroups, resolveChartConfig, type ChartConfig } from "@/lib/views/charts";
+import { extractChartGroups, resolveChartConfig, splitProp, type ChartConfig } from "@/lib/views/charts";
 import { kindOf, type Bucket, type ViewSpec } from "@/lib/views/spec";
 import type { ViewProps } from "../DatabaseView";
 import { checkClass, popClass, selectClass } from "../toolbar/styles";
 import { ViewBar } from "./cards";
+import { useSettled } from "./use-settled";
 
 const HEIGHT_PX: Record<ChartConfig["height"], number> = { s: 140, m: 220, l: 300, xl: 400 };
 const Y_FNS: CalcFn[] = ["count_all", "sum", "average", "median", "min", "max", "count_values", "count_unique", "checked"];
@@ -36,6 +37,10 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   // L2: an unsaved chart shows its defaults; only a change in the settings saves the spec.
   const chart = useMemo(() => resolveChartConfig(spec, state.props), [spec, state.props]);
 
+  const sig = JSON.stringify([chart.x, chart.y, splitProp(chart, state.props)?.id]);
+  const { shown, applying } = useSettled(sig, state.data, { spec, chart, data: state.data });
+  const drawn = applying ? { ...chart, x: shown.chart.x, y: shown.chart.y, split: shown.chart.split } : chart;
+  const drawnX = drawn.x?.propId ? state.props.find((p) => p.id === drawn.x!.propId) : undefined;
   const xProp = chart.x?.propId ? state.props.find((p) => p.id === chart.x!.propId) : undefined;
   const yProp = chart.y.propId ? state.props.find((p) => p.id === chart.y.propId) : undefined;
   const numFmt = yProp ? numberFormatOf(yProp) : undefined;
@@ -45,11 +50,21 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   );
 
   // Headings in the language files' words; the groups' own labels stay English (src/lib/views/apply.ts).
-  const { groups, total, sum } = useMemo(() => {
-    const res = extractChartGroups(state.data, spec, state.props);
-    const raw = new Map(state.data.groups.map((g) => [g.key, g]));
-    return { ...res, groups: res.groups.map((g) => ({ ...g, label: raw.get(g.key)?.label ? groupLabel(t, raw.get(g.key)!, xProp, chart.x?.bucket) : t("group.noValue") })) };
-  }, [state.data, spec, state.props]); // eslint-disable-line react-hooks/exhaustive-deps
+  const second = splitProp(drawn, state.props);
+  const { groups, series, total, sum } = useMemo(() => {
+    const res = extractChartGroups(shown.data, shown.spec, state.props);
+    const raw = new Map(shown.data.groups.map((g) => [g.key, g]));
+    const subs = shown.data.groups.flatMap((g) => g.sub ?? []);
+    const name = (key: string) => {
+      const s = subs.find((x) => x.key === key);
+      return s?.label ? groupLabel(t, s, second, second && kindOf(second) === "date" ? "month" : undefined) : t("group.noValue");
+    };
+    return {
+      ...res,
+      groups: res.groups.map((g) => ({ ...g, label: raw.get(g.key)?.label ? groupLabel(t, raw.get(g.key)!, drawnX, drawn.x?.bucket) : t("group.noValue") })),
+      series: res.series.map((s) => ({ ...s, label: name(s.key) })),
+    };
+  }, [shown.data, shown.spec, state.props]); // eslint-disable-line react-hooks/exhaustive-deps
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch } });
   const numericProps = state.props.filter((p) => kindOf(p) === "number");
   const needProp = chart.y.fn !== "count_all";
@@ -65,6 +80,7 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
         <ChartSettings chart={chart} setChart={setChart} props={state.props} numericProps={numericProps} xProp={xProp} needProp={needProp} disabled={specReadOnly} />
       </ViewBar>
 
+      <div aria-busy={applying} className={applying ? "opacity-50 transition-opacity" : "transition-opacity"}>
       {chart.kind === "number" ? (
         <div className="py-4">
           <BigNumber key={`${chart.y.fn}:${chart.y.propId ?? ""}`} value={total} format={format}>
@@ -76,16 +92,17 @@ export function ChartView({ spec, setSpec, state, specReadOnly }: ViewProps) {
       ) : (
         <div className="py-2">
           {chart.kind === "bar" ? (
-            <Columns groups={groups} height={HEIGHT_PX[chart.height]} labels={chart.labels} grid={chart.grid} format={format} />
+            <Columns groups={groups} series={series} height={HEIGHT_PX[chart.height]} labels={chart.labels} grid={chart.grid} format={format} />
           ) : chart.kind === "hbar" ? (
-            <Bars groups={groups} total={sum} format={format} />
+            <Bars groups={groups} series={series} total={sum} format={format} />
           ) : chart.kind === "line" ? (
-            <Line groups={groups} format={format} labels={chart.labels} grid={chart.grid} />
+            <Line groups={groups} series={series} format={format} labels={chart.labels} grid={chart.grid} />
           ) : (
             <Donut groups={groups} total={sum} format={format} pie={chart.kind === "pie"} labels={chart.labels} />
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -161,6 +178,21 @@ function ChartSettings({
                     </select>
                   </>
                 ) : null}
+              </>
+            ) : null}
+            {["bar", "hbar", "line"].includes(chart.kind) ? (
+              <>
+                <label htmlFor="ch-split">{t("chart.splitBy")}</label>
+                <select id="ch-split" value={splitProp(chart, props)?.id ?? ""} onChange={(e) => setChart({ split: e.target.value || undefined })} className={selectClass}>
+                  <option value="">{t("chart.noSplit")}</option>
+                  {props
+                    .filter((p) => p.id !== chart.x?.propId)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
               </>
             ) : null}
             <label htmlFor="ch-fn">{t("chart.yAxis")}</label>

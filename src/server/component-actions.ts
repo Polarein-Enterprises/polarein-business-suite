@@ -5,6 +5,8 @@
  * viewer only the tables they can open, and charts never count rows they couldn't. Writes need "edit" and
  * the same cleanValue check as the table itself.
  */
+import { ownSentence } from "@/lib/refusal";
+import { isClient } from "@/lib/access";
 import { hiddenPropIds, stripValues } from "./hidden-props";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
@@ -13,15 +15,16 @@ import { cleanValue, type Prop, type Row } from "@/lib/db-props";
 import { myTasks, resolveToken, type TaskTable } from "@/lib/components";
 import { db, schema } from "./db";
 import { getDatabase } from "./databases";
-import { AppError, chainOf, emailFor, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels, requirePage, requireTeamspace } from "./pages";
+import { AppError, chainOf, emailFor, lastSiblingPosition, myTeamspaceIds, openPageIds, pageAccess, pageLevels, requirePage, requireTeamspace } from "./pages";
 import { touch } from "./page-data";
 import { getReckonSync, parseReckonProject } from "./reckon";
 import { getTableProgress } from "./teamspace-progress";
 import { notInlineTable } from "./page-filters";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
-import { rowWritten } from "./table-engine";
+import { rowWritten, lockRows, sameTypes } from "./table-engine";
 import { withoutOutsiders } from "./outsiders";
+import { homeUnder } from "./page-tree";
 
 const { pages, databaseProps, teamspaces, teamspaceMembers, users, savedComponents } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -63,7 +66,8 @@ export async function listComponentSources() {
       tsIds.length ? db.select({ id: teamspaces.id, name: teamspaces.name, reckonProject: teamspaces.reckonProject }).from(teamspaces).where(inArray(teamspaces.id, tsIds)).orderBy(asc(teamspaces.name)) : [],
     ]);
     // Where each table lives: the page it sits on (inline tables), else its teamspace.
-    const parentIds = [...new Set(tables.map((t) => t.parentId).filter((x): x is string => Boolean(x)))];
+    // Only the pages they can open lend their name.
+    const parentIds = [...(await openPageIds(user, [...new Set(tables.map((t) => t.parentId).filter((x): x is string => Boolean(x)))]))];
     const parents = parentIds.length ? await db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, parentIds)) : [];
     const parentTitle = new Map(parents.map((p) => [p.id, p.title || "Untitled"]));
     const tsName = new Map(ts.map((t) => [t.id, t.name]));
@@ -111,6 +115,7 @@ export async function loadMyTasks(today: string) {
 export async function loadPeople(teamspaceId: string | null) {
   return run(async () => {
     const user = await getCurrentUser();
+    if (isClient(user)) return { name: "Everyone", people: [] }; // 7.6: a guest sees no directory
     if (!teamspaceId) {
       const people = await db.select({ id: users.id, name: users.name, email: emailFor(user), jobTitle: users.jobTitle }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true))).orderBy(asc(users.name));
       return { name: "Everyone", people: people.map((p) => ({ ...p, role: null as string | null, title: null as string | null })) };
@@ -198,16 +203,20 @@ export async function addComponentRow(tableId: string, input: { title?: string; 
         const clean = await withoutOutsiders(user.workspaceId, prop.type, cleanValue(prop, resolveToken(raw, user.id, v.today)));
         if (clean !== null) cells[prop.id] = clean;
       } catch (e) {
-        throw new AppError("VALIDATION", `${prop.name}: ${(e as Error).message}`);
+        throw new AppError("VALIDATION", `${prop.name}: ${ownSentence(e)}`);
       }
     }
     const position = generateKeyBetween(await lastSiblingPosition(table, table.id), null);
-    const [row] = await db
+    return db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      await sameTypes(tx, (props as Prop[]).filter((p) => p.id in cells));
+      const [row] = await tx
       .insert(pages)
-      .values({ workspaceId: user.workspaceId, teamspaceId: table.teamspaceId, ownerId: table.ownerId, parentId: table.id, title: v.title ?? "", props: cells, position, createdBy: user.id, ...touch(user) })
+      .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, table.id, table)), parentId: table.id, title: v.title ?? "", props: cells, position, createdBy: user.id, ...touch(user) })
       .returning({ id: pages.id });
-    await rowWritten(db, row.id); // 1D: number the row and compute its formulas
-    return row.id;
+      await rowWritten(tx, row.id); // 1D: number the row and compute its formulas
+      return row.id;
+    });
   });
 }
 
@@ -222,6 +231,7 @@ const blockList = z
 export async function listSavedComponents() {
   return run(async () => {
     const user = await getCurrentUser();
+    if (isClient(user)) return []; // 7.6: workspace content is staff content
     const rows = (await workspaceTemplates(user.workspaceId)).components;
     return rows.map((r) => ({ id: r.id, name: r.name, description: r.description, blocks: r.blocks, mine: r.createdBy === user.id }));
   });
@@ -231,6 +241,7 @@ export async function listSavedComponents() {
 export async function saveComponent(input: { name: string; description?: string; blocks: unknown[] }) {
   return run(async () => {
     const user = await getCurrentUser();
+    if (isClient(user)) throw new AppError("FORBIDDEN", "Guests can't save components.");
     const v = z.object({ name: z.string().trim().min(1, "Give it a name.").max(100), description: z.string().trim().max(200).optional(), blocks: blockList }).parse(input);
     const [row] = await db.insert(savedComponents).values({ workspaceId: user.workspaceId, name: v.name, description: v.description || null, blocks: v.blocks, createdBy: user.id }).returning({ id: savedComponents.id });
     dropTemplates(user.workspaceId);

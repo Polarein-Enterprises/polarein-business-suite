@@ -16,6 +16,7 @@ import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
+import { BellMenu } from "@/components/inbox/BellMenu";
 import { IconBell } from "@/components/ui/icons";
 import { formatKeys, keysOf, matches } from "@/lib/shortcuts";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -144,21 +145,24 @@ export function InboxButton({ floating = false }: { floating?: boolean }) {
   const pathname = usePathname();
   const active = pathname === "/inbox" || pathname.startsWith("/inbox/");
   return (
-    <Tooltip content={t("inbox")} side={floating ? "bottom" : "right"}>
-      <Link
-        href="/inbox"
-        data-tour="inbox"
-        aria-label={t("inbox")}
-        aria-current={active ? "page" : undefined}
-        className={
-          floating
-            ? "app-sidebar-notify size-8 place-items-center rounded-sm border border-line bg-surface-raised text-ink-3 shadow-xs transition-colors hover:bg-hover hover:text-ink"
-            : `grid size-7 shrink-0 place-items-center rounded-sm transition-colors hover:bg-hover hover:text-ink ${active ? "text-ink" : "text-ink-3"}`
-        }
-      >
-        <IconBell size={16} />
-      </Link>
-    </Tooltip>
+    <BellMenu
+      trigger={
+        // No tooltip: it would sit over the menu the click opens. The label names the button.
+        <button
+          type="button"
+          data-tour="inbox"
+          aria-label={t("inbox")}
+          title={t("inbox")}
+          className={
+            floating
+              ? "app-sidebar-notify size-8 place-items-center rounded-sm border border-line bg-surface-raised text-ink-3 shadow-xs transition-colors hover:bg-hover hover:text-ink"
+              : `grid size-7 shrink-0 place-items-center rounded-sm transition-colors hover:bg-hover hover:text-ink ${active ? "text-ink" : "text-ink-3"}`
+          }
+        >
+          <IconBell size={16} />
+        </button>
+      }
+    />
   );
 }
 

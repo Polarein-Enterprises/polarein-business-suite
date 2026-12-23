@@ -1,8 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { formatDate } from "@/lib/format";
-import { gridClock, slotMinutes, useCalendarLocale } from "./formats";
+import { gridClock, monthStartLabel, slotMinutes, useCalendarLocale } from "./formats";
 import FullCalendar, { type CalendarController, type DateSelectInfo, type EventDropInfo, type EventClickInfo, type DatesSetInfo, type EventInput } from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
 import interactionPlugin from "@fullcalendar/react/interaction";
@@ -75,7 +74,7 @@ export type CalendarGridProps = {
 };
 
 /** A day cell's date as "2026-12-21". The grid hands it over as local midnight, so toISOString() would give the day before east of UTC. */
-const dayOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dayOf = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(d);
 
 /**
  * The day's "+" sits inside the day number's link (navLinks) and on the cell the grid selects from. Both listen natively, so a
@@ -289,15 +288,14 @@ export function CalendarGrid({ controller, items, view, timeZone, initialDate, f
           {dayAdd ? (
             <button
               type="button"
-              aria-label={t("addOn", { date: dayOf(date) })}
+              aria-label={t("addOn", { date: dayOf(date, timeZone) })}
               className="pbs-cal-add"
-              ref={ownClicks((e) => dayAdd((e.currentTarget as Element).closest("[data-date]")?.getAttribute("data-date")?.slice(0, 10) ?? dayOf(date), { x: e.clientX, y: e.clientY }))}
+              ref={ownClicks((e) => dayAdd((e.currentTarget as Element).closest("[data-date]")?.getAttribute("data-date")?.slice(0, 10) ?? dayOf(date, timeZone), { x: e.clientX, y: e.clientY }))}
             >
               +
             </button>
           ) : null}
-          {/* The first of a month reads "1 Jan". */}
-          {date.getDate() === 1 && /^\d+$/.test(text) ? `1 ${formatDate(new Date(`${dayOf(date)}T00:00:00Z`), loc, { locale: "en", timeZone: "UTC" }, { month: "short" })}` : text}
+          {monthStartLabel(date, text, timeZone)}
         </>
       )}
       noEventsContent={noItemsText}

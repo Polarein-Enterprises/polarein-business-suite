@@ -12,15 +12,18 @@ import { refresh as refreshRoute, revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
-import { nextRowNumbers, recompute } from "./table-engine";
+import { lockRows, nextRowNumbers, recompute } from "./table-engine";
+import { requireColumnRoom } from "./table-limits";
+import { changeColumns } from "./table-work";
 import { getVisibleProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
 import { OBJECT_KINDS } from "@/lib/object-links";
 import { hiddenPropIds } from "./hidden-props";
 import { refuseHidden } from "./prop-access";
 import { kindsOf, searchObjects, setObjectLinks } from "./object-links";
-import { listViewableDatabases, onlyViewable, searchLinkableRows, setRowLinks, viewableRowIds } from "./relations";
-import { getCurrentUser } from "./session";
+import { listViewableDatabases, onlyViewable, recomputeLater, searchLinkableRows, setRowLinks, type LaterTotals, viewableRowIds } from "./relations";
+import { getCurrentUser, type CurrentUser } from "./session";
+import { homeUnder } from "./page-tree";
 
 const { databaseProps, pages, rowLinks } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -43,7 +46,7 @@ const uuid = z.uuid();
  * Updates the linked rows for one relation cell (two-way + recompute in one transaction). Returns the recomputed
  * rows ({id, computed}) for the view to merge; only the current route is re-run, not the whole app (M6).
  */
-export async function setRelationLinks(rowId: string, propId: string, targetRowIds: string[]) {
+export async function setRelationLinks(rowId: string, propId: string, targetRowIds: string[], inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const rId = uuid.parse(rowId);
@@ -56,22 +59,30 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
     if (database.deletedAt) throw new AppError("CONFLICT", "Restore this table from Trash to edit it.");
     const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
     if (!row || !row.parentId) throw new AppError("VALIDATION", "That row isn't in this table.");
-    const rows = await db.transaction(async (tx) =>
-      (prop.config as PropConfig)?.links
+    const rows = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      return (prop.config as PropConfig)?.links
         ? setObjectLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, await kindsOf(tx, user, targets)) // 7.2.5: a relation that links any object
-        : setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets),
-    );
-    refreshRoute();
-    return { rows: await onlyViewable(user, rows) };
+        : setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets);
+    });
+    if (inView !== true) refreshRoute();
+    return { rows: await onlyViewable(user, rows), local: inView === true };
   }, false);
 }
 
 const kindSchema = z.enum(OBJECT_KINDS);
 
+/** The cell a picker leaves the links of out. 7.6 AC-25: not for a hidden column, or what is missing would name what it links. */
+async function excluding(user: CurrentUser, exclude?: { rowId: string; propId: string }) {
+  if (!exclude) return undefined;
+  const ex = z.object({ rowId: uuid, propId: uuid }).parse(exclude);
+  return (await hiddenPropIds(user)).has(ex.propId) ? undefined : ex;
+}
+
 /** The picker of a relation that links any object: one search over the kinds the field allows (empty `kinds`: all), 30 at a time. */
 export async function searchLinkObjects(kinds: string[], query = "", cursor = 0, exclude?: { rowId: string; propId: string }) {
   const user = await getCurrentUser();
-  const ex = exclude ? z.object({ rowId: uuid, propId: uuid }).parse(exclude) : undefined;
+  const ex = await excluding(user, exclude);
   return searchObjects(user, z.array(kindSchema).max(7).parse(kinds), z.string().max(200).parse(query), z.number().int().min(0).max(100000).parse(cursor), ex);
 }
 
@@ -129,9 +140,11 @@ export async function pasteRelationLinks(databaseId: string, input: z.input<type
     }
     const rows = ok.length
       ? await db.transaction(async (tx) => {
-          const out = [];
-          for (const o of ok) out.push(...(await setRowLinks(tx, user, { id: o.rowId, parentId: database.id }, o.prop, o.ids)));
-          return out;
+        await lockRows(tx, user.workspaceId);
+          const later: LaterTotals = new Map();
+          // The ids come from rows just matched among those this person can open, so they aren't checked again one by one.
+          for (const o of ok) await setRowLinks(tx, user, { id: o.rowId, parentId: database.id }, o.prop, o.ids, o.ids, later);
+          return recomputeLater(tx, user.workspaceId, later);
         })
       : [];
     if (ok.length) refreshRoute();
@@ -142,7 +155,7 @@ export async function pasteRelationLinks(databaseId: string, input: z.input<type
 /** Searches rows in a related table that the viewer can open, 30 at a time, leaving out the rows `exclude` (the cell being edited) already links. */
 export async function searchRelationTargets(targetDatabaseId: string, query = "", cursor = 0, exclude?: { rowId: string; propId: string }) {
   const user = await getCurrentUser();
-  const ex = exclude ? z.object({ rowId: uuid, propId: uuid }).parse(exclude) : undefined;
+  const ex = await excluding(user, exclude);
   return searchLinkableRows(user, uuid.parse(targetDatabaseId), z.string().max(200).parse(query), z.number().int().min(0).max(100000).parse(cursor), ex);
 }
 
@@ -165,11 +178,12 @@ export async function createLinkedRow(rowId: string, propId: string, title: stri
     const [row] = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, rId), eq(pages.parentId, database.id)));
     if (!row?.parentId) throw new AppError("VALIDATION", "That row isn't in this table.");
     const out = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const [rowNumber] = await nextRowNumbers(tx, target.id, 1);
       const position = generateKeyBetween(await lastSiblingPosition(target, target.id), null);
       const [made] = await tx
         .insert(pages)
-        .values({ workspaceId: user.workspaceId, teamspaceId: target.teamspaceId, ownerId: target.ownerId, parentId: target.id, title: name, props: {}, position, rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() })
+        .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, target.id, target)), parentId: target.id, title: name, props: {}, position, rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() })
         .returning({ id: pages.id, title: pages.title });
       await recompute(tx, target, [made.id]);
       const have = await tx.select({ id: rowLinks.toRowId }).from(rowLinks).where(and(eq(rowLinks.propId, pId), eq(rowLinks.fromRowId, rId)));
@@ -193,7 +207,7 @@ export async function relationShrinkImpact(propId: string, side: "this" | "other
   if (!prop || prop.type !== "relation") return 0;
   await requirePage(user, prop.databasePageId, "view");
   const id = side === "this" ? prop.id : (prop.config as PropConfig)?.relation?.pairedPropId;
-  if (!id) return 0;
+  if (!id || (await hiddenPropIds(user, prop.databasePageId)).has(prop.id)) return 0; // 7.6 AC-25
   const rows = await db.execute<{ n: string }>(sql`select count(*) as n from (select 1 from row_links l join pages p on p.id = l.to_row_id and p.deleted_at is null where l.prop_id = ${id} group by l.from_row_id having count(*) > 1) x`);
   return Number([...rows][0]?.n ?? 0);
 }
@@ -222,7 +236,7 @@ async function createSelfRelationPair(databaseId: string, aName: string, bName: 
     const dbPage = await requirePage(user, uuid.parse(databaseId), "edit");
     if (dbPage.kind !== "database") throw new AppError("VALIDATION", "That page isn't a table.");
     requireUnlockedSchema(dbPage);
-    return db.transaction(async (tx) => {
+    return changeColumns([dbPage.id], user.workspaceId, async (tx) => {
       const existing = await tx
         .select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config, position: databaseProps.position })
         .from(databaseProps)
@@ -231,6 +245,7 @@ async function createSelfRelationPair(databaseId: string, aName: string, bName: 
       const selfRel = existing.filter((p) => p.type === "relation" && (p.config as PropConfig)?.relation?.databaseId === dbPage.id);
       const already = selfRel.find((p) => (p.config as PropConfig).relation?.[marker]) ?? selfRel.find((p) => p.name.toLowerCase() === aName.toLowerCase() && (p.config as PropConfig).relation?.limit === aLimit);
       if (already) return already.id;
+      await requireColumnRoom(tx, dbPage.id, 2);
       const aId = crypto.randomUUID();
       const bId = crypto.randomUUID();
       const posA = generateKeyBetween(existing.at(-1)?.position ?? null, null);

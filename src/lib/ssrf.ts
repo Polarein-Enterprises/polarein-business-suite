@@ -57,6 +57,9 @@ export function isPrivateAddress(ip: string): boolean {
   if (!g) return true;
   if (g.every((x) => x === 0)) return true; // ::
   if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1
+  // Local NAT64 (64:ff9b:1::/48, RFC 8215) and IPv4-translated (::ffff:0:a.b.c.d) lead wherever the local translator says.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return true;
   // IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/96): judge the embedded IPv4.
   const embedded = (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) || (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0));
   if (embedded) return privateV4([g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255]);

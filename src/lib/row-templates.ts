@@ -1,16 +1,27 @@
 /*
  * Row templates (TB-9, package 3D): a template's `defaults` map property ids to stored values or to tokens,
- * resolved when a row is made: {token:"me"} → the person adding it, {token:"today"} → today's date in the
- * workspace time zone (with the current time for date columns that keep one). Pure; the server and the test share it.
+ * resolved when a row is made: {token:"me"} → the person adding it; {token:"today"} and {token:"now"}, each with an
+ * optional offset_days, and {token:"start_of_month"} → dates in the workspace time zone. Pure; the server and the test share it.
  */
 import { dateIn } from "./views/apply";
+import type { FilterGroup } from "./views/spec";
 import { cleanValue, dateConfig, REGISTRY, type AnyProp } from "./props/registry";
 
-export type Token = { token: "me" | "today" };
-export const isToken = (v: unknown): v is Token => Boolean(v && typeof v === "object" && ((v as Token).token === "me" || (v as Token).token === "today"));
+export const DATE_TOKENS = ["today", "now", "start_of_month"] as const;
+export type Token = { token: "me" | (typeof DATE_TOKENS)[number]; offset_days?: number };
+export const isToken = (v: unknown): v is Token => Boolean(v && typeof v === "object" && ["me", ...DATE_TOKENS].includes((v as Token).token));
 
 /** Wall-clock "HH:mm" of an instant in a time zone. */
 const timeIn = (now: Date, timeZone: string) => new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+
+/** A date token as a value, in the workspace's time zone. In a column with a time, a day without one is 09:00. */
+function dateValue({ token, offset_days = 0 }: Token, timed: boolean, { now, timeZone }: { now: Date; timeZone: string }): string {
+  const day = new Date(`${dateIn(now, timeZone)}T00:00:00Z`);
+  if (token === "start_of_month") day.setUTCDate(1);
+  else day.setUTCDate(day.getUTCDate() + offset_days);
+  const date = day.toISOString().slice(0, 10);
+  return timed ? `${date}T${token === "now" ? timeIn(now, timeZone) : "09:00"}` : date;
+}
 
 /**
  * Defaults to cell values for a new row: tokens resolved, every value cleaned for its column, values for
@@ -23,7 +34,7 @@ export function resolveDefaults(defaults: Record<string, unknown>, props: AnyPro
     let v = defaults[p.id];
     if (isToken(v)) {
       if (v.token === "me" && p.type === "person") v = [ctx.me];
-      else if (v.token === "today" && p.type === "date") v = dateConfig(p).time !== "none" ? `${dateIn(ctx.now, ctx.timeZone)}T${timeIn(ctx.now, ctx.timeZone)}` : dateIn(ctx.now, ctx.timeZone);
+      else if (v.token !== "me" && p.type === "date") v = dateValue(v, dateConfig(p).time !== "none", ctx);
       else continue;
     }
     try {
@@ -58,4 +69,28 @@ export function groupValue(p: AnyProp, key: string, bucket?: unknown): unknown {
     }
     default: return undefined;
   }
+}
+
+/**
+ * TB-4: the values a new row copies from the view it is made in, so it doesn't vanish: the top-level "is" conditions
+ * (a person or multi-select "contains", a ticked checkbox). Conditions under "or" say nothing certain and are left out.
+ * The result goes through resolveDefaults like a template's defaults.
+ */
+export function filterDefaults(filter: FilterGroup | undefined, props: AnyProp[]): Record<string, unknown> {
+  if (!filter || (filter.op !== "and" && filter.children.length > 1)) return {};
+  const out: Record<string, unknown> = {};
+  for (const c of filter.children) {
+    if ("children" in c) continue;
+    const p = props.find((x) => x.id === c.propId);
+    const v = c.value;
+    if (!p) continue;
+    if (c.op === "checked") out[p.id] = true;
+    else if (v === undefined || v === null || v === "") continue;
+    else if ((c.op === "contains" && (p.type === "person" || p.type === "multi_select")) || (c.op === "is" && p.type === "person")) out[p.id] = isToken(v) ? v : [v];
+    else if (c.op === "is" && p.type === "date") {
+      if (typeof v === "string") out[p.id] = v;
+      else if ((v as { relative?: string }).relative === "today") out[p.id] = { token: "today" };
+    } else if (c.op === "is" || (c.op === "eq" && p.type === "number")) out[p.id] = v;
+  }
+  return out;
 }

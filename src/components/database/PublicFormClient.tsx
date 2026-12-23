@@ -211,7 +211,7 @@ export function PublicFormClient({
                   multiple={Math.min(prop.config?.files?.max ?? 5, 5) > 1}
                   aria-describedby={`fld-${prop.id}-limits`}
                   onChange={(e) => setFileMap((prev) => ({ ...prev, [prop.id]: [...(e.target.files ?? [])] }))}
-                  className="min-w-0 text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover"
+                  className="min-w-0 text-sm text-ink-2 file:mr-3 file:h-8 file:rounded-sm file:border file:border-line-strong file:bg-surface-raised file:px-3 file:text-sm file:font-medium file:text-ink file:shadow-xs hover:file:bg-hover max-sm:file:h-11"
                 />
                 <p id={`fld-${prop.id}-limits`} className="text-sm text-ink-3">
                   {t("limits", { types: FORM_UPLOAD_EXT.map((x) => x.toUpperCase()).join(", "), max: Math.min(prop.config?.files?.max ?? 5, 5), mb: maxUploadMb })}
@@ -240,7 +240,7 @@ export function PublicFormClient({
       ) : null}
 
       <div className="pt-2">
-        <Button type="submit" variant="primary" size="lg" disabled={pending} className="max-sm:w-full">
+        <Button type="submit" variant="primary" size="lg" disabled={pending} className="max-sm:h-11 max-sm:w-full">
           {pending ? t("submitting") : submitLabel || t("submit")}
         </Button>
       </div>

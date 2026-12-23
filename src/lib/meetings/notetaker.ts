@@ -39,6 +39,8 @@ export type Nt = {
   cursorMs?: number;
   /** The bot session's clock 0 on the meeting's recording clock (non-zero after a Retry mid-meeting). */
   offsetMs?: number;
+  /** The first time the service did not answer a "leave". */
+  leavingSince?: string;
   /** Do not try again before this time. */
   retryAt?: string;
 };
@@ -52,6 +54,11 @@ export const STATE_LABEL: Record<NtState, string> = {
   removed: "Removed",
   skipped: "Not joining",
 };
+
+/** The bot's lines are asked again from this far behind the newest one: a long line is finished after a shorter one that began later. */
+export const LOOKBACK_MS = 5 * 60_000;
+/** A bot that can't be told to leave is asked again for this long. */
+export const LEAVE_FOR_MS = 60 * 60_000;
 
 /** The video platforms the bot service can join. Zoom needs the Zoom Meeting SDK app; Jitsi is join-only proven upstream. */
 export type BotPlatforms = { google_meet: true; teams: true; zoom: boolean; jitsi: boolean };

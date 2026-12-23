@@ -11,6 +11,7 @@ import "server-only";
  * ponytail: page_versions isn't searched (scanning every snapshot each hour is too heavy), so restoring a version older
  * than GRACE may show "This linked view no longer exists". Search recent versions too if that bites.
  */
+import { filesOfDeleted } from "./file-rows";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 
@@ -49,18 +50,20 @@ export async function sweepOrphans(workspaceId: string, conn: Pick<typeof db, "t
       limit ${BATCH}`);
     for (const t of tables)
       await tx.execute(sql`
-        with recursive sub as (select id from pages where id = ${t.id} union all select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null)
+        with recursive sub as (select id from pages where id = ${t.id} union select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null)
         update pages set deleted_at = now(), trash_root_id = ${t.id}, props = case when id = ${t.id} then props - 'inline' else props end
         where id in (select id from sub)`);
-    const synced = await tx.execute<{ id: string }>(sql`
-      delete from pages s where s.id in (
+    const doomed = await tx.execute<{ id: string }>(sql`
         select p.id from pages p left join page_docs d on d.page_id = p.id
         where p.workspace_id = ${workspaceId} and p.kind = 'synced' and p.deleted_at is null
           and greatest(p.updated_at, coalesce(p.last_edited_at, p.updated_at), coalesce(d.updated_at, p.updated_at)) < now() - ${GRACE}
           and not exists (select 1 from pages c where c.parent_id = p.id)
           and ${unreferenced(sql`p.id::text`)}
-        limit ${BATCH}
-      ) returning s.id`);
+        limit ${BATCH}`);
+    const ids = [...doomed].map((r) => r.id);
+    const dropFiles = await filesOfDeleted(tx, workspaceId, ids);
+    const synced = ids.length ? await tx.execute<{ id: string }>(sql`delete from pages where id = any(${`{${ids.join(",")}}`}::uuid[]) returning id`) : [];
+    await dropFiles();
     return { views: [...views].map((r) => r.id), tables: [...tables].map((r) => r.id), synced: [...synced].map((r) => r.id) };
   });
 }

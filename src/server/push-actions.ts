@@ -10,7 +10,7 @@ import { headers } from "next/headers";
 import { z } from "zod";
 import { checkPushEndpoint } from "@/lib/net/public-host";
 import { DEVICE_NEEDS_ATTENTION_AFTER, PUSH_TTL_SECONDS } from "@/lib/notify/delivery";
-import { db, schema } from "./db";
+import { crossOrg, db, schema } from "./db";
 import { open, seal } from "./secret-box";
 import { getCurrentUser } from "./session";
 import { sendWebPush, vapidFromEnv } from "./push/webpush";
@@ -43,11 +43,12 @@ export async function registerPushDevice(input: z.input<typeof Register>) {
   if (!chk.ok) throw new Error("That push address isn't from a supported push service.");
   const ua = ((await headers()).get("user-agent") ?? "").slice(0, 300) || null;
   const [live] = await db.select({ n: sql<number>`count(*)::int` }).from(subs).where(and(eq(subs.userId, user.id), isNull(subs.revokedAt)));
-  const [same] = await db.select({ userId: subs.userId }).from(subs).where(eq(subs.endpoint, p.endpoint));
+  // An endpoint is one browser, whichever organisation it was registered in.
+  const [same] = await crossOrg(db, (q) => q.select({ userId: subs.userId }).from(subs).where(eq(subs.endpoint, p.endpoint)));
   if (!same && live.n >= MAX_DEVICES) throw new Error(`You can have up to ${MAX_DEVICES} devices. Remove one first.`);
   const values = { workspaceId: user.workspaceId, userId: user.id, endpoint: p.endpoint, p256dh: p.p256dh, authSealed: seal(p.auth), deviceLabel: p.label || null, userAgent: ua, failureCount: 0, revokedAt: null };
   // The endpoint is the browser's own address: someone else signing in on this browser takes it over.
-  const [row] = await db.insert(subs).values(values).onConflictDoUpdate({ target: subs.endpoint, set: { ...values, updatedAt: new Date() } }).returning({ id: subs.id });
+  const [row] = await crossOrg(db, (q) => q.insert(subs).values(values).onConflictDoUpdate({ target: subs.endpoint, set: { ...values, updatedAt: new Date() } }).returning({ id: subs.id }));
   return { id: row.id };
 }
 

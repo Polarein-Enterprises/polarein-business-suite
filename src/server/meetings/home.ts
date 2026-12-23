@@ -27,13 +27,13 @@ export async function homeRails(user: User) {
     db.execute<{ id: string; title: string; held_at: Date; n: number }>(sql`
       select m.id, p.title, m.held_at, count(i.id)::int as n
       from meetings m join pages p on p.id = m.id join meeting_action_items i on i.meeting_id = m.id
-      where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.owner_user_id = ${user.id} and m.status = 'ready'
+      where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.owner_user_id = ${user.id} and ${visible} and m.status = 'ready'
         and i.status = 'proposed' and i.review_status = 'unreviewed'
       group by m.id, p.title, m.held_at order by m.held_at desc limit 5`),
     db.execute<{ id: string; title: string; held_at: Date }>(sql`
       select m.id, p.title, m.held_at
       from meetings m join pages p on p.id = m.id
-      where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.owner_user_id = ${user.id}
+      where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.owner_user_id = ${user.id} and ${visible}
         and (m.status = 'failed' or (m.status = 'ready' and m.summary_status = 'failed' and not exists (select 1 from meeting_summaries s where s.meeting_id = m.id and s.error = 'Not enough conversation to summarize.')))
       order by m.held_at desc limit 5`),
   ]);

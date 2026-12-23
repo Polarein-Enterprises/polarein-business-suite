@@ -4,6 +4,7 @@ import { z } from "zod";
 import { openBlockerIds } from "./more-types";
 import { requirePage } from "./pages";
 import { getCurrentUser } from "./session";
+import { hiddenPropIds } from "./hidden-props";
 
 /** The signed-in person, for cells that act as them (vote, verify, approve, sign). */
 export async function whoAmI() {
@@ -24,5 +25,5 @@ export async function openBlockers(rowIds: string[]) {
       /* not viewable: not reported */
     }
   }
-  return openBlockerIds(ok);
+  return openBlockerIds(ok, await hiddenPropIds(user));
 }

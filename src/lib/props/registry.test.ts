@@ -97,7 +97,18 @@ test("dates: formats, time and ranges", () => {
   assert.equal(formatDate("2026-12-14T21:05", { format: "dmy", time: "24h" }), "14/12/2026 21:05");
   assert.equal(formatDate("2026-12-14T21:05", { format: "dmy", time: "12h" }), "14/12/2026 9:05 PM");
   assert.equal(formatDate("2026-12-01/2026-12-05", { format: "dmy" }), "01/12/2026 → 05/12/2026");
-  assert.equal(formatDate("2026-12-15", { format: "relative" }, new Date(2026, 11, 14, 10)), "Tomorrow");
+});
+
+test("R35-9: relative words follow the organisation's day on screen; what is sent or stored keeps a real date", () => {
+  const now = new Date("2026-12-23T20:00:00Z"); // 01:30 on 24 Dec in India, still 23 Dec on a UTC server
+  const rel = { format: "relative" as const };
+  assert.equal(formatDate("2026-12-24", rel, now, "Asia/Kolkata"), "Today");
+  assert.equal(formatDate("2026-12-25", rel, now, "Asia/Kolkata"), "Tomorrow");
+  assert.equal(formatDate("2026-12-24", rel, now, "UTC"), "Tomorrow");
+  assert.equal(formatDate("2026-12-24", rel, now), "24 Dec 2026");
+  const p = prop("date", { config: { date: { format: "relative", time: "none", range: false } } });
+  assert.equal(textOf(p, "2026-12-24", { now }), "24 Dec 2026");
+  assert.equal(textOf(p, "2026-12-24", { now, relativeIn: "Asia/Kolkata" }), "Today");
 });
 
 test("auto types read row meta; formula reads computed", () => {

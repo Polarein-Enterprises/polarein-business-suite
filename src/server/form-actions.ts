@@ -14,10 +14,12 @@ import { FORM_CLOSED, formIsOpen, formUpdateSchema, isFormEligibleProp, type For
 import type { Prop } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { getProps, getVisibleProps } from "./databases";
+import { hiddenPropIds } from "./hidden-props";
 import { uploadLimit } from "./general/upload-limit";
 import { findForm, FORMS_OFF, orgSecurity } from "./org-security";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, getSignedInUser, type CurrentUser } from "./session";
+import { withWorkspace } from "./db/tenant";
 
 const { auditLog, databaseForms, rowTemplates, users } = schema;
 const uuid = z.uuid();
@@ -118,7 +120,9 @@ export async function listDatabaseForms(databaseId: string) {
     if (a.page.kind !== "database" || a.page.deletedAt) throw new AppError("NOT_FOUND", "Table not found.");
     const rows = await db.select().from(databaseForms).where(and(eq(databaseForms.databasePageId, a.page.id), isNull(databaseForms.deletedAt))).orderBy(asc(databaseForms.createdAt));
     const showToken = atLeast(a.level, "edit");
-    return { forms: rows.map((r) => toForm(r, showToken)), canManage: atLeast(a.level, "full"), restricted: a.page.accessRestricted };
+    const hidden = await hiddenPropIds(user, a.page.id); // 7.6 AC-25: not its label, its help or what it is prefilled with
+    const seen = (r: (typeof rows)[number]) => (hidden.size ? { ...r, fields: (r.fields as unknown as FormFieldConfig[]).filter((f) => !hidden.has(f.propId)) as unknown as typeof r.fields } : r);
+    return { forms: rows.map((r) => toForm(seen(r), showToken)), canManage: atLeast(a.level, "full"), restricted: a.page.accessRestricted };
   }, false);
 }
 
@@ -161,8 +165,12 @@ export async function updateDatabaseForm(formId: string, patch: z.input<typeof f
     if (parsed.opensAt && parsed.opensAt !== form.opensAt?.toISOString() && new Date(parsed.opensAt) <= new Date()) throw new AppError("VALIDATION", "Pick an opening time in the future.");
     if (parsed.opensRepeat && !(parsed.opensAt ?? form.opensAt)) throw new AppError("VALIDATION", "Set an opening time to repeat.");
     // A new field must be a column of this table. One already on the form (its column since deleted, say) is kept as before.
-    const known = new Set([...((form.fields as unknown as FormFieldConfig[]) ?? []).map((f) => f.propId), ...(await getProps(form.databasePageId)).map((p) => p.id)]);
-    const fields = parsed.fields.filter((f) => known.has(f.propId));
+    // 7.6 AC-25: a column hidden from the person saving is refused by id too; questions already on the form for one stay.
+    const hidden = await hiddenPropIds(user, form.databasePageId);
+    const had = (form.fields as unknown as FormFieldConfig[]) ?? [];
+    if (parsed.fields.some((f) => hidden.has(f.propId))) throw new AppError("NOT_FOUND", "That column no longer exists.");
+    const known = new Set([...had.map((f) => f.propId), ...(await getProps(form.databasePageId)).map((p) => p.id)]);
+    const fields = [...parsed.fields.filter((f) => known.has(f.propId)), ...had.filter((f) => hidden.has(f.propId))];
     await db
       .update(databaseForms)
       .set({
@@ -261,9 +269,14 @@ export async function loadPublicForm(token: string): Promise<PublicFormResult> {
   if (!row) return { state: "missing" };
   const closed: PublicFormResult = { state: "closed", message: FORM_CLOSED };
   if (!formIsOpen(row.form, { tableDeleted: Boolean(row.table.deletedAt) })) return closed;
-  let viewer: CurrentUser | null = null;
+  // 7.8 GP-1: the visitor is found first; the rest reads the form's organisation, whoever is looking.
+  const viewer = row.form.access === "public" ? null : await getSignedInUser();
+  return withWorkspace(row.table.workspaceId, () => openForm(row, viewer));
+}
+
+async function openForm(row: NonNullable<Awaited<ReturnType<typeof findForm>>>, viewer: CurrentUser | null): Promise<PublicFormResult> {
+  const closed: PublicFormResult = { state: "closed", message: FORM_CLOSED };
   if (row.form.access !== "public") {
-    viewer = await getSignedInUser();
     if (!viewer) return { state: "signin" };
     if (viewer.workspaceId !== row.table.workspaceId) return { state: "missing" };
     // Chosen people were picked by someone with Full access, so they need no access to the table itself.
@@ -292,7 +305,8 @@ export async function loadPublicForm(token: string): Promise<PublicFormResult> {
     thankYou: row.form.thankYou,
     submitLabel: row.form.submitLabel,
     redirectUrl: row.form.redirectUrl,
-    tableTitle: row.table.title,
+    // The table's name only for someone who can open the table.
+    tableTitle: viewer && (await pageAccess(viewer, row.table.id))?.level ? row.table.title : "",
     access: row.form.access,
     people,
     fields,

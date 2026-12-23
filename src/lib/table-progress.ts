@@ -15,11 +15,12 @@ export type Tally = { done: number; total: number; percent: number | null };
 
 export const isCancelled = (name: string) => /^cancel+ed$/i.test(name.trim());
 
-export function tableProgress(props: Prop[], rows: Row[]) {
+/** `hidden`: columns the reader can't see (AC-25). The overall numbers stay; what would name or date such a column is left out. */
+export function tableProgress(props: Prop[], rows: Row[], hidden: Set<string> = new Set()) {
   const sp = props.find((p) => p.type === "status");
   if (!sp) return null;
   const mp = props.find((p) => p.type === "select" && /^modules?$/i.test(p.name.trim())) ?? props.find((p) => p.type === "select");
-  const due = props.find((p) => p.type === "date" && /^due/i.test(p.name.trim()));
+  const due = props.find((p) => p.type === "date" && /^due/i.test(p.name.trim()) && !hidden.has(p.id));
   const state = (r: Row) => {
     const o = sp.options.find((x) => x.id === r.props?.[sp.id]);
     if (!o) return "open";
@@ -34,9 +35,9 @@ export function tableProgress(props: Prop[], rows: Row[]) {
   return {
     ...tally(rows),
     /** Rows per status option, in option order, cancelled included. */
-    byStatus: sp.options.map((o) => ({ id: o.id, name: o.name, count: rows.filter((r) => r.props?.[sp.id] === o.id).length, cancelled: isCancelled(o.name) })),
+    byStatus: (hidden.has(sp.id) ? [] : sp.options).map((o) => ({ id: o.id, name: o.name, count: rows.filter((r) => r.props?.[sp.id] === o.id).length, cancelled: isCancelled(o.name) })),
     /** One tally per module, with its latest due date (dates are "YYYY-MM-DD", so they sort as text). */
-    modules: (mp?.options ?? []).map((o) => {
+    modules: (hidden.has(sp.id) || hidden.has(mp?.id ?? "") ? [] : (mp?.options ?? [])).map((o) => {
       const rs = rows.filter((r) => r.props?.[mp!.id] === o.id);
       const dues = due ? rs.map((r) => r.props?.[due.id]).filter((d): d is string => typeof d === "string").map((d) => d.slice(0, 10)).sort() : [];
       return { id: o.id, name: o.name, ...tally(rs), dueDate: dues.at(-1) ?? null };

@@ -29,8 +29,9 @@ import {
 import { useRouter } from "next/navigation";
 import type { UserLocale } from "@/lib/format";
 import { useTranslations } from "next-intl";
-import { forwardRef, useContext, useMemo, type ReactNode } from "react";
+import { forwardRef, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { HostPageContext } from "./components/ComponentBlock";
+import { fileStorage } from "@/server/file-move-actions";
 import { inlineTableToPage, pageToInlineTable } from "@/server/linked-view-actions";
 import { proofHref } from "@/lib/proof";
 import { formatKeys, isMac } from "@/lib/shortcuts";
@@ -38,6 +39,11 @@ import { Kbd } from "@/components/ui/Kbd";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { driveSaveOn, KIND_LABEL, openNewGoogleFile, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { openSend } from "@/components/share/SendDialog";
+import { openCopyToApp, openMoveToDrive } from "@/components/drive/FileMoveMenu";
+import { setPreviewPictures, usePreviewPictures } from "@/components/drive/pictures";
+import { useGoogleConnected } from "@/components/drive/google-connected";
+import { ownFileId } from "./blocks/fileBlock";
+import { CHANGE_FOLDER_EVENT } from "@/lib/drive";
 import { CATALOGUE } from "@/lib/components";
 import { COMMENT_BLOCK_EVENT } from "./CommentsButton";
 import { OPEN_GALLERY_EVENT, SAVE_COMPONENT_EVENT } from "./components/Gallery";
@@ -50,6 +56,7 @@ import { DEFAULT_GRAPH } from "@/lib/calc/graph";
 import { calcBlocksOf } from "./calc/store";
 import { tableSeed, type SimpleTableContent } from "@/lib/simple-table";
 import { uuid } from "@/lib/uuid";
+import { useCopy } from "@/lib/use-copy";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
 
@@ -657,6 +664,31 @@ function CommentItem() {
   );
 }
 
+/**
+ * "Move to Drive" for an uploaded image, or "Copy to app" once its bytes are in Drive (GW-13). The block doesn't change either
+ * way: the file route serves it from wherever it is.
+ */
+function MoveImageItem() {
+  const t = useTranslations("drive.move");
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  const pageId = useContext(HostPageContext);
+  const connected = useGoogleConnected();
+  const fileId = block?.type === "image" && connected && editor.isEditable ? ownFileId((block.props as { url?: string }).url ?? "") : null;
+  const [where, setWhere] = useState<{ id: string; storage: "app" | "drive"; size: number } | null>(null);
+  useEffect(() => {
+    if (fileId) void fileStorage(fileId).then((r) => r.ok && setWhere({ id: fileId, ...r.data }));
+  }, [fileId]);
+  if (!fileId || where?.id !== fileId) return null;
+  const inDrive = where.storage === "drive";
+  return (
+    <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => (inDrive ? openCopyToApp({ fileId, size: where.size }) : openMoveToDrive({ fileId, pageId }))}>
+      {inDrive ? t("copyToApp") : t("moveToDrive")}
+    </Components.Generic.Menu.Item>
+  );
+}
+
 /** Save as component: the selected blocks when this one is among them, else just this block (the gallery opens the dialog). */
 function SaveComponentItem() {
   const t = useTranslations("editor.blockMenu");
@@ -679,6 +711,7 @@ function SaveComponentItem() {
 
 /** "Send this block…" (the Send dialog, src/components/share/SendDialog.tsx) and "Copy link to block" (/p/<id>#<block>). */
 function SendBlockItems() {
+  const copy = useCopy();
   const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
@@ -694,7 +727,7 @@ function SendBlockItems() {
       <Components.Generic.Menu.Item
         className="bn-menu-item"
         onClick={() => {
-          void navigator.clipboard.writeText(link());
+          void copy(link());
           history.replaceState(null, "", `#${block.id}`);
         }}
       >
@@ -711,6 +744,35 @@ const WithKbd = ({ label, keys }: { label: string; keys: string }) => (
     <Kbd>{formatKeys(keys, isMac())}</Kbd>
   </span>
 );
+
+/** The Drive blocks' own toggles: a folder's toolbar (GW-8, saved on the block) and my previews as pictures (GW-9). */
+function DriveItems() {
+  const t = useTranslations("editor.blockMenu");
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  const pictures = usePreviewPictures();
+  if (!block || !editor.isEditable || !(block.props as { linkId?: string }).linkId) return null;
+  if (block.type === "drive_folder") {
+    const shown = (block.props as { show_toolbar?: boolean }).show_toolbar !== false;
+    return (
+      <>
+        <Components.Generic.Menu.Item className="bn-menu-item" onClick={() => window.dispatchEvent(new CustomEvent(CHANGE_FOLDER_EVENT, { detail: block.id }))}>
+          {t("changeFolder")}
+        </Components.Generic.Menu.Item>
+        <Components.Generic.Menu.Item className="bn-menu-item" checked={shown} onClick={() => editor.updateBlock(block, { props: { show_toolbar: !shown } })}>
+          {t("showToolbar")}
+        </Components.Generic.Menu.Item>
+      </>
+    );
+  }
+  if (block.type !== "drive_file" || (block.props as { display?: string }).display !== "preview") return null;
+  return (
+    <Components.Generic.Menu.Item className="bn-menu-item" checked={pictures} onClick={() => setPreviewPictures(!pictures)}>
+      {t("previewPictures")}
+    </Components.Generic.Menu.Item>
+  );
+}
 
 function DuplicateItem() {
   const t = useTranslations("editor.blockMenu");
@@ -777,9 +839,11 @@ export function PbsDragHandleMenu() {
       <TableToDatabaseItem />
       <TablePageItem />
       <CommentItem />
+      <DriveItems />
       <DuplicateItem />
       <MoveItems />
       <SendBlockItems />
+      <MoveImageItem />
       <SaveComponentItem />
       <ComponentsContext.Provider value={colors}>
         <BlockColorsItem>{t("colors")}</BlockColorsItem>

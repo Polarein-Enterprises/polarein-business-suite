@@ -9,6 +9,7 @@ import { z } from "zod";
 import { atLeast } from "../../lib/access";
 import { canShareWithClients, readSecurity } from "../../lib/org-security";
 import { db, schema } from "../db";
+import { rehome } from "../page-tree";
 import { emailFor } from "../email-for";
 import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type Q, type User } from "./core";
 
@@ -61,7 +62,12 @@ export const CLIENT_SHARE_DEFAULTS = { includeActionItems: true, includeNotes: f
 /** Makes a client share for a guest account: view level (or less if the organisation's cap is lower), default scope. Keeps an existing share. */
 export async function ensureClientShare(tx: Q, user: User, meetingId: string, guestId: string) {
   const [ex] = await tx.select({ id: pageShares.id }).from(pageShares).where(and(eq(pageShares.pageId, meetingId), eq(pageShares.userId, guestId)));
-  if (ex) return ex.id;
+  if (ex) {
+    // A share made before they were a guest opens nothing: adding them again shares it with the client defaults.
+    const row = { isGuest: true, ...CLIENT_SHARE_DEFAULTS };
+    await tx.insert(meetingShareScopes).values({ meetingId, shareId: ex.id, createdBy: user.id, ...row }).onConflictDoUpdate({ target: meetingShareScopes.shareId, set: row, setWhere: eq(meetingShareScopes.isGuest, false) });
+    return ex.id;
+  }
   const [share] = await tx.insert(pageShares).values({ pageId: meetingId, userId: guestId, level: "view", createdBy: user.id }).returning({ id: pageShares.id });
   await tx.insert(meetingShareScopes).values({ meetingId, shareId: share.id, createdBy: user.id, isGuest: true, ...CLIENT_SHARE_DEFAULTS });
   return share.id;
@@ -161,8 +167,8 @@ export async function transferOwnership(user: User, meetingId: string, toUserId:
   const [target] = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.id, to), eq(users.workspaceId, user.workspaceId), eq(users.active, true), isNull(users.removedAt), ne(users.role, "guest")));
   if (!target) throw new MeetingError("VALIDATION", "Pick a member of this organisation. Clients can't own a meeting.");
   await db.transaction(async (tx) => {
+    await rehome(tx, { workspaceId: user.workspaceId, pageId: meetingId, home: { ownerId: to } });
     await tx.update(meetings).set({ ownerUserId: to, updatedAt: new Date() }).where(eq(meetings.id, meetingId));
-    await tx.update(pages).set({ ownerId: to }).where(eq(pages.id, meetingId));
     await tx.delete(pageShares).where(and(eq(pageShares.pageId, meetingId), eq(pageShares.userId, to)));
     const mk = (u: { id: string; name: string }, role: AttendeeRole) => ({ meetingId, userId: u.id, displayName: u.name.slice(0, 80) || "Member", role, addedBy: user.id });
     await tx.insert(meetingAttendees).values([mk(target, "host"), mk(user, "host")]).onConflictDoNothing();

@@ -7,6 +7,7 @@
  * row, so a retry after a crash or timeout can never double-insert (a 409 becomes a patch). Failures back off 30 s, 2 min,
  * 10 min, then every 30 min, six tries, then "error". Nothing is ever written to a personal calendar; bodies carry no guests.
  */
+import { refusalDigest } from "../../lib/refusal";
 import { audienceOf, hiddenForAudience } from "../hidden-props";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { applyView, type ViewCtx } from "../../lib/views/apply";
@@ -188,7 +189,8 @@ async function recordSuccess(item: PushItem, s: PushSource, status: "synced" | "
 export async function pushRowToGoogle(sourceId: string, rowId: string, d?: PushDeps): Promise<PushResult> {
   const [s] = await db.select().from(calendarSources).where(eq(calendarSources.id, sourceId));
   if (!s) return "stopped";
-  const removing = !s.pushEnabled || !!s.deletedAt;
+  // A table in Trash or deleted for good takes its events with it (PRD logic 14): other people read this calendar.
+  const removing = !s.pushEnabled || !!s.deletedAt || !(await db.select({ id: pages.id }).from(pages).where(and(eq(pages.id, s.tableId), isNull(pages.deletedAt)))).length;
   if (!removing && (s.status === "broken" || s.pushStatus === "paused")) return "stopped";
   let [item] = await db.select().from(calendarPushItems).where(and(eq(calendarPushItems.sourceId, s.id), eq(calendarPushItems.rowId, rowId)));
   const calId = item?.pushCalendarId ?? s.pushCalendarId;
@@ -279,6 +281,7 @@ export async function drainPushQueue(opts: { fresh?: boolean; pushCalendarId?: s
         ${opts.fresh ? sql`and attempts = 0` : sql``}
         ${opts.pushCalendarId ? sql`and push_calendar_id = ${opts.pushCalendarId}` : sql``}
         ${d?.workspaceId ? sql`and source_id in (select id from calendar_sources where workspace_id = ${d.workspaceId})` : sql``}
+        and source_id in (select s.id from calendar_sources s where ${standing})
       order by updated_at limit ${opts.limit ?? 200} for update skip locked)
     returning source_id, row_id`);
   const results: Record<string, number> = {};
@@ -311,18 +314,49 @@ export const sweepPushQueue = (d?: PushDeps) => drainPushQueue({ limit: 500 }, d
 export const PICKUP_DELAY_MS = 20_000;
 const OVERLAP_MS = 10_000;
 
+const TRASHED = "The table is in Trash";
+
+/**
+ * What a change of single rows doesn't show: a pushed table that went to Trash or is gone (its events are removed), one that
+ * came back (they are pushed again), and rows deleted for good, which no longer have a page to have changed.
+ */
+/** For a query over calendar_sources s: its organisation isn't being deleted. */
+const standing = sql`not exists (select 1 from workspaces w where w.id = s.workspace_id and w.deleted_at is not null)`;
+
+async function followTables(d?: PushDeps) {
+  // An organisation being deleted is left alone (D-2).
+  const mine = d?.workspaceId ? sql`and s.workspace_id = ${d.workspaceId} and ${standing}` : sql`and ${standing}`;
+  const gone = sql`not exists (select 1 from pages t where t.id = s.table_id and t.deleted_at is null)`;
+  await db.execute(sql`
+    update calendar_push_items i set status = 'pending', attempts = 0, next_attempt_at = null, last_error = null, updated_at = now()
+    from calendar_sources s
+    where i.source_id = s.id and i.status = 'synced' and s.push_enabled and s.deleted_at is null ${mine}
+      and (${gone} or not exists (select 1 from pages p where p.id = i.row_id))`);
+  await db.execute(sql`update calendar_sources s set push_status = 'paused', push_status_reason = ${TRASHED}, updated_at = now() where s.push_enabled and s.deleted_at is null and s.push_status in ('active', 'backfilling') and ${gone} ${mine}`);
+  const back = await db.execute<{ id: string }>(sql`
+    update calendar_sources s set push_status = 'backfilling', push_status_reason = null,
+      status = case when s.status_reason like 'The table %' then 'ok' else s.status end,
+      status_reason = case when s.status_reason like 'The table %' then null else s.status_reason end, updated_at = now()
+    where s.push_enabled and s.deleted_at is null and s.push_status = 'paused' and s.push_status_reason like 'The table %' and not (${gone}) ${mine}
+    returning s.id`);
+  // Also the ones a repair left backfilling (rows.ts syncStatus).
+  const waiting = await db.execute<{ id: string }>(sql`select s.id from calendar_sources s where s.push_enabled and s.deleted_at is null and s.push_status = 'backfilling' ${mine}`);
+  for (const id of new Set([...back, ...waiting].map((r) => r.id))) await runPushBackfill(id, d);
+}
+
 /**
  * Rows of pushed tables that changed (edited, trashed or restored) in (since, now - 20 s] become pending items. The delay is the
  * PRD's debounce: typing a title makes one push. Returns the `since` for the next call.
  */
 export async function pickUpChanges(since: Date, d?: PushDeps): Promise<{ queued: number; next: Date }> {
+  await followTables(d);
   const upper = new Date(nowOf(d).getTime() - PICKUP_DELAY_MS);
   const rows = await db.execute<{ source_id: string; row_id: string; push_calendar_id: string }>(sql`
     insert into calendar_push_items (source_id, row_id, push_calendar_id, google_event_id)
     select s.id, p.id, s.push_calendar_id, encode(sha256((s.id::text || ':' || p.id::text)::bytea), 'hex')
     from calendar_sources s
     join pages p on p.parent_id = s.table_id
-    where ${d?.workspaceId ? sql`s.workspace_id = ${d.workspaceId} and` : sql``} s.push_enabled and s.deleted_at is null and s.push_calendar_id is not null and s.push_status in ('active', 'backfilling')
+    where ${d?.workspaceId ? sql`s.workspace_id = ${d.workspaceId} and` : sql``} s.push_enabled and s.deleted_at is null and s.push_calendar_id is not null and s.push_status in ('active', 'backfilling') and ${standing}
       and greatest(p.updated_at, coalesce(p.deleted_at, 'epoch'::timestamptz)) > ${since.toISOString()}::timestamptz
       and greatest(p.updated_at, coalesce(p.deleted_at, 'epoch'::timestamptz)) <= ${upper.toISOString()}::timestamptz
       and (p.props ? s.date_field_id::text or p.computed ? s.date_field_id::text
@@ -432,7 +466,8 @@ export async function reconcilePushCalendar(pushCalendarId: string, d?: PushDeps
     }
     const data = await readSource(s, item.rowId);
     const want = data.rows[0] ? await payloadFor(s, cal, data, data.rows[0], d) : null;
-    if (want && !eventMatches(g, want.body, zonedToUtc)) {
+    // No event wanted any more (the row was deleted for good, or lost its date while nothing was listening): the push removes it.
+    if (want ? !eventMatches(g, want.body, zonedToUtc) : !data.broken) {
       out.fixed++;
       redo.push(item.id);
     }
@@ -509,7 +544,9 @@ export async function applySourcePush(s: PushSource, patch: SourcePushPatch, act
   if (modeChanged) await db.update(calendarPushItems).set({ status: "pending", attempts: 0, nextAttemptAt: null, payloadHash: null, updatedAt: nowOf(d) }).where(and(eq(calendarPushItems.sourceId, s.id), inArray(calendarPushItems.status, ["synced", "error"])));
   return runPushBackfill(next.id, d);
 }
-export class PushError extends Error {}
+export class PushError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
+}
 
 export type PushStatusView = {
   pushStatus: string; reason: string | null; calendarName: string | null; synced: number; waiting: number; failed: number; oldestWaiting: string | null; lastRunAt: string | null;

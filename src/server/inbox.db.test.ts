@@ -43,7 +43,6 @@ test("inbox: listInbox keeps the old rows, counts, read, unread, archive, review
   const { db, sql: s, A, root, alice, bob, carol, guest, P } = w;
   const { notify } = await import("./notify");
   const I = req(`${process.cwd()}/src/server/inbox-actions.ts`) as typeof import("./inbox-actions");
-  const E = req(`${process.cwd()}/src/server/editor-actions.ts`) as typeof import("./editor-actions");
   const S = await import("./notify/stream");
   try {
     // bob: 3 folded assignments, a review request, a mention, and an old-style row (no category, no params)
@@ -53,13 +52,7 @@ test("inbox: listInbox keeps the old rows, counts, read, unread, archive, review
     await db.insert(notifications).values({ workspaceId: A.id, userId: bob.id, actorId: alice.id, pageId: P.id, kind: "sent_to_you", sourceId: "old:1", detail: { message: "hi" } });
 
     me = bob;
-    const inbox = await I.listInbox();
-    const old = await E.listNotifications();
-    assert.equal(inbox.length, old.length);
-    for (const r of old) {
-      const x = inbox.find((i) => i.id === r.id)!;
-      assert.deepEqual(Object.fromEntries(Object.keys(r).map((k) => [k, (x as Record<string, unknown>)[k]])), r, "every old field is unchanged");
-    }
+    const inbox = (await I.listInbox()).items;
     const by = (c: string) => inbox.filter((i) => i.category === c);
     assert.equal(by("assignment").length, 1, "three assignments fold into one row");
     assert.equal(by("assignment")[0].groupCount, 3);
@@ -77,7 +70,7 @@ test("inbox: listInbox keeps the old rows, counts, read, unread, archive, review
     await I.archiveNotifications(ids);
     assert.equal((await db.select().from(notifications).where(eq(notifications.userId, bob.id))).filter((r) => r.readAt || r.archivedAt).length, 0);
     assert.equal(await I.getUnreadCount(), 0);
-    assert.deepEqual(await I.listInbox(), []);
+    assert.deepEqual((await I.listInbox()).items, []);
 
     // read, unread, archive
     me = bob;
@@ -90,7 +83,7 @@ test("inbox: listInbox keeps the old rows, counts, read, unread, archive, review
     assert.ok(a.archivedAt && a.readAt, "archiving also reads");
     assert.equal(await I.getUnreadCount(), 3);
     await I.archiveNotifications([legacy.id], false);
-    assert.equal((await I.listInbox()).find((i) => i.id === legacy.id)!.archivedAt, null);
+    assert.equal((await I.listInbox()).items.find((i) => i.id === legacy.id)!.archivedAt, null);
     await I.markNotificationsRead(null);
     assert.equal(await I.getUnreadCount(), 0);
 
@@ -100,10 +93,10 @@ test("inbox: listInbox keeps the old rows, counts, read, unread, archive, review
     await assert.rejects(() => I.completeReview(review.id, "approved"), (e: unknown) => (e as { code?: string }).code === "NOT_FOUND");
     me = bob;
     assert.deepEqual(await I.completeReview(review.id, "approved"), { reviewState: "approved" });
-    assert.equal((await I.listInbox()).find((i) => i.id === review.id)!.reviewState, "approved");
+    assert.equal((await I.listInbox()).items.find((i) => i.id === review.id)!.reviewState, "approved");
     await assert.rejects(() => I.completeReview(review.id, "approved"), (e: unknown) => (e as { code?: string }).code === "NOT_FOUND");
     me = alice;
-    const back = (await I.listInbox()).find((i) => i.category === "review")!;
+    const back = (await I.listInbox()).items.find((i) => i.category === "review")!;
     assert.equal(back.params.event, "review.completed");
     assert.equal(back.params.outcome, "approved");
     assert.equal(back.reviewState, null);
@@ -116,7 +109,7 @@ test("inbox: listInbox keeps the old rows, counts, read, unread, archive, review
       { workspaceId: A.id, userId: guest.id, actorId: alice.id, pageId: P.id, kind: "mention", sourceId: "g:2" },
     ]);
     me = guest;
-    assert.deepEqual((await I.listInbox()).map((i) => i.pageId), [Q.id]);
+    assert.deepEqual((await I.listInbox()).items.map((i) => i.pageId), [Q.id]);
     assert.equal(await I.getUnreadCount(), 1);
 
     // the live channel: a change of my rows reaches my subscriber, and only mine

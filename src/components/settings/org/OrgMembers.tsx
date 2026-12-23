@@ -13,10 +13,11 @@ import { itemClass, menuClass } from "@/components/database/AddMenu";
 import { PersonPanel } from "@/components/people/PersonPanel";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { fieldClass } from "@/components/ui/Input";
 import { IconChevronDown, IconMore } from "@/components/ui/icons";
 import { chevTrigger, cx } from "@/components/ui/cx";
 import { ORG_ROLES, type OrgRole } from "@/lib/org";
-import { removeMember, setMemberActive, setMemberRole } from "@/server/org-actions";
+import { removeMember, restoreMember, setMemberActive, setMemberRole } from "@/server/org-actions";
 import type { OrgPerson } from "@/server/org";
 import { TeamChip } from "./TeamChip";
 import { Switch } from "@/components/ui/Switch";
@@ -39,6 +40,8 @@ export function OrgMembers({
   meRole,
   orgName,
   onMakeOwner,
+  removed = [],
+  teamspaces = [],
 }: {
   people: OrgPerson[];
   /** The Guests tab: guests with their teamspaces; otherwise owners, admins and members. */
@@ -51,6 +54,9 @@ export function OrgMembers({
   orgName: string;
   /** ⋯ ▸ Make owner (owners only); the item is hidden without it. */
   onMakeOwner?: (person: OrgPerson) => void;
+  /** Removed people (admins only) and the teamspaces a leaver's My pages can move to. */
+  removed?: { id: string; name: string; email: string; role: OrgRole }[];
+  teamspaces?: { id: string; name: string }[];
 }) {
   const t = useTranslations("settings.org_members");
   const ts = useTranslations("settings");
@@ -59,6 +65,7 @@ export function OrgMembers({
   const [pending, start] = useTransition();
   const [opened, setOpened] = useState<OrgPerson | null>(null);
   const [removing, setRemoving] = useState<OrgPerson | null>(null);
+  const [moveTo, setMoveTo] = useState("");
   const [demoting, setDemoting] = useState<OrgRole | null>(null);
   const [showDeactivated, setShowDeactivated] = useState(false);
 
@@ -98,7 +105,7 @@ export function OrgMembers({
       ) : null}
 
       {shown.length ? (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full min-w-[560px] border-collapse text-sm" aria-busy={pending || undefined}>
             <thead>
               <tr className="border-b border-line">
@@ -202,7 +209,7 @@ export function OrgMembers({
                                 </>
                               )}
                               <DM.Separator className="my-1 h-px bg-line" />
-                              <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => setRemoving(p)}>
+                              <DM.Item className={cx(itemClass, "text-danger-ink data-[highlighted]:text-danger-ink")} onSelect={() => (setMoveTo(""), setRemoving(p))}>
                                 {t("removeFromOrganisation")}
                               </DM.Item>
                             </ItemMenu>
@@ -224,6 +231,25 @@ export function OrgMembers({
         </p>
       )}
 
+      {canManage && removed.some((p) => (p.role === "guest") === guests) ? (
+        <section className="flex flex-col gap-1">
+          <h2 className="text-sm font-medium text-ink-2">{t("removedPeople")}</h2>
+          <ul className="flex flex-col divide-y divide-line-faint">
+            {removed
+              .filter((p) => (p.role === "guest") === guests && (!needle || `${p.name} ${p.email}`.toLowerCase().includes(needle)))
+              .map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-ink">
+                    {p.name} <span className="text-ink-3">{p.email}</span>
+                  </span>
+                  <Button variant="ghost" size="sm" className="max-[767px]:h-11" disabled={pending} onClick={() => act(() => restoreMember(p.id))}>
+                    {t("restore")}
+                  </Button>
+                </li>
+              ))}
+          </ul>
+        </section>
+      ) : null}
       {removing ? (
         <Dialog
           open
@@ -235,12 +261,26 @@ export function OrgMembers({
               <Button variant="ghost" onClick={() => setRemoving(null)}>
                 {t("cancel")}
               </Button>
-              <Button variant="danger" disabled={pending} onClick={() => act(() => removeMember(removing.id), () => setRemoving(null))}>
+              <Button variant="danger" disabled={pending} onClick={() => act(() => removeMember(removing.id, moveTo || null), () => setRemoving(null))}>
                 {t("remove")}
               </Button>
             </>
           }
-        />
+        >
+          {teamspaces.length ? (
+            <label className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+              {t("movePagesTo")}
+              <select value={moveTo} onChange={(e) => setMoveTo(e.target.value)} className={cx(fieldClass, "border-line-input h-11 w-auto px-2.5 text-base min-[768px]:h-8 min-[768px]:text-sm")}>
+                <option value="">{t("movePagesNone")}</option>
+                {teamspaces.map((tm) => (
+                  <option key={tm.id} value={tm.id}>
+                    {tm.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </Dialog>
       ) : null}
       {demoting ? (
         <Dialog

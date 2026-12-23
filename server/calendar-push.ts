@@ -5,7 +5,7 @@
  * An error in a tick is logged and never reaches collab. The logic is in src/server/calendar/push.ts.
  */
 import * as Sentry from "@sentry/node";
-import { and, eq, isNull, or, lt } from "drizzle-orm";
+import { and, eq, isNull, or, lt, sql } from "drizzle-orm";
 import { db, schema } from "../src/server/db";
 import { workspaceMeta } from "../src/server/meetings/core";
 import { drainPushQueue, pickUpChanges, reconcilePushCalendar, sweepPushQueue, type PushDeps } from "../src/server/calendar/push";
@@ -34,13 +34,14 @@ export function createPushLoop(deps: PushDeps = {}) {
   /** One calendar per tick: never checked, or not for 23 hours and it is night in the workspace. */
   async function nightly() {
     const t = now();
-    const due = await db.select().from(schema.calendarPushCalendars).where(and(isNull(schema.calendarPushCalendars.deletedAt), deps.workspaceId ? eq(schema.calendarPushCalendars.workspaceId, deps.workspaceId) : undefined, eq(schema.calendarPushCalendars.status, "active"), or(isNull(schema.calendarPushCalendars.lastReconciledAt), lt(schema.calendarPushCalendars.lastReconciledAt, new Date(t.getTime() - 23 * 3600_000)))));
+    const due = await db.select().from(schema.calendarPushCalendars).where(and(isNull(schema.calendarPushCalendars.deletedAt), deps.workspaceId ? eq(schema.calendarPushCalendars.workspaceId, deps.workspaceId) : undefined, eq(schema.calendarPushCalendars.status, "active"), sql`exists (select 1 from workspaces w where w.id = ${schema.calendarPushCalendars.workspaceId} and w.deleted_at is null)`, or(isNull(schema.calendarPushCalendars.lastReconciledAt), lt(schema.calendarPushCalendars.lastReconciledAt, new Date(t.getTime() - 23 * 3600_000)))));
     for (const cal of due) {
       if (cal.lastReconciledAt) {
         const tz = (await workspaceMeta(cal.workspaceId)).timeZone;
         const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(t));
         if (!NIGHT_HOURS.includes(hour)) continue;
       }
+      await (await import("../src/server/calendar/push-calendars")).reconcilePushAcl(cal.id, { ...deps, google: { backoffMs: (await import("../src/server/calendar/google")).BACKOFF_MS, ...deps?.google } }).catch((e) => console.error("[calendar-push] sharing", e instanceof Error ? e.message : e));
       await reconcilePushCalendar(cal.id, deps);
       return;
     }

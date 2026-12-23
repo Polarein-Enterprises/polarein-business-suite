@@ -22,6 +22,8 @@ import { parseQuickAdd, parseQuickDate } from "@/lib/calendar/quick-add";
 import { CALENDAR_COMMANDS, GO_TO_DATE_PREFIX, calendarDateHref, dateCommandLabel, describeWhen } from "@/components/calendar/palette-commands";
 import type { NewItemDraft } from "@/lib/calendar/contracts";
 import { CHOICES } from "@/lib/appearance";
+import { mayLeave } from "@/lib/leave-guard";
+import { SAY_EVENT, type Said } from "@/lib/say";
 import type { SearchHit } from "@/lib/search";
 import { formatKeys, isMac, keysOf, PALETTE_EVENT, shortcutFor, SHORTCUTS_EVENT, type ShortcutId } from "@/lib/shortcuts";
 import { openSend } from "@/components/share/SendDialog";
@@ -34,6 +36,7 @@ import { IconButton } from "@/components/ui/Button";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconCalendar, IconQuestion, IconSearch, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { useCopy } from "@/lib/use-copy";
 
 /** `english` is what was always typed to find it; `label` is what is drawn. */
 type Command = { id: string; label: string; english?: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void; keepOpen?: boolean };
@@ -44,6 +47,7 @@ const PAGE_RE = /^\/p\/([0-9a-f-]{36})(?:\/|$)/;
 const html = () => document.documentElement;
 
 export function CommandPalette() {
+  const copy = useCopy();
   const router = useRouter();
   const t = useTranslations("shell.palette");
   const loc = useUserLocale();
@@ -58,11 +62,20 @@ export function CommandPalette() {
   const [active, setActive] = useState(0);
   const [queued, setQueued] = useState<{ newTab: boolean } | null>(null);
   const toast = useUndo(2500);
+  const said = useUndo(); // other menus' messages: long enough to reach Undo
+  const sayIt = useEffectEvent((e: Event) => {
+    const { text, undo } = (e as CustomEvent<Said>).detail;
+    said.show(text, undo);
+  });
+  useEffect(() => {
+    window.addEventListener(SAY_EVENT, sayIt);
+    return () => window.removeEventListener(SAY_EVENT, sayIt);
+  }, []);
   // The calendar part of the palette: null for guests (and until the answer arrives), else the zone typed times are read in.
   const [cal, setCal] = useState<{ zone: string } | null>(null);
   const commandMode = q.startsWith(">");
 
-  const go = (href: string) => router.push(href);
+  const go = (href: string) => void (mayLeave() && router.push(href));
   const make = async (kind: "page" | "table") => {
     const r = kind === "page" ? await createPage({}) : await createDatabase({ template: "blank" });
     if (!r.ok) return toast.show(r.error);
@@ -82,10 +95,7 @@ export function CommandPalette() {
     void setUi("ui.theme", list[(i + 1) % list.length][0]);
   };
   const copyLink = () =>
-    void navigator.clipboard.writeText(location.origin + location.pathname).then(
-      () => toast.show(t("linkCopied")),
-      () => toast.show(t("copyFailed")),
-    );
+    void copy(location.origin + location.pathname).then((ok) => toast.show(ok ? t("linkCopied") : t("copyFailed")));
   const parent = () => {
     const links = document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Breadcrumb"] a');
     const href = links[links.length - 1]?.getAttribute("href");
@@ -345,6 +355,7 @@ export function CommandPalette() {
       </RD.Root>
       <ShortcutSheet />
       <UndoStatus status={toast.status} toast />
+      <UndoStatus status={said.status} toast />
     </>
   );
 }

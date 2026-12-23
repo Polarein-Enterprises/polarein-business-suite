@@ -6,6 +6,9 @@
  * (src/server/table-engine.ts) and returns them as `rows: [{id, computed}]`.
  * ponytail: last writer wins per cell (and per options list). Realtime co-editing of rows comes with TB-15.
  */
+import { ownSentence } from "@/lib/refusal";
+import { checkRules } from "./automations/rules";
+import { isClient } from "@/lib/access";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
@@ -17,6 +20,7 @@ import { uniquePropName } from "@/lib/props/names";
 import { defaultOptions, descriptionSchema, parseConfig, REGISTRY, rollupFn, rollupFnsFor } from "@/lib/props/registry";
 import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { ACTOR_TYPES } from "@/lib/props/more";
+import { copyFileRows, linkedFiles, relinkValue } from "./file-rows";
 import { bindActor } from "./more-types";
 import type { PropConfig } from "@/lib/props/types";
 import { render as renderFormula } from "@/lib/formula";
@@ -24,18 +28,25 @@ import { PAYROLL_MONTHS_META } from "@/lib/templates/salary";
 import { canBeTemplatePart, canBeTitle, parseTemplate, planSwap, primaryOf, swapColumns, swapRow, titleConfigSchema, type TitleConfig } from "@/lib/title";
 import { CALC_LABEL, defaultSpec, readViewSpec } from "@/lib/views/spec";
 import { pinViewDates } from "@/lib/views/workload";
-import { db, schema } from "./db";
-import { getDatabase, getProps, listTemplates, workspacePeople } from "./databases";
-import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema } from "./pages";
-import { propForCell, propForSchema, refuseHiddenReads } from "./prop-access";
+import { crossOrg, db, schema } from "./db";
+import { getDatabase, getProps, getVisibleProps, listTemplates, workspacePeople } from "./databases";
+import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema, openPageIds, pageAccess } from "./pages";
+import { keepTitlesSafe, propForCell, propForSchema, refuseHidden, refuseHiddenReads } from "./prop-access";
 import { withoutOutsiders } from "./outsiders";
-import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
-import { hiddenPropIds } from "./hidden-props";
+import { impactToken, propImpactFor, requireImpactConfirmed } from "./prop-impact";
+import { countMcpWriters, listApiConsumersForTable } from "./api/consumers";
+import { AUDIENCES, hiddenForAudience, hiddenPropIds, keepHidden, withoutHidden } from "./hidden-props";
+import { followAsCreator } from "./notify/events";
 import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } from "./relations";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
+import { addLateCells, saveVersion } from "./table-versions";
+import { requireColumnRoom } from "./table-limits";
+import { keepFilterType } from "./filter-types";
 import { readLibrary, stampOptions } from "./workspace-options";
-import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, loadProps, narrowerAccess, nextRowNumbers, planPeopleRows, previewFormula, reachableProps, recompute, relatedOf, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify } from "./table-engine";
+import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, isBigTable, loadProps, lockRows, narrowerAccess, nextRowNumbers, planPeopleRows, previewFormula, reachableProps, recompute, relatedOf, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify, sameTypes } from "./table-engine";
+import { addWork, changeColumns, recomputeColumns, retryWork, settleTable, writeRetyped } from "./table-work";
+import { homeUnder } from "./page-tree";
 
 const { pages, databaseProps, databaseViews, dbTemplates, pageShares, teamspaces, teamspaceMembers, users } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -62,6 +73,8 @@ const options = z
       name: z.string().trim().min(1, "Give the option a name.").max(100),
       color: z.enum(OPTION_COLORS),
       group: z.enum(["todo", "in_progress", "complete"]).optional(),
+      // TB-13 (10): sent on an option being deleted: cells that held it take this one instead.
+      replaceWith: z.string().max(64).optional(),
       // Creator stamps are the server's: read leniently so a round trip doesn't fail, then replaced (stampOptions).
       createdBy: z.string().nullable().optional(),
       createdAt: z.string().optional(),
@@ -97,6 +110,7 @@ function compiledConfig(type: Prop["type"], config: PropConfig | undefined, prop
     // TB-6 (2): the calculation has to suit the property (sum of text, earliest of a number: refused).
     const rel = (props as { id: string; related?: Prop[] }[]).find((p) => p.id === r.relationPropId)?.related;
     const target = rel?.find((p) => p.id === r.targetPropId);
+    if (typeof r.fn !== "string" || !Object.hasOwn(CALC_LABEL, rollupFn(r.fn))) throw new AppError("VALIDATION", "That isn't a calculation a rollup can do.");
     if (target && !rollupFnsFor(target).includes(rollupFn(r.fn))) throw new AppError("VALIDATION", `${target.name} can't be calculated as ${CALC_LABEL[r.fn].toLowerCase()}. Pick one of: ${rollupFnsFor(target).filter((f) => f !== "show_original" && f !== "show_unique").map((f) => CALC_LABEL[f].toLowerCase()).join(", ")}.`);
   }
   return parseConfig(type, c);
@@ -110,7 +124,8 @@ async function requireCrossTargets(user: CurrentUser, candidate: Parameters<type
   const rollup = candidate.type === "rollup" ? (candidate.config as PropConfig | undefined)?.rollup : undefined;
   if (rollup && rollup.targetPropId !== storedTarget && z.uuid().safeParse(rollup.targetPropId).success) {
     const related = (props as (Prop & { related?: Prop[] })[]).find((p) => p.id === rollup.relationPropId)?.related;
-    if (!related?.some((p) => p.id === rollup.targetPropId) && (await db.select({ id: databaseProps.id }).from(databaseProps).where(eq(databaseProps.id, rollup.targetPropId))).length)
+    // A column that exists but isn't the related table's, in any organisation: separated, another's would look like a deleted one.
+    if (!related?.some((p) => p.id === rollup.targetPropId) && (await crossOrg(db, (q) => q.select({ id: databaseProps.id }).from(databaseProps).where(eq(databaseProps.id, rollup.targetPropId)))).length)
       throw new AppError("VALIDATION", "That column no longer exists.");
   }
   for (const relId of crossRels(candidate as unknown as Parameters<typeof crossRels>[0], props)) {
@@ -122,7 +137,7 @@ async function requireCrossTargets(user: CurrentUser, candidate: Parameters<type
   }
 }
 
-async function assertNoCrossCycle(tx: DbTx, databaseId: string, candidate: Parameters<typeof findCrossCycle>[1]["prop"]) {
+async function assertNoCrossCycle(tx: DbTx, user: CurrentUser, databaseId: string, candidate: Parameters<typeof findCrossCycle>[1]["prop"]) {
   if (candidate.type !== "formula" && candidate.type !== "rollup") return;
   const tables = await reachableProps(tx, databaseId, [candidate]);
   const path = findCrossCycle(tables, { tableId: databaseId, prop: candidate });
@@ -133,8 +148,10 @@ async function assertNoCrossCycle(tx: DbTx, databaseId: string, candidate: Param
   }
   const ids = [...new Set(path.map((k) => k.split("/")[0]))];
   const rows = ids.length ? await tx.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, ids)) : [];
-  const names = new Map(rows.map((r) => [r.id, r.title]));
-  throw new AppError("VALIDATION", crossCycleMessage(tables, path, names, databaseId, candidate));
+  // A table the person can't open names neither itself nor its columns.
+  const open = await openPageIds(user, ids);
+  const names = new Map(rows.filter((r) => open.has(r.id)).map((r) => [r.id, r.title]));
+  throw new AppError("VALIDATION", crossCycleMessage(tables, path, names, databaseId, candidate, new Set(ids.filter((id) => !open.has(id)))));
 }
 
 async function syncRelationPartner(
@@ -212,6 +229,7 @@ async function syncRelationPartner(
 /** Saved templates for the "Table ▸" menu. A read, so it doesn't refresh anything. */
 export async function listDbTemplates() {
   const user = await getCurrentUser();
+  if (isClient(user)) return []; // 7.6: workspace templates are staff content
   return (await listTemplates(user)).map(({ createdBy, ...t }) => ({ ...t, mine: createdBy === user.id }));
 }
 
@@ -245,7 +263,9 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
 
     const t = instantiate(def);
     const props = compileAll(t.props).map((p) => ({ ...p, config: parseConfig(p.type, p.config) }));
-    return db.transaction(async (tx) => {
+    const id = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      if (v.parentId) home = await homeUnder(tx, v.parentId, home);
       const position = generateKeyBetween(await lastSiblingPosition(home, v.parentId ?? null), null);
       const [page] = await tx
         .insert(pages)
@@ -266,7 +286,7 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
         .returning({ id: pages.id });
       if (t.restricted) await tx.insert(pageShares).values({ pageId: page.id, userId: user.id, level: "full", createdBy: user.id });
       const keys = generateNKeysBetween(null, null, props.length);
-      await tx.insert(databaseProps).values(props.map((p, i) => ({ id: p.id, databasePageId: page.id, name: p.name, type: p.type, options: p.options, config: p.config, description: p.description, position: keys[i] })));
+      await tx.insert(databaseProps).values(props.map((p, i) => ({ id: p.id, databasePageId: page.id, name: p.name, type: p.type, options: p.options, config: p.config, description: p.description, hiddenFrom: p.hiddenFrom ?? [], position: keys[i] })));
       if (t.views.length) {
         const viewKeys = generateNKeysBetween(null, null, t.views.length);
         await tx.insert(databaseViews).values(
@@ -275,7 +295,13 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
       }
       if (t.rows.length) {
         const rowKeys = generateNKeysBetween(null, null, t.rows.length);
-        await tx.insert(pages).values(t.rows.map((r, i) => ({ workspaceId: user.workspaceId, ...home, parentId: page.id, title: r.title, props: r.props, position: rowKeys[i], rowNumber: i + 1, createdBy: user.id, ...touch(user) })));
+        // R34-6: rows that brought files from the template get their own rows for them.
+        const ids = t.rows.map(() => crypto.randomUUID());
+        const named = new Map<string, string>();
+        t.rows.forEach((r, i) => r.files?.forEach((file) => named.set(file, ids[i])));
+        const own = await copyFileRows(tx, user.id, user.workspaceId, [], new Map(), named);
+        await tx.insert(pages).values(t.rows.map((r, i) => ({ id: ids[i], workspaceId: user.workspaceId, ...home, parentId: page.id, title: r.title, props: relinkValue(r.props, own.map), position: rowKeys[i], rowNumber: i + 1, createdBy: user.id, ...touch(user) })));
+        await own.add();
         await recompute(tx, { id: page.id, workspaceId: user.workspaceId }, null);
       }
       if (v.template === "salary") {
@@ -336,6 +362,8 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
       }
       return page.id;
     });
+    await followAsCreator(user, id);
+    return id;
   });
 }
 
@@ -345,15 +373,18 @@ export async function addRow(databaseId: string) {
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
     const position = generateKeyBetween(await lastSiblingPosition(database, database.id), null);
-    return db.transaction(async (tx) => {
+    const id = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const [rowNumber] = await nextRowNumbers(tx, database.id, 1);
       const [row] = await tx
         .insert(pages)
-        .values({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: "", props: {}, position, rowNumber, createdBy: user.id, ...touch(user) })
+        .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, database.id, database)), parentId: database.id, title: "", props: {}, position, rowNumber, createdBy: user.id, ...touch(user) })
         .returning({ id: pages.id });
       await recompute(tx, database, [row.id]);
       return row.id;
     });
+    await followAsCreator(user, id);
+    return id;
   });
 }
 
@@ -361,7 +392,8 @@ export async function addRow(databaseId: string) {
  * Sets one cell. Null clears it. Only this cell changes, so two people editing other cells don't collide.
  * Returns the row's recomputed formula results.
  */
-export async function setCell(rowId: string, propId: string, value: unknown) {
+/** `inView`: the caller is an open view that loads its rows again itself, so the app around it isn't rendered again. */
+export async function setCell(rowId: string, propId: string, value: unknown, inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database, row } = await propForCell(user, rowId, propId);
@@ -371,10 +403,12 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
     try {
       clean = cleanValue(prop, bound.value);
     } catch (e) {
-      throw new AppError("VALIDATION", (e as Error).message);
+      throw new AppError("VALIDATION", ownSentence(e));
     }
     clean = await withoutOutsiders(user.workspaceId, prop.type, clean);
     const rows = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      await sameTypes(tx, [prop]);
       if (bound.audit) await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: row.id, action: bound.audit.action, detail: { propId: prop.id, prop: prop.name, ...bound.audit.detail } });
       await tx
         .update(pages)
@@ -386,8 +420,8 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
       return recompute(tx, database, [row.id], [prop.id]);
     });
     (await import("./analytics")).recordEdit(user.id, row.id); // 7.4: a property edit, counted once per 5-minute stretch
-    return { rows: await onlyViewable(user, rows) };
-  });
+    return { rows: await onlyViewable(user, rows), local: inView === true };
+  }, inView !== true);
 }
 
 /** New column at the end. A formula column's config carries at least its text; it is compiled here and backfilled. */
@@ -397,7 +431,13 @@ export async function addProp(databaseId: string, input: { name: string; type: P
     const v = z.object({ name: propName, type: propType.exclude(["title"]), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(input);
     const database = await requireDatabase(user, databaseId);
     requireUnlockedSchema(database);
-    return db.transaction(async (tx) => {
+    const target = (v.config as PropConfig | undefined)?.relation?.databaseId;
+    return changeColumns([database.id, ...(v.type === "relation" && target ? [target] : [])], user.workspaceId, async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      // A relation to the same table adds its other side here too.
+      const paired = v.type === "relation" && target && (v.config as PropConfig | undefined)?.relation?.pairedPropId;
+      await requireColumnRoom(tx, database.id, paired && target === database.id ? 2 : 1);
+      if (paired && target !== database.id) await requireColumnRoom(tx, target);
       const existing = await loadProps(tx, database.id);
       const id = crypto.randomUUID();
       let config = compiledConfig(v.type, v.config as PropConfig | undefined, [...existing, { id, name: v.name, type: v.type, config: {} }], id);
@@ -408,7 +448,7 @@ export async function addProp(databaseId: string, input: { name: string; type: P
       }
       const candidate = { id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null } as Parameters<typeof findCrossCycle>[1]["prop"];
       await requireCrossTargets(user, candidate, existing);
-      await assertNoCrossCycle(tx, database.id, candidate);
+      await assertNoCrossCycle(tx, user, database.id, candidate);
       const last = existing.length ? (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p : null;
       await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: v.name, type: v.type, options: defaultOptions(v.type), config, description: v.description ?? null, position: generateKeyBetween(last ?? null, null) });
       // Calendar, timeline and workload views that never chose a date column keep the one they show now, not the new one.
@@ -418,7 +458,7 @@ export async function addProp(databaseId: string, input: { name: string; type: P
         const key = before.type as "calendar" | "timeline" | "workload"; // the only types pinViewDates changes
         if (pinned !== before) await tx.update(databaseViews).set({ spec: { ...view.spec, [key]: pinned[key] } }).where(eq(databaseViews.id, view.id));
       }
-      if (v.type === "formula" || v.type === "rollup") await recompute(tx, database, null, [id]);
+      if (v.type === "formula" || v.type === "rollup") await recomputeColumns(tx, database, [id]);
       return id;
     });
   });
@@ -433,9 +473,12 @@ export async function updateProp(propId: string, patch: { name?: string; options
     const user = await getCurrentUser();
     const v = z.object({ icon: z.string().refine(isIconEmojiValue, "Pick an emoji or an icon.").nullable().optional(), name: propName.optional(), options: options.optional(), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(patch);
     const { prop, database } = await requireProp(user, propId);
+    const replace = new Map((v.options ?? []).flatMap((o) => (o.replaceWith === undefined ? [] : [[o.id, o.replaceWith] as const])));
+    if (replace.size) v.options = v.options!.filter((o) => !replace.has(o.id));
     const optionsChanged = v.options !== undefined && JSON.stringify(v.options) !== JSON.stringify(prop.options);
     if (v.name !== undefined || v.config !== undefined || v.description !== undefined || v.icon !== undefined || optionsChanged) requireUnlockedSchema(database);
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
+      await lockRows(tx, user.workspaceId);
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
       if (v.name !== undefined) set.name = v.name;
@@ -464,7 +507,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
         if (prop.config?.title) nextCfg = { ...nextCfg, title: prop.config.title }; // the property editor doesn't carry the title settings
         const candidate = { ...prop, name: v.name ?? prop.name, config: nextCfg } as Parameters<typeof findCrossCycle>[1]["prop"];
         await requireCrossTargets(user, candidate, all, (prop.config as PropConfig)?.rollup?.targetPropId);
-        await assertNoCrossCycle(tx, database.id, candidate);
+        await assertNoCrossCycle(tx, user, database.id, candidate);
         set.config = nextCfg;
       }
       // The label icon rides in config but isn't part of the property editor's config: keep it, or set / clear it.
@@ -474,6 +517,11 @@ export async function updateProp(propId: string, patch: { name?: string; options
         set.config = (icon ? { ...rest, icon } : rest) as PropConfig;
       }
       if (Object.keys(set).length) await tx.update(databaseProps).set(set).where(eq(databaseProps.id, prop.id));
+      // Search holds option names: the rows of a renamed one are touched, and the search loop reads them again (R35-12).
+      const renamed = (v.options ?? []).filter((o) => prop.options.some((was) => was.id === o.id && was.name !== o.name)).map((o) => o.id);
+      if (renamed.length)
+        await tx.execute(sql`update pages set updated_at = now() where parent_id = ${database.id} and deleted_at is null
+          and (${sql.join(renamed.map((id) => sql`jsonb_exists(case jsonb_typeof(props->${prop.id}::text) when 'array' then props->${prop.id}::text else jsonb_build_array(props->${prop.id}::text) end, ${id})`), sql` or `)})`);
       // TB-7 edge case: a renamed field rewrites the text of every formula that reads it, here or through a relation.
       if (set.name !== undefined && set.name !== prop.name)
         for (const p of await formulasMentioning(tx, prop.id)) {
@@ -483,7 +531,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
           await tableNotify(tx, p.databasePageId);
         }
       await tableNotify(tx, database.id); // 7.2.15: renames and option edits show on every open screen
-      if (set.config) await recompute(tx, database, null, [prop.id]);
+      if (set.config) await recomputeColumns(tx, database, [prop.id]);
       if (!v.options) return;
       const kept = new Set(v.options.map((o) => o.id));
       const gone = prop.options.filter((o) => !kept.has(o.id)).map((o) => o.id);
@@ -493,7 +541,8 @@ export async function updateProp(propId: string, patch: { name?: string; options
       for (const r of rows) {
         const cur = r.props?.[prop.id];
         if (cur === undefined) continue;
-        const next = Array.isArray(cur) ? cur.filter((x) => kept.has(x)) : kept.has(cur as string) ? cur : null;
+        const stays = (x: unknown) => (kept.has(x as string) ? x : kept.has(replace.get(x as string) ?? "") ? replace.get(x as string) : null);
+        const next = Array.isArray(cur) ? [...new Set(cur.map(stays).filter((x) => x !== null))] : stays(cur);
         if (JSON.stringify(next) === JSON.stringify(cur)) continue;
         const props = { ...r.props };
         if (next === null || (Array.isArray(next) && !next.length)) delete props[prop.id];
@@ -502,7 +551,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
         changed.push(r.id);
       }
       await recompute(tx, database, changed, [prop.id]);
-    });
+    }));
   });
 }
 
@@ -521,21 +570,37 @@ export async function duplicateProp(propId: string) {
     const all = await loadProps(db, database.id);
     const id = crypto.randomUUID();
     const config = prop.type === "relation" || prop.type === "formula" || prop.type === "rollup" ? parseConfig(prop.type, prop.config) : prop.config;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      await requireColumnRoom(tx, database.id);
       const last = (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p;
-      await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: uniquePropName(`${prop.name} copy`, all.map((p) => p.name)), type: prop.type, options: prop.options, config: config as PropConfig, description: prop.description, position: generateKeyBetween(last ?? null, null) });
+      await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: uniquePropName(`${prop.name} copy`, all.map((p) => p.name)), type: prop.type, options: prop.options, config: config as PropConfig, description: prop.description, hiddenFrom: prop.hiddenFrom, position: generateKeyBetween(last ?? null, null) });
       if (prop.type !== "relation" && REGISTRY[prop.type].editable) {
         await tx.execute(sql`update pages set props = props || jsonb_build_object(${id}::text, props->${prop.id}::text) where parent_id = ${database.id} and props ? ${prop.id}::text`);
       }
       await tableNotify(tx, database.id);
-      if (prop.type === "formula" || prop.type === "rollup") await recompute(tx, database, null, [id]);
+      if (prop.type === "formula" || prop.type === "rollup") await recomputeColumns(tx, database, [id]);
     });
     return id;
   });
 }
 
+const isComputed = (type: Prop["type"]) => type === "formula" || type === "rollup";
+const peopleOf = (workspaceId: string) => db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(and(eq(users.workspaceId, workspaceId), eq(users.active, true)));
+
+/** What a delete or a change to `to` would do: the dependants (TB-13) and, for a change of type, the values it would leave empty. */
+async function previewOf(user: CurrentUser, prop: Prop & { config: PropConfig }, database: { id: string }, to?: Prop["type"]) {
+  const impact = await propImpactFor(user, prop, database);
+  if (!to || to === prop.type || to === "title" || to === "relation" || prop.type === "title") return impact;
+  const cell = sql`${sql.raw(isComputed(prop.type) ? "computed" : "props")}->${prop.id}::text`;
+  const values = [...(await db.execute<{ v: unknown }>(sql`select ${cell} as v from pages where parent_id = ${database.id} and deleted_at is null order by id`))].map((r) => r.v ?? null);
+  const out = convertColumn(prop, to, values, { people: to === "person" ? await peopleOf(user.workspaceId) : [] }).values;
+  const lost = values.filter((v, i) => v !== null && v !== "" && !(Array.isArray(v) && !v.length) && !(v && typeof v === "object" && "error" in v) && (out[i] === null || out[i] === undefined)).length;
+  return lost ? { ...impact, lost } : impact;
+}
+
 /** Changes a column's type and converts every row's value (see convertColumn). Dependents (TB-13) need `confirmed`. */
-export async function changePropType(propId: string, type: Prop["type"], confirmed = false) {
+export async function changePropType(propId: string, type: Prop["type"], confirmed: boolean | string = false) {
   return run(async () => {
     const user = await getCurrentUser();
     const to = propType.parse(type);
@@ -544,26 +609,57 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
     if (prop.type === to) return;
     if (prop.type === "relation" || to === "relation") throw new AppError("VALIDATION", "A relation can't change type. Delete both sides and make a new one.");
     const primary = primaryOf(await getProps(database.id));
-    if (primary?.id === prop.id) return changePrimaryType(user, prop, database, to === "title" ? "text" : to, confirmed === true);
+    if (primary?.id === prop.id) return changePrimaryType(user, prop, database, to === "title" ? "text" : to, confirmed);
     if (to === "title") throw new AppError("VALIDATION", "Use Set as title column to make this column the title.");
-    requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
-    await db.transaction(async (tx) => {
-      const rows = await tx.select({ id: pages.id, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
-      const out = convertColumn(prop, to, rows.map((r) => r.props?.[prop.id] ?? null));
+    requireImpactConfirmed(await previewOf(user, prop, database, to), confirmed);
+    // A formula's or rollup's results are in `computed`; they become its values (TB-13 "Convert formula to value").
+    const computed = isComputed(prop.type);
+    const cell = sql`${sql.raw(computed ? "computed" : "props")}->${prop.id}::text`;
+    const people = to === "person" ? await peopleOf(user.workspaceId) : [];
+    const before = { auto: false, label: `Before changing "${prop.name}"`, field: { id: prop.id, name: prop.name } };
+    await settleTable(database.id); // an earlier change to this table finishes first
+    const read = async (q: Parameters<typeof loadProps>[0]) =>
+      [...(await q.execute<{ id: string; v: unknown }>(sql`select id, ${cell} as v from pages where parent_id = ${database.id}`))];
+    // A big table is read, and its version committed, before anyone has to wait for the lock; its values are written in pieces.
+    const early = (await isBigTable(db, database.id))
+      ? await db.transaction(async (tx) => ({ version: await saveVersion(tx, database, user.id, before), rows: await read(tx) }), { isolationLevel: "repeatable read" })
+      : null;
+    // 7.6 AC-25: a formula hidden because of what it reads stays hidden once its results are plain values.
+    const stillHidden = computed ? (await Promise.all(AUDIENCES.map(async (a) => ((await hiddenForAudience(a, user.workspaceId, database.id)).has(prop.id) ? a : null)))).filter((a) => a !== null) : [];
+    const hiddenFrom = [...new Set([...(prop.hiddenFrom ?? []), ...stillHidden])].sort();
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      if (!early) await saveVersion(tx, database, user.id, before);
+      // What changed since the early read, asked for in one statement. The version gets those cells too.
+      let rows = early?.rows ?? (await read(tx));
+      if (early) {
+        await addLateCells(tx, early.version, database.id, prop.id);
+        const changed = await tx.execute<{ id: string; v: unknown }>(sql`
+          select p.id, p.${cell} as v from pages p
+          left join jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as x(id uuid, v jsonb) on x.id = p.id
+          where p.parent_id = ${database.id} and coalesce(p.${cell}, 'null') is distinct from coalesce(x.v, 'null')`);
+        if (changed.length) {
+          const now = new Map(rows.map((r) => [r.id, r.v]));
+          for (const c of changed) now.set(c.id, c.v);
+          rows = [...now].map(([id, v]) => ({ id, v }));
+        }
+      }
+      // The results move to where values live, so the rewrite (now or in pieces) finds them.
+      if (computed)
+        await tx.execute(sql`update pages set props = coalesce(props, '{}'::jsonb) || jsonb_build_object(${prop.id}::text, computed->${prop.id}::text), computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
+      const out = convertColumn(prop, to, rows.map((r) => r.v ?? null), { people });
       // The old type's settings don't carry over (a number format stays useful for a formula, nothing else does).
       const keep = prop.config.icon ? { icon: prop.config.icon } : {};
       const config: PropConfig = to === "formula" && prop.config.number ? { ...keep, formula: { text: "", ast: null, deps: [], type: "empty", volatile: false, error: null, format: prop.config.number } } : keep;
-      await tx.update(databaseProps).set({ type: to, options: out.options, config }).where(eq(databaseProps.id, prop.id));
-      for (const [i, r] of rows.entries()) {
-        const before = r.props?.[prop.id] ?? null;
-        if (before === null && out.values[i] === null) continue;
-        const props = { ...r.props };
-        if (out.values[i] === null) delete props[prop.id];
-        else props[prop.id] = out.values[i];
-        await tx.update(pages).set({ props }).where(eq(pages.id, r.id));
+      await keepFilterType(tx, database.id, prop.id, prop.type, to);
+      await tx.update(databaseProps).set({ type: to, options: out.options, config, hiddenFrom }).where(eq(databaseProps.id, prop.id));
+      const pairs = new Map(rows.flatMap((r, i) => (r.v == null ? [] : [[JSON.stringify(r.v), [r.v, out.values[i]] as [unknown, unknown]] as const])));
+      const work = { kind: "retype" as const, prop: prop.id, to, pairs: [...pairs.values()], version: before.label };
+      if (early) await addWork(tx, database, work);
+      else if (rows.length) {
+        await writeRetyped(tx, database, work, rows.map((r) => r.id));
+        await recompute(tx, database, null, [prop.id]);
       }
-      await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
-      await recompute(tx, database, null, [prop.id]);
     });
   });
 }
@@ -571,11 +667,14 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
 type TitleSnapshot = { type: Prop["type"]; options: Prop["options"]; config: PropConfig; rows: { id: string; title: string; value: unknown }[] };
 
 /** Changes the title column's type in place (src/lib/title.ts): the names convert like any column's values; a Text target makes it the plain title column. Returns what undoes it. */
-async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropConfig }, database: Awaited<ReturnType<typeof requireDatabase>>, to: Prop["type"], confirmed: boolean) {
+async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropConfig }, database: Awaited<ReturnType<typeof requireDatabase>>, to: Prop["type"], confirmed: boolean | string) {
   if (!canBeTitle(to)) throw new AppError("VALIDATION", "The title column can be Text, Number, Date, Select, Email, URL, Phone, ID, Formula, Created time or Person.");
-  if (prop.type !== "title") requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed);
-  return db.transaction(async (tx) => {
-    const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
+  if (prop.type !== "title") requireImpactConfirmed(await previewOf(user, prop, database, to), confirmed);
+  const people = to === "person" ? await peopleOf(user.workspaceId) : [];
+  return changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
+    await lockRows(tx, user.workspaceId);
+    const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props, computed: pages.computed }).from(pages).where(eq(pages.parentId, database.id)).for("update");
+    const stored = (r: (typeof rows)[number]) => (isComputed(prop.type) ? r.computed?.[prop.id] : r.props?.[prop.id]) ?? null;
     const undo: TitleSnapshot = { type: prop.type, options: prop.options, config: prop.config, rows: rows.map((r) => ({ id: r.id, title: r.title, value: prop.type === "title" ? null : (r.props?.[prop.id] ?? null) })) };
     const settings = prop.config?.title ?? {};
     let type: Prop["type"] = to;
@@ -583,8 +682,9 @@ async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropC
     if (to === "text") {
       type = "title"; // a Text title is the page's own name
       out = { options: [], values: rows.map(() => null) };
-    } else out = convertColumn(prop.type === "title" ? ({ ...prop, type: "text" } as never) : prop, to, rows.map((r) => (prop.type === "title" ? r.title || null : (r.props?.[prop.id] ?? null))));
+    } else out = convertColumn(prop.type === "title" ? ({ ...prop, type: "text" } as never) : prop, to, rows.map((r) => (prop.type === "title" ? r.title || null : stored(r))), { people });
     const config: PropConfig = type === "title" ? (Object.keys(settings).length ? { title: settings } : {}) : { title: settings };
+    await keepFilterType(tx, database.id, prop.id, prop.type, type);
     await tx.update(databaseProps).set({ type, options: out.options, config }).where(eq(databaseProps.id, prop.id));
     for (const [i, r] of rows.entries()) {
       const props = { ...r.props };
@@ -595,7 +695,7 @@ async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropC
     await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
     await recompute(tx, database, null, [prop.id]);
     return { undo };
-  });
+  }));
 }
 
 /** Puts the title column back as a snapshot from changePropType's `undo` left it (names, values, type, settings). */
@@ -609,7 +709,9 @@ export async function restoreTitleColumn(propId: string, snapshot: TitleSnapshot
     requireUnlockedSchema(database);
     const settings = z.object({ title: titleConfigSchema.optional() }).parse(v.config).title;
     const config = { ...parseConfig(v.type, v.config), ...(settings ? { title: settings } : {}) } as PropConfig;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
+      await lockRows(tx, user.workspaceId);
+      await keepFilterType(tx, database.id, prop.id, prop.type, v.type);
       await tx.update(databaseProps).set({ type: v.type, options: v.options, config }).where(eq(databaseProps.id, prop.id));
       for (const r of v.rows) {
         const [row] = await tx.select({ props: pages.props }).from(pages).where(and(eq(pages.id, r.id), eq(pages.parentId, database.id))).for("update");
@@ -621,7 +723,7 @@ export async function restoreTitleColumn(propId: string, snapshot: TitleSnapshot
       }
       await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
       await recompute(tx, database, null, [prop.id]);
-    });
+    }));
   });
 }
 
@@ -636,8 +738,11 @@ export async function setTitleColumn(propId: string) {
     if ("error" in plan) throw new AppError("VALIDATION", plan.error);
     const old = all.find((p) => p.id === plan.oldId)!;
     const next = swapColumns(plan, old, prop);
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
+      await lockRows(tx, user.workspaceId);
       const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
+      await keepFilterType(tx, database.id, old.id, old.type, next.old.type);
+      await keepFilterType(tx, database.id, prop.id, prop.type, next.target.type);
       await tx.update(databaseProps).set({ type: next.old.type, config: next.old.config, options: next.old.type === "text" ? [] : old.options }).where(eq(databaseProps.id, old.id));
       await tx.update(databaseProps).set({ type: next.target.type, config: next.target.config, options: next.target.type === "title" ? [] : prop.options }).where(eq(databaseProps.id, prop.id));
       for (const r of rows) {
@@ -646,7 +751,7 @@ export async function setTitleColumn(propId: string) {
       }
       await tx.execute(sql`update pages set computed = computed - ${old.id}::text - ${prop.id}::text where parent_id = ${database.id}`);
       await recompute(tx, database, null, [old.id, prop.id]);
-    });
+    }));
   });
 }
 
@@ -668,13 +773,16 @@ export async function updateTitleSettings(databaseId: string, input: { template:
     if (!primary) throw new AppError("VALIDATION", "This table has no title column.");
     const template = v.template?.trim() ? v.template : null;
     if (template) {
+      // 7.6 AC-25: a title is read by everyone, so it can't be made of a column hidden from the person saving it.
+      const hidden = await hiddenPropIds(user, database.id);
       for (const x of parseTemplate(template)) {
-        const p = "ref" in x ? all.find((a) => a.id === x.ref) : null;
+        const p = "ref" in x ? all.find((a) => a.id === x.ref && !hidden.has(a.id)) : null;
         if ("ref" in x && (!p || !canBeTemplatePart(p.type))) throw new AppError("VALIDATION", "The template uses a column that can't be part of a title.");
       }
     }
     const clean = Object.fromEntries(Object.entries({ ...v.settings, ...(template ? { template } : {}) }).filter(([, x]) => x !== undefined && x !== "")) as TitleConfig;
-    await db.transaction(async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
+      await lockRows(tx, user.workspaceId);
       if (template && primary.type === "title" && !primary.config?.title?.template) {
         const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt)));
         if (rows.some((r) => r.title)) {
@@ -689,7 +797,7 @@ export async function updateTitleSettings(databaseId: string, input: { template:
       await tx.update(databaseProps).set({ config }).where(eq(databaseProps.id, primary.id));
       await syncTitles(tx, database, await loadProps(tx, database.id), null, null, true);
       await tableNotify(tx, database.id);
-    });
+    }));
   });
 }
 
@@ -701,13 +809,13 @@ async function recomputeReaders(tx: DbTx, tableId: string, relId: string, worksp
 }
 
 /** Deletes a column and its values. The title column stays. Formulas that read it show an error until edited. Dependents (TB-13) need `confirmed`. */
-export async function deleteProp(propId: string, confirmed = false) {
+export async function deleteProp(propId: string, confirmed: boolean | string = false) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
     requireUnlockedSchema(database);
     if (prop.type === "title" || prop.config?.title) throw new AppError("VALIDATION", "Every row needs a title column. Set another column as the title first, then delete this one.");
-    requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
+    requireImpactConfirmed(await previewOf(user, prop, database), confirmed);
     // TB-5 (9): deleting either side of a relation deletes both.
     const pairedId = prop.type === "relation" ? (prop.config as PropConfig)?.relation?.pairedPropId : null;
     const [pairedRow] = pairedId ? await db.select().from(databaseProps).where(eq(databaseProps.id, pairedId)) : [];
@@ -715,9 +823,18 @@ export async function deleteProp(propId: string, confirmed = false) {
     if (partner) {
       const pdb = await requirePage(user, partner.databasePageId, "full");
       requireUnlockedSchema(pdb);
-      requireImpactConfirmed(await propImpactFor(user, partner as never, pdb as never), confirmed === true);
+      requireImpactConfirmed(await propImpactFor(user, partner as never, pdb as never), confirmed !== false);
     }
-    await db.transaction(async (tx) => {
+    // TB-2 logic 14: the field and its values can be brought back from Page history. A relation comes back with the whole version.
+    const version = { auto: false, label: `Before deleting "${prop.name}"`, field: prop.type === "relation" ? undefined : { id: prop.id, name: prop.name } };
+    // A big table's version is committed before the lock is taken (and so before the field goes).
+    await settleTable(database.id); // the version holds finished values only
+    const early = prop.type !== "relation" && (await isBigTable(db, database.id)) ? await db.transaction((tx) => saveVersion(tx, database, user.id, version), { isolationLevel: "repeatable read" }) : null;
+    await changeColumns([database.id, ...(partner ? [partner.databasePageId] : [])], user.workspaceId, async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      if (!early) await saveVersion(tx, database, user.id, version);
+      else await addLateCells(tx, early, database.id, prop.id);
+      await keepHidden(tx, user.workspaceId, [prop.id, ...(partner ? [partner.id] : [])]);
       if (partner) {
         await tx.delete(databaseProps).where(eq(databaseProps.id, partner.id));
         await tableNotify(tx, partner.databasePageId);
@@ -728,15 +845,23 @@ export async function deleteProp(propId: string, confirmed = false) {
       await recomputeLost();
       if (prop.type === "relation") await recomputeReaders(tx, database.id, prop.id, user.workspaceId);
       await tableNotify(tx, database.id);
-      await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);
-      await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
+      // A big table's leftover values are dropped afterwards, in pieces; the version already holds them.
+      if (early) await addWork(tx, database, { kind: "strip", prop: prop.id, version: version.label });
+      else {
+        await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);
+        await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
+      }
       // TB-7 (11): formulas that read it, here or through a relation from another table, show the error.
       for (const p of await formulasMentioning(tx, prop.id)) {
         const message = `The field {${prop.name}} was deleted. Restore it or edit this formula.`;
         await tx.update(databaseProps).set({ config: { ...p.config, formula: { ...p.config.formula!, error: message } } }).where(eq(databaseProps.id, p.id));
-        await tx.execute(sql`update pages set computed = coalesce(computed, '{}'::jsonb) || jsonb_build_object(${p.id}::text, jsonb_build_object('error', ${message}::text)) where parent_id = ${p.databasePageId} and deleted_at is null`);
+        const table = { id: p.databasePageId, workspaceId: user.workspaceId };
+        if (await isBigTable(tx, table.id)) await addWork(tx, table, { kind: "stamp", prop: p.id, message });
+        else await tx.execute(sql`update pages set computed = coalesce(computed, '{}'::jsonb) || jsonb_build_object(${p.id}::text, jsonb_build_object('error', ${message}::text)) where parent_id = ${p.databasePageId} and deleted_at is null`);
       }
     });
+    // 7.9 AU-1: rules that used the column (or its other side) stop, and their creators hear of it now.
+    for (const id of [database.id, ...(partner ? [partner.databasePageId] : [])]) await checkRules(user.workspaceId, id);
   });
 }
 
@@ -756,6 +881,7 @@ export async function rollupRows(rowId: string, propId: string) {
     const props = await loadProps(db, row.parentId ?? "");
     const p = props.find((x) => x.id === uuid.parse(propId) && x.type === "rollup");
     if (!p?.config?.rollup) throw new AppError("VALIDATION", "That isn't a rollup.");
+    await refuseHidden(user, { id: p.id, databasePageId: row.parentId! }); // 7.6 AC-25: its items are the values it reads
     return rollupBreakdown(db, row.id, p, props, await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t));
   }, false);
 }
@@ -765,7 +891,7 @@ export async function formulaPreview(rowId: string, propId: string, text: string
   return run(async () => {
     const user = await getCurrentUser();
     const row = await requirePage(user, uuid.parse(rowId), "view");
-    return previewFormula(db, row.id, uuid.parse(propId), text.slice(0, 2000), await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t));
+    return previewFormula(db, row.id, uuid.parse(propId), text.slice(0, 2000), await engineCtx(db, user.workspaceId), (t) => viewableRowIds(user, t), await hiddenPropIds(user));
   }, false);
 }
 
@@ -774,12 +900,33 @@ export async function rollupExposure(propId: string, relationPropId: string) {
   return run(async () => {
     const user = await getCurrentUser();
     const { database } = await requireProp(user, z.uuid().parse(propId));
-    const rel = (await loadProps(db, database.id)).find((p) => p.id === relationPropId && p.type === "relation");
+    const rel = withoutHidden(await loadProps(db, database.id), await hiddenPropIds(user, database.id)).find((p) => p.id === relationPropId && p.type === "relation");
     const targetId = rel?.config?.relation?.databaseId;
     if (!targetId) return { narrower: false, target: "" };
     const target = await requirePage(user, targetId, "view");
     return { narrower: await narrowerAccess(db, database.id, targetId), target: target.title };
   }, false);
+}
+
+/** Tries again what a table's unfinished work set aside after failing (table-work.ts). */
+export async function retryTableWork(databaseId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const database = await requireDatabase(user, databaseId);
+    await retryWork({ id: database.id, workspaceId: user.workspaceId });
+  });
+}
+
+/** TB-15 "Recalculate all": every formula and rollup of the table is worked out again. A big table does it in pieces. */
+export async function recalculateAll(databaseId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const database = await requireDatabase(user, databaseId);
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
+      const ids = (await loadProps(tx, database.id)).filter((p) => isComputed(p.type)).map((p) => p.id);
+      if (ids.length) await recomputeColumns(tx, database, ids);
+    });
+  });
 }
 
 /** 7.2.13 Inspects everything depending on a column before deleting, renaming or retyping it (src/server/prop-impact.ts). */
@@ -793,12 +940,16 @@ export async function loadPropTable(propId: string) {
   }, false);
 }
 
-export async function inspectPropImpact(propId: string, action?: "rename") {
+export async function inspectPropImpact(propId: string, action?: "rename", type?: Prop["type"]) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
-    const impact = await propImpactFor(user, prop, database);
-    return action === "rename" ? renameImpact(impact) : impact;
+    const shown = await previewOf(user, prop, database, type === undefined ? undefined : propType.parse(type));
+    const impact = { ...shown, token: impactToken(shown) };
+    const out = action === "rename" ? renameImpact(impact) : impact;
+    // 7.7 SN-11: warn which API tokens reach this table. The dialog's only: requireImpactConfirmed doesn't count them.
+    const apiTokens = (await listApiConsumersForTable(user.workspaceId, database.id)).map((t) => t.name);
+    return apiTokens.length ? { ...out, apiTokens, mcpWriters: await countMcpWriters(user.workspaceId), total: out.total + apiTokens.length } : out;
   }, false);
 }
 
@@ -839,7 +990,7 @@ export async function bulkAddOptions(databaseId: string) {
   const user = await getCurrentUser();
   const database = await requirePage(user, uuid.parse(databaseId), "view");
   const [props, people, ts] = await Promise.all([
-    getProps(database.id),
+    getVisibleProps(user, database.id),
     workspacePeople(user),
     db
       .select({ id: teamspaces.id, name: teamspaces.name, members: sql<number>`(select count(*)::int from teamspace_members m join users u on u.id = m.user_id where m.teamspace_id = "teamspaces"."id" and u.active)` })
@@ -865,7 +1016,7 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
     const user = await getCurrentUser();
     const v = bulkInput.parse(input);
     const database = await requireDatabase(user, databaseId);
-    const props = await getProps(database.id);
+    const props = await getVisibleProps(user, database.id); // 7.6 AC-25: nothing hidden is written or matched on
     const personProp = props.find((p) => p.id === v.personPropId && p.type === "person");
     if (!personProp) throw new AppError("VALIDATION", "Pick a person column.");
     const monthPropId = v.months?.length ? (v.monthPropId ?? null) : null;
@@ -873,6 +1024,7 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
 
     let people: { id: string; name: string }[];
     const active = and(eq(users.workspaceId, user.workspaceId), eq(users.active, true));
+    if (isClient(user) && v.source.kind !== "people") throw new AppError("FORBIDDEN", "Guests can't list the organisation's people."); // 7.6
     if (v.source.kind === "teamspace") {
       await requireTeamspace(user, v.source.teamspaceId, "view");
       people = await db.select({ id: users.id, name: users.name }).from(teamspaceMembers).innerJoin(users, eq(users.id, teamspaceMembers.userId)).where(and(eq(teamspaceMembers.teamspaceId, v.source.teamspaceId), active)).orderBy(asc(users.name));
@@ -880,6 +1032,7 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
     else people = await workspacePeople(user);
 
     return db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const existing = await existingPeopleRows(tx, database.id, personProp.id, monthPropId);
       const plan = planPeopleRows({ people, months: v.months ?? [], props, personPropId: personProp.id, monthPropId, existing, copyFromPrevious: v.copyFromPrevious, skipExisting: v.skipExisting });
       const summary = { people: people.length, months: Math.max(1, monthPropId ? new Set(v.months).size : 1), added: plan.rows.length, skipped: plan.skipped };
@@ -887,9 +1040,10 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
       if (v.dryRun || !plan.rows.length) return summary;
       const keys = generateNKeysBetween(await lastSiblingPosition(database, database.id), null, plan.rows.length);
       const numbers = await nextRowNumbers(tx, database.id, plan.rows.length);
+      const home = await homeUnder(tx, database.id, database);
       const inserted = await tx
         .insert(pages)
-        .values(plan.rows.map((r, i) => ({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: r.title, props: r.props, position: keys[i], rowNumber: numbers[i], createdBy: user.id, ...touch(user) })))
+        .values(plan.rows.map((r, i) => ({ workspaceId: user.workspaceId, ...home, parentId: database.id, title: r.title, props: r.props, position: keys[i], rowNumber: numbers[i], createdBy: user.id, ...touch(user) })))
         .returning({ id: pages.id });
       const monthItems = inserted.flatMap((r, i) => (plan.rows[i].month ? [{ rowId: r.id, month: plan.rows[i].month! }] : []));
       if (monthItems.length) await linkPayrollMonthRows(tx, user, database, monthItems);
@@ -900,6 +1054,20 @@ export async function addRowsFromPeople(databaseId: string, input: BulkAddInput)
 }
 
 /* ---------- templates ---------- */
+
+/** Rows for a saved template, each listing the linked files it holds itself (R34-6). */
+async function withHeldFiles(workspaceId: string, rows: { id: string; title: string; props: Record<string, unknown> | null }[]) {
+  const links = new Map(rows.map((r) => [r.id, linkedFiles(r.props)]));
+  const wanted = [...links.values()].flat();
+  const { files } = schema;
+  const held = new Set(
+    wanted.length ? (await db.select({ id: files.id, pageId: files.pageId }).from(files).where(and(eq(files.workspaceId, workspaceId), inArray(files.id, wanted)))).map((f) => `${f.pageId} ${f.id}`) : [],
+  );
+  return rows.map((r) => {
+    const own = links.get(r.id)!.filter((id) => held.has(`${r.id} ${id}`));
+    return { title: r.title, props: r.props ?? {}, ...(own.length ? { files: own } : {}) };
+  });
+}
 
 /** Saves the table's columns, shared views and privacy (and, if asked, its rows' titles and values, no bodies) as a workspace template. */
 export async function saveDbTemplate(databaseId: string, input: { name: string; description?: string; includeRows?: boolean }) {
@@ -919,17 +1087,20 @@ export async function saveDbTemplate(databaseId: string, input: { name: string; 
         .where(and(eq(databaseViews.databasePageId, database.id), isNull(databaseViews.hostPageId), isNull(databaseViews.ownerId)))
         .orderBy(sql`${databaseViews.position} collate "C"`),
     ]);
+    // 7.6 AC-25: a table made from the template hides the same columns from the same people.
+    const not = await Promise.all(AUDIENCES.map(async (a) => [a, await hiddenForAudience(a, user.workspaceId, database.id)] as const));
+    const hiddenFrom = (id: string) => not.flatMap(([a, hidden]) => (hidden.has(id) ? [a] : []));
     const rows = v.includeRows
-      ? await db.select({ title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`)
+      ? await db.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`)
       : [];
     const note = typeof database.props?.note === "string" ? database.props.note : undefined;
     const definition: Definition = {
       icon: database.iconEmoji,
-      props: props.map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: (p.config ?? {}) as DefConfig, description: p.description ?? null })),
+      props: props.map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: (p.config ?? {}) as DefConfig, description: p.description ?? null, ...(hiddenFrom(p.id).length ? { hiddenFrom: hiddenFrom(p.id) } : {}) })),
       ...(views.length ? { views: views.map((x) => ({ name: x.name, spec: readViewSpec(x.spec, props) })) } : {}),
       ...(database.accessRestricted ? { restricted: true } : {}),
       ...(note ? { note } : {}),
-      ...(v.includeRows ? { rows: rows.map((r) => ({ title: r.title, props: r.props ?? {} })) } : {}),
+      ...(v.includeRows ? { rows: await withHeldFiles(user.workspaceId, rows) } : {}),
     };
     const [t] = await db.insert(dbTemplates).values({ workspaceId: user.workspaceId, name: v.name, description: v.description || null, definition, createdBy: user.id }).returning({ id: dbTemplates.id });
     dropTemplates(user.workspaceId);

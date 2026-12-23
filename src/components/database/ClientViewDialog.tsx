@@ -11,7 +11,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { selectClass } from "@/components/ui/Input";
 import { Switch } from "@/components/ui/Switch";
 import { IconUsers } from "@/components/ui/icons";
-import { changeViewScope, listViewShares, shareView, unshareView } from "@/server/client-view-actions";
+import { changeViewScope, everyRowCount, listViewShares, shareView, unshareView } from "@/server/client-view-actions";
 import type { FilterGroup } from "@/lib/views/spec";
 import type { Prop } from "@/lib/props/types";
 import { FilterEditor } from "./toolbar/FilterEditor";
@@ -28,6 +28,7 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
   const [scope, setScope] = useState<Scope>(blank());
   const [expires, setExpires] = useState("");
   const [note, setNote] = useState("");
+  const [every, setEvery] = useState<number | null>(null); // 7.6 AC-10: asked once more when nothing narrows the rows
   const [pending, start] = useTransition();
   const t = useTranslations("database.clientShare");
 
@@ -36,22 +37,29 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
     const s = data?.shares.find((x) => x.id === id);
     setEditing(id);
     setScope(s ? s.scope : blank());
-    setExpires(s?.expiresAt?.slice(0, 10) ?? "");
+    setExpires(s?.expiresOn ?? "");
     setWho("");
     setNote("");
+    setEvery(null);
   };
   const save = () =>
     start(async () => {
+      if (every === null) {
+        const asked = await everyRowCount(viewId, scope);
+        if (!asked.ok) return setNote(asked.error);
+        if (asked.data !== null) return setEvery(asked.data);
+      }
       const r =
         editing === "new"
           ? await shareView(viewId, who.startsWith("t:") ? { teamId: who.slice(2) } : { userId: who.slice(2) }, scope, expires || null)
           : await changeViewScope(editing!, scope, expires || null);
       if (!r.ok) return setNote(r.error);
       setEditing(null);
+      setEvery(null);
       setNote("");
       load();
     });
-  const patch = (p: Partial<Scope>) => setScope((s) => ({ ...s, ...p }));
+  const patch = (p: Partial<Scope>) => (setEvery(null), setScope((s) => ({ ...s, ...p })));
   const toggle = (id: string) => patch({ fieldIds: scope.fieldIds.includes(id) ? scope.fieldIds.filter((x) => x !== id) : [...scope.fieldIds, id], ...(scope.allowApproveProp === id && scope.fieldIds.includes(id) ? { allowApproveProp: null } : {}) });
   const approvals = data?.fields.filter((f) => f.type === "approval" && scope.fieldIds.includes(f.id)) ?? [];
   const sw = (label: string, key: "companyMode" | "allowRowPeek" | "allowExport") => (
@@ -107,7 +115,7 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
             </fieldset>
             <div className="flex items-center justify-between gap-3 text-sm text-ink">
               {t("matching")}
-              <FilterEditor props={(data?.filterProps ?? []) as Prop[]} people={[]} filter={scope.extraFilter as FilterGroup} onChange={(f) => patch({ extraFilter: f })} />
+              <FilterEditor partHidden={data?.shares.find((x) => x.id === editing)?.hiddenFilter} props={(data?.filterProps ?? []) as Prop[]} people={[]} filter={scope.extraFilter as FilterGroup} onChange={(f) => patch({ extraFilter: f })} />
             </div>
             {sw(t("companyOnly"), "companyMode")}
             {sw(t("openRow"), "allowRowPeek")}
@@ -123,9 +131,10 @@ export function ClientViewDialog({ viewId }: { viewId: string }) {
               {t("endsOn")}
               <input type="date" className={`${selectClass} max-w-48`} value={expires} onChange={(e) => setExpires(e.target.value)} />
             </label>
+            {every !== null ? <p role="alert" className="text-sm font-medium text-danger-ink">{t("everyRow", { count: every })}</p> : null}
             <div className="flex justify-end gap-2 pt-1">
               <Button onClick={() => setEditing(null)}>{t("cancel")}</Button>
-              <Button variant="primary" onClick={save} disabled={pending || (editing === "new" && !who) || !scope.fieldIds.length}>{t("save")}</Button>
+              <Button variant="primary" onClick={save} disabled={pending || (editing === "new" && !who) || !scope.fieldIds.length}>{every === null ? t("save") : t("saveEveryRow")}</Button>
             </div>
           </>
         )}

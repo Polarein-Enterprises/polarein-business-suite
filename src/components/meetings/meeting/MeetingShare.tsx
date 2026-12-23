@@ -17,6 +17,7 @@ import { IconCheck, IconCopy, IconUsers, IconWorkspace } from "@/components/ui/i
 import { getPickerData, getShareTargets, getSharing, previewAsClient, removeShare, shareMeeting, updateShare } from "@/server/meeting-actions";
 import { rankPeople } from "@/lib/people-search";
 import { act, type View } from "./shared";
+import { useCopy } from "@/lib/use-copy";
 
 type Sharing = Extract<Awaited<ReturnType<typeof getSharing>>, { ok: true }>["data"];
 type Row = Sharing["shares"][number];
@@ -41,6 +42,7 @@ export function MeetingShare({ view, fail }: { view: View; fail: (m: string) => 
 }
 
 function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) => void; onClose: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("meetings.share");
   const [data, setData] = useState<Sharing | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -80,7 +82,7 @@ function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) =>
             size="sm"
             variant="secondary"
             icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-            onClick={() => void navigator.clipboard.writeText(`${window.location.origin}/meetings/${view.id}`).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
+            onClick={() => void copy(`${window.location.origin}/meetings/${view.id}`).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
           >
             {copied ? t("copied") : t("copyLink")}
           </Button>
@@ -126,6 +128,7 @@ function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) =>
             <ShareRow
               key={r.shareId}
               r={r}
+              today={data.today}
               cap={cap}
               busy={busy}
               onLevel={(l) => void run(updateShare(view.id, r.shareId, { level: l }))}
@@ -150,7 +153,7 @@ function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) =>
   );
 }
 
-function ShareRow({ r, cap, busy, onLevel, onScope, onEnds, onRemove, onPreview }: { r: Row; cap: "view" | "comment" | "edit"; busy: boolean; onLevel: (l: Row["level"]) => void; onScope: (k: ScopeKey, v: boolean) => void; onEnds: (d: string) => void; onRemove: () => void; onPreview: () => void }) {
+function ShareRow({ r, today, cap, busy, onLevel, onScope, onEnds, onRemove, onPreview }: { r: Row; today: string; cap: "view" | "comment" | "edit"; busy: boolean; onLevel: (l: Row["level"]) => void; onScope: (k: ScopeKey, v: boolean) => void; onEnds: (d: string) => void; onRemove: () => void; onPreview: () => void }) {
   const t = useTranslations("meetings.share");
   const [more, setMore] = useState(r.guest);
   const levels = LEVELS.filter((l) => !r.guest || RANK[l] <= RANK[cap]);
@@ -187,10 +190,11 @@ function ShareRow({ r, cap, busy, onLevel, onScope, onEnds, onRemove, onPreview 
           <span className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-1.5 text-sm text-ink-2">
               {t("endsOn")}
-              <input type="date" aria-label={t("endDate", { name: r.name })} value={r.expiresOn ?? ""} min={new Date().toISOString().slice(0, 10)} onChange={(e) => onEnds(e.target.value)} className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm" />
+              <input type="date" aria-label={t("endDate", { name: r.name })} value={r.expiresOn ?? ""} min={today} onChange={(e) => onEnds(e.target.value)} className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm" />
             </label>
             {r.guest ? <Button size="sm" variant="ghost" onClick={onPreview}>{t("viewAs", { name: r.name })}</Button> : null}
           </span>
+          {r.shareAgain ? <p className="text-xs text-warning-ink">{t("shareAgain")}</p> : null}
           {r.guest && r.scope.audio ? <p className="text-xs text-warning-ink">{t("audioNote")}</p> : null}
         </fieldset>
       ) : null}

@@ -18,7 +18,8 @@ export type FilterOp =
   | "checked" | "unchecked";
 
 /** value may be a plain value, {token:"me"}, {relative, n?}, or for "between" a [from, to] pair of those. */
-export type Condition = { propId: string; op: FilterOp; value?: unknown };
+/** `type`: the column type the condition was saved for (stamped by the server). Where a filter limits access, a different type now means nothing matches. */
+export type Condition = { propId: string; op: FilterOp; value?: unknown; type?: string };
 export type FilterGroup = { op: "and" | "or"; children: (Condition | FilterGroup)[] };
 export type Bucket = "day" | "week" | "month" | "quarter" | "year" | "relative" | { size: number };
 export type GroupBy = { propId: string; bucket?: Bucket; hideEmpty: boolean; order: "asc" | "desc" | "manual"; manual?: string[]; collapsed: string[]; collapseOlder?: boolean; opened?: string[]; /** Set by a board that grouped itself; switching to another layout drops it. */ auto?: boolean };
@@ -27,6 +28,8 @@ export type ViewSort = { propId: string; dir: "asc" | "desc" };
 export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
 /** A view's property list with `id` hidden (added as hidden when the view hasn't stored it yet). */
 export const hideProp = (props: ViewProp[], id: string): ViewProp[] => (props.some((p) => p.id === id) ? props.map((p) => (p.id === id ? { ...p, visible: false } : p)) : [...props, { id, visible: false }]);
+export const PERIODS = ["day", "week", "month", "quarter", "year"] as const;
+
 export type ViewSpec = {
   type: ViewType;
   filter: FilterGroup;
@@ -50,6 +53,8 @@ export type ViewSpec = {
     x?: { propId: string; bucket?: GroupBy["bucket"] };
     y: { fn: CalcFn; propId?: string };
     split?: string;
+    /** Number view: the figure for this period beside the one before it, by a date column (TB-3). */
+    compare?: { propId: string; period: (typeof PERIODS)[number] };
     cumulative: boolean;
     omitZero: boolean;
     height: "s" | "m" | "l" | "xl";
@@ -59,6 +64,8 @@ export type ViewSpec = {
   colorRules: { filter: FilterGroup; color: OptionColor; target: "row" | string }[];
   subItems?: "nested" | "flat" | "top";
   defaultTemplateId?: string | null;
+  /** TB-8: the number field each board column totals in its header. */
+  columnTotal?: { propId: string; fn: (typeof COLUMN_TOTAL_FNS)[number] };
   /** Table view's title column: which column carries the row Open button (default the first visible), and whether the primary column is pinned first. */
   titleView?: { openPropId?: string | null; pin?: boolean };
   /** 7.2.19 workload: missing or stale property ids fall back to defaults in src/lib/views/workload.ts. capacity is per person per day;
@@ -76,6 +83,7 @@ export type ViewSpec = {
   };
 };
 
+export const COLUMN_TOTAL_FNS = ["sum", "average", "min", "max"] as const;
 export const MAX_DEPTH = 3;
 export const MAX_CONDITIONS = 50;
 export const LOAD_LIMITS = [10, 25, 50, 100, 500] as const;
@@ -84,6 +92,12 @@ export const layoutPatch = (s: Pick<ViewSpec, "group">, type: ViewType): Partial
 export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart", "number", "workload"] as const;
 export const RELATIVE_DATES = ["today", "tomorrow", "yesterday", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_year", "past_days", "next_days"] as const;
 
+/** "Past N days" and "next N days": N beyond this throws deep inside date maths. */
+export const MAX_DAYS = 365;
+const daysOk = (v: unknown) => {
+  const n = (v as { relative?: unknown; n?: unknown } | null)?.relative !== undefined ? (v as { n?: unknown }).n : undefined;
+  return n === undefined || (Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_DAYS);
+};
 export const isGroup = (c: Condition | FilterGroup): c is FilterGroup => "children" in c;
 
 export const defaultSpec = (type: ViewType = "table"): ViewSpec => ({
@@ -193,7 +207,7 @@ const COLORS = ["gray", "blue", "pink", "olive", "teal", "green", "amber", "red"
 const propId = z.string().min(1).max(64);
 const bucket = z.union([z.enum(["day", "week", "month", "quarter", "year", "relative"]), z.object({ size: z.number().positive().max(1e12) })]);
 
-const condition = z.object({ propId, op: z.enum(FILTER_OPS), value: z.unknown().optional() });
+const condition = z.object({ propId, op: z.enum(FILTER_OPS), value: z.unknown().optional(), type: z.string().max(40).optional() });
 const filterGroup: z.ZodType<FilterGroup> = z.lazy(() => z.object({ op: z.enum(["and", "or"]), children: z.array(z.union([filterGroup, condition])).max(MAX_CONDITIONS) }));
 
 const groupBy = z.object({
@@ -234,6 +248,7 @@ const FIELDS = {
       x: z.object({ propId, bucket: bucket.optional() }).optional(),
       y: z.object({ fn: z.enum(CALC_FNS), propId: propId.optional() }),
       split: propId.optional(),
+      compare: z.object({ propId, period: z.enum(PERIODS) }).optional(),
       cumulative: z.boolean(),
       omitZero: z.boolean(),
       height: z.enum(["s", "m", "l", "xl"]),
@@ -244,6 +259,7 @@ const FIELDS = {
   colorRules: z.array(z.object({ filter: filterGroup, color: z.enum(COLORS), target: z.string().min(1).max(64) })).max(50),
   subItems: z.enum(["nested", "flat", "top"]).optional(),
   defaultTemplateId: z.string().uuid().nullable().optional(),
+  columnTotal: z.object({ propId, fn: z.enum(COLUMN_TOTAL_FNS) }).optional(),
   titleView: z.object({ openPropId: propId.nullable().optional(), pin: z.boolean().optional() }).optional(),
   workload: z
     .object({
@@ -282,9 +298,10 @@ export function propIdsOf(s: ViewSpec): string[] {
     ...s.colorRules.flatMap((r) => [...conditionsOf(r.filter).map((c) => c.propId), ...(r.target === "row" ? [] : [r.target])]),
   ];
   if (s.card?.filesPropId) ids.push(s.card.filesPropId);
+  if (s.columnTotal) ids.push(s.columnTotal.propId);
   if (s.calendar) ids.push(s.calendar.datePropId);
   if (s.timeline) ids.push(...[s.timeline.startPropId, s.timeline.endPropId, s.timeline.depPropId].filter((x): x is string => Boolean(x)));
-  if (s.chart) ids.push(...[s.chart.x?.propId, s.chart.y.propId, s.chart.split].filter((x): x is string => Boolean(x)));
+  if (s.chart) ids.push(...[s.chart.x?.propId, s.chart.y.propId, s.chart.split, s.chart.compare?.propId].filter((x): x is string => Boolean(x)));
   return ids;
 }
 
@@ -298,6 +315,7 @@ export function validateViewSpec(raw: unknown, props: Pick<Prop, "id">[]): ViewS
     .superRefine((s, ctx) => {
       if (depthOf(s.filter) > MAX_DEPTH) ctx.addIssue({ code: "custom", message: `Filter groups can nest at most ${MAX_DEPTH} levels deep.` });
       if (conditionsOf(s.filter).length > MAX_CONDITIONS) ctx.addIssue({ code: "custom", message: `A view can have at most ${MAX_CONDITIONS} filter conditions.` });
+      if (!conditionsOf(s.filter).flatMap((c) => [c.value].flat()).every(daysOk)) ctx.addIssue({ code: "custom", message: `Past and next days take a whole number from 1 to ${MAX_DAYS}.` });
       const unknown = propIdsOf(s as ViewSpec).find((id) => !known.has(id));
       if (unknown) ctx.addIssue({ code: "custom", message: "This view refers to a property that no longer exists." });
     })
@@ -347,7 +365,9 @@ export function readViewSpec(raw: unknown, props: Pick<Prop, "id">[]): ViewSpec 
   if (out.card?.filesPropId && !known.has(out.card.filesPropId)) out.card = { ...out.card, filesPropId: undefined };
   if (out.titleView?.openPropId && !known.has(out.titleView.openPropId)) out.titleView = { ...out.titleView, openPropId: null };
   if (out.calendar && !known.has(out.calendar.datePropId)) delete out.calendar;
+  if (out.columnTotal && !known.has(out.columnTotal.propId)) delete out.columnTotal;
   if (out.timeline && !known.has(out.timeline.startPropId)) delete out.timeline;
+  if (out.chart?.compare && !known.has(out.chart.compare.propId)) out.chart = { ...out.chart, compare: undefined };
   if (out.chart && [out.chart.x?.propId, out.chart.y.propId, out.chart.split].some((id) => id && !known.has(id))) delete out.chart;
   return out;
 }

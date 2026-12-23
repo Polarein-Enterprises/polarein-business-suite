@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/Input";
 import { TeamspaceIcon } from "@/components/ui/TeamspaceIcon";
 import { cx } from "@/components/ui/cx";
 import { IconChevronRight, IconCopy, IconEyeOff, IconPencil, IconTrash } from "@/components/ui/icons";
+import { ApiTokenNotice } from "./ApiTokenNotice";
 import { impactSummaryLines, renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
 import { NAME_SUGGESTIONS } from "@/lib/props/names";
 import type { AnyProp } from "@/lib/props/registry";
@@ -106,10 +107,17 @@ export function PropNameField({ prop, name, onName, onEnter, onEscape, onIcon, t
 
 const ACTION_KEY: Record<string, string> = { "Rename property": "action.rename", "Change property type": "action.changeType", "Delete property": "action.delete" };
 
-export type ImpactPrompt = { actionLabel: string; description: string; impact: PropImpact; run: () => void };
-export function ImpactDialog({ prompt, onClose }: { prompt: ImpactPrompt | null; onClose: () => void }) {
+export type ImpactPrompt = { actionLabel: string; description: string; impact: PropImpact; run: (token?: string) => void; to?: PropType; changed?: boolean };
+export function ImpactDialog({ prompt: given, onClose }: { prompt: ImpactPrompt | null; onClose: () => void }) {
   const t = useTranslations("database.propLabel");
+  const { prompt, confirm } = useFreshImpact(given, onClose);
   const action = prompt ? t(ACTION_KEY[prompt.actionLabel]) : null;
+  // TB-13: a delete that affects more than 10 items asks for the word first.
+  const [typed, setTyped] = useState("");
+  const [typedFor, setTypedFor] = useState(given);
+  if (typedFor !== given) { setTypedFor(given); setTyped(""); }
+  const word = t("confirmWord");
+  const held = Boolean(prompt?.actionLabel.startsWith("Delete") && prompt.impact.total > 10 && typed.trim().toLowerCase() !== word.toLowerCase());
   return (
     <Dialog open={Boolean(prompt)} onOpenChange={(o) => !o && onClose()} title={action ?? t("dependents")} description={prompt?.description}>
       {prompt ? (
@@ -118,15 +126,44 @@ export function ImpactDialog({ prompt, onClose }: { prompt: ImpactPrompt | null;
             {(prompt.actionLabel.startsWith("Rename") ? renameNoticeLines : impactSummaryLines)(prompt.impact).map((l) => (
               <li key={l}>{l}</li>
             ))}
+            <ApiTokenNotice impact={prompt.impact} />
           </ul>
+          {prompt.changed ? <p role="alert" className="text-sm text-danger-ink">{t("changedMeanwhile")}</p> : null}
+          {prompt.actionLabel.startsWith("Delete") && prompt.impact.total > 10 ? (
+            <label className="flex flex-col gap-1 text-sm text-ink-2">
+              {t("typeToConfirm", { word })}
+              <input className="rounded-md border border-line bg-transparent px-2 py-1 text-ink" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+            </label>
+          ) : null}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>
-            <Button variant={prompt.actionLabel.startsWith("Delete") ? "danger" : "primary"} onClick={() => (prompt.run(), onClose())}>{action}</Button>
+            <Button disabled={held} variant={prompt.actionLabel.startsWith("Delete") ? "danger" : "primary"} onClick={() => void confirm()}>{action}</Button>
           </div>
         </div>
       ) : null}
     </Dialog>
   );
+}
+
+/**
+ * TB-13: on confirm the preview is read again. If it no longer matches what was shown, the new one is shown instead;
+ * else the change is sent with its token, which the server checks once more.
+ */
+export function useFreshImpact<P extends { impact: PropImpact; run: (token?: string) => void; to?: PropType; changed?: boolean }>(given: P | null, onClose: () => void) {
+  const [fresh, setFresh] = useState<{ of: P; impact: PropImpact } | null>(null);
+  const prompt = given && fresh?.of === given ? { ...given, impact: fresh.impact, changed: true } : given;
+  const confirm = async () => {
+    if (!given || !prompt) return;
+    const { token } = prompt.impact;
+    // A rename's notice carries no token.
+    if (token) {
+      const now = await inspectPropImpact(prompt.impact.propId, undefined, given.to);
+      if (now.ok && now.data.token !== token) return setFresh({ of: given, impact: now.data });
+    }
+    given.run(token);
+    onClose();
+  };
+  return { prompt, confirm };
 }
 
 type Local = Partial<Pick<AnyProp, "name" | "type" | "config" | "options">> | "delete";
@@ -173,12 +210,13 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   }, [prop.id, canEdit]);
   if (!canEdit) return <span className="flex min-w-0 items-center gap-2">{label}</span>;
 
-  const check = (actionLabel: string, description: string, fn: (confirmed?: boolean) => void, action?: "rename") =>
-    void inspectPropImpact(prop.id, action).then(
+  const check = (actionLabel: string, description: string, fn: (confirmed?: string) => void, action?: "rename", to?: PropType) =>
+    void inspectPropImpact(prop.id, action, to).then(
       (r) => {
         if (!r.ok) return say(r.error);
-        if (r.data.total > 0) setPrompt({ actionLabel, description, impact: r.data, run: () => fn(true) });
-        else fn();
+        const impact = action ? { ...r.data, token: undefined } : r.data;
+        if (impact.total > 0 || impact.lost) setPrompt({ actionLabel, description, impact, to, run: fn });
+        else fn(impact.token);
       },
       () => say(t("checkFailed")),
     );
@@ -226,7 +264,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
                     onPick={(type: PropType) => {
                       setOpen(false);
                       if (type === prop.type) return;
-                      check("Change property type", t("changing", { name: prop.name, type: tt(type) }), (confirmed) => (onLocal({ type }), void call(changePropType(prop.id, type, confirmed))));
+                      check("Change property type", t("changing", { name: prop.name, type: tt(type) }), (token) => (onLocal({ type }), void call(changePropType(prop.id, type, token))), undefined, type);
                     }}
                   />
                 </div>
@@ -256,7 +294,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
                       onClick={() =>
                         void inspectPropImpact(prop.id).then((r) => {
                           if (!r.ok) return say(r.error);
-                          if (r.data.total > 0) (setOpen(false), setPrompt({ actionLabel: "Delete property", description: t("deleting", { name: prop.name }), impact: r.data, run: () => (onLocal("delete"), void call(deleteProp(prop.id, true))) }));
+                          if (r.data.total > 0) (setOpen(false), setPrompt({ actionLabel: "Delete property", description: t("deleting", { name: prop.name }), impact: r.data, run: (token) => (onLocal("delete"), void call(deleteProp(prop.id, token))) }));
                           else setConfirmDelete(true);
                         })
                       }

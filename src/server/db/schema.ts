@@ -200,6 +200,8 @@ export const pages = pgTable(
     computed: jsonb("computed").$type<Record<string, unknown>>(),
     /** A row's number within its table (unique ID property, "PAY-7"); assigned on insert. */
     rowNumber: integer("row_number"),
+    // Tables only: the last row number handed out, so numbers are never reused (table-engine.ts nextRowNumbers).
+    rowCounter: integer("row_counter"),
     /* end 1D */
     /* 4C: page verification (src/components/page-tools/Verify.tsx); verified_until null means no expiry */
     verifiedBy: uuid("verified_by").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
@@ -212,6 +214,13 @@ export const pages = pgTable(
     index("pages_siblings").on(t.teamspaceId, t.ownerId, t.parentId, t.position),
     index("pages_parent").on(t.parentId),
     index("pages_trash_root").on(t.trashRootId),
+    // What the search index loop asks every few seconds: pages touched since its last pass.
+    index("pages_touched").on(sql`greatest(${t.updatedAt}, ${t.lastEditedAt})`),
+    // Whole-organisation reads (sidebar, search, pickers) and the big-table work queue (table-work.ts).
+    index("pages_workspace").on(t.workspaceId).where(sql`${t.deletedAt} is null`),
+    index("pages_pending").on(t.workspaceId).where(sql`${t.pageOptions} ? 'pending'`),
+    index("pages_recent").on(t.workspaceId, t.lastEditedAt.desc()).where(sql`${t.deletedAt} is null`),
+    index("pages_tables").on(t.workspaceId, t.id).where(sql`${t.kind} = 'database'`),
     /* 1D: table engine */
     uniqueIndex("pages_row_number").on(t.parentId, t.rowNumber),
     index("pages_rows").on(t.parentId, t.position).where(sql`${t.deletedAt} is null`),
@@ -225,7 +234,7 @@ export const pageDocs = pgTable("page_docs", {
   pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
   state: bytea("state").notNull(),
   updatedAt: updatedAt(),
-});
+}, (t) => [index("page_docs_updated").on(t.updatedAt)]);
 
 export const favorites = pgTable(
   "favorites",
@@ -258,6 +267,27 @@ export const files = pgTable("files", {
   createdBy: uuid("created_by").notNull().references(() => users.id),
   createdAt: createdAt(),
 }, (t) => [index("files_page").on(t.pageId)]);
+
+/** Files removed with their page: the bytes stay 7 days, and what it takes to give the file back (src/server/file-rows.ts). */
+export const removedFiles = pgTable("removed_files", {
+  fileId: uuid("file_id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  /** The page it was on; not a foreign key, the page is deleted. */
+  pageId: uuid("page_id"),
+  /** Who could open that page when it was deleted: a row kept without a page opens for them only. */
+  viewers: uuid("viewers").array(),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  /** As on files: a Drive file has no bytes here (storageKey null). */
+  storage: text("storage").notNull().default("app").$type<"app" | "drive">(),
+  storageKey: text("storage_key"),
+  driveFileId: text("drive_file_id"),
+  driveLinkId: uuid("drive_link_id"),
+  createdBy: uuid("created_by").notNull(),
+  fileCreatedAt: timestamp("file_created_at", { withTimezone: true }).notNull(),
+  removedAt: timestamp("removed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("removed_files_ws").on(t.workspaceId, t.removedAt), index("removed_files_key").on(t.storageKey)]);
 
 /* 7.2 Databases ------------------------------------------------------ */
 
@@ -399,7 +429,7 @@ export const notifications = pgTable(
     /** Null for a notice with no page (a teamspace request to a teamspace with no pages); its link is detail.href. */
     pageId: uuid("page_id").references(() => pages.id, { onDelete: "cascade" }),
     /** sent_to_you: someone sent this page, block, row or comment (Send dialog); show: "Show to…", which also toasts. */
-    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited" | "comment" | "assignment" | "review" | "update" | "system" | "form" | "reminder_view">(),
+    kind: text("kind").notNull().$type<"mention" | "comment_mention" | "sent_to_you" | "show" | "reminder" | "meeting" | "access_request" | "access_granted" | "drive_access_request" | "drive_access_granted" | "drive_move_failed" | "google_reconnect" | "teamspace_request" | "client_invited" | "comment" | "assignment" | "review" | "update" | "system" | "form" | "reminder_view" | "alert" | "connector_attention">(),
     sourceId: text("source_id").notNull(),
     createdAt: createdAt(),
     readAt: timestamp("read_at", { withTimezone: true }),
@@ -917,6 +947,8 @@ export const sessions = pgTable(
     /** Raw User-Agent at sign-in (Settings ▸ Sessions and devices parses it) and the client IP, masked (192.168.x.x). */
     userAgent: text("user_agent"),
     ip: text("ip"),
+    /** 7.6 AC-8: made by the emergency link: 2 hours, a red bar on every screen. */
+    emergency: boolean("emergency").notNull().default(false),
   },
   (t) => [index("sessions_email").on(t.email)],
 );
@@ -926,6 +958,7 @@ export const loginTokens = pgTable("login_tokens", {
   email: text("email").notNull(),
   createdAt: createdAt(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  emergency: boolean("emergency").notNull().default(false),
 });
 /* end 7.0/7.6 */
 
@@ -2413,3 +2446,414 @@ export const schemaMigrations = pgTable("schema_migrations", {
   appliedAt: timestamp("applied_at", { withTimezone: true }).notNull().defaultNow(),
 });
 /* end 7.8 */
+
+/* 7.9 Alerts, automations and connectors. Same names as docs/migrations/7.9-automations.sql (which also holds the pages_outbox trigger, grants and policies) */
+
+const emptyObject = sql`'{}'::jsonb`;
+const emptyUuids = sql`'{}'::uuid[]`;
+const emptyTexts = sql`'{}'::text[]`;
+const stamp = (name: string) => timestamp(name, { withTimezone: true });
+
+/** Row events waiting for the collab process (src/server/automations/events.ts). No foreign keys: a purged row still has its event. */
+export const outboxEvents = pgTable(
+  "outbox_events",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    /** No foreign key, here and in row_change_log: a key to the organisation deadlocked edits with the Trash purge. */
+    workspaceId: uuid("workspace_id").notNull(),
+    tableId: uuid("table_id").notNull(),
+    rowId: uuid("row_id").notNull(),
+    kind: text("kind").notNull().$type<"row.created" | "row.updated" | "row.deleted" | "comment.created">(),
+    /** {title, props, computed, meta}: RowSnapshot. */
+    before: jsonb("before").$type<{ title: string; props: Record<string, unknown>; computed: Record<string, unknown>; meta: { createdAt: string; createdBy: string; editedAt: string | null; editedBy: string | null; number: number | null } }>(),
+    after: jsonb("after").$type<{ title: string; props: Record<string, unknown>; computed: Record<string, unknown>; meta: { createdAt: string; createdBy: string; editedAt: string | null; editedBy: string | null; number: number | null } }>(),
+    actorId: uuid("actor_id"),
+    source: jsonb("source").$type<{ kind: "connector" | "webhook" | "workflow"; id: string; label: string }>(),
+    commentId: text("comment_id"),
+    /** A row.created that is a restore from the Trash. */
+    restored: boolean("restored").notNull().default(false),
+    /** Set when the row's events are first taken together; a retry takes the same batch. */
+    batchId: uuid("batch_id"),
+    at: stamp("at").notNull().defaultNow(),
+    attempts: smallint("attempts").notNull().default(0),
+    nextAt: stamp("next_at"),
+    doneAt: stamp("done_at"),
+    error: text("error"),
+  },
+  (t) => [
+    index("outbox_events_due").on(t.at).where(sql`${t.doneAt} is null`),
+    index("outbox_events_done").on(t.doneAt).where(sql`${t.doneAt} is not null`),
+    index("outbox_events_pending").on(t.rowId, t.id).where(sql`${t.doneAt} is null`),
+    uniqueIndex("outbox_events_comment").on(t.rowId, t.commentId).where(sql`${t.commentId} is not null`),
+    check("outbox_events_kind_check", sql`${t.kind} in ('row.created','row.updated','row.deleted','comment.created')`),
+  ],
+);
+
+/** Who besides a person changed a row: the history shows the label. Written by the pages_outbox trigger. */
+export const rowChangeLog = pgTable(
+  "row_change_log",
+  {
+    id: id(),
+    workspaceId: uuid("workspace_id").notNull(),
+    pageId: uuid("page_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().$type<"connector" | "webhook" | "workflow">(),
+    sourceId: uuid("source_id").notNull(),
+    label: text("label").notNull(),
+    /** Changed property ids, and "title". */
+    propIds: text("prop_ids").array().notNull().default(emptyTexts),
+    created: boolean("created").notNull().default(false),
+    at: stamp("at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("row_change_log_page").on(t.pageId, t.at.desc()),
+    index("row_change_log_ws").on(t.workspaceId),
+    check("row_change_log_kind_check", sql`${t.kind} in ('connector','webhook','workflow')`),
+  ],
+);
+
+export const alertRules = pgTable(
+  "alert_rules",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    tableId: uuid("table_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    scope: text("scope").notNull().$type<"table" | "personal">(),
+    triggerKind: text("trigger_kind").notNull().$type<"enters_view" | "date_reached" | "field_changed_to" | "number_crosses">(),
+    triggerConfig: jsonb("trigger_config").notNull().$type<Record<string, unknown>>(),
+    filter: jsonb("filter").$type<Record<string, unknown>>(),
+    recipients: jsonb("recipients").notNull().$type<{ personProps: string[]; roles: ("owner" | "admin" | "member")[]; userIds: string[]; rowClient: boolean }>(),
+    channels: text("channels").array().notNull().$type<("inbox" | "push" | "email" | "slack")[]>(),
+    slackTarget: jsonb("slack_target").$type<{ kind: "dm" } | { kind: "channel"; channelId: string }>(),
+    messageTemplate: text("message_template"),
+    templateKey: text("template_key"),
+    status: text("status").notNull().default("active").$type<"active" | "paused" | "broken">(),
+    brokenReason: text("broken_reason"),
+    createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+    lastFiredAt: stamp("last_fired_at"),
+    /** Date rules: the end of the last window checked. */
+    checkedAt: stamp("checked_at").notNull().defaultNow(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("alert_rules_ws_id").on(t.workspaceId, t.id),
+    index("alert_rules_ws_table").on(t.workspaceId, t.tableId),
+    index("alert_rules_watch").on(t.tableId).where(sql`${t.status} = 'active' and ${t.triggerKind} <> 'date_reached'`),
+    check("alert_rules_name_check", sql`char_length(${t.name}) between 1 and 120`),
+    check("alert_rules_scope_check", sql`${t.scope} in ('table','personal')`),
+    check("alert_rules_trigger_kind_check", sql`${t.triggerKind} in ('enters_view','date_reached','field_changed_to','number_crosses')`),
+    check("alert_rules_channels_check", sql`cardinality(${t.channels}) > 0 and ${t.channels} <@ array['inbox','push','email','slack']::text[]`),
+    check("alert_rules_slack_target_check", sql`not ('slack' = any(${t.channels})) or ${t.slackTarget} is not null`),
+    check("alert_rules_message_template_check", sql`char_length(${t.messageTemplate}) <= 500`),
+    check("alert_rules_status_check", sql`${t.status} in ('active','paused','broken')`),
+  ],
+);
+
+export const alertRuleFires = pgTable(
+  "alert_rule_fires",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    ruleId: uuid("rule_id").notNull().references(() => alertRules.id, { onDelete: "cascade" }),
+    rowId: uuid("row_id").notNull(),
+    rowTitle: text("row_title").notNull().default(""),
+    fireKey: text("fire_key").notNull(),
+    recipientsCount: integer("recipients_count").notNull().default(0),
+    note: text("note"),
+    /** People already told, and whether Slack was: a retry skips them. Null delivered_at: not finished. */
+    told: uuid("told").array().notNull().default(sql`'{}'::uuid[]`),
+    slackTold: boolean("slack_told").notNull().default(false),
+    deliveredAt: stamp("delivered_at"),
+    /** What the firing was judged on (a "me" view needs `before` per person). Cleared on delivery, never exported. */
+    subject: jsonb("subject").$type<{ before: unknown; after: unknown; actorId: string | null }>(),
+    firedAt: stamp("fired_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("alert_rule_fires_once").on(t.ruleId, t.rowId, t.fireKey),
+    index("alert_rule_fires_rule").on(t.ruleId, t.firedAt.desc()),
+    index("alert_rule_fires_ws").on(t.workspaceId),
+    index("alert_rule_fires_pending").on(t.ruleId).where(sql`${t.deliveredAt} is null`),
+  ],
+);
+
+export const alertRuleMutes = pgTable(
+  "alert_rule_mutes",
+  {
+    ruleId: uuid("rule_id").notNull().references(() => alertRules.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: wsRef(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.ruleId, t.userId] }), index("alert_rule_mutes_ws").on(t.workspaceId, t.userId)],
+);
+
+export const connections = pgTable(
+  "connections",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    connectorKey: text("connector_key").notNull().$type<"slack" | "tally" | "github" | "exotel" | "knowlarity" | "whatsapp">(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("active").$type<"active" | "needs_attention" | "disconnected">(),
+    scopes: text("scopes").array().notNull().default(emptyTexts),
+    reach: jsonb("reach").notNull().default(emptyObject).$type<Record<string, unknown>>(),
+    /** Never secrets: those are in connection_secrets. */
+    config: jsonb("config").notNull().default(emptyObject).$type<Record<string, unknown>>(),
+    /** Slack team, GitHub installation, WhatsApp phone number id. */
+    externalId: text("external_id"),
+    /** Tally and phone addresses: SHA-256 of the token. */
+    tokenHash: text("token_hash"),
+    lastOkAt: stamp("last_ok_at"),
+    lastErrorAt: stamp("last_error_at"),
+    lastError: text("last_error"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("connections_token_hash").on(t.tokenHash),
+    uniqueIndex("connections_external").on(t.connectorKey, t.externalId).where(sql`${t.status} <> 'disconnected' and ${t.externalId} is not null`),
+    index("connections_ws").on(t.workspaceId, t.connectorKey),
+    check("connections_connector_key_check", sql`${t.connectorKey} in ('slack','tally','github','exotel','knowlarity','whatsapp')`),
+    check("connections_status_check", sql`${t.status} in ('active','needs_attention','disconnected')`),
+  ],
+);
+
+/** A secret-box sealed JSON object. Never exported, never in a response. */
+export const connectionSecrets = pgTable(
+  "connection_secrets",
+  {
+    connectionId: uuid("connection_id").primaryKey().references(() => connections.id, { onDelete: "cascade" }),
+    workspaceId: wsRef(),
+    sealed: text("sealed").notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("connection_secrets_ws").on(t.workspaceId)],
+);
+
+export const webhookEndpoints = pgTable(
+  "webhook_endpoints",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    direction: text("direction").notNull().$type<"in" | "out">(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("active").$type<"active" | "paused">(),
+    /** Out: where to send. */
+    url: text("url"),
+    tableIds: uuid("table_ids").array().notNull().default(emptyUuids),
+    events: text("events").array().notNull().default(emptyTexts).$type<("row.created" | "row.updated" | "row.deleted" | "comment.created")[]>(),
+    /** In: the table written, the property that identifies a row, and payload key to property id or "title". */
+    targetTableId: uuid("target_table_id").references(() => pages.id, { onDelete: "set null" }),
+    keyPropId: uuid("key_prop_id"),
+    fieldMap: jsonb("field_map").notNull().default(emptyObject).$type<Record<string, string>>(),
+    /** In: SHA-256 of the address token. */
+    tokenHash: text("token_hash"),
+    sealedSecret: text("sealed_secret"),
+    lastOkAt: stamp("last_ok_at"),
+    lastError: text("last_error"),
+    failingSince: stamp("failing_since"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("webhook_endpoints_token_hash").on(t.tokenHash),
+    index("webhook_endpoints_ws").on(t.workspaceId, t.direction),
+    index("webhook_endpoints_watch").on(t.workspaceId).where(sql`${t.direction} = 'out' and ${t.status} = 'active'`),
+    check("webhook_endpoints_direction_check", sql`${t.direction} in ('in','out')`),
+    check("webhook_endpoints_name_check", sql`char_length(${t.name}) between 1 and 120`),
+    check("webhook_endpoints_status_check", sql`${t.status} in ('active','paused')`),
+    check("webhook_endpoints_events_check", sql`${t.events} <@ array['row.created','row.updated','row.deleted','comment.created']::text[]`),
+  ],
+);
+
+/** Every call in or out through a connection or an endpoint (exactly one). Never content or secrets. Kept 90 days. */
+export const connectorEvents = pgTable(
+  "connector_events",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "cascade" }),
+    endpointId: uuid("endpoint_id").references(() => webhookEndpoints.id, { onDelete: "cascade" }),
+    direction: text("direction").notNull().$type<"in" | "out">(),
+    status: text("status").notNull().$type<"ok" | "refused" | "failed">(),
+    summary: text("summary").notNull(),
+    rowIds: uuid("row_ids").array().notNull().default(emptyUuids),
+    externalEventId: text("external_event_id"),
+    at: stamp("at").notNull().defaultNow(),
+    /** An incoming call or message not yet worked on (sealed); null once done. src/server/connectors/inbox.ts */
+    work: text("work"),
+    attempts: smallint("attempts").notNull().default(0),
+    nextAt: stamp("next_at"),
+  },
+  (t) => [
+    index("connector_events_due").on(t.nextAt).where(sql`${t.nextAt} is not null`),
+    uniqueIndex("connector_events_connection_replay").on(t.connectionId, t.externalEventId).where(sql`${t.status} = 'ok'`),
+    uniqueIndex("connector_events_endpoint_replay").on(t.endpointId, t.externalEventId).where(sql`${t.status} = 'ok'`),
+    index("connector_events_ws").on(t.workspaceId, t.at.desc()),
+    check("connector_events_one_parent_check", sql`num_nonnulls(${t.connectionId}, ${t.endpointId}) = 1`),
+    check("connector_events_direction_check", sql`${t.direction} in ('in','out')`),
+    check("connector_events_status_check", sql`${t.status} in ('ok','refused','failed')`),
+    check("connector_events_summary_check", sql`char_length(${t.summary}) <= 300`),
+  ],
+);
+
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    endpointId: uuid("endpoint_id").notNull().references(() => webhookEndpoints.id, { onDelete: "cascade" }),
+    /** Stable across retries. */
+    eventId: uuid("event_id").notNull(),
+    event: text("event").notNull(),
+    rowId: uuid("row_id"),
+    payload: jsonb("payload").notNull().$type<Record<string, unknown>>(),
+    status: text("status").notNull().default("queued").$type<"queued" | "ok" | "failed">(),
+    attempts: smallint("attempts").notNull().default(0),
+    nextAt: stamp("next_at"),
+    responseStatus: integer("response_status"),
+    error: text("error"),
+    createdAt: createdAt(),
+    finishedAt: stamp("finished_at"),
+  },
+  (t) => [
+    uniqueIndex("webhook_deliveries_once").on(t.endpointId, t.eventId),
+    index("webhook_deliveries_due").on(t.nextAt).where(sql`${t.status} = 'queued'`),
+    index("webhook_deliveries_recent").on(t.endpointId, t.createdAt.desc()),
+    index("webhook_deliveries_ws").on(t.workspaceId),
+    check("webhook_deliveries_status_check", sql`${t.status} in ('queued','ok','failed')`),
+  ],
+);
+
+export const workflows = pgTable(
+  "workflows",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("draft").$type<"draft" | "active" | "paused">(),
+    /** The graph being edited (src/lib/automations/types.ts DraftGraph). */
+    draft: jsonb("draft").notNull().default(sql`'{"nodes":[],"edges":[]}'::jsonb`).$type<Record<string, unknown>>(),
+    publishedVersionId: uuid("published_version_id").references((): AnyPgColumn => workflowVersions.id, { onDelete: "set null" }),
+    /* copied from the published graph's trigger node, for matching */
+    triggerKind: text("trigger_kind").$type<"enters_view" | "date_reached" | "field_changed_to" | "number_crosses" | "form_submitted" | "webhook" | "schedule">(),
+    triggerTableId: uuid("trigger_table_id").references(() => pages.id, { onDelete: "set null" }),
+    triggerConfig: jsonb("trigger_config").$type<Record<string, unknown>>(),
+    /** schedule: when next due. date_reached: the end of the last window checked. */
+    nextRunAt: stamp("next_run_at"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("workflows_ws").on(t.workspaceId),
+    index("workflows_watch").on(t.triggerTableId).where(sql`${t.status} = 'active'`),
+    index("workflows_due").on(t.nextRunAt).where(sql`${t.status} = 'active'`),
+    check("workflows_name_check", sql`char_length(${t.name}) between 1 and 120`),
+    check("workflows_status_check", sql`${t.status} in ('draft','active','paused')`),
+    check("workflows_trigger_kind_check", sql`${t.triggerKind} in ('enters_view','date_reached','field_changed_to','number_crosses','form_submitted','webhook','schedule')`),
+  ],
+);
+
+export const workflowVersions = pgTable(
+  "workflow_versions",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    graph: jsonb("graph").notNull().$type<Record<string, unknown>>(),
+    publishedBy: uuid("published_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("workflow_versions_number").on(t.workflowId, t.number), index("workflow_versions_ws").on(t.workspaceId)],
+);
+
+export const workflowRuns = pgTable(
+  "workflow_runs",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    workflowId: uuid("workflow_id").notNull().references(() => workflows.id, { onDelete: "cascade" }),
+    versionId: uuid("version_id").notNull().references(() => workflowVersions.id, { onDelete: "cascade" }),
+    /** Unique per workflow: the same event never starts two runs. */
+    triggerKey: text("trigger_key").notNull(),
+    rowId: uuid("row_id"),
+    context: jsonb("context").notNull().default(emptyObject).$type<Record<string, unknown>>(),
+    status: text("status").notNull().default("running").$type<"running" | "waiting" | "done" | "failed" | "cancelled">(),
+    startedAt: stamp("started_at").notNull().defaultNow(),
+    finishedAt: stamp("finished_at"),
+    error: text("error"),
+  },
+  (t) => [
+    uniqueIndex("workflow_runs_trigger").on(t.workflowId, t.triggerKey),
+    index("workflow_runs_recent").on(t.workflowId, t.startedAt.desc()),
+    index("workflow_runs_row").on(t.workflowId, t.rowId, t.startedAt).where(sql`${t.rowId} is not null`),
+    index("workflow_runs_waiting_row").on(t.rowId).where(sql`${t.status} = 'waiting'`),
+    index("workflow_runs_ws").on(t.workspaceId),
+    check("workflow_runs_status_check", sql`${t.status} in ('running','waiting','done','failed','cancelled')`),
+  ],
+);
+
+export const workflowSteps = pgTable(
+  "workflow_steps",
+  {
+    id: id(),
+    workspaceId: wsRef(),
+    runId: uuid("run_id").notNull().references(() => workflowRuns.id, { onDelete: "cascade" }),
+    nodeId: text("node_id").notNull(),
+    status: text("status").notNull().default("queued").$type<"queued" | "running" | "waiting" | "done" | "failed" | "skipped">(),
+    input: jsonb("input").$type<Record<string, unknown>>(),
+    output: jsonb("output").$type<Record<string, unknown>>(),
+    attempts: smallint("attempts").notNull().default(0),
+    error: text("error"),
+    nextAt: stamp("next_at"),
+    resumeAt: stamp("resume_at"),
+    assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    taskRowId: uuid("task_row_id").references(() => pages.id, { onDelete: "set null" }),
+    decision: text("decision").$type<"approved" | "rejected">(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("workflow_steps_node").on(t.runId, t.nodeId),
+    index("workflow_steps_next").on(t.nextAt).where(sql`${t.status} in ('queued','running','waiting')`),
+    index("workflow_steps_unset").on(t.createdAt).where(sql`${t.nextAt} is null and ${t.status} in ('queued','running')`),
+    index("workflow_steps_started").on(t.workspaceId, t.updatedAt).where(sql`${t.attempts} > 0`),
+    index("workflow_steps_ws").on(t.workspaceId, t.assigneeId),
+    check("workflow_steps_status_check", sql`${t.status} in ('queued','running','waiting','done','failed','skipped')`),
+    check("workflow_steps_decision_check", sql`${t.decision} in ('approved','rejected')`),
+  ],
+);
+/* end 7.9 */
+
+/** 7.9 big tables: what each old value becomes while a column is retyped in pieces (src/server/table-work.ts). */
+export const tableWorkValues = pgTable(
+  "table_work_values",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    tableId: uuid("table_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    /** The item of pages.page_options.pending these belong to. */
+    workId: uuid("work_id").notNull(),
+    was: jsonb("was").notNull(),
+    becomes: jsonb("becomes"),
+  },
+  (t) => [index("table_work_values_was").on(t.workId, sql`md5(${t.was}::text)`), index("table_work_values_table").on(t.tableId), index("table_work_values_ws").on(t.workspaceId)],
+);
+
+/** 7.2: the fields large tables were filtered or sorted by (server/view-indexes.ts makes their indexes). */
+export const viewIndexes = pgTable(
+  "view_indexes",
+  {
+    databaseId: uuid("database_id").notNull().references(() => pages.id, { onDelete: "cascade" }),
+    field: text("field").notNull(),
+    workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+    timeZone: text("time_zone").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.databaseId, t.field] })],
+);

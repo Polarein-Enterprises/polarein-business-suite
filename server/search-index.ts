@@ -9,6 +9,7 @@ import * as Sentry from "@sentry/node";
 import { db } from "../src/server/db";
 import { sql } from "drizzle-orm";
 import { indexFiles, indexPages, removeOrphans, stalePageIds, sweepWorkspace, unindexedFileIds, workspaceIdsWithPages } from "../src/server/search/index";
+import { withWorkspace } from "../src/server/db/tenant";
 
 const QUIET_SECONDS = 5;
 const OVERLAP_MS = 60_000;
@@ -48,7 +49,7 @@ export function startSearchIndex(every = 5_000) {
       }
       if (sweepDue(now, lastSweep)) {
         lastSweep = now;
-        for (const ws of await workspaceIdsWithPages()) await sweepWorkspace(ws);
+        for (const ws of await workspaceIdsWithPages()) await withWorkspace(ws, () => sweepWorkspace(ws));
       }
     } catch (e) {
       console.error("[search-index]", e);

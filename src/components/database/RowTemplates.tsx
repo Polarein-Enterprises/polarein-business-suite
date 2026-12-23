@@ -17,10 +17,11 @@ import { Input } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { IconDocument, IconPlus, IconTrash } from "@/components/ui/icons";
 import { REGISTRY } from "@/lib/props/registry";
-import { isToken } from "@/lib/row-templates";
+import { isToken, type Token } from "@/lib/row-templates";
 import type { Prop } from "@/lib/props/types";
 import { itemClass } from "./AddMenu";
 import { Cell, type Person } from "./cells";
+import { fieldClass } from "@/components/ui/Input";
 import { checkClass, typeItem } from "./toolbar/styles";
 
 const OPEN = "pbs:row-templates";
@@ -188,7 +189,6 @@ export function RowTemplatesDialog({
             {fields.map((p) => {
               const v = draft.defaults[p.id];
               const token = isToken(v) ? v.token : null;
-              const tokenName = p.type === "person" ? "me" : p.type === "date" ? "today" : null;
               const prop = { ...p, options: opts[p.id] ?? p.options };
               return (
                 <div key={p.id} className="grid min-h-9 grid-cols-[9rem_1fr_auto] items-center gap-2 border-b border-(--row-line)">
@@ -206,11 +206,13 @@ export function RowTemplatesDialog({
                       }}
                     />
                   </div>
-                  {tokenName ? (
+                  {p.type === "person" ? (
                     <label className="flex items-center gap-1.5 pr-1 text-sm text-ink-2">
-                      <input type="checkbox" className={checkClass} checked={token === tokenName} onChange={(e) => setDefault(p.id, e.target.checked ? { token: tokenName } : null)} />
-                      {tokenName === "me" ? tr("me") : tr("today")}
+                      <input type="checkbox" className={checkClass} checked={token === "me"} onChange={(e) => setDefault(p.id, e.target.checked ? { token: "me" } : null)} />
+                      {tr("me")}
                     </label>
+                  ) : p.type === "date" ? (
+                    <DateToken name={p.name} value={isToken(v) ? v : null} onChange={(x) => setDefault(p.id, x)} />
                   ) : (
                     <span />
                   )}
@@ -252,5 +254,26 @@ export function RowTemplatesDialog({
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** A date column's default that moves with the day the row is made (TB-9), or a fixed value from the cell beside it. */
+function DateToken({ name, value, onChange }: { name: string; value: Token | null; onChange: (v: Token | null) => void }) {
+  const tr = useTranslations("database.rowTemplates");
+  const kind = value ? (value.offset_days !== undefined ? "plus" : value.token) : "";
+  const pick = (k: string) => onChange(!k ? null : k === "plus" ? { token: "today", offset_days: 7 } : { token: k as Token["token"] });
+  return (
+    <span className="flex items-center gap-1.5 pr-1">
+      <select aria-label={tr("dateDefault", { name })} value={kind} onChange={(e) => pick(e.target.value)} className={cx(fieldClass, "h-8 border-line-input px-1.5 text-sm")}>
+        <option value="">{tr("fixed")}</option>
+        <option value="today">{tr("today")}</option>
+        <option value="plus">{tr("todayPlus")}</option>
+        <option value="now">{tr("now")}</option>
+        <option value="start_of_month">{tr("startOfMonth")}</option>
+      </select>
+      {kind === "plus" ? (
+        <input type="number" aria-label={tr("days", { name })} value={value!.offset_days} min={-3650} max={3650} onChange={(e) => onChange({ token: "today", offset_days: Math.trunc(Number(e.target.value) || 0) })} className={cx(fieldClass, "h-8 w-16 border-line-input px-1.5 text-sm")} />
+      ) : null}
+    </span>
   );
 }

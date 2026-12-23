@@ -219,3 +219,38 @@ test("server checks: fixed words only, timeouts, and no mail", { skip, timeout: 
   await db.insert(schema.auditLog).values({ workspaceId: ws.id, actorId: u.id, action: "email.settings", createdAt: new Date(Date.now() + 1000) });
   assert.equal(await status("smtp", { workspaceId: ws.id }), "failed", "changed since the test");
 });
+
+test("open sign-in: off by default, one organisation only, members only, removed people stay out", { skip, timeout: 60_000 }, async () => {
+  const { db, schema } = load<typeof import("@/server/db")>("server/db/index");
+  const { joinOpenServer } = load<typeof import("../open-signin")>("server/open-signin");
+  const G = load<typeof import("@/app/api/auth/google/callback/route")>("app/api/auth/google/callback/route");
+  const google = (email: string, verified = true) => {
+    globalThis.fetch = (async (u: string | URL) =>
+      String(u).includes("/tokeninfo")
+        ? Response.json({ aud: "zz-client", iss: "accounts.google.com", email_verified: verified, exp: Date.now() / 1000 + 600, email, name: "ZZ Visitor" })
+        : Response.json({ id_token: "zz" })) as typeof fetch;
+    jar.set("pbs_oauth", "s.v");
+    return answer(G.GET(new Request("https://zz.example/api/auth/google/callback?state=s&code=c")));
+  };
+  const row = async (email: string) => (await db.select().from(schema.users)).find((u) => u.email === email);
+  assert.equal((await db.select().from(schema.workspaces)).length, 1, "the first test leaves one organisation");
+  assert.equal(await google("visitor@else.example"), "REDIRECT /login?e=no-workspace", "off unless set");
+  process.env.PBS_OPEN_SIGNIN = "1";
+  try {
+    assert.equal(await google("visitor@else.example", false), "REDIRECT /login?e=google", "an unverified email never gets in");
+    assert.equal(await row("visitor@else.example"), undefined);
+    assert.equal(await google("visitor@else.example"), "REDIRECT /");
+    assert.equal((await row("visitor@else.example"))?.role, "member");
+    assert.equal(await google("visitor@else.example"), "REDIRECT /", "again: the same account");
+    assert.equal((await db.select().from(schema.users)).filter((u) => u.email === "visitor@else.example").length, 1);
+    const { eq } = req("drizzle-orm") as typeof import("drizzle-orm");
+    await db.update(schema.users).set({ active: false, removedAt: new Date() }).where(eq(schema.users.email, "visitor@else.example"));
+    assert.equal(await google("visitor@else.example"), "REDIRECT /login?e=removed");
+    assert.equal(await joinOpenServer({ email: "visitor@else.example" }), false);
+    const [second] = await db.insert(schema.workspaces).values({ name: "ZZ Second" }).returning();
+    assert.equal(await google("third@else.example"), "REDIRECT /login?e=no-workspace", "two organisations: nobody is let in");
+    await db.delete(schema.workspaces).where(eq(schema.workspaces.id, second.id));
+  } finally {
+    delete process.env.PBS_OPEN_SIGNIN;
+  }
+});

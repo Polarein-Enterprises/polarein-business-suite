@@ -222,7 +222,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await db.update(meetingJobs).set({ runAt: new Date() }).where(sql`${meetingJobs.payload}->>'recordingId' = ${recordingId}`);
     for (let i = 0; i < 20; i++) {
       await db.update(meetingJobs).set({ runAt: new Date() }).where(eq(meetingJobs.status, "queued"));
-      await db.update(meetingSummaries).set({ createdAt: new Date(0) }).where(eq(meetingSummaries.meetingId, meetingId)); // don't wait 60 s for repairs
+      await db.update(meetingSummaries).set({ createdAt: new Date(0) }).where(eq(meetingSummaries.meetingId, meetingId)); // an old request: only queued or running transcription still holds the notes back
       await drain();
       const [mm] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
       const [n] = await db.select().from(schema.meetingNotes).where(and(eq(schema.meetingNotes.meetingId, meetingId), eq(schema.meetingNotes.userId, owner.id)));
@@ -288,10 +288,11 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.ok(enhanced.some((b) => b.ai));
     // Prompts: transcript cached, salary title never sent.
     assert.ok(seen.length >= 2);
-    assert.ok(JSON.parse(seen.find((x) => x.tool === "submit_meeting_notes")!.body).stream === true && JSON.parse(seen[0].body).max_tokens >= 32000, "the notes request streams with room for a long answer");
+    const asked = JSON.parse(seen.find((x) => x.tool === "submit_meeting_notes")!.body); // the clean-up of the ready transcript may ask first
+    assert.ok(asked.stream === true && asked.max_tokens >= 32000, "the notes request streams with room for a long answer");
     for (const s of seen) {
       assert.ok(!s.body.includes("Team Salaries"));
-      assert.match(s.body, /"cache_control":\{"type":"ephemeral"\}/);
+      if (s.tool !== "submit_clean_lines") assert.match(s.body, /"cache_control":\{"type":"ephemeral"\}/);
     }
 
     // Fix the transcript → banner → regenerate keeps sent items.
@@ -317,6 +318,9 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     const target = await sum.saveTaskTarget(owner, { name: "Tasks", tableId: table.id, fieldMap: { title: titleP.id, owner: ownerP.id, due: dueP.id, meeting_link: linkP.id }, isDefault: true });
     const fix = items.find((i) => i.text === "Fix the login bug")!;
     await assert.rejects(sum.sendActionItems(member, meetingId, [fix.id], target.id), (e: Error) => /can't open it/.test(e.message)); // the owner's private table: the member can't even open it
+    const closed = await sum.sendActionItems(owner, meetingId, [fix.id], target.id); // Priya (member) can't open the owner's private table
+    assert.match(closed.results[0].error!, /can't open/);
+    await db.insert(schema.pageShares).values({ pageId: table.id, userId: member.id, level: "view", createdBy: owner.id });
     const sent = await sum.sendActionItems(owner, meetingId, [fix.id], target.id);
     const again = await sum.sendActionItems(owner, meetingId, [fix.id], target.id);
     assert.equal(sent.results[0].ok, true);
@@ -326,7 +330,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.equal(rows[0].title, "Fix the login bug");
     assert.deepEqual(rows[0].props?.[ownerP.id], [member.id]);
     assert.equal(rows[0].props?.[dueP.id], "2026-12-16");
-    assert.match(String(rows[0].props?.[linkP.id]), new RegExp(`/meetings/${meetingId}$`));
+    assert.match(String(rows[0].props?.[linkP.id]), new RegExp(`/meetings/${meetingId}(\\?seg=[0-9a-f-]+)?$`));
     assert.equal((await svc.getMeeting(owner, meetingId)).meeting.actionItemsSent, 1);
 
     assert.equal((await sum.requestSummary(owner, meetingId, "regenerate")).status, "unchanged"); // the revert left the input as it was
@@ -346,6 +350,8 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
 
     // Sharing: a client share sees the summary only; transcript and audio are NOT_FOUND.
     const [share] = await db.insert(pageShares).values({ pageId: meetingId, userId: guest.id, level: "view", createdBy: owner.id }).returning();
+    // A guest counts only a share made for guests (7.9), with the client defaults.
+    await db.insert(schema.meetingShareScopes).values({ meetingId, shareId: share.id, isGuest: true, includeTranscript: false, createdBy: owner.id });
     const gv = await svc.getMeeting(guest, meetingId);
     assert.equal(gv.level, "view");
     assert.equal(gv.transcript, null);

@@ -244,3 +244,10 @@ test("the byte budget counts what arrives, across readers, until each is release
   const body = new Response(new Uint8Array(20)).body!;
   await assert.rejects(new Response(capStream(body, 100, byteBudget(10)().take)).arrayBuffer(), (e: unknown) => e instanceof BusyError || (e as { cause?: unknown }).cause instanceof BusyError);
 });
+
+test("nextOpening keeps the wall time of the workspace's zone across a clock change", () => {
+  const next = (at: string, repeat: "daily" | "weekly") => nextOpening(new Date(at), repeat, new Date(at), "America/New_York")?.toISOString();
+  assert.equal(next("2026-03-07T09:00:00-05:00", "daily"), "2026-03-08T13:00:00.000Z"); // clocks go forward on 8 March
+  assert.equal(next("2026-10-31T09:00:00-04:00", "weekly"), "2026-11-07T14:00:00.000Z"); // and back on 1 November
+  assert.equal(next("2026-03-07T02:30:00-05:00", "daily"), "2026-03-08T07:30:00.000Z"); // 02:30 doesn't exist: 03:30
+});

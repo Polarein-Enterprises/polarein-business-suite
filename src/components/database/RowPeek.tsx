@@ -7,22 +7,26 @@
  * view behind; the title goes through `onTitle`, the view's optimistic edit.
  */
 import { useTranslations } from "next-intl";
+import { PageFollow } from "@/components/page-tools/PageFollow";
+import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { getEditorDirectory } from "@/server/editor-actions";
+import { getPageLock, updatePageOptions } from "@/server/page-tools";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import type { Level } from "@/lib/access";
+import { Button } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
-import { IconArrowUpRight, IconCalendar, IconChevronDown, IconChevronUp } from "@/components/ui/icons";
+import { IconArrowUpRight, IconCalendar, IconChevronDown, IconChevronUp, IconLock } from "@/components/ui/icons";
 import { RepeatMenu } from "./RepeatMenu";
 import { RowProps } from "./RowProps";
 import { titleEditable } from "@/lib/title";
 import { TitleInput, type Person } from "./cells";
 
-const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level }>;
+const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; readOnly?: boolean; level?: Level }>;
 
 /** The editor's collab cursor shows my name; fetched once per tab, the first time a peek opens. */
 let myName: Promise<string> | null = null;
@@ -35,6 +39,22 @@ function useMyName() {
     return () => void (live = false);
   }, []);
   return name;
+}
+
+/** The row page's own lock. Unknown (null) until read, so the body is never editable first and locked after. */
+function useRowLock(rowId: string) {
+  const [lock, setLock] = useState<{ id: string; locked: boolean } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => void getPageLock(rowId).then((r) => live && setLock({ id: rowId, locked: r.ok ? r.data : true }), () => {});
+    read();
+    window.addEventListener("focus", read); // locked or unlocked in another tab meanwhile
+    return () => {
+      live = false;
+      window.removeEventListener("focus", read);
+    };
+  }, [rowId]);
+  return [lock?.id === rowId ? lock.locked : null, (locked: boolean) => setLock({ id: rowId, locked })] as const;
 }
 
 export function RowPeek({
@@ -75,6 +95,9 @@ export function RowPeek({
 }) {
   const t = useTranslations("database.rowPeek");
   const name = useMyName();
+  const tp = useTranslations("page.view");
+  const [locked, setLocked] = useRowLock(row.id);
+  const { status, show } = useUndo();
   const Shell = mode === "center" ? Dialog : Sheet;
   const at = rows?.findIndex((r) => r.id === row.id) ?? -1;
   const prev = at > 0 ? rows![at - 1] : null;
@@ -117,6 +140,7 @@ export function RowPeek({
           <Link href={`/p/${row.id}`} className="flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
             <IconArrowUpRight size={14} /> {t("openAsPage")}
           </Link>
+          <PageFollow key={row.id} pageId={row.id} notify={show} />
           {onChangeDate ? (
             <button type="button" onClick={onChangeDate} className="flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
               <IconCalendar size={14} /> {t("changeDate")}
@@ -136,10 +160,6 @@ export function RowPeek({
                   {m === "side" ? t("side") : t("centre")}
                 </button>
               ))}
-              {/* Not a saved mode: it leaves the peek for the row's own page. */}
-              <Link href={`/p/${row.id}`} className="grid h-6 place-items-center rounded-xs px-2 text-xs text-ink-3 transition-colors hover:text-ink">
-                {t("fullPage")}
-              </Link>
             </span>
           ) : null}
         </span>
@@ -152,7 +172,7 @@ export function RowPeek({
           {row.iconEmoji ? <span className="text-3xl leading-none">{row.iconEmoji}</span> : null}
           <TitleInput
             value={row.title}
-            readOnly={readOnly || !titleEditable(props)}
+            readOnly={readOnly || locked !== false || !titleEditable(props)}
             onCommit={onTitle}
             mentionRow={row.id}
             aria-label={t("rowTitle")}
@@ -160,13 +180,36 @@ export function RowPeek({
             title={titleEditable(props) ? row.title || undefined : t("titleFrom", { title: row.title })}
             className="h-11 w-full min-w-0 truncate bg-transparent text-2xl font-bold text-ink outline-none placeholder:text-ink-4 min-[640px]:text-3xl"
           />
+          {locked && !readOnly ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0 pointer-coarse:min-h-11"
+              icon={<IconLock size={14} />}
+              title={tp("unlockHint")}
+              onClick={() => {
+                setLocked(false);
+                void updatePageOptions(row.id, { locked: false }).then((r) => {
+                  if (!r.ok) (setLocked(true), show(r.error));
+                });
+              }}
+            >
+              {tp("locked")}
+            </Button>
+          ) : null}
           <RepeatMenu key={row.id} rowId={row.id} />
         </div>
         {/* The database link above the list leads back to the table this peek sits on, so it's dropped here. */}
         <div inert={readOnly || undefined} className="[&_section>a]:hidden">
           <RowProps key={row.id} rowId={row.id} database={{ id: "", title: "" }} props={props} values={row.props} people={people} computed={row.computed} meta={row.meta} footer={readOnly ? null : addProp} canEditSchema={!readOnly && Boolean(addProp)} onHide={onHideProp} />
         </div>
-        {name !== null ? <Editor key={row.id} pageId={row.id} userName={name} level={readOnly ? "view" : "edit"} /> : null}
+        {name !== null && locked !== null ? (
+          // As the full page: a locked body is read-only and inert.
+          <div inert={locked || undefined} className={cx(locked && "[&_.bn-formatting-toolbar]:hidden [&_.bn-side-menu]:hidden")}>
+            <Editor key={row.id} pageId={row.id} userName={name} readOnly={readOnly || locked} level={readOnly ? "view" : "edit"} />
+          </div>
+        ) : null}
+        <UndoStatus status={status} toast />
       </div>
     </Shell>
   );

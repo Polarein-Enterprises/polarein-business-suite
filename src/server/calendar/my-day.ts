@@ -35,8 +35,8 @@ const isMeetUrl = (u: string | undefined) => {
 /** db.execute hands timestamps back as strings or Dates depending on the driver path. */
 const iso = (v: Date | string) => new Date(v).toISOString();
 
-type EventRow = { id: string; calendar_id: string; calendar_name: string; colour: string | null; title: string; is_all_day: boolean; starts_at: Date | string; ends_at: Date | string; start_date: string | null; end_date: string | null; status: string; conference_url: string | null; can_edit: boolean; recurring: boolean };
-type MeetingRow = { id: string; title: string; held_at: Date | string; end_at: Date | string | null; platform: string; join_url: string | null; can_join: boolean };
+type EventRow = { id: string; google_event_id: string; calendar_id: string; calendar_name: string; colour: string | null; title: string; is_all_day: boolean; starts_at: Date | string; ends_at: Date | string; start_date: string | null; end_date: string | null; status: string; conference_url: string | null; can_edit: boolean; recurring: boolean };
+type MeetingRow = { external_event_id: string | null; id: string; title: string; held_at: Date | string; end_at: Date | string | null; platform: string; join_url: string | null; can_join: boolean };
 
 export async function getMyDay(rawUser: User, deps: MyDayDeps, now = new Date()): Promise<MyDayData> {
   const user = requireCalendarUser(rawUser);
@@ -50,17 +50,16 @@ export async function getMyDay(rawUser: User, deps: MyDayDeps, now = new Date())
   const [events, meetings, rows] = await Promise.all([
     // Own calendars only; an event that is already a PBS meeting is drawn once, as the meeting (decision 3): gc.user_id is the caller, whatever the client sent. Declined events are not shown.
     db.execute<EventRow>(sql`
-      select e.id, e.calendar_id, gc.name as calendar_name, gc.colour_override as colour, e.title, e.is_all_day, e.starts_at, e.ends_at,
+      select e.id, e.google_event_id, e.calendar_id, gc.name as calendar_name, gc.colour_override as colour, e.title, e.is_all_day, e.starts_at, e.ends_at,
         e.start_date::text as start_date, e.end_date::text as end_date, e.status, e.conference_url, e.can_edit, e.recurring_event_id is not null as recurring
       from calendar_events e join google_calendars gc on gc.id = e.calendar_id
       where gc.user_id = ${user.id} and gc.workspace_id = ${user.workspaceId} and e.workspace_id = ${user.workspaceId}
         and gc.is_shown and gc.deleted_at is null and e.deleted_at is null and e.my_response <> 'declined'
         and e.starts_at < ${to}::timestamptz and e.ends_at > ${from}::timestamptz
-        and not exists (select 1 from meetings m where m.workspace_id = ${user.workspaceId} and m.external_event_id = e.google_event_id)
       order by e.starts_at limit 200`),
     // My meetings (owner or invited) that I can open; a teamspace's followable meetings are not "mine" and would flood the day.
     db.execute<MeetingRow>(sql`
-      select m.id, p.title, m.held_at, coalesce(m.scheduled_end, m.ended_at) as end_at, m.platform,
+      select m.id, m.external_event_id, p.title, m.held_at, coalesce(m.scheduled_end, m.ended_at) as end_at, m.platform,
         case when m.platform_status = 'ready' then m.join_url end as join_url, true as can_join
       from meetings m join pages p on p.id = m.id
       where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and m.status <> 'cancelled'
@@ -75,7 +74,10 @@ export async function getMyDay(rawUser: User, deps: MyDayDeps, now = new Date())
   const sourceName = new Map(rows.sources.map((s) => [s.sourceId, s.name]));
   const meetingLine = translator((await localesFor(db, [user.id]))(user.id).language, "server.calendar")("meetingLine");
   const items: AgendaItem[] = [];
+  // An event that is one of the meetings listed here is drawn once, as the meeting; a meeting this person doesn't see hides nothing.
+  const asMeeting = new Set(meetings.map((m) => m.external_event_id));
   for (const e of events) {
+    if (asMeeting.has(e.google_event_id)) continue;
     const joinUrl = safeHref(e.conference_url ?? undefined);
     items.push({
       id: `event:${e.id}`, kind: "event", title: e.title, allDay: e.is_all_day,

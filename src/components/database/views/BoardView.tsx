@@ -12,14 +12,18 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDndMonitor, useDraggable } from "@dnd-kit/core";
 import { useTranslations } from "next-intl";
+import { DropdownMenu as DM } from "radix-ui";
 import { DragCard, handles, noNativeDrag, useDropTarget, type DragData } from "@/components/dnd/DndProvider";
-import { addRow, setCell } from "@/server/database-actions";
+import { setCell } from "@/server/database-actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
 import { ALL, EMPTY } from "@/lib/views/apply";
 import { boardGroupable, boardMove } from "@/lib/views/board";
-import { visibleProps, type GroupBy } from "@/lib/views/spec";
-import { IconChevronDown, IconGrip, IconPlus } from "@/components/ui/icons";
+import { COLUMN_TOTAL_FNS, kindOf, visibleProps, type GroupBy, type ViewSpec } from "@/lib/views/spec";
+import { useUserLocale } from "@/i18n/user-locale";
+import { itemClass, menuClass } from "../AddMenu";
+import { formatCalc } from "../toolbar/CalcFooter";
+import { IconCheck, IconChevronDown, IconGrip, IconMore, IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { OptionChip } from "../cells";
 import type { ViewProps, ViewState } from "../DatabaseView";
@@ -33,7 +37,7 @@ const rowsOf = (g: Group) => (g.sub ? g.sub.flatMap((s) => s.rows) : g.rows);
 
 export function BoardView(v: ViewProps) {
   const t = useTranslations("databaseViews");
-  const { databaseId, spec, setSpec, state, act, people, readOnly: ro, specReadOnly, loadMore } = v;
+  const { databaseId, spec, setSpec, state, act, people, readOnly: ro, specReadOnly, loadMore, newRow } = v;
   const groupProp = spec.group ? state.props.find((p) => p.id === spec.group!.propId) : undefined;
   const candidate = state.props.find((p) => p.type === "status") ?? state.props.find(boardGroupable);
 
@@ -80,21 +84,20 @@ export function BoardView(v: ViewProps) {
       const row = state.data.groups.flatMap(rowsOf).find((r) => r.id === d.id);
       const move = row && boardMove(groupProp, row.props[groupProp.id] ?? null, d.from, to);
       if (!row || !move) return;
-      void act(moveCard(row, d.from, to, move.value), () => setCell(row.id, groupProp.id, move.value));
+      void act(moveCard(row, d.from, to, move.value), () => setCell(row.id, groupProp.id, move.value, true));
     },
   });
 
   const newIn = (key: string) => {
-    void act(
-      (s) => s,
-      async () => {
-        const r = await addRow(databaseId);
-        if (!r.ok || !groupProp) return r;
-        const move = boardMove(groupProp, null, EMPTY, key);
-        return move ? setCell(r.data, groupProp.id, move.value) : r;
-      },
-    );
+    if (!groupProp) return newRow();
+    const move = boardMove(groupProp, null, EMPTY, key);
+    newRow(undefined, move ? { [groupProp.id]: move.value } : key === EMPTY ? { [groupProp.id]: null } : {});
   };
+
+  // TB-8: a number field each column totals in its header ("12 cards, 4.2 L").
+  const numbers = state.props.filter((p) => kindOf({ type: p.type, config: p.config ?? {} }) === "number");
+  const total = numbers.find((p) => p.id === spec.columnTotal?.propId);
+  const totalPick = numbers.length ? { fields: numbers, prop: total, fn: total ? spec.columnTotal!.fn : undefined, set: (columnTotal: ViewSpec["columnTotal"]) => setSpec({ columnTotal }) } : undefined;
 
   const bar = (
     <ViewBar>
@@ -124,6 +127,7 @@ export function BoardView(v: ViewProps) {
             bucket={spec.group?.bucket}
             scope={databaseId}
             accepts={writable}
+            total={totalPick}
             width={COL_W[card.size]}
             onNew={writable && (g.key === EMPTY || boardMove(groupProp, null, EMPTY, g.key)) ? () => newIn(g.key) : undefined}
             onMore={g.sub ? undefined : () => loadMore(g.key, g.rows.length)}
@@ -149,8 +153,10 @@ function Column({
   width,
   onNew,
   onMore,
+  total,
   children,
 }: {
+  total?: { fields: Prop[]; prop?: Prop; fn?: (typeof COLUMN_TOTAL_FNS)[number]; set: (v: ViewSpec["columnTotal"]) => void };
   group: Group;
   prop: Prop;
   bucket?: GroupBy["bucket"];
@@ -162,6 +168,7 @@ function Column({
   children: React.ReactNode;
 }) {
   const t = useTranslations("databaseViews");
+  const loc = useUserLocale();
   const label = g.label ? groupLabel(t, g, prop, bucket) : t("group.noValue");
   // `group` rides along on the target's data: the board's drag monitor reads it to know where the card landed.
   const target = { accepts: ["row" as const], scope, label, disabled: !accepts, group: g.key };
@@ -173,6 +180,39 @@ function Column({
       <header className="flex h-8 min-w-0 items-center gap-2 px-1">
         {option ? <OptionChip option={option} /> : <span className="min-w-0 truncate text-sm font-semibold text-ink">{label}</span>}
         <span className="num text-sm text-ink-3">{g.count}</span>
+        {total?.prop && total.fn && g.total !== undefined ? (
+          <span className="num min-w-0 truncate text-sm font-medium text-ink-2" title={`${t(`calc.${total.fn}`)}: ${total.prop.name}`}>
+            <span aria-hidden className="mr-2 text-ink-4">·</span>
+            {formatCalc(t, loc, total.fn, g.total, total.prop)}
+          </span>
+        ) : null}
+        {total ? (
+          <DM.Root modal={false}>
+            <DM.Trigger aria-label={t("board.columnMenu", { name: label })} className="ml-auto grid size-7 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink max-sm:size-11">
+              <IconMore size={14} />
+            </DM.Trigger>
+            <DM.Portal>
+              <DM.Content align="end" sideOffset={4} collisionPadding={12} className={cx(menuClass, "max-h-80 overflow-auto")}>
+                <DM.Label className="px-2 py-1 text-xs text-ink-3">{t("board.columnTotal")}</DM.Label>
+                <DM.Item className={itemClass} onSelect={() => total.set(undefined)}>
+                  <span className="flex-1">{t("none")}</span>
+                  {total.prop ? null : <IconCheck size={14} />}
+                </DM.Item>
+                {total.fields.map((p) => (
+                  <DM.Group key={p.id}>
+                    <DM.Label className="truncate px-2 pt-2 pb-1 text-xs text-ink-3">{p.name}</DM.Label>
+                    {COLUMN_TOTAL_FNS.map((fn) => (
+                      <DM.Item key={fn} className={itemClass} onSelect={() => total.set({ propId: p.id, fn })}>
+                        <span className="flex-1">{t(`calc.${fn}`)}</span>
+                        {total.prop?.id === p.id && total.fn === fn ? <IconCheck size={14} /> : null}
+                      </DM.Item>
+                    ))}
+                  </DM.Group>
+                ))}
+              </DM.Content>
+            </DM.Portal>
+          </DM.Root>
+        ) : null}
       </header>
       {children}
       {onMore && g.count > shown ? (

@@ -55,7 +55,7 @@ const EXIT_MS = 120;
  * plays, and reaches the caller when the exit is over. Callers that unmount the dialog on close still see it
  * animate out. Uncontrolled dialogs need none of this: Radix keeps them mounted through the exit.
  */
-function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boolean) => void) {
+function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boolean) => void, beforeClose?: () => boolean) {
   const [closing, setClosing] = useState(false);
   const latest = useRef(onOpenChange);
   useEffect(() => {
@@ -75,7 +75,7 @@ function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boole
     return () => (clearTimeout(id), finish());
   }, [closing]);
   if (open === undefined) return { open, onOpenChange };
-  return { open: open && !closing, onOpenChange: (o: boolean) => (o ? onOpenChange?.(true) : setClosing(true)) };
+  return { open: open && !closing, onOpenChange: (o: boolean) => (o ? onOpenChange?.(true) : beforeClose?.() === false ? undefined : setClosing(true)) };
 }
 
 /**
@@ -95,10 +95,10 @@ function useReturnFocus(open: boolean | undefined, hasTrigger: boolean) {
 }
 
 /** Centred dialog for confirmations and short forms: the overlay surface with the lg shadow. A bottom sheet on phones. */
-export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className }: BaseProps & { className?: string }) {
+export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className, beforeClose, pinned }: BaseProps & { className?: string; /** For long forms: the title and the footer stay, only the middle scrolls. */ pinned?: boolean; /** Controlled use only: return false to stay open (unsaved changes). */ beforeClose?: () => boolean }) {
   const returnFocus = useReturnFocus(open, Boolean(trigger));
   return (
-    <RD.Root {...useExitThenClose(open, onOpenChange)}>
+    <RD.Root {...useExitThenClose(open, onOpenChange, beforeClose)}>
       {trigger ? <RD.Trigger asChild>{trigger}</RD.Trigger> : null}
       <RD.Portal>
         {overlay}
@@ -111,11 +111,12 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
             "pop-in fixed inset-0 z-50 m-auto flex h-fit max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg flex-col gap-5 overflow-auto overscroll-contain rounded-lg bg-overlay p-6 shadow-lg",
             // Phones: a bottom sheet, the full width, above the home indicator.
             "max-sm:sheet-slide max-sm:top-auto max-sm:mb-0 max-sm:max-h-[90dvh] max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none max-sm:p-5 max-sm:pb-[max(20px,env(safe-area-inset-bottom))]",
+            pinned && "overflow-hidden",
             className,
           )}
         >
           <Header title={title} description={description} />
-          {children}
+          {pinned ? <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">{children}</div> : children}
           {footer ? <div className="flex flex-wrap justify-end gap-2 pt-1">{footer}</div> : null}
         </RD.Content>
       </RD.Portal>

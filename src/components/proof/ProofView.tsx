@@ -21,6 +21,7 @@ import { uploadFile } from "@/lib/upload-client";
 import { Button } from "@/components/ui/Button";
 import { fieldClass, selectClass as sharedSelect } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { errorText } from "@/lib/refusal";
 
 type Version = Proof["versions"][number];
 type Pin = Version["pins"][number];
@@ -85,7 +86,7 @@ export function ProofView({ proof }: { proof: Proof }) {
       const url = await uploadFile(file, asset.pageId ?? undefined);
       act(() => addProofVersion(asset.id, url), () => router.refresh());
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("uploadFailed"));
+      setError(errorText(e, t("uploadFailed")));
     }
   }
 

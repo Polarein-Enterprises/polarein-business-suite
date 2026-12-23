@@ -7,14 +7,15 @@ import { API_ERRORS } from "@/lib/api/errors";
 import { OPERATIONS, type OperationName } from "@/lib/api/scopes";
 import { schemas } from "./services";
 
-type Route = { method: "get" | "post" | "patch"; path: string; op: OperationName; summary: string; body?: z.ZodType; query?: string[]; upload?: boolean };
+type Route = { method: "get" | "post" | "put" | "patch"; path: string; op: OperationName; summary: string; body?: z.ZodType; query?: string[]; upload?: boolean };
 
 export const ROUTES: Route[] = [
   { method: "get", path: "/me", op: "me", summary: "The token owner and the token's scopes" },
+  { method: "get", path: "/openapi.json", op: "openapi", summary: "This description of the API" },
   { method: "get", path: "/search", op: "searchWorkspace", summary: "Search pages, rows and files the token reaches", query: ["q", "type", "teamspaceId", "limit", "cursor"] },
   { method: "get", path: "/tables", op: "listTables", summary: "Tables in scope" },
   { method: "get", path: "/tables/{id}", op: "getTable", summary: "A table and its fields" },
-  { method: "get", path: "/tables/{id}/rows", op: "queryRows", summary: "A table's rows", query: ["limit", "cursor"] },
+  { method: "get", path: "/tables/{id}/rows", op: "queryRows", summary: "A table's rows. filter and sort are JSON; fields by id or name. The cursor keeps the last row's place, so paging goes on when rows change or are deleted; a row whose sort value changes moves with it (read again if it moved later, not read in this walk if it moved earlier)", query: ["filter", "sort", "search", "limit", "cursor"] },
   { method: "post", path: "/tables/{id}/rows", op: "createRow", summary: "Add a row", body: schemas.createRow },
   { method: "get", path: "/rows/{id}", op: "getRow", summary: "One row" },
   { method: "patch", path: "/rows/{id}", op: "updateRowCells", summary: "Change a row's title or cells", body: schemas.updateRow },
@@ -23,6 +24,7 @@ export const ROUTES: Route[] = [
   { method: "get", path: "/pages/{id}", op: "getPage", summary: "A page's details" },
   { method: "post", path: "/pages", op: "createPage", summary: "Create a page", body: schemas.createPage },
   { method: "post", path: "/pages/{id}/blocks", op: "saveBlocks", summary: "Append text blocks to a page", body: schemas.blocks },
+  { method: "put", path: "/pages/{id}/blocks", op: "saveBlocks", summary: "Replace a page's body. Send the version from GET /pages/{id} as baseVersion. Refused (422) when the page holds content the API can't write", body: schemas.replaceBlocks },
   { method: "get", path: "/pages/{id}/threads", op: "getPage", summary: "A page's comment threads" },
   { method: "post", path: "/pages/{id}/threads", op: "createCommentThread", summary: "Start a comment thread", body: schemas.thread },
   { method: "post", path: "/threads/{id}/comments", op: "addComment", summary: "Reply in a thread (send the thread's pageId)", body: schemas.comment },
@@ -49,7 +51,7 @@ export function openApiDocument(serverUrl = "") {
       parameters: params,
       ...(r.body ? { requestBody: { required: true, content: { "application/json": { schema: z.toJSONSchema(r.body) } } } } : {}),
       ...(r.upload ? { requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", required: ["file", "pageId"], properties: { file: { type: "string", format: "binary" }, pageId: { type: "string", format: "uuid" } } } } } } } : {}),
-      responses: { [op.mode === "write" ? "201" : "200"]: { description: "Done" }, default: { description: "An error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+      responses: { [op.mode === "write" && r.method !== "put" ? "201" : "200"]: { description: "Done" }, default: { description: "An error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
       security: [{ bearer: [] }],
     };
   }

@@ -119,7 +119,9 @@
     "loading": "Loading preview…",
     "preview": "Version preview",
     "changes": "{count, plural, one {{count} block changed. Removed on the left, added on the right.} other {{count} blocks changed. Removed on the left, added on the right.}}",
-    "noChanges": "No changes between these versions."
+    "noChanges": "No changes between these versions.",
+    "automatic": "Changed automatically",
+    "addedRow": "Added this row"
   },
   "tableHistory": {
     "title": "Page history",
@@ -129,13 +131,15 @@
     "unlockFirst": "Unlock the table to restore a version",
     "working": "Working…",
     "restore": "Restore this version",
+    "leftElsewhere": "Restored. {count} {count, plural, one {row has moved out of this table since and was left where it is} other {rows have moved out of this table since and were left where they are}}.",
     "none": "No versions yet. Change the table and one is saved, or press Save version.",
     "versions": "Versions",
     "automatic": "Automatic",
     "saved": "Saved",
     "summary": "{rows} {rows, plural, one {row} other {rows}}{trashed, plural, =0 {} other {, {trashed} in Trash}}, {columns} {columns, plural, one {column} other {columns}}, {views} {views, plural, one {view} other {views}}",
     "noColumns": "No columns",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "restoreField": "Restore only “{name}”"
   },
   "stats": {
     "lastEdited": "Last edited by {name}, {ago} ({at})",
@@ -238,6 +242,8 @@
       "Mono": "Mono"
     },
     "noFont": "No font matches.",
+    "movedToTrash": "Moved to Trash",
+    "restored": "Restored",
     "linkCopied": "Link copied",
     "copyLink": "Copy link",
     "send": "Send…",

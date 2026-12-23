@@ -7,19 +7,24 @@
  * - addRowFrom: the "New" button. A template's defaults, then the group's values ("+ New" under a group).
  * - setCells: many cells at once (paste, fill down, clear), each cleaned again here; bad cells are reported.
  */
+import { copyFileRows, linkedFiles, relinkDoc } from "./file-rows";
+import { ownSentence } from "@/lib/refusal";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { cleanValue, REGISTRY, TIME_ZONE } from "@/lib/props/registry";
+import { cleanValue, REGISTRY } from "@/lib/props/registry";
 import { isToken, resolveDefaults } from "@/lib/row-templates";
+import { followAsCreator } from "./notify/events";
 import { db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { onlyViewable } from "./relations";
-import { hiddenPropIds } from "./hidden-props";
+import { hiddenPropIds, stripValues } from "./hidden-props";
 import { withoutOutsiders } from "./outsiders";
-import { loadProps, nextRowNumbers, recompute } from "./table-engine";
+import { loadProps, lockRows, nextRowNumbers, recompute, sameTypes } from "./table-engine";
+import { homeUnder } from "./page-tree";
+import { workspaceTimeZone } from "./views";
 
 const { pages, pageDocs, rowTemplates, databaseViews } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -52,11 +57,13 @@ export type RowTemplate = { id: string; name: string; defaults: Record<string, u
 export async function listRowTemplates(databaseId: string): Promise<RowTemplate[]> {
   const user = await getCurrentUser();
   const database = await requireDatabase(user, databaseId, "view");
-  return db
+  const rows = await db
     .select({ id: rowTemplates.id, name: rowTemplates.name, defaults: rowTemplates.defaults, isDefault: rowTemplates.isDefault, viewId: rowTemplates.viewId, contentPageId: rowTemplates.contentPageId })
     .from(rowTemplates)
     .where(eq(rowTemplates.databasePageId, database.id))
     .orderBy(sql`${rowTemplates.position} collate "C"`, asc(rowTemplates.createdAt));
+  const hidden = await hiddenPropIds(user, database.id); // 7.6 AC-25
+  return hidden.size ? rows.map((t) => ({ ...t, defaults: stripValues(t.defaults, hidden) })) : rows;
 }
 
 /** Defaults sent by the client: known, editable columns only; each value a token or a value its column takes. */
@@ -67,14 +74,15 @@ async function checkDefaults(workspaceId: string, databaseId: string, raw: Recor
     const p = props.find((x) => x.id === id);
     if (!p || p.type === "title" || !REGISTRY[p.type].editable || v === null || v === undefined) continue;
     if (isToken(v)) {
-      if ((v.token === "me" && p.type === "person") || (v.token === "today" && p.type === "date")) out[id] = { token: v.token };
+      const days = v.token === "today" || v.token === "now" ? z.number().int().min(-3650).max(3650).catch(0).parse(v.offset_days) : 0;
+      if ((v.token === "me") === (p.type === "person") && (p.type === "person" || p.type === "date")) out[id] = { token: v.token, ...(days ? { offset_days: days } : {}) };
       continue;
     }
     try {
       const c = await withoutOutsiders(workspaceId, p.type, cleanValue(p, v));
       if (c !== null) out[id] = c;
     } catch (e) {
-      throw new AppError("VALIDATION", `${p.name}: ${(e as Error).message}`);
+      throw new AppError("VALIDATION", `${p.name}: ${ownSentence(e)}`);
     }
   }
   return out;
@@ -92,9 +100,13 @@ export async function saveRowTemplate(databaseId: string, input: z.input<typeof 
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
     const v = templateInput.parse(input);
-    const defaults = await checkDefaults(user.workspaceId, database.id, v.defaults);
+    // 7.6 AC-25: a hidden column's default can't be set by someone who can't see it, and one already saved stays.
+    const hidden = await hiddenPropIds(user, database.id);
+    const defaults = await checkDefaults(user.workspaceId, database.id, stripValues(v.defaults, hidden));
     if (v.contentPageId) await requirePage(user, v.contentPageId, "view");
     if (input.id) {
+      const [had] = await db.select({ defaults: rowTemplates.defaults }).from(rowTemplates).where(and(eq(rowTemplates.id, uuid.parse(input.id)), eq(rowTemplates.databasePageId, database.id)));
+      for (const [k, x] of Object.entries(had?.defaults ?? {})) if (hidden.has(k)) defaults[k] = x;
       const [t] = await db
         .update(rowTemplates)
         .set({ name: v.name, defaults, ...(v.contentPageId !== undefined ? { contentPageId: v.contentPageId } : {}) })
@@ -169,26 +181,43 @@ export async function addRowFrom(databaseId: string, input: { templateId?: strin
         template = defaults.find((t) => v.viewId && t.viewId === v.viewId) ?? defaults.find((t) => !t.viewId);
       }
     }
+    const timeZone = await workspaceTimeZone(user.workspaceId); // "today" tokens
     const cells = {
-      ...(template ? resolveDefaults(template.defaults, props, { me: user.id, now: new Date(), timeZone: TIME_ZONE }) : {}),
-      ...resolveDefaults(v.values, props, { me: user.id, now: new Date(), timeZone: TIME_ZONE }),
+      ...(template ? resolveDefaults(template.defaults, props, { me: user.id, now: new Date(), timeZone }) : {}),
+      ...resolveDefaults(v.values, props, { me: user.id, now: new Date(), timeZone }),
     };
+    for (const p of props) {
+      // TB-1 logic 7: a status nobody set starts at the first to-do option. A null in `values` asks for empty.
+      if (v.values[p.id] === null) delete cells[p.id];
+      else if (p.type === "status" && cells[p.id] === undefined && !hidden.has(p.id)) {
+        const first = p.options.find((o) => o.group === "todo");
+        if (first) cells[p.id] = first.id;
+      }
+    }
     let body: Uint8Array | null = null;
     if (template?.contentPageId) {
       const ok = await requirePage(user, template.contentPageId, "view").catch(() => null);
       if (ok) body = (await db.select({ state: pageDocs.state }).from(pageDocs).where(eq(pageDocs.pageId, template.contentPageId)))[0]?.state ?? null;
     }
     const position = generateKeyBetween(await lastSiblingPosition(database, database.id), null);
-    return db.transaction(async (tx) => {
+    const id = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const [rowNumber] = await nextRowNumbers(tx, database.id, 1);
       const [row] = await tx
         .insert(pages)
-        .values({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: "", props: cells, position, rowNumber, createdBy: user.id, ...touch(user) })
+        .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, database.id, database)), parentId: database.id, title: "", props: cells, position, rowNumber, createdBy: user.id, ...touch(user) })
         .returning({ id: pages.id });
-      if (body) await tx.insert(pageDocs).values({ pageId: row.id, state: body });
+      if (body) {
+        // R34-6: the new row gets its own rows for the files the template's page holds.
+        const own = await copyFileRows(tx, user.id, user.workspaceId, linkedFiles(body), new Map([[template!.contentPageId!, row.id]]));
+        await own.add();
+        await tx.insert(pageDocs).values({ pageId: row.id, state: relinkDoc(body, own.map) });
+      }
       await recompute(tx, database, [row.id]);
       return row.id;
     });
+    await followAsCreator(user, id);
+    return id;
   });
 }
 
@@ -202,7 +231,7 @@ const cellsInput = z.object({
  * Sets many cells of one table at once (paste, fill down, clear a selection). Every value is cleaned again;
  * cells that don't fit their column are skipped and returned in `rejected`. One transaction, one recompute.
  */
-export async function setCells(databaseId: string, input: z.input<typeof cellsInput>) {
+export async function setCells(databaseId: string, input: z.input<typeof cellsInput>, inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
@@ -210,7 +239,7 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
     const hidden = await hiddenPropIds(user, database.id);
     const props = new Map((await loadProps(db, database.id)).filter((p) => !hidden.has(p.id)).map((p) => [p.id, p]));
     const rowIds = [...new Set([...v.cells.map((c) => c.rowId), ...v.titles.map((t) => t.rowId)])];
-    if (!rowIds.length) return { rows: [], rejected: [] };
+    if (!rowIds.length) return { rows: [], rejected: [], local: inView === true };
     const live = new Set((await db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, rowIds), eq(pages.parentId, database.id), isNull(pages.deletedAt)))).map((r) => r.id));
     const rejected: { rowId: string; propId: string; error: string }[] = [];
     const patch = new Map<string, { set: Record<string, unknown>; clear: string[] }>();
@@ -231,6 +260,8 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
     }
     // recompute() also returns rows of dependent tables; send back only rows this user can open.
     const out = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      await sameTypes(tx, [...new Set([...patch.values()].flatMap((e) => Object.keys(e.set)))].map((id) => props.get(id)!));
       for (const [id, e] of patch)
         await tx
           .update(pages)
@@ -245,6 +276,6 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
       const rows = touched.length ? await recompute(tx, database, touched, changed) : [];
       return { rows, rejected };
     });
-    return { ...out, rows: await onlyViewable(user, out.rows) };
-  });
+    return { ...out, rows: await onlyViewable(user, out.rows), local: inView === true };
+  }, inView !== true);
 }

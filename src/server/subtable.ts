@@ -24,7 +24,7 @@ export async function inlineChildren(pageIds: string[]): Promise<Map<string, str
  * each row's own table on every read, never stored. ponytail: loads the items of every table shown (their props only);
  * keep a count on the table page if a sub-table ever holds thousands of rows.
  */
-export async function attachSubtables<R extends Pick<Row, "id" | "props" | "computed">>(rows: R[], props: Pick<Prop, "id" | "type">[]): Promise<R[]> {
+export async function attachSubtables<R extends Pick<Row, "id" | "props" | "computed">>(rows: R[], props: Pick<Prop, "id" | "type">[], hiddenFor: () => Promise<Set<string>>): Promise<R[]> {
   const subs = props.filter((p) => p.type === "subtable");
   if (!subs.length || !rows.length) return rows;
   const kids = await inlineChildren(rows.map((r) => r.id));
@@ -40,7 +40,14 @@ export async function attachSubtables<R extends Pick<Row, "id" | "props" | "comp
       db.select({ id: databaseProps.id, db: databaseProps.databasePageId, type: databaseProps.type, options: databaseProps.options }).from(databaseProps).where(inArray(databaseProps.databasePageId, dbIds)),
       db.select({ db: pages.parentId, props: pages.props }).from(pages).where(and(inArray(pages.parentId, dbIds), isNull(pages.deletedAt))),
     ]);
-    for (const id of dbIds) stats.set(id, subtableStats(cols.filter((c) => c.db === id) as unknown as Prop[], items.filter((i) => i.db === id)));
+    // AC-25: when the column that would be counted is hidden from the reader, there is no progress to show, only the count.
+    const hidden = await hiddenFor();
+    for (const id of dbIds) {
+      const mine = cols.filter((c) => c.db === id) as unknown as Prop[];
+      const counted = mine.find((c) => c.type === "checkbox") ?? mine.find((c) => c.type === "status");
+      const rows = items.filter((i) => i.db === id);
+      stats.set(id, counted && hidden.has(counted.id) ? { n: rows.length, done: 0, total: 0 } : subtableStats(mine, rows));
+    }
   }
   return rows.map((r) => {
     const add: Record<string, SubtableValue> = {};

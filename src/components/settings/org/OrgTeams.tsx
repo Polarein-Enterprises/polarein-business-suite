@@ -24,11 +24,11 @@ import { TeamChip } from "./TeamChip";
 import { Avatar } from "@/components/ui/Avatar";
 import { ItemMenu } from "@/components/ui/MenuAt";
 
-type Draft = { id?: string; name: string; description: string; leadUserId: string; color: TeamColor; emoji: string | null; memberIds: string[] };
-const blank: Draft = { name: "", description: "", leadUserId: "", color: "gray", emoji: null, memberIds: [] };
+type Draft = { id?: string; name: string; description: string; leadUserId: string; color: TeamColor; emoji: string | null; memberIds: string[]; kind: "members" | "clients" };
+const blank: Draft = { kind: "members", name: "", description: "", leadUserId: "", color: "gray", emoji: null, memberIds: [] };
 const asColor = (c: string): TeamColor => ((TEAM_COLORS as readonly string[]).includes(c) ? (c as TeamColor) : "gray");
 
-export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgTeam[]; people: OrgPerson[]; canManage: boolean; query?: string }) {
+export function OrgTeams({ teams, people, canManage, isAdmin, query = "" }: { teams: OrgTeam[]; people: OrgPerson[]; canManage: boolean; isAdmin: boolean; query?: string }) {
   const t = useTranslations("settings.org_teams");
   const router = useRouter();
   const [editing, setEditing] = useState<Draft | null>(null);
@@ -75,6 +75,7 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="flex min-w-0 items-center gap-2">
                     <TeamChip team={tm} className="h-6 max-w-64 text-sm" />
+                    {tm.kind === "clients" ? <span className="text-ink-3">{t("kindClients")}</span> : null}
                   </span>
                   {tm.description ? <p className="line-clamp-2 text-ink-2">{tm.description}</p> : null}
                   <p className="text-ink-3">{t("leadColon")} {lead ? <span className="text-ink-2">{lead.name}</span> : t("none")}</p>
@@ -89,12 +90,12 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
                     {t("memberCount", { count: members.length })}
                   </span>
                 </div>
-                {canManage ? (
+                {canManage && (isAdmin || tm.kind !== "clients") ? (
                   <ItemMenu item="li" trigger={<IconButton label={t("actionsFor", { name: tm.name })} noTooltip size="sm" icon={<IconMore size={16} />} />} className={menuClass}>
                         <DM.Item
                           className={itemClass}
                           onSelect={() =>
-                            setEditing({ id: tm.id, name: tm.name, description: tm.description ?? "", leadUserId: tm.leadUserId ?? "", color: asColor(tm.color), emoji: tm.emoji, memberIds: tm.memberIds })
+                            setEditing({ id: tm.id, name: tm.name, description: tm.description ?? "", leadUserId: tm.leadUserId ?? "", color: asColor(tm.color), emoji: tm.emoji, memberIds: tm.memberIds, kind: tm.kind })
                           }
                         >
                           {t("edit")}
@@ -121,7 +122,7 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
         </div>
       )}
 
-      {editing ? <TeamDialog draft={editing} people={people} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
+      {editing ? <TeamDialog draft={editing} people={people} isAdmin={isAdmin} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), router.refresh())} /> : null}
       {deleting ? (
         <Dialog
           open
@@ -144,7 +145,7 @@ export function OrgTeams({ teams, people, canManage, query = "" }: { teams: OrgT
   );
 }
 
-function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people: OrgPerson[]; onClose: () => void; onSaved: () => void }) {
+function TeamDialog({ draft, people, isAdmin, onClose, onSaved }: { draft: Draft; people: OrgPerson[]; isAdmin: boolean; onClose: () => void; onSaved: () => void }) {
   const t = useTranslations("settings.org_teams");
   const [d, setD] = useState(draft);
   const [q, setQ] = useState("");
@@ -152,7 +153,8 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
   const [pending, start] = useTransition();
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
   // Active people, plus anyone already on the team (so a deactivated member can still be taken off).
-  const pickable = people.filter((p) => p.active || draft.memberIds.includes(p.id));
+  // A clients team picks from guests, a members team from everyone else.
+  const pickable = people.filter((p) => draft.memberIds.includes(p.id) || (p.active && (p.role === "guest") === (d.kind === "clients")));
   const needle = q.trim().toLowerCase();
   const listed = needle ? pickable.filter((p) => `${p.name} ${p.email}`.toLowerCase().includes(needle)) : pickable;
   const chosen = new Set(d.memberIds);
@@ -184,6 +186,17 @@ function TeamDialog({ draft, people, onClose, onSaved }: { draft: Draft; people:
             {(f) => <Input {...f} required maxLength={60} autoFocus value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("design")} />}
           </Field>
         </div>
+
+        {!draft.id && isAdmin ? (
+          <Field label={t("kind")}>
+            {(f) => (
+              <select {...f} value={d.kind} onChange={(e) => set({ kind: e.target.value as Draft["kind"], memberIds: [], leadUserId: "" })} className={cx(fieldClass, "border-line-input h-11 px-2.5 text-base min-[768px]:h-8")}>
+                <option value="members">{t("kindMembers")}</option>
+                <option value="clients">{t("kindClients")}</option>
+              </select>
+            )}
+          </Field>
+        ) : null}
 
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 text-sm font-medium text-ink-2">{t("colour")}</legend>

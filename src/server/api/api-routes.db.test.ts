@@ -43,7 +43,7 @@ stub(`${process.cwd()}/src/server/live-doc.ts`, {
   },
 });
 const realAppend = req(`${process.cwd()}/src/server/collab-append.ts`);
-stub(`${process.cwd()}/src/server/collab-append.ts`, { ...realAppend, appendBlocks: async (pageId: string, blocks: unknown[]) => void appended.push({ pageId, blocks }) });
+stub(`${process.cwd()}/src/server/collab-append.ts`, { ...realAppend, appendBlocks: async (pageId: string, blocks: unknown[]) => void appended.push({ pageId, blocks }), withDoc: async (_id: string, edit: (d: import("yjs").Doc) => void) => edit(new Y.Doc()) });
 
 test("api routes", { skip, timeout: 180_000 }, async () => {
   const { db } = load<typeof import("../db/index")>("src/server/db/index.ts");
@@ -190,7 +190,7 @@ test("api routes", { skip, timeout: 180_000 }, async () => {
     assert.equal(r.json.properties[fNotes.id], "changed");
 
     // ---- structure operations are refused ----
-    for (const [m, p] of [["DELETE", `/api/v1/rows/${rowId}`], ["PUT", `/api/v1/rows/${rowId}`], ["PATCH", `/api/v1/tables/${tbl.id}`], ["DELETE", `/api/v1/tables/${tbl.id}`], ["PATCH", `/api/v1/pages/${standalone.id}`], ["DELETE", `/api/v1/pages/${standalone.id}`], ["PUT", `/api/v1/pages/${standalone.id}/blocks`], ["DELETE", `/api/v1/fields/${fStage.id}/options`], ["PATCH", `/api/v1/tables/${tbl.id}/fields`], ["DELETE", `/api/v1/files/${tbl.id}`]] as const) {
+    for (const [m, p] of [["DELETE", `/api/v1/rows/${rowId}`], ["PUT", `/api/v1/rows/${rowId}`], ["PATCH", `/api/v1/tables/${tbl.id}`], ["DELETE", `/api/v1/tables/${tbl.id}`], ["PATCH", `/api/v1/pages/${standalone.id}`], ["DELETE", `/api/v1/pages/${standalone.id}`], ["DELETE", `/api/v1/fields/${fStage.id}/options`], ["PATCH", `/api/v1/tables/${tbl.id}/fields`], ["DELETE", `/api/v1/files/${tbl.id}`]] as const) {
       r = await call(m, p, { token: tsw.token });
       assert.equal(r.status, 405, `${m} ${p}`);
       assert.equal(errCode(r), "METHOD_NOT_ALLOWED");

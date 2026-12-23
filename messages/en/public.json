@@ -37,7 +37,8 @@
     "read": "Read pages, tables and rows",
     "write": "Make changes for me",
     "cancel": "Cancel",
-    "allow": "Allow"
+    "allow": "Allow",
+    "goToApp": "Go to PBS"
   },
   "unsubscribe": {
     "title": "Unsubscribe",

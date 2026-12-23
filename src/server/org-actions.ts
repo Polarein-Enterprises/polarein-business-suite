@@ -3,7 +3,8 @@
  * Settings ▸ Organisation (docs/organisation.md). Every change: who is asking (owners and admins only, checked here),
  * validate with zod, change the current workspace only, refresh the app shell. Errors come back as { ok: false, error }.
  */
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { generateKeyBetween } from "fractional-indexing";
 import { z } from "zod";
 import { canManageOrg, ORG_ROLES, orgMemberError, TEAM_COLORS, type OrgRole } from "@/lib/org";
 import { MAX_INVITES, type InviteResult } from "@/lib/org-invite";
@@ -12,14 +13,16 @@ import { isIconEmojiValue } from "@/lib/teamspace-icon";
 import { normalizeEmail } from "@/lib/auth";
 import { issueSignInLink, type SignInLinkResult } from "./sign-in-link";
 import { db, schema } from "./db";
-import { GUEST_IN_MEMBERS_TEAM, inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
+import { rehome } from "./page-tree";
+import { lockRows } from "./table-engine";
+import { leaveTeamsAcrossGuestLine, GUEST_IN_MEMBERS_TEAM, inviteInto, inviteOptions, joinDefaultTeamspaces, OrgRefusal, setDefaultIn } from "./org";
 import { audit, requireAdmin, requireCapability, run } from "./org-run";
 import { writeAudit } from "./audit";
 import { AppError } from "./pages";
 import { getCurrentUser } from "./session";
 import { handleUserRemoved } from "./user-removed";
 
-const { users, workspaces, teams, teamMembers, teamspaces, auditLog, pageShares } = schema;
+const { users, workspaces, teams, teamMembers, teamspaces, auditLog, pageShares, pages } = schema;
 export type { OrgResult } from "./org-run";
 
 /* Members ------------------------------------------------------------------------------------------------------ */
@@ -71,58 +74,96 @@ export async function inviteMembers(input: z.input<typeof inviteSchema>): Promis
   return r.ok ? { ok: true, results } : r;
 }
 
-type Change = OrgRole | "deactivate" | "remove" | "activate";
+type Change = OrgRole | "deactivate" | "remove" | "activate" | "restore";
 
 /** One member change under a lock on the organisation's people, so two changes at once can't leave it without an owner. */
-async function changeMember(userId: string, change: Change) {
+async function changeMember(userId: string, change: Change, moveTo?: string | null) {
   const user = await requireAdmin();
   const id = z.uuid().parse(userId);
+  let moved: { teamspaceId: string; pages: number } | null = null;
   await db.transaction(async (tx) => {
+    // Pages are about to move: the row lock comes before the people lock (whoever adds a row holds it and then keys into users).
+    if (change === "remove" && moveTo) await lockRows(tx, user.workspaceId);
     const rows = await tx
-      .select({ id: users.id, role: users.role, active: users.active, name: users.name })
+      .select({ id: users.id, role: users.role, active: users.active, name: users.name, removedAt: users.removedAt })
       .from(users)
-      .where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt)))
+      .where(and(eq(users.workspaceId, user.workspaceId), change === "restore" ? or(isNull(users.removedAt), eq(users.id, id)) : isNull(users.removedAt)))
       .for("update");
     const target = rows.find((r) => r.id === id);
     if (!target) throw new AppError("NOT_FOUND", "That person isn't in this organisation.");
     const owners = rows.filter((r) => r.role === "owner" && r.active).length;
-    const err = orgMemberError({ actor: user.role, target: target.role, self: id === user.id, change, owners: target.active ? owners : owners + 1 });
+    if (change === "restore" && !target.removedAt) return;
+    // Restoring is judged like reactivating: an owner's account is an owner's to bring back.
+    const err = orgMemberError({ actor: user.role, target: target.role, self: id === user.id, change: change === "restore" ? "activate" : change, owners: target.active ? owners : owners + 1 });
     if (err) throw new AppError("FORBIDDEN", err);
-    if (change === "guest" && target.role !== "guest") {
+    if ((change === "guest" && target.role !== "guest") || ((change === "restore" || change === "activate") && target.role === "guest")) {
       const [ws] = await tx.select({ settings: workspaces.settings }).from(workspaces).where(eq(workspaces.id, user.workspaceId));
       if (!readSecurity(ws?.settings).allowGuests) throw new AppError("FORBIDDEN", "Guests are turned off for this organisation. An owner can turn them on in Security.");
     }
-    if (change === "activate" || change === "deactivate") await tx.update(users).set({ active: change === "activate" }).where(eq(users.id, id));
+    if (change === "restore") await tx.update(users).set({ active: true, removedAt: null }).where(eq(users.id, id));
+    else if (change === "activate" || change === "deactivate") await tx.update(users).set({ active: change === "activate" }).where(eq(users.id, id));
     else if (change === "remove") {
       // Their pages stay where they are; nothing is reassigned. A teamspace they solely own keeps them as owner.
       await tx.update(users).set({ active: false, removedAt: new Date() }).where(eq(users.id, id));
       await tx.delete(teamMembers).where(eq(teamMembers.userId, id));
       await tx.execute(sql`delete from teamspace_members m where m.user_id = ${id} and not (m.role = 'owner' and (select count(*) from teamspace_members o where o.teamspace_id = m.teamspace_id and o.role = 'owner') = 1)`);
+      if (moveTo) moved = { teamspaceId: moveTo, pages: await movePrivatePages(tx, user.workspaceId, id, moveTo) };
     } else await tx.update(users).set({ role: change, customRoleId: null }).where(eq(users.id, id)); // a custom role is for Members only
-    // A new guest leaves every members team: a team share would otherwise keep reaching them at the team's level, not the guest cap.
-    if (change === "guest" && target.role !== "guest") {
-      const left = await tx.delete(teamMembers).where(and(eq(teamMembers.userId, id), inArray(teamMembers.teamId, tx.select({ id: teams.id }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), eq(teams.kind, "members")))))).returning({ teamId: teamMembers.teamId });
-      if (left.length) await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "org.member.teams_left", targetType: "user", targetId: id, targetLabel: target.name, detail: { teams: left.length } });
+    // Across the guest line, the teams of the other kind are left: a team share would otherwise keep reaching them at the wrong level.
+    if ((change === "guest" && target.role !== "guest") || (target.role === "guest" && (change === "member" || change === "admin" || change === "owner"))) {
+      const left = await leaveTeamsAcrossGuestLine(tx, user.workspaceId, id, change === "guest");
+      if (left && change === "guest") await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "org.member.teams_left", targetType: "user", targetId: id, targetLabel: target.name, detail: { teams: left } });
     }
     // Reactivated, or a guest made a member: into every default teamspace (joinDefaultTeamspaces skips guests).
-    if (change === "activate" || (target.role === "guest" && change !== "guest")) await joinDefaultTeamspaces(user.workspaceId, [id], tx);
+    if (change === "activate" || change === "restore" || (target.role === "guest" && change !== "guest" && change !== "remove" && change !== "deactivate")) await joinDefaultTeamspaces(user.workspaceId, [id], tx);
     await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "org.member", detail: { userId: id, change } });
     // 7.6 AC-17: the PRD's own line, with names copied so it still reads after the person is gone.
-    if (change === "remove" || change === "deactivate") await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: change === "remove" ? "user.removed" : "user.deactivated", targetType: "user", targetId: id, targetLabel: target.name });
+    if (change === "restore") await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "user.restored", targetType: "user", targetId: id, targetLabel: target.name });
+    if (change === "remove" || change === "deactivate") await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: change === "remove" ? "user.removed" : "user.deactivated", targetType: "user", targetId: id, targetLabel: target.name, ...(moved ? { detail: { movedPagesTo: moved.teamspaceId, pages: moved.pages } } : {}) });
   });
   // 7.6 AC-15: after the commit, so the collab recheck sees it: revoke their Google connection and close their open sockets.
   if (change === "remove" || change === "deactivate") await handleUserRemoved(user.workspaceId, id);
 }
 
 export async function setMemberRole(userId: string, next: OrgRole) {
-  return run(() => changeMember(userId, role.parse(next)));
+  return run(async () => {
+    const out = await changeMember(userId, role.parse(next));
+    // Open documents are checked again at once, not at the next pass (server/access-recheck.ts).
+    await db.execute(sql`select pg_notify('pbs_access_changed', ${userId})`).catch((e) => console.error("[role] notify", e instanceof Error ? e.message : e));
+    return out;
+  });
 }
 export async function setMemberActive(userId: string, active: boolean) {
   return run(() => changeMember(userId, active ? "activate" : "deactivate"));
 }
 /** Removes someone from the organisation: hidden from Members and People, out of its teams and teamspaces. */
-export async function removeMember(userId: string) {
-  return run(() => changeMember(userId, "remove"));
+export async function removeMember(userId: string, moveTo?: string | null) {
+  return run(() => changeMember(userId, "remove", moveTo ? z.uuid().parse(moveTo) : null));
+}
+/** 7.6: "Restore access" on a removed person. Teams and teamspaces they were taken out of stay left. */
+export async function restoreMember(userId: string) {
+  return run(() => changeMember(userId, "restore"));
+}
+
+/**
+ * The leaver's My pages (and everything under them) become the teamspace's, at the end of its page list. Meetings stay
+ * theirs: moving a meeting's page would open invitees-only notes to the whole teamspace. Returns how many pages moved.
+ */
+async function movePrivatePages(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], workspaceId: string, ownerId: string, teamspaceId: string) {
+  const [space] = await tx.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.id, teamspaceId), eq(teamspaces.workspaceId, workspaceId), isNull(teamspaces.archivedAt)));
+  if (!space) throw new AppError("VALIDATION", "Pick a teamspace from this organisation.");
+  const mine = and(eq(pages.workspaceId, workspaceId), isNull(pages.teamspaceId), eq(pages.ownerId, ownerId), ne(pages.kind, "meeting"));
+  const tops = await tx.select({ id: pages.id }).from(pages).where(and(mine, isNull(pages.parentId), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`);
+  if (!tops.length) return 0;
+  const [last] = await tx.select({ p: pages.position }).from(pages).where(and(eq(pages.teamspaceId, teamspaceId), isNull(pages.parentId))).orderBy(sql`${pages.position} collate "C" desc`).limit(1);
+  let position = last?.p ?? null;
+  let moved = 0;
+  for (const t of tops) {
+    position = generateKeyBetween(position, null);
+    await tx.update(pages).set({ position }).where(eq(pages.id, t.id));
+    moved += await rehome(tx, { workspaceId, pageId: t.id, home: { teamspaceId, ownerId: null } });
+  }
+  return moved;
 }
 
 /* Teams --------------------------------------------------------------------------------------------------------- */
@@ -135,6 +176,8 @@ const teamSchema = z.object({
   color: z.enum(TEAM_COLORS).default("gray"),
   emoji: z.string().refine(isIconEmojiValue, "Pick an emoji.").nullable().default(null),
   memberIds: z.array(z.uuid()).max(1000).default([]),
+  /** 7.6 AC-4: chosen when the team is made, fixed after. A clients team holds only guests, a members team none. */
+  kind: z.enum(["members", "clients"]).default("members"),
 });
 
 /** Creates or edits a team and replaces its members. The lead and members must be people in this organisation. */
@@ -143,19 +186,20 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
     const user = await requireCapability("manage_teams");
     const v = teamSchema.parse(input);
     const ids = [...new Set([...v.memberIds, ...(v.leadUserId ? [v.leadUserId] : [])])];
-    let guests: string[] = [];
+    let found: { id: string; role: string }[] = [];
     if (ids.length) {
-      const found = await db.select({ id: users.id, role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt), inArray(users.id, ids)));
+      found = await db.select({ id: users.id, role: users.role }).from(users).where(and(eq(users.workspaceId, user.workspaceId), isNull(users.removedAt), inArray(users.id, ids)));
       if (found.length !== ids.length) throw new AppError("VALIDATION", "Pick people from this organisation.");
-      guests = found.filter((f) => f.role === "guest").map((f) => f.id);
     }
     await db.transaction(async (tx) => {
-      // A guest or client can't be newly added to a members group. People already in it stay (existing rows are left alone).
-      if (guests.length) {
-        const [cur] = v.id ? await tx.select({ kind: teams.kind }).from(teams).where(and(eq(teams.id, v.id), eq(teams.workspaceId, user.workspaceId))) : [{ kind: "members" as const }];
-        const had = v.id ? new Set((await tx.select({ id: teamMembers.userId }).from(teamMembers).where(eq(teamMembers.teamId, v.id))).map((r) => r.id)) : new Set<string>();
-        if (cur?.kind === "members" && guests.some((g) => !had.has(g))) throw new AppError("VALIDATION", GUEST_IN_MEMBERS_TEAM);
-      }
+      const [cur] = v.id ? await tx.select({ kind: teams.kind }).from(teams).where(and(eq(teams.id, v.id), eq(teams.workspaceId, user.workspaceId))) : [];
+      const kind = cur?.kind ?? v.kind; // fixed after creation
+      // Who is in a clients team decides what clients can open, so only owners and admins touch one.
+      if (kind === "clients" && !canManageOrg(user.role)) throw new AppError("FORBIDDEN", "Only organisation owners and admins can change a clients team.");
+      // The two never mix. People already in a members team stay (existing rows are left alone).
+      const had = v.id ? new Set((await tx.select({ id: teamMembers.userId }).from(teamMembers).where(eq(teamMembers.teamId, v.id))).map((r) => r.id)) : new Set<string>();
+      if (kind === "members" && found.some((f) => f.role === "guest" && !had.has(f.id))) throw new AppError("VALIDATION", GUEST_IN_MEMBERS_TEAM);
+      if (kind === "clients" && found.some((f) => f.role !== "guest")) throw new AppError("VALIDATION", "A clients team can only hold guests.");
       const taken = await tx.select({ id: teams.id }).from(teams).where(and(eq(teams.workspaceId, user.workspaceId), sql`lower(${teams.name}) = lower(${v.name})`, v.id ? ne(teams.id, v.id) : undefined));
       if (taken.length) throw new AppError("CONFLICT", "A team with this name already exists.");
       const values = { name: v.name, description: v.description, leadUserId: v.leadUserId, color: v.color, emoji: v.emoji };
@@ -170,7 +214,7 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
           if (grant) throw new AppError("FORBIDDEN", "This team has access to pages. Only organisation owners and admins can change who is in it.");
         }
         await tx.delete(teamMembers).where(eq(teamMembers.teamId, teamId));
-      } else [{ id: teamId }] = await tx.insert(teams).values({ ...values, workspaceId: user.workspaceId }).returning({ id: teams.id });
+      } else [{ id: teamId }] = await tx.insert(teams).values({ ...values, kind: v.kind, workspaceId: user.workspaceId }).returning({ id: teams.id });
       if (ids.length) await tx.insert(teamMembers).values(ids.map((userId) => ({ teamId: teamId!, userId })));
     });
     await audit(user, v.id ? "org.team.update" : "org.team.create", { name: v.name });
@@ -181,7 +225,7 @@ export async function saveTeam(input: z.input<typeof teamSchema>) {
 export async function deleteTeam(teamId: string) {
   return run(async () => {
     const user = await requireCapability("manage_teams");
-    const [t] = await db.delete(teams).where(and(eq(teams.id, z.uuid().parse(teamId)), eq(teams.workspaceId, user.workspaceId))).returning({ name: teams.name });
+    const [t] = await db.delete(teams).where(and(eq(teams.id, z.uuid().parse(teamId)), eq(teams.workspaceId, user.workspaceId), canManageOrg(user.role) ? undefined : eq(teams.kind, "members"))).returning({ name: teams.name });
     if (!t) throw new AppError("NOT_FOUND", "This team doesn't exist any more.");
     await audit(user, "org.team.delete", { name: t.name });
   });

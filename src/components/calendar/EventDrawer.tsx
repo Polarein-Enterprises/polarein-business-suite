@@ -22,6 +22,7 @@ import { safeHref } from "@/lib/safe-url";
 import { deleteCalendarEvent, getCalendarEvent, getCalendarEventDefaults } from "@/server/calendar-event-actions";
 import type { EventView } from "@/server/calendar/events";
 import { EventForm } from "./EventDialog";
+import { useCopy } from "@/lib/use-copy";
 
 const day = (d: string, loc: UserLocale, tz?: string) => formatDate(new Date(tz ? d : `${d}T00:00:00Z`), loc, gb(tz), { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const hm = (d: string, loc: UserLocale, tz: string) => formatTime(new Date(d), loc, gb(tz), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -36,6 +37,7 @@ export function whenText(e: Pick<EventView, "allDay" | "start" | "end">, loc: Us
 }
 
 export function EventDrawer({ item, timeZone, onClose, onChanged }: { item: Extract<ItemRef, { type: "event" }> | null; timeZone: string; onClose: () => void; onChanged: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("calendar.eventDrawer");
   const tCommon = useTranslations("calendar.common");
   const loc = useCalendarLocale();
@@ -83,7 +85,7 @@ export function EventDrawer({ item, timeZone, onClose, onChanged }: { item: Extr
                     <a href={meet} target="_blank" rel="noopener noreferrer">{t("join")}</a>
                   </Button>
                 ) : null}
-                <Button size="sm" onClick={() => navigator.clipboard.writeText(ev.conferenceUrl!).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}>{copied ? t("copied") : t("copyMeet")}</Button>
+                <Button size="sm" onClick={() => copy(ev.conferenceUrl!).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 2000)))}>{copied ? t("copied") : t("copyMeet")}</Button>
               </div>
             ) : null}
             {ev.guests.length ? (

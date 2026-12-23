@@ -24,9 +24,10 @@ async function run<T>(fn: () => Promise<T>): Promise<R<T>> {
 
 const Opts = z.object({
   types: z.array(z.enum(["page", "row", "file", "meeting"])).max(4).optional(),
-  teamspaceId: z.string().max(40).optional(),
+  teamspaceIds: z.array(z.string().max(40)).max(100).optional(),
   editedBy: z.string().max(40).optional(),
   editedFrom: z.string().max(40).optional(),
+  editedTo: z.string().max(40).optional(),
   sort: z.enum(["relevance", "edited"]).optional(),
   cursor: z.string().max(40).nullish(),
 });
@@ -36,7 +37,7 @@ export async function searchAll(q: unknown, o: unknown): Promise<R<SearchResult>
   const user = await getCurrentUser();
   return run(async () => {
     const v = Opts.parse(o ?? {});
-    return searchWorkspace(user, z.string().max(200).catch("").parse(q), { ...v, editedFrom: date(v.editedFrom), cursor: v.cursor ?? null });
+    return searchWorkspace(user, z.string().max(200).catch("").parse(q), { ...v, editedFrom: date(v.editedFrom), editedTo: date(v.editedTo), cursor: v.cursor ?? null });
   });
 }
 

@@ -11,19 +11,21 @@ import { z } from "zod";
 import { fallbackContent, planErrors, planToContent, type NoteBlock } from "../../lib/meetings/enhance";
 import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/notes";
 import { enhanceRetryDelay } from "../../lib/meetings/enhance";
-import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts } from "../../lib/meetings/prompt";
+import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts, markUntraced, UNCLEAR_BELOW } from "../../lib/meetings/prompt";
 import { mergeNotes, splitParts, withRetries } from "../../lib/meetings/parts";
 import { notesBlocks } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
-import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
 import { setChecks } from "../../lib/meetings/action-blocks";
 import { appendBlocks, withDoc, type AppendBlock } from "../collab-append";
 import { db, schema } from "../db";
-import { loadProps, nextRowNumbers, recompute } from "../table-engine";
+import { loadProps, lockRows } from "../table-engine";
 import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
 import { hiddenPropIds } from "../hidden-props";
 import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
+import { cleanTranscript } from "./cleanup";
+import { factsOf, insertRow, writeBody } from "./tasks";
+import { autoFieldMap } from "../../lib/meetings/routing";
 
 const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
 const uuid = z.uuid();
@@ -38,7 +40,7 @@ export class RetryLater extends Error {
   }
 }
 const SUMMARY_DELAYS = [30_000, 120_000, 600_000];
-const WAIT_FOR_REPAIRS_MS = 5 * 3600_000; // notes wait for the transcript: after Stop both channels of a 2-hour meeting are transcribed (up to 2 h each, REPAIR_MAX_MS) and separated (1 h allowed) = 5 h; the usual case is about 1.5 h
+const WAIT_FOR_REPAIRS_MS = 5 * 3600_000; // how long nothing of the transcription may move before the notes stop waiting for it (see transcriptComing)
 
 /* Context ---------------------------------------------------------------------------------------------- */
 
@@ -55,13 +57,13 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
   ]);
   const segs = transcript
     ? await db
-        .select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, label: transcriptSegments.speakerLabel, text: transcriptSegments.text })
+        .select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs, endMs: transcriptSegments.endMs, label: transcriptSegments.speakerLabel, text: transcriptSegments.text, confidence: transcriptSegments.confidence, edited: transcriptSegments.editedBy })
         .from(transcriptSegments)
         .where(and(eq(transcriptSegments.transcriptId, transcript.id), eq(transcriptSegments.isSuppressed, false)))
         .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id))
     : [];
   const owners = new Map(attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.displayName]));
-  const promptSegs = segs.map((s) => ({ id: s.id, startMs: s.startMs, endMs: s.endMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text }));
+  const promptSegs = segs.map((s) => ({ id: s.id, startMs: s.startMs, endMs: s.endMs, speaker: speakerName(s.label, owners, m.mode, owner?.name), text: s.text, unclear: !s.edited && s.confidence !== null && s.confidence < UNCLEAR_BELOW }));
   const lines = transcriptLines(promptSegs);
   // The linked page's title, unless it sits under a restricted page (salary tables) or the owner can't see it.
   const linked = m.linkedPageId && owner ? await pageLevel(owner, m.linkedPageId) : null;
@@ -138,17 +140,47 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
   return { status: short ? ("too_short" as const) : ("queued" as const), summaryId: row.id };
 }
 
+/**
+ * Whether the notes should still wait for the transcript. They wait as long as this meeting's audio is being worked on or
+ * stands in the queue, however long that takes on a slow server: only WAIT_FOR_REPAIRS_MS without any movement ends it.
+ * "Moved": a transcription job was started, or saved lines or progress. A job waiting behind that one moves with it.
+ */
+async function transcriptComing(meetingId: string, since: number, now: number): Promise<boolean> {
+  const [r] = await db.execute<{ moved: string | null }>(sql`
+    with audio as (
+      select j.status, j.kind, j.locked_at, r.meeting_id from meeting_jobs j join recordings r on r.id::text = j.payload->>'recordingId'
+      where j.kind in ('finalize', 'repair_gaps', 'transcribe_upload') and j.status in ('queued', 'running')),
+    mine as (select * from audio where meeting_id = ${meetingId}),
+    -- what this meeting's progress hangs on: its own running job, else (waiting its turn) whatever is being transcribed
+    ahead as (
+      select * from mine where status = 'running'
+      union all select * from audio where status = 'running' and kind <> 'finalize' and not exists (select 1 from mine where status = 'running') and exists (select 1 from mine))
+    select case
+      when exists (select 1 from ahead) then (select extract(epoch from max(greatest(a.locked_at, t.updated_at))) * 1000 from ahead a left join transcripts t on t.meeting_id = a.meeting_id)
+      when exists (select 1 from mine) then ${now}::bigint
+    end as moved`);
+  return now - Math.max(since, Number(r?.moved ?? 0)) < WAIT_FOR_REPAIRS_MS;
+}
+
+/** The notes are about to be written from a transcript that stopped moving: the meeting says so. Cleared once it is whole. */
+const markStalled = (meetingId: string, stalled: boolean) =>
+  db.update(transcripts).set({ metrics: stalled ? sql`${transcripts.metrics} || '{"stalled":true}'::jsonb` : sql`${transcripts.metrics} - 'stalled'` }).where(eq(transcripts.meetingId, meetingId));
+
 /** Worker job meetings.summarize (spec Summary logic 2-9). */
-export async function runSummary(summaryId: string, attempt: number) {
+export async function runSummary(summaryId: string, attempt: number, now: () => number = Date.now) {
   const [s] = await db.select().from(meetingSummaries).where(eq(meetingSummaries.id, summaryId));
   if (!s || s.status === "ready" || s.status === "failed") return;
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, s.meetingId));
-  // Wait for the transcript (transcription after Stop, gap repair) up to WAIT_FOR_REPAIRS_MS after the request, then go with what there is.
-  if (t && t.status !== "ready" && Date.now() - s.createdAt.getTime() < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  // Wait for the transcript (transcription after Stop, gap repair) while it is coming, then go with what there is.
+  const unfinished = Boolean(t && t.status !== "ready");
+  if (unfinished && (await transcriptComing(s.meetingId, s.createdAt.getTime(), now()))) throw new RetryLater(5000, false);
+  if (t) await markStalled(s.meetingId, unfinished);
+  // Tidy the engine's text first (fillers, punctuation, misheard names); the notes are written from the result.
+  await cleanTranscript(s.meetingId).catch((e) => console.warn("[meetings] clean-up failed:", (e as Error).message.slice(0, 160)));
   // The transcript is final here: no real speech and no typed notes means no AI call, just the quiet "too short" state.
   const pre = await contextFor(s.meetingId, s.noteKind);
   if (pre.speechMs < 30_000 && !pre.notes.some((x) => x.n.plainText.trim())) {
-    await db.update(meetingSummaries).set({ status: "failed", error: "Not enough conversation to summarize.", finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
+    await db.update(meetingSummaries).set({ status: "failed", error: unfinished ? "The transcript was not finished, so there are no notes. Write them again once it is." : "Not enough conversation to summarize.", finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
     await db.update(meetings).set({ summaryStatus: "none", summaryProgress: null }).where(eq(meetings.id, s.meetingId));
     return;
   }
@@ -177,7 +209,8 @@ export async function runSummary(summaryId: string, attempt: number) {
         }),
       );
     }
-    const parsed = mergeNotes(results.map((r) => r.parsed));
+    const merged = mergeNotes(results.map((r) => r.parsed));
+    const parsed = ctx.segs.length && !ctx.noteTexts.some((n) => n.text?.trim()) ? markUntraced(merged) : merged;
     const usage: ClaudeUsage = { input_tokens: results.reduce((n, r) => n + (r.usage.input_tokens ?? 0), 0), output_tokens: results.reduce((n, r) => n + (r.usage.output_tokens ?? 0), 0), cache_read_input_tokens: results.reduce((n, r) => n + (r.usage.cache_read_input_tokens ?? 0), 0) };
     await saveSummary(s, ctx, parsed, usage);
     await writeNotesPage(s.meetingId, ctx, parsed);
@@ -352,6 +385,8 @@ export async function copySummaryToPage(user: User, meetingId: string, pageId?: 
   if (!target) throw new MeetingError("VALIDATION", "Link the meeting to a project or client page first.");
   const p = await pageLevel(user, uuid.parse(target));
   if (!p?.level || p.deleted || !["edit", "full"].includes(p.level)) throw new MeetingError("FORBIDDEN", "You can't edit that page.");
+  const [host] = await db.select({ pageOptions: pages.pageOptions }).from(pages).where(eq(pages.id, target));
+  if (host?.pageOptions?.locked) throw new MeetingError("FORBIDDEN", "That page is locked. Unlock it to add the summary.");
   const [s] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true)));
   if (!s) throw new MeetingError("CONFLICT", "This meeting has no summary yet.");
   const items = a.scope.action_items ? await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`) : [];
@@ -392,7 +427,7 @@ export async function runEnhance(meetingId: string, userId: string, requestedAt:
   const [n] = await db.select().from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, userId)));
   if (!n) return;
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, meetingId));
-  if (t && t.status !== "ready" && Date.now() - requestedAt < WAIT_FOR_REPAIRS_MS) throw new RetryLater(5000, false);
+  if (t && t.status !== "ready" && (await transcriptComing(meetingId, requestedAt, Date.now()))) throw new RetryLater(5000, false);
   const ctx = await contextFor(meetingId);
   const blocks = n.content as NoteBlock[];
   const hasNotes = blocks.some((b) => JSON.stringify(b.content ?? "").length > 4);
@@ -443,12 +478,18 @@ const itemPatch = z.object({
 
 export async function listActionItems(user: User, meetingId: string) {
   await requireMeeting(user, meetingId, "view", "action_items");
-  return db
+  const rows = await db
     .select({ item: meetingActionItems, taskTitle: pages.title, taskDeleted: pages.deletedAt })
     .from(meetingActionItems)
     .leftJoin(pages, eq(pages.id, meetingActionItems.taskRowId))
     .where(eq(meetingActionItems.meetingId, meetingId))
     .orderBy(sql`${meetingActionItems.position} collate "C"`);
+  // The task made from an item is named and linked only to someone who may open it; that it was made still shows.
+  const { openPageIds } = await import("../pages");
+  const open = await openPageIds(user as never, rows.flatMap((r) => (r.item.taskRowId ? [r.item.taskRowId] : [])));
+  return rows.map((r) =>
+    r.item.taskRowId && !open.has(r.item.taskRowId) ? { item: { ...r.item, taskRowId: null }, taskTitle: null, taskDeleted: r.taskDeleted, taskClosed: true } : { ...r, taskClosed: false },
+  );
 }
 
 /**
@@ -533,14 +574,21 @@ export function mappingProblems(map: z.infer<typeof targetSchema>["fieldMap"], p
   return out;
 }
 
+type FieldMap = z.infer<typeof targetSchema>["fieldMap"];
+/** A mapping without the columns in `hidden`: what someone who can't see them is told (AC-25). */
+const seenMap = (map: FieldMap, hidden: Set<string>) =>
+  ({ ...Object.fromEntries(Object.entries(map).filter(([k, v]) => k !== "fixed" && !hidden.has(v as string))), ...(map.fixed ? { fixed: map.fixed.filter((f) => !hidden.has(f.field_id)) } : {}) }) as FieldMap;
+
 export async function listTaskTargets(user: User) {
   const rows = await db.select({ t: meetingTaskTargets, table: pages.title }).from(meetingTaskTargets).innerJoin(pages, eq(pages.id, meetingTaskTargets.tableId)).where(and(eq(meetingTaskTargets.workspaceId, user.workspaceId), isNull(meetingTaskTargets.deletedAt), isNull(pages.deletedAt)));
   const out = [];
   for (const r of rows) {
     const lvl = await pageLevel(user, r.t.tableId);
     if (!lvl?.level) continue;
-    const props = await loadProps(db as never, r.t.tableId);
-    out.push({ ...r.t, tableTitle: r.table, canManage: isAdmin(user) || r.t.createdBy === user.id, canSetDefault: isAdmin(user), canAdd: ["edit", "full"].includes(lvl.level), problems: mappingProblems(r.t.fieldMap, props), props: props.map((p) => ({ id: p.id, name: p.name, type: p.type })) });
+    const hidden = await hiddenPropIds(user, r.t.tableId);
+    const props = (await loadProps(db as never, r.t.tableId)).filter((p) => !hidden.has(p.id));
+    const fieldMap = seenMap(r.t.fieldMap as FieldMap, hidden);
+    out.push({ ...r.t, fieldMap, tableTitle: r.table, canManage: isAdmin(user) || r.t.createdBy === user.id, canSetDefault: isAdmin(user), canAdd: ["edit", "full"].includes(lvl.level), problems: mappingProblems(fieldMap, props), props: props.map((p) => ({ id: p.id, name: p.name, type: p.type })) });
   }
   return out;
 }
@@ -565,16 +613,28 @@ export async function saveTaskTarget(user: User, raw: unknown) {
     if (t && t.by !== user.id) throw new MeetingError("FORBIDDEN", OTHERS_TARGET);
   }
   await requireTable(user, input.tableId);
-  const problems = mappingProblems(input.fieldMap, await loadProps(db as never, input.tableId));
+  const hidden = await hiddenPropIds(user, input.tableId);
+  const problems = mappingProblems(input.fieldMap, (await loadProps(db as never, input.tableId)).filter((p) => !hidden.has(p.id)));
   if (problems.length) throw new MeetingError("VALIDATION", problems[0]);
+  let fieldMap = input.fieldMap;
+  if (input.id && hidden.size) {
+    // What is stored about columns this person never saw stays as it was.
+    const [old] = await db.select({ map: meetingTaskTargets.fieldMap }).from(meetingTaskTargets).where(and(eq(meetingTaskTargets.id, input.id), eq(meetingTaskTargets.workspaceId, user.workspaceId), eq(meetingTaskTargets.tableId, input.tableId)));
+    const map = old?.map as FieldMap | undefined;
+    if (map) {
+      const kept = Object.entries(map).filter(([k, v]) => k !== "fixed" && hidden.has(v as string));
+      const fixed = [...(fieldMap.fixed ?? []), ...(map.fixed ?? []).filter((f) => hidden.has(f.field_id))];
+      fieldMap = { ...fieldMap, ...Object.fromEntries(kept), ...(fixed.length ? { fixed } : {}) };
+    }
+  }
   return db.transaction(async (tx) => {
     if (input.isDefault) await tx.update(meetingTaskTargets).set({ isDefault: false }).where(and(eq(meetingTaskTargets.workspaceId, user.workspaceId), eq(meetingTaskTargets.isDefault, true)));
-    const values = { name: input.name, tableId: input.tableId, fieldMap: input.fieldMap, isDefault: input.isDefault ?? false, updatedAt: new Date() };
+    const values = { name: input.name, tableId: input.tableId, fieldMap, isDefault: input.isDefault ?? false, updatedAt: new Date() };
     try {
       if (input.id) {
         const r = await tx.update(meetingTaskTargets).set(values).where(and(eq(meetingTaskTargets.id, input.id), eq(meetingTaskTargets.workspaceId, user.workspaceId))).returning();
         if (!r.length) throw new MeetingError("NOT_FOUND", "This destination is gone.");
-        return r[0];
+        return { ...r[0], fieldMap: seenMap(r[0].fieldMap as FieldMap, hidden) };
       }
       return (await tx.insert(meetingTaskTargets).values({ ...values, workspaceId: user.workspaceId, createdBy: user.id }).returning())[0];
     } catch (e) {
@@ -612,56 +672,32 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
   const a = await requireMeeting(user, meetingId, "edit", "action_items");
   const [target] = await db.select().from(meetingTaskTargets).where(and(eq(meetingTaskTargets.id, uuid.parse(targetId)), eq(meetingTaskTargets.workspaceId, user.workspaceId), isNull(meetingTaskTargets.deletedAt)));
   if (!target) throw new MeetingError("NOT_FOUND", "This destination was removed.");
-  const table = await requireTable(user, target.tableId, target.name);
+  await requireTable(user, target.tableId, target.name);
   const props = await loadProps(db as never, target.tableId);
-  const byId = new Map(props.map((p) => [p.id, p]));
-  const warnings = mappingProblems(target.fieldMap, props);
-  const { timeZone } = await workspaceMeta(user.workspaceId);
-  const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone }).format(a.meeting.heldAt);
-  const appUrl = process.env.APP_URL?.replace(/\/$/, "") ?? "";
+  const hidden = await hiddenPropIds(user, target.tableId); // the warnings go back to the sender
+  const warnings = mappingProblems(seenMap(target.fieldMap as FieldMap, hidden), props.filter((p) => !hidden.has(p.id)));
+  const meeting = await factsOf(meetingId);
+  // The column map is the destination's; priority has no field there, so it goes to the table's Priority column.
+  const dest = { tableId: target.tableId, fieldMap: { priority: autoFieldMap(props).priority, ...target.fieldMap } };
+  const [tableRow] = await db.select({ id: pages.id, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId }).from(pages).where(eq(pages.id, target.tableId));
   const results: { itemId: string; ok: boolean; rowId?: string; error?: string }[] = [];
   for (const itemId of z.array(z.uuid()).max(100).parse(itemIds)) {
     try {
       const out = await db.transaction(async (tx) => {
+        await lockRows(tx, user.workspaceId);
         const [item] = await tx.select().from(meetingActionItems).where(and(eq(meetingActionItems.id, itemId), eq(meetingActionItems.meetingId, meetingId))).for("update");
         if (!item) throw new MeetingError("NOT_FOUND", "This action item is gone.");
         if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, item, fresh: false };
         if (item.status === "dismissed") throw new MeetingError("CONFLICT", "Restore this item before sending it.");
-        const [owner] = item.ownerUserId ? await tx.select({ id: users.id, active: users.active, role: users.role }).from(users).where(eq(users.id, item.ownerUserId)) : [];
-        const ownerIsMember = owner?.active && owner.role !== "guest";
-        const titleText = !ownerIsMember && item.ownerName ? `${item.text} (${item.ownerName})` : item.text;
-        const cells: Record<string, unknown> = {};
-        const put = (propId: string | undefined, value: unknown) => {
-          const p = propId ? byId.get(propId) : undefined;
-          if (!p || value === null || value === undefined || p.type === "title") return;
-          try {
-            const v = cleanValue(p as never, value);
-            if (v !== null) cells[p.id] = v;
-          } catch {
-            /* a value the column refuses is left out; the mapping warnings say why */
-          }
-        };
-        const titleProp = byId.get(target.fieldMap.title);
-        if (titleProp && titleProp.type !== "title") put(titleProp.id, titleText);
-        if (ownerIsMember) put(target.fieldMap.owner, [owner.id]);
-        put(target.fieldMap.due, item.dueDate);
-        put(target.fieldMap.detail, item.detail);
-        put(target.fieldMap.meeting_link, `${appUrl}/meetings/${meetingId}`);
-        for (const f of target.fieldMap.fixed ?? []) put(f.field_id, f.value);
-        const [last] = await tx.select({ p: pages.position }).from(pages).where(and(eq(pages.parentId, target.tableId), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C" desc`).limit(1);
-        const [rowNumber] = await nextRowNumbers(tx as never, target.tableId, 1);
-        const [row] = await tx
-          .insert(pages)
-          .values({ workspaceId: user.workspaceId, teamspaceId: table.teamspaceId, ownerId: table.ownerId, parentId: target.tableId, title: titleProp?.type === "title" ? titleText : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
-          .returning({ id: pages.id });
-        await recompute(tx as never, { id: target.tableId, workspaceId: user.workspaceId }, [row.id]);
-        await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.id, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
-        return { rowId: row.id, item, fresh: true };
+        // As in Review: a task is only given to someone who can open it.
+        const [owner] = item.ownerUserId ? await tx.select().from(users).where(and(eq(users.id, item.ownerUserId), eq(users.workspaceId, user.workspaceId))) : [];
+        if (item.ownerUserId && !(owner?.active && owner.role !== "guest" && (await pageLevel(owner, target.tableId))?.level))
+          throw new MeetingError("VALIDATION", `${owner?.name ?? "That person"} can't open ${target.name}. Change who it is for, or pick another table.`);
+        const row = await insertRow(tx, { item, table: dest, tableRow, props, creatorId: user.id, assignee: owner ?? null, meeting });
+        await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.rowId, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
+        return { rowId: row.rowId, item, fresh: true };
       });
-      if (out.fresh && out.rowId) {
-        const quote = out.item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, out.item.sourceSegmentIds[0])))[0]?.text : null;
-        await appendBlocks(out.rowId, [{ type: "paragraph", text: `Created from the meeting ${a.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meetingId}` }, ...(quote ? [{ type: "quote" as const, text: quote }] : [])]).catch(() => undefined);
-      }
+      if (out.fresh && out.rowId) await writeBody(out.rowId, out.item, meeting, a.scope.transcript);
       results.push({ itemId, ok: true, rowId: out.rowId });
     } catch (e) {
       const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";

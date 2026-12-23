@@ -19,6 +19,7 @@ import { IconFullscreen, IconGear, IconPip, IconPlay } from "@/components/ui/ico
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { formatTime, isAllowedEmbedSrc, parseTime, playerSrc, thumbSrc, videoRef, youtubeThumb, type VideoRef } from "@/lib/embeds";
 import { safeHref, safeMediaUrl } from "@/lib/safe-url";
+import { errorText } from "@/lib/refusal";
 
 /** Play options, shared by the embed block and the video block. */
 export const playProps = {
@@ -188,7 +189,7 @@ function PlayOptions({ opts, set, onThumb, onFrame }: { opts: PlayOpts; set: Set
     try {
       await job();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("failed"));
+      setError(errorText(e, t("failed")));
     } finally {
       setBusy(false);
     }

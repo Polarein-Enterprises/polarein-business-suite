@@ -12,6 +12,7 @@ import { uploadFile } from "@/lib/upload-client";
 import { Button } from "@/components/ui/Button";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
+import { errorText } from "@/lib/refusal";
 
 type Group = { label: string; items: { id: string; title: string; table: boolean }[] };
 type Status = { kind: "idle" } | { kind: "busy"; msg: string } | { kind: "done"; title: string; pageId: string } | { kind: "error"; msg: string };
@@ -78,7 +79,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
       setText("");
       setStatus({ kind: "done", ...res.data });
     } catch (e) {
-      setStatus({ kind: "error", msg: e instanceof Error ? e.message : t("failed") });
+      setStatus({ kind: "error", msg: errorText(e, t("failed")) });
     }
   }
 
@@ -86,7 +87,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
     if (recorder) return recorder.stop();
     if (!dest) return setStatus({ kind: "error", msg: t("chooseFirst") });
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined")
-      return setStatus({ kind: "error", msg: t("noRecord") });
+      return setStatus({ kind: "error", msg: t(window.isSecureContext ? "noRecord" : "insecure") });
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });

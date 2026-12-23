@@ -12,13 +12,13 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { atLeast, canExpire, isClient, expiryFor, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, type Level, type LinkLevel } from "@/lib/access";
+import { atLeast, canExpire, isClient, isLive, LEVELS, LINK_LEVELS, principalLevels, rank, expiryDay, keepExpiry, type Level, type LinkLevel } from "@/lib/access";
 import { clientIp } from "@/lib/forms";
 import { signCollabToken } from "@/lib/collab-token";
 import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
-import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes } from "./pages";
+import { AppError, chainOf, emailFor, pageAccess, requireNotTrashed, requireSharer, toNodes, openPageIds } from "./pages";
 import { withoutOutsideMentions } from "./outsiders";
 import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
@@ -29,11 +29,12 @@ import { appOrigin } from "./app-url";
 import { readSettings } from "@/lib/appearance";
 import { canManageOrg } from "@/lib/org";
 import { oneLine, rateLimit, renderEmail } from "@/lib/send";
-import { meetingAccess } from "./meetings/core";
 import { deliver, emailConfig, emailReady, sentLastHour } from "./mailer";
-import { getCurrentUser, type CurrentUser } from "./session";
+import { getSignedInUser, getCurrentUser, type CurrentUser } from "./session";
+import { currentSessionId } from "./auth";
 import { translator } from "@/i18n/translator";
 import { localesFor, perLanguage } from "./recipient-words";
+import { workspaceTimeZone } from "./views";
 
 const { pages, pageShares, shareLinks, users, teamspaces, teamspaceMembers, teams, auditLog } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -52,8 +53,10 @@ async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> 
 
 const uuid = z.uuid();
 const level = z.enum(LEVELS);
-const audit = (user: CurrentUser | null, workspaceId: string, pageId: string, action: string, detail: Record<string, unknown> = {}) =>
-  db.insert(auditLog).values({ workspaceId, actorId: user?.id ?? null, pageId, action, detail });
+type Writer = Pick<typeof db, "insert" | "update" | "delete" | "select">;
+/** 7.6 AC-17: pass the change's own transaction, so neither the change nor its log line can happen alone. */
+const audit = (user: CurrentUser | null, workspaceId: string, pageId: string, action: string, detail: Record<string, unknown> = {}, tx: Writer = db) =>
+  tx.insert(auditLog).values({ workspaceId, actorId: user?.id ?? null, pageId, action, detail });
 
 /* Reads ------------------------------------------------------------------------------------------- */
 
@@ -69,7 +72,8 @@ export type ShareEntry = {
   /** The share on this page itself, which can be changed or removed. */
   shareId: string | null;
   /** When this share ends (ISO), for Viewer and Commenter shares set to expire. */
-  expiresAt: string | null;
+  /** The last day, in the organisation's zone (YYYY-MM-DD). */
+  expiresOn: string | null;
   /** What a guest or clients team may do on this share (empty for everyone else). */
   clientActions: ClientAction[];
 };
@@ -82,6 +86,7 @@ export async function getShareState(pageId: string) {
     const a = await pageAccess(user, id);
     if (!a?.level) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
     const { page } = a;
+    const zone = await workspaceTimeZone(user.workspaceId);
     const chain = await chainOf(id);
     const t = translator((await localesFor(db, [user.id]))(user.id).language, "server.share");
     const ids = chain.map((c) => c.id);
@@ -93,7 +98,8 @@ export async function getShareState(pageId: string) {
       db
         .select({ id: teamspaces.id, name: teamspaces.name, members: sql<number>`(select count(*)::int from teamspace_members m where m.teamspace_id = ${teamspaces.id})` })
         .from(teamspaces)
-        .where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt)))
+        // A private teamspace the person isn't in is neither named nor offered.
+        .where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), sql`(${teamspaces.visibility} <> 'private' or exists (select 1 from teamspace_members me where me.teamspace_id = ${teamspaces.id} and me.user_id = ${user.id}))`))
         .orderBy(asc(teamspaces.name)),
       client ? null : liveLink(id),
       a.canShare ? pendingRequests(id) : [],
@@ -109,7 +115,9 @@ export async function getShareState(pageId: string) {
     const shares = allShares.filter(isLive); // an ended share no longer applies (and isn't listed)
     const clients = canShareWithClients(await orgSecurity(user.workspaceId), user.role);
     const { grants, cut } = principalLevels(toNodes(chain, shares));
-    const title = new Map(titles.map((p) => [p.id, p.title || t("untitled")]));
+    // A page above that they can't open is called "a parent page", never by its title.
+    const openAbove = await openPageIds(user, ids);
+    const title = new Map(titles.filter((p) => openAbove.has(p.id)).map((p) => [p.id, p.title || t("untitled")]));
     const person = new Map(people.map((p) => [p.id, p]));
     const space = new Map(spaces.map((t) => [t.id, t]));
     const teamById = new Map(orgTeams.map((t) => [t.id, t]));
@@ -121,10 +129,10 @@ export async function getShareState(pageId: string) {
       const [ou] = await db.select().from(users).where(eq(users.id, a.ownerId));
       ownerLevel = ou ? ((await pageAccess(ou, id))?.level ?? null) : null;
     }
-    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? t("owner"), sub: [owner?.email, ownerLevel ? "" : t("noAccess")].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresAt: null, clientActions: [] });
+    if (a.ownerId && !client) entries.push({ key: `owner:${a.ownerId}`, kind: "owner", id: a.ownerId, name: owner?.name ?? t("owner"), sub: [owner?.email, ownerLevel ? "" : t("noAccess")].filter(Boolean).join(" · "), level: ownerLevel ?? "view", from: { kind: "owner" }, shareId: null, expiresOn: null, clientActions: [] });
     if (page.teamspaceId && !cut && !client) {
       const ts = space.get(page.teamspaceId);
-      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: t("everyoneIn", { name: ts?.name ?? t("theTeamspace") }), sub: t("roleSummary"), level: "edit", from: { kind: "teamspace" }, shareId: null, expiresAt: null, clientActions: [] });
+      entries.push({ key: "role", kind: "teamspace-role", id: page.teamspaceId, name: t("everyoneIn", { name: ts?.name ?? t("theTeamspace") }), sub: t("roleSummary"), level: "edit", from: { kind: "teamspace" }, shareId: null, expiresOn: null, clientActions: [] });
     }
     let workspace: { level: Level; shareId: string | null; from: string | null } | null = null;
     for (const [principal, g] of grants) {
@@ -132,7 +140,7 @@ export async function getShareState(pageId: string) {
       if (client) continue;
       const own = kind === "ws" ? shares.find((s) => s.pageId === id && s.workspaceWide) : shares.find((s) => s.pageId === id && (kind === "user" ? s.userId === pid : kind === "team" ? s.teamId === pid : s.teamspaceId === pid));
       const from: ShareEntry["from"] = g.pageId === id ? { kind: "direct" } : { kind: "inherited", pageId: g.pageId, title: title.get(g.pageId) ?? t("parentPage") };
-      const base = { level: g.level, from, shareId: own?.id ?? null, expiresAt: own?.expiresAt?.toISOString() ?? null, clientActions: own?.clientActions ?? [] };
+      const base = { level: g.level, from, shareId: own?.id ?? null, expiresOn: own?.expiresAt ? expiryDay(own.expiresAt, zone) : null, clientActions: own?.clientActions ?? [] };
       if (kind === "ws") workspace = { level: g.level, shareId: base.shareId, from: g.pageId === id ? null : (title.get(g.pageId) ?? t("parentPage")) };
       else if (kind === "user") {
         if (pid === a.ownerId) continue; // listed once, as the owner
@@ -149,6 +157,8 @@ export async function getShareState(pageId: string) {
     const org = canManageOrg(user.role);
     return {
       pageId: id,
+      /** Today in the organisation's zone: the earliest end day the date pickers offer. */
+      today: new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date()),
       title: page.title || t("untitled"),
       kind: page.kind,
       canManage: a.canShare,
@@ -156,7 +166,7 @@ export async function getShareState(pageId: string) {
       isFull: atLeast(a.level, "full"),
       isOwner: a.isOwner,
       canTransfer: atLeast(a.level, "full") && (a.isOwner || org || a.role === "owner"),
-      canHistory: atLeast(a.level, "edit"),
+      canHistory: atLeast(a.level, "view") && !isClient(user),
       myLevel: a.level,
       settings: { editorsCanShare: a.editorsCanShare, viewersCanDownload: a.viewersCanDownload },
       restricted: page.accessRestricted,
@@ -166,7 +176,7 @@ export async function getShareState(pageId: string) {
       teamspaceId: page.teamspaceId,
       entries,
       workspace,
-      link: link ? { token: link.token, level: link.level as LinkLevel, expiresAt: link.expiresAt?.toISOString() ?? null } : null,
+      link: link ? { token: link.token, level: link.level as LinkLevel, expiresOn: link.expiresAt ? expiryDay(link.expiresAt, zone) : null } : null,
       requests,
       // Guests (clients) are offered only where the organisation lets this person share with them; anyone who already has access stays listed above.
       // Only people who can share see who could be added (and, for guests, never other people's emails).
@@ -223,11 +233,12 @@ function guardFull(a: { level: Level | null }, ...levels: (Level | null | undefi
   if (!atLeast(a.level, "full") && levels.some((l) => l === "full")) throw new AppError("FORBIDDEN", "Only people with Full access can give or change Full access.");
 }
 
-/** The end moment for a share at this level; only Viewer and Commenter may end. */
-function expiryOf(lv: Level, expiresOn: string | null | undefined) {
+/** The end moment for a share at this level; only Viewer and Commenter may end. The day is one in the organisation's zone;
+ *  sending the day a share already has leaves its stored moment alone (`current`). */
+function expiryOf(lv: Level, expiresOn: string | null | undefined, timeZone: string, current: Date | null = null) {
   if (!expiresOn) return null;
   if (!canExpire(lv)) throw new AppError("VALIDATION", "Only Viewer and Commenter access can have an end date.");
-  const at = expiryFor(day.parse(expiresOn))!;
+  const at = keepExpiry(current, day.parse(expiresOn), timeZone)!;
   if (at.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick a day from today on.");
   return at;
 }
@@ -245,6 +256,7 @@ export async function invite(
     const user = await getCurrentUser();
     const a = await requireSharer(user, uuid.parse(pageId));
     const page = a.page;
+    notAMeeting(page);
     const v = z
       .object({
         principals: z.array(principal).min(1, "Pick someone to invite.").max(50),
@@ -258,7 +270,7 @@ export async function invite(
     guardFull(a, v.level);
     // AC-4: never more access than the person giving it has.
     if (!atLeast(a.level, v.level)) throw new AppError("FORBIDDEN", "You can't give more access than you have.");
-    const expiresAt = expiryOf(v.level, v.expiresOn);
+    const expiresAt = expiryOf(v.level, v.expiresOn, await workspaceTimeZone(user.workspaceId));
     const userIds = [...new Set(v.principals.filter((p) => p.kind === "user").map((p) => p.id))];
     const tsIds = [...new Set(v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id))];
     const teamIds = [...new Set(v.principals.filter((p) => p.kind === "team").map((p) => p.id))];
@@ -372,6 +384,11 @@ async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, 
   );
 }
 
+/** A meeting keeps its share settings beside the page share: changed from here, the two would disagree. */
+function notAMeeting(page: { kind: string }) {
+  if (page.kind === "meeting") throw new AppError("VALIDATION", "This is a meeting. Share it with the Share button on the meeting.");
+}
+
 /** Changes the role of a share on this page, or removes it (level null). `expiresOn` (when given) sets or clears the end day. */
 export async function setShare(pageId: string, shareId: string, newLevel: Level | null, expiresOn?: string | null, clientActions?: ClientAction[]) {
   return run(async () => {
@@ -379,6 +396,7 @@ export async function setShare(pageId: string, shareId: string, newLevel: Level 
     const a = await requireSharer(user, uuid.parse(pageId));
     const page = a.page;
     const lv = level.nullable().parse(newLevel);
+    if (lv) notAMeeting(page); // taking access away stays possible
     const [share] = await db.select().from(pageShares).where(and(eq(pageShares.id, uuid.parse(shareId)), eq(pageShares.pageId, page.id)));
     if (!share) throw new AppError("NOT_FOUND", "That share is already gone.");
     guardFull(a, share.level, lv);
@@ -389,11 +407,12 @@ export async function setShare(pageId: string, shareId: string, newLevel: Level 
       if (!(await isClientShare(share))) throw new AppError("VALIDATION", "Only a guest or a clients team has client actions.");
       actions = [...new Set(z.array(z.enum(CLIENT_ACTIONS)).max(CLIENT_ACTIONS.length).parse(clientActions))];
     }
-    if (lv) {
-      const expiresAt = expiresOn === undefined ? (canExpire(lv) ? share.expiresAt : null) : expiryOf(lv, expiresOn);
-      await db.update(pageShares).set({ level: lv, expiresAt, ...(actions ? { clientActions: actions } : {}) }).where(eq(pageShares.id, share.id));
-    } else await db.delete(pageShares).where(eq(pageShares.id, share.id));
-    await audit(user, user.workspaceId, page.id, lv ? "share.change" : "share.remove", { userId: share.userId, teamspaceId: share.teamspaceId, teamId: share.teamId, workspaceWide: share.workspaceWide, from: share.level, to: lv, ...(actions ? { clientActions: actions, fromClientActions: share.clientActions } : {}) });
+    const expiresAt = !lv ? null : expiresOn === undefined ? (canExpire(lv) ? share.expiresAt : null) : expiryOf(lv, expiresOn, await workspaceTimeZone(user.workspaceId), share.expiresAt);
+    await db.transaction(async (tx) => {
+      if (lv) await tx.update(pageShares).set({ level: lv, expiresAt, ...(actions ? { clientActions: actions } : {}) }).where(eq(pageShares.id, share.id));
+      else await tx.delete(pageShares).where(eq(pageShares.id, share.id));
+      await audit(user, user.workspaceId, page.id, lv ? "share.change" : "share.remove", { userId: share.userId, teamspaceId: share.teamspaceId, teamId: share.teamId, workspaceWide: share.workspaceWide, from: share.level, to: lv, ...(actions ? { clientActions: actions, fromClientActions: share.clientActions } : {}) }, tx);
+    });
   });
 }
 
@@ -432,35 +451,41 @@ export async function setRestricted(pageId: string, restricted: boolean) {
 }
 
 /** Ends this page's live link (if any). */
-async function revokeLink(user: CurrentUser, pageId: string) {
-  const live = await liveLink(pageId);
+async function revokeLink(user: CurrentUser, pageId: string, tx: Writer) {
+  const live = await liveLink(pageId, undefined, tx as typeof db);
   if (!live) return;
-  await db.update(shareLinks).set({ revokedAt: new Date() }).where(and(eq(shareLinks.pageId, pageId), isNull(shareLinks.revokedAt)));
-  await audit(user, user.workspaceId, pageId, "link.revoke", { linkId: live.id });
+  await tx.update(shareLinks).set({ revokedAt: new Date() }).where(and(eq(shareLinks.pageId, pageId), isNull(shareLinks.revokedAt)));
+  await audit(user, user.workspaceId, pageId, "link.revoke", { linkId: live.id }, tx);
 }
 
 /** Removes the "anyone in the workspace" share of this page, if any. */
-async function dropWorkspace(user: CurrentUser, pageId: string) {
-  const [gone] = await db.delete(pageShares).where(and(eq(pageShares.pageId, pageId), eq(pageShares.workspaceWide, true))).returning({ level: pageShares.level });
-  if (gone) await audit(user, user.workspaceId, pageId, "share.remove", { workspaceWide: true, from: gone.level, to: null });
+async function dropWorkspace(user: CurrentUser, pageId: string, tx: Writer) {
+  const [gone] = await tx.delete(pageShares).where(and(eq(pageShares.pageId, pageId), eq(pageShares.workspaceWide, true))).returning({ level: pageShares.level });
+  if (gone) await audit(user, user.workspaceId, pageId, "share.remove", { workspaceWide: true, from: gone.level, to: null }, tx);
+}
+
+/** 7.6 AC-12: a public link is for a page, never a table or a table row. Checked before anything changes. */
+async function requireLinkable(user: CurrentUser, page: typeof pages.$inferSelect) {
+  if (!(await orgSecurity(user.workspaceId)).publicLinks) throw new AppError("FORBIDDEN", LINKS_OFF);
+  const [parent] = page.parentId ? await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId)) : [];
+  if (page.kind === "database" || parent?.kind === "database") throw new AppError("VALIDATION", "Tables and rows can't have a public link.");
 }
 
 /** Creates or updates the live link; returns its token. */
-async function applyLink(user: CurrentUser, pageId: string, v: { level: LinkLevel; expiresOn: string | null }) {
-  if (!(await orgSecurity(user.workspaceId)).publicLinks) throw new AppError("FORBIDDEN", LINKS_OFF);
-  const live = await liveLink(pageId);
-  const expiresAt = v.expiresOn ? new Date(`${v.expiresOn}T23:59:59`) : null;
+async function applyLink(user: CurrentUser, pageId: string, v: { level: LinkLevel; expiresOn: string | null }, tx: Writer) {
+  const live = await liveLink(pageId, undefined, tx as typeof db);
+  const expiresAt = keepExpiry(live?.expiresAt ?? null, v.expiresOn, await workspaceTimeZone(user.workspaceId));
   if (expiresAt && expiresAt.getTime() <= Date.now()) throw new AppError("VALIDATION", "Pick a day from today on.");
   if (live) {
     // Raising the level must not lift people who opened the link earlier: they re-open it to get the new level.
-    if (rank(v.level) > rank(live.level as Level)) await db.delete(schema.shareLinkRedemptions).where(eq(schema.shareLinkRedemptions.linkId, live.id));
-    await db.update(shareLinks).set({ level: v.level, expiresAt }).where(eq(shareLinks.id, live.id));
-    await audit(user, user.workspaceId, pageId, "link.change", { linkId: live.id, level: v.level, expiresAt });
+    if (rank(v.level) > rank(live.level as Level)) await tx.delete(schema.shareLinkRedemptions).where(eq(schema.shareLinkRedemptions.linkId, live.id));
+    await tx.update(shareLinks).set({ level: v.level, expiresAt }).where(eq(shareLinks.id, live.id));
+    await audit(user, user.workspaceId, pageId, "link.change", { linkId: live.id, level: v.level, expiresAt }, tx);
     return live.token;
   }
   const token = randomBytes(32).toString("base64url"); // 256 bits (links made before 7.6 keep their shorter tokens)
-  const [row] = await db.insert(shareLinks).values({ token, pageId, level: v.level, expiresAt, createdBy: user.id }).returning({ id: shareLinks.id });
-  await audit(user, user.workspaceId, pageId, "link.create", { linkId: row.id, level: v.level, expiresAt });
+  const [row] = await tx.insert(shareLinks).values({ token, pageId, level: v.level, expiresAt, createdBy: user.id }).returning({ id: shareLinks.id });
+  await audit(user, user.workspaceId, pageId, "link.create", { linkId: row.id, level: v.level, expiresAt }, tx);
   return token;
 }
 
@@ -475,12 +500,13 @@ export async function setGeneralAccess(pageId: string, input: { level: LinkLevel
     const user = await getCurrentUser();
     const { page } = await requireSharer(user, uuid.parse(pageId));
     const v = linkInput.nullable().parse(input);
-    await dropWorkspace(user, page.id); // one general-access mode at a time
-    if (!v) {
-      await revokeLink(user, page.id);
+    if (v) await requireLinkable(user, page);
+    return db.transaction(async (tx) => {
+      await dropWorkspace(user, page.id, tx); // one general-access mode at a time
+      if (v) return applyLink(user, page.id, v, tx);
+      await revokeLink(user, page.id, tx);
       return null;
-    }
-    return applyLink(user, page.id, v);
+    });
   });
 }
 
@@ -496,19 +522,20 @@ export async function setGeneral(pageId: string, input: { mode: "restricted" } |
     const v = z
       .discriminatedUnion("mode", [z.object({ mode: z.literal("restricted") }), z.object({ mode: z.literal("workspace"), level: z.enum(LINK_LEVELS) }), z.object({ mode: z.literal("link"), level: z.enum(LINK_LEVELS), expiresOn: day.nullish() })])
       .parse(input);
-    if (v.mode === "restricted") {
-      await revokeLink(user, page.id);
-      await dropWorkspace(user, page.id);
+    if (v.mode === "link") await requireLinkable(user, page);
+    return db.transaction(async (tx) => {
+      if (v.mode === "link") {
+        await dropWorkspace(user, page.id, tx);
+        return applyLink(user, page.id, { level: v.level, expiresOn: v.expiresOn ?? null }, tx);
+      }
+      await revokeLink(user, page.id, tx);
+      if (v.mode === "restricted") await dropWorkspace(user, page.id, tx);
+      else {
+        await tx.insert(pageShares).values({ pageId: page.id, workspaceWide: true, level: v.level, createdBy: user.id }).onConflictDoUpdate({ target: pageShares.pageId, targetWhere: sql`workspace_wide`, set: { level: v.level } });
+        await audit(user, user.workspaceId, page.id, "share.add", { workspaceWide: true, level: v.level }, tx);
+      }
       return null;
-    }
-    if (v.mode === "link") {
-      await dropWorkspace(user, page.id);
-      return applyLink(user, page.id, { level: v.level, expiresOn: v.expiresOn ?? null });
-    }
-    await revokeLink(user, page.id);
-    await db.insert(pageShares).values({ pageId: page.id, workspaceWide: true, level: v.level, createdBy: user.id }).onConflictDoUpdate({ target: pageShares.pageId, targetWhere: sql`workspace_wide`, set: { level: v.level } });
-    await audit(user, user.workspaceId, page.id, "share.add", { workspaceWide: true, level: v.level });
-    return null;
+    });
   });
 }
 
@@ -517,17 +544,14 @@ export async function setGeneral(pageId: string, input: { mode: "restricted" } |
 /** A short-lived token for the collab server, carrying my level on the page (server/collab.ts checks it). */
 /** A real denial is an answer, not a throw (H1): the editor deletes its offline copy only on `reason: "denied"`. */
 export async function collabToken(pageId: string): Promise<TokenReply> {
-  const user = await getCurrentUser();
+  // R33-2: no redirect to /login from a background reconnect: it would pull the person off a page that is still recording.
+  const user = await getSignedInUser();
+  if (!user) return { ok: false, reason: "signed_out" };
   const id = uuid.safeParse(pageId);
   const a = id.success ? await pageAccess(user, id.data) : null;
-  // 7.3: a meeting's page body holds its notes; who may open it follows the meeting's rules (attendees, scope), not page shares.
-  const meeting = id.success ? await meetingAccess(user, id.data) : null;
-  if (meeting) {
-    if (!meeting.scope.summary || meeting.deletedAt) return { ok: false, reason: "denied" };
-    return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: meeting.meeting.id, l: meeting.level }, process.env.COLLAB_SECRET ?? "") };
-  }
+  // 7.3: for a meeting's page, pageAccess takes the meeting's own rule (ended and partial shares open nothing).
   if (!a?.level || a.page.deletedAt) return { ok: false, reason: "denied" };
-  return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level }, process.env.COLLAB_SECRET ?? "") };
+  return { ok: true, token: signCollabToken({ u: user.id, n: user.name, p: a.page.id, l: a.level, s: await currentSessionId() }, process.env.COLLAB_SECRET ?? "") };
 }
 
 /* Comments by people at Can comment ----------------------------------------------------------------------- */
@@ -565,12 +589,13 @@ export async function commentOp(pageId: string, input: CommentOp): Promise<Resul
     if (isClient(user)) throw new AppError("FORBIDDEN", "You can view this page but not comment on it.");
     const a = await pageAccess(user, uuid.parse(pageId));
     if (!a?.level || !atLeast(a.level, "comment")) throw new AppError("FORBIDDEN", "You can view this page but not comment on it.");
+    requireNotTrashed(a.page);
     const v = op.parse(input);
     // Mentions of people outside the workspace are dropped; the comment itself still saves.
     if ("body" in v) v.body = (await withoutOutsideMentions(user.workspaceId, v.body)) as typeof v.body;
     const role = atLeast(a.level, "edit") ? "editor" : "comment";
     const out = await changeLiveDoc(a.page.id, user.name, (doc) => settle(run1(doc)));
-    if ("error" in out) throw out.error instanceof AppError ? out.error : new AppError("FORBIDDEN", out.error instanceof Error ? out.error.message : "Couldn't save the comment.");
+    if ("error" in out) throw out.error instanceof AppError ? out.error : new AppError("FORBIDDEN", "Couldn't save the comment.");
     return JSON.parse(JSON.stringify(out.value ?? null));
 
     function run1(doc: import("yjs").Doc): Promise<unknown> {

@@ -4,19 +4,19 @@
  * The Inbox (docs/inbox-design.md): filter tabs, day groups and rich rows — who, what, which page, the line they wrote,
  * when — with an unread dot, hover actions (read / unread, archive) and keyboard triage (j / k, e, u, Enter).
  */
+import { muteAlertRule } from "@/server/alert-actions";
 import { motion } from "motion/react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
-import { IconArchive, IconCheck, IconClock, IconDocument, IconEye, IconMeetings, IconMessage, IconShare, IconUndo, IconUnread } from "@/components/ui/icons";
+import { IconArchive, IconBell, IconCheck, IconChevronDown, IconChevronRight, IconClock, IconDocument, IconEye, IconMeetings, IconMessage, IconShare, IconUndo, IconUnread } from "@/components/ui/icons";
 import { Kbd } from "@/components/ui/Kbd";
-import { dayGroups, INBOX_EXTRA_TABS, INBOX_TABS, inboxHref, inboxSentence, inTab, isGoogleNotice, type InboxDetail, type InboxTab } from "@/lib/inbox";
+import { dayGroups, INBOX_EXTRA_TABS, INBOX_TABS, inboxHref, inboxSentence, inTab, isGoogleNotice, type InboxTab } from "@/lib/inbox";
 import { useMotionTokens } from "@/lib/motion";
 import { setNotificationsArchived, setNotificationsRead } from "@/server/editor-actions";
-import { completeReview } from "@/server/inbox-actions";
-import type { NotifyCategory } from "@/lib/notify/categories";
+import { completeReview, expandInboxItem, listInbox, markNotificationsRead, type InboxItem, type InboxPage } from "@/server/inbox-actions";
 import { acceptSuggestion, dismissSuggestion, respondRsvp } from "@/server/meeting-actions";
 import { resolveRequest } from "@/server/access-actions";
 import { resolveTeamspaceRequest } from "@/server/teamspace-join-actions";
@@ -24,9 +24,11 @@ import type { Level } from "@/lib/access";
 import { Avatar } from "@/components/ui/Avatar";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatRelative } from "@/lib/format";
+import { errorText } from "@/lib/refusal";
 
-type Item = { id: string; kind: string; createdAt: string; readAt: string | null; archivedAt: string | null; pageId: string; pageTitle: string; pageIcon: string | null; actorId: string | null; actorName: string | null; detail?: InboxDetail; /* 7.7 (listInbox): absent on rows from the old list */ category?: NotifyCategory; groupCount?: number; reviewState?: "open" | "approved" | "changes_requested" | "cancelled" | null; params?: { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" } };
 type Change = { ids: string[] | null; read?: boolean; archived?: boolean };
+
+type Item = InboxItem;
 
 // The server renders (and hydrates) day groups in the team's zone, then the browser's own takes over.
 const noop = () => () => {};
@@ -37,10 +39,55 @@ const TABS = [...INBOX_TABS, ...INBOX_EXTRA_TABS];
 // dayGroups names its groups in English; these are their message keys.
 const DAY_KEY: Record<string, string> = { Today: "today", Yesterday: "yesterday", "Last 7 days": "week", Older: "older" };
 
-export function InboxList({ items }: { items: Item[] }) {
+export function InboxList({ initial, userId }: { initial: InboxPage; userId: string }) {
   const t = useTranslations("editor.inbox");
   const [, start] = useTransition();
-  const [list, apply] = useOptimistic(items, (cur, c: Change) =>
+  const [data, setData] = useState(initial);
+  const [tab, setTab] = useState<InboxTab>("all");
+  // What is on screen, for reading the list again (after an action, or when the server sends a fresh page).
+  const want = useRef({ tab: "all" as InboxTab, limit: 30 });
+  const load = async () => {
+    const asked = want.current;
+    const next = await listInbox(asked);
+    if (want.current === asked) setData(next);
+  };
+  const seen = useRef(initial);
+  useEffect(() => {
+    if (seen.current === initial) return;
+    seen.current = initial;
+    void load();
+  });
+  const show = (id: InboxTab) => {
+    want.current = { tab: id, limit: 30 };
+    setTab(id);
+    void load();
+  };
+  // SN-5: the open tab is kept in this browser, per person.
+  const store = `pbs:inbox:${userId}`;
+  const keep = (id: InboxTab) => {
+    try {
+      localStorage.setItem(store, JSON.stringify({ tab: id }));
+    } catch {}
+    show(id);
+  };
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(store) ?? "null") as { tab?: InboxTab } | null;
+      const id = TABS.some((x) => x.id === v?.tab) ? v!.tab! : "all";
+      if (id !== "all") show(id);
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store]);
+  const more = async () => {
+    const asked = want.current;
+    const next = await listInbox({ tab: asked.tab, cursor: data.nextCursor });
+    if (want.current !== asked) return;
+    asked.limit = Math.min(500, data.items.length + next.items.length);
+    setData((d) => ({ ...next, items: [...d.items, ...next.items.filter((i) => !d.items.some((x) => x.id === i.id))] }));
+  };
+
+  const loaded = useMemo(() => (data.tab === tab ? data.items.map((i) => ({ ...i, createdAt: i.at })) : []), [data, tab]);
+  const [list, apply] = useOptimistic(loaded, (cur, c: Change) =>
     cur.map((i) => {
       if (c.ids && !c.ids.includes(i.id)) return i;
       const now = new Date().toISOString();
@@ -52,14 +99,15 @@ export function InboxList({ items }: { items: Item[] }) {
     start(async () => {
       apply(c);
       if (c.archived !== undefined) await setNotificationsArchived(c.ids ?? [], c.archived);
-      else await setNotificationsRead(c.ids, !!c.read);
+      else if (c.ids) await setNotificationsRead(c.ids, !!c.read);
+      else await markNotificationsRead(null, { all: true, category: tab });
+      await load();
     });
 
-  const [tab, setTab] = useState<InboxTab>("all");
   const tz = useTimeZone();
   const shown = useMemo(() => list.filter((i) => inTab(i, tab)), [list, tab]);
   const groups = useMemo(() => dayGroups(shown, tz), [shown, tz]);
-  const unread = list.filter((i) => !i.readAt && !i.archivedAt).length;
+  const count: Partial<Record<InboxTab, number>> = { unread: data.unread, review: data.reviews };
 
   /* Keyboard triage: the focused row is the active one. */
   const rows = useRef(new Map<string, HTMLAnchorElement>());
@@ -106,9 +154,11 @@ export function InboxList({ items }: { items: Item[] }) {
     <div className="flex flex-col">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3">
         <h1 className="text-title font-semibold">{t("title")}</h1>
-        <Button variant="ghost" size="sm" icon={<IconCheck size={14} />} disabled={!unread} onClick={() => change({ ids: null, read: true })}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Button variant="ghost" size="sm" icon={<IconCheck size={14} />} disabled={data.tab !== tab || !data.tabUnread} onClick={() => change({ ids: null, read: true })}>
           {t("markAll")}
         </Button>
+        </div>
       </header>
 
       <div role="tablist" aria-label={t("show")} className="-mx-1 flex items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line [scrollbar-width:none]">
@@ -120,15 +170,15 @@ export function InboxList({ items }: { items: Item[] }) {
               type="button"
               role="tab"
               aria-selected={on}
-              onClick={() => setTab(id)}
+              onClick={() => keep(id)}
               className={cx(
-                "group/tab relative -mb-px flex h-10 shrink-0 items-center text-sm outline-none max-sm:h-11 focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
+                "group/tab relative -mb-px flex h-10 shrink-0 items-center text-sm outline-none max-sm:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center focus-visible:[&>span]:outline-1 focus-visible:[&>span]:outline-(--accent-mark)",
                 on ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
               )}
             >
               <span className="flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover">
                 {t(`tabs.${id}`)}
-                {id === "unread" && unread ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{unread}</span> : null}
+                {count[id] ? <span className="num rounded-full bg-accent-soft px-1.5 text-xs leading-5 font-medium text-accent-text">{count[id]! > 99 ? "99+" : count[id]}</span> : null}
               </span>
               {on ? <motion.span layoutId="inbox-tab" transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-px h-0.5 bg-accent" /> : null}
             </button>
@@ -136,12 +186,12 @@ export function InboxList({ items }: { items: Item[] }) {
         })}
       </div>
 
-      {!shown.length ? (
+      {data.tab !== tab ? null : !shown.length && !data.nextCursor ? (
         <div className="flex flex-col items-start gap-1 py-12">
-          <p className="text-md font-medium text-ink">{t(`empty.${!list.length ? "all" : tab}.title`)}</p>
-          <p className="text-sm text-ink-3">{t(`empty.${!list.length ? "all" : tab}.body`)}</p>
-          {tab !== "all" && list.some((i) => !i.archivedAt) ? (
-            <Button variant="secondary" size="sm" className="mt-3" onClick={() => setTab("all")}>
+          <p className="text-md font-medium text-ink">{t(`empty.${!data.total && tab !== "archived" ? "all" : tab}.title`)}</p>
+          <p className="text-sm text-ink-3">{t(`empty.${!data.total && tab !== "archived" ? "all" : tab}.body`)}</p>
+          {tab !== "all" && data.total ? (
+            <Button variant="secondary" size="sm" className="mt-3" onClick={() => keep("all")}>
               {t("showAll")}
             </Button>
           ) : null}
@@ -167,6 +217,11 @@ export function InboxList({ items }: { items: Item[] }) {
               </ul>
             </section>
           ))}
+          {data.nextCursor ? (
+            <Button variant="ghost" size="sm" className="mx-4 mt-3 self-start pointer-coarse:h-11" onClick={() => void more()}>
+              {t("showMore")}
+            </Button>
+          ) : null}
           <p className="flex items-center gap-1.5 px-4 pt-6 text-xs text-ink-3 max-md:hidden pointer-coarse:hidden">
             <Kbd>J</Kbd>
             <Kbd>K</Kbd> {t("toMove")} <span className="px-1">·</span> <Kbd>↵</Kbd> {t("toOpen")} <span className="px-1">·</span> <Kbd>E</Kbd> {t("toArchive")} <span className="px-1">·</span> <Kbd>U</Kbd> {t("readOrUnread")}
@@ -182,6 +237,12 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
   const loc = useUserLocale();
   const s = inboxSentence(i, useTranslations("events"));
   const unread = !i.readAt;
+  const [targets, setTargets] = useState<Awaited<ReturnType<typeof expandInboxItem>> | null>(null);
+  const [open, setOpen] = useState(false);
+  const toggle = async () => {
+    setOpen(!open);
+    if (!open) setTargets(await expandInboxItem(i.id));
+  };
   // Swipe left to archive on a touch screen: only a clear, mostly horizontal swipe counts, so scrolling and taps are untouched.
   const from = useRef<{ x: number; y: number } | null>(null);
   const ago = <span suppressHydrationWarning>{/* relative to the reader's clock */}{formatRelative(i.createdAt, loc, Date.now())}</span>;
@@ -219,6 +280,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
                 </span>
               </>
             ) : null}
+            {i.trashed ? <span className="ml-2 rounded-sm bg-hover px-1.5 py-0.5 text-xs whitespace-nowrap text-ink-3">{t("inTrash")}</span> : null}
             <span className="num ml-2 text-xs whitespace-nowrap text-ink-3 sm:hidden">{ago}</span>
           </span>
           {i.detail?.message && i.detail.message !== i.pageTitle ? <span className="line-clamp-2 border-l-2 border-line-strong pl-2.5 text-sm text-ink-2">{i.detail.message}</span> : null}
@@ -226,11 +288,29 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
         <span className="num shrink-0 pt-0.5 text-xs whitespace-nowrap text-ink-3 transition-opacity max-sm:hidden pointer-fine:group-focus-within:opacity-0 pointer-fine:group-hover:opacity-0">{ago}</span>
         <span className="sr-only">{unread ? t("unread") : t("read")}</span>
       </Link>
+      {i.expandable ? (
+        <IconButton size="sm" className="self-center pointer-coarse:size-11" aria-expanded={open} label={open ? t("collapse") : t("expand")} icon={open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />} onClick={() => void toggle()} />
+      ) : null}
       {/* Hover actions: a small floating toolbar on desktop; always there on touch screens. */}
-      <div className="flex shrink-0 items-center gap-0.5 pointer-coarse:self-center pointer-fine:absolute pointer-fine:top-2 pointer-fine:right-2 pointer-fine:rounded-md pointer-fine:border pointer-fine:border-line pointer-fine:bg-surface-raised pointer-fine:p-0.5 pointer-fine:opacity-0 pointer-fine:shadow-xs pointer-fine:transition-opacity pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
-        <IconButton size="sm" label={unread ? t("markRead") : t("markUnread")} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
-        <IconButton size="sm" label={i.archivedAt ? t("moveToInbox") : t("archive")} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
+      <div className={cx("flex shrink-0 items-center gap-0.5 pointer-coarse:self-center pointer-fine:absolute pointer-fine:top-2 pointer-fine:rounded-md pointer-fine:border pointer-fine:border-line pointer-fine:bg-surface-raised pointer-fine:p-0.5 pointer-fine:opacity-0 pointer-fine:shadow-xs pointer-fine:transition-opacity pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100", i.expandable ? "pointer-fine:right-10" : "pointer-fine:right-2")}>
+        <IconButton size="sm" className="pointer-coarse:size-11" label={unread ? t("markRead") : t("markUnread")} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
+        {i.params?.event === "alert.fired" && i.params.ruleId ? <MuteRule ruleId={i.params.ruleId} muted={Boolean(i.params.muted)} /> : null}
+        <IconButton size="sm" className="pointer-coarse:size-11" label={i.archivedAt ? t("moveToInbox") : t("archive")} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
       </div>
+      {open && targets ? (
+        <ul className="order-last flex basis-full flex-col pb-2 pl-[60px]">
+          {targets.map((x) => (
+            <li key={x.id}>
+              <Link href={x.href} onClick={onOpen} className="flex min-h-8 items-center gap-2 rounded-sm px-2 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink pointer-coarse:min-h-11">
+                {x.icon ? <span aria-hidden>{x.icon}</span> : <IconDocument size={14} />}
+                <span className="min-w-0 truncate">{x.title || t("untitled")}</span>
+                {x.trashed ? <span className="shrink-0 text-xs text-ink-3">{t("inTrash")}</span> : null}
+              </Link>
+            </li>
+          ))}
+          {!targets.length ? <li className="px-2 py-1 text-sm text-ink-3">{t("noTargets")}</li> : null}
+        </ul>
+      ) : null}
       {i.kind === "review" && i.reviewState && !i.archivedAt ? <ReviewReply id={i.id} state={i.reviewState} onAnswered={onOpen} /> : null}
       {i.kind === "meeting" && i.detail?.invite && !i.archivedAt ? <InviteReply meetingId={i.pageId} /> : null}
       {i.kind === "meeting" && i.detail?.suggestion && !i.archivedAt ? <SuggestionReply itemId={i.detail.suggestion} /> : null}
@@ -241,6 +321,30 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
 }
 
 /** 7.7 SN-14: a review request is answered right in the Inbox: Approve or Ask for changes (completeReview). */
+/** 7.9 AU-4: "Mute this rule for me", on any alert. */
+function MuteRule({ ruleId, muted: initial }: { ruleId: string; muted: boolean }) {
+  const t = useTranslations("alerts.inbox");
+  const [muted, setMuted] = useState(initial);
+  const [busy, start] = useTransition();
+  return (
+    <IconButton
+      size="sm"
+      className={cx("pointer-coarse:size-11", muted && "text-ink-3 opacity-60")}
+      label={muted ? t("unmute") : t("mute")}
+      aria-pressed={muted}
+      disabled={busy}
+      icon={<IconBell size={14} />}
+      onClick={() =>
+        start(async () => {
+          const r = await muteAlertRule(ruleId, !muted).catch(() => ({ ok: false as const, error: t("failed") }));
+          if (r.ok) setMuted(!muted);
+          else alert(r.error);
+        })
+      }
+    />
+  );
+}
+
 function ReviewReply({ id, state, onAnswered }: { id: string; state: "open" | "approved" | "changes_requested" | "cancelled"; onAnswered: () => void }) {
   const t = useTranslations("editor.inbox.review");
   const [done, setDone] = useState<"approved" | "changes_requested" | "cancelled" | null>(state === "open" ? null : state);
@@ -252,7 +356,7 @@ function ReviewReply({ id, state, onAnswered }: { id: string; state: "open" | "a
       setDone(outcome);
       onAnswered();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("failed"));
+      setError(errorText(e, t("failed")));
     }
   };
   return (

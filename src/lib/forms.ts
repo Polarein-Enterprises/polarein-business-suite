@@ -1,6 +1,7 @@
 /*
  * 7.2.11 Forms (TB-11): pure validation, rate-limit, honeypot and payload cleaning for public & internal forms.
  */
+import { zonedToUtc } from "./reminders";
 import { z } from "zod";
 import { MAX_UPLOAD_BYTES } from "./files";
 import { cleanValue } from "./db-props";
@@ -290,22 +291,22 @@ export function buildFormRowPayload(input: {
   return { ok: true, title: rowTitle, cells };
 }
 
-const TZ = "Asia/Kolkata";
 const REPEAT_FREQ = { daily: "day", weekly: "week", monthly: "month" } as const;
 /**
- * The next time a scheduled form opens after `after`: the same India wall time on the next day, week or month
- * (recurrence.ts maths; the 31st falls back to a month's last day). Null when it doesn't repeat. India has no DST, so the offset is fixed.
+ * The next time a scheduled form opens after `after`: the same wall time in the workspace's zone on the next day, week or
+ * month (recurrence.ts maths; the 31st falls back to a month's last day), across clock changes. Null when it doesn't
+ * repeat. A time the clocks skip opens an hour later (zonedToUtc).
  */
-export function nextOpening(opensAt: Date, repeat: keyof typeof REPEAT_FREQ | null, after: Date): Date | null {
+export function nextOpening(opensAt: Date, repeat: keyof typeof REPEAT_FREQ | null, after: Date, timeZone = "Asia/Kolkata"): Date | null {
   if (!repeat) return null;
-  const start = dateIn(opensAt, TZ);
-  const clock = opensAt.getTime() - Date.parse(`${start}T00:00:00+05:30`);
+  const start = dateIn(opensAt, timeZone);
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(opensAt);
   const series = { rule: { freq: REPEAT_FREQ[repeat], interval: 1 }, start } as const;
   let day: string | null = start;
   for (let i = 0; i < 4000; i++) {
     day = nextOccurrence(series, day);
     if (!day) return null;
-    const at = new Date(Date.parse(`${day}T00:00:00+05:30`) + clock);
+    const at = new Date(zonedToUtc(`${day}T${clock}`, timeZone)!.getTime() + (opensAt.getTime() % 60_000)); // seconds kept
     if (at > after) return at;
   }
   return null;

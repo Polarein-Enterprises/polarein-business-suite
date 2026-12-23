@@ -14,6 +14,7 @@ import { db, schema } from "./db";
 import { getProps } from "./databases";
 import { AUDIENCES, type Audience } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
+import { keepTitlesSafe } from "./prop-access";
 import { getCurrentUser } from "./session";
 import { reindexTable } from "./search/index";
 import { tableNotify } from "./table-engine";
@@ -68,7 +69,8 @@ export async function setFieldVisibility(propId: string, hiddenFrom: Audience[])
     const was = [...(prop.hiddenFrom ?? [])].sort();
     if (JSON.stringify(was) === JSON.stringify(next)) return next;
     await db.transaction(async (tx) => {
-      await tx.update(schema.databaseProps).set({ hiddenFrom: next }).where(eq(schema.databaseProps.id, prop.id));
+      // A title made from a formula that reads this column would show it (cannotHide covers only what the title names).
+      await keepTitlesSafe(tx, user.workspaceId, () => tx.update(schema.databaseProps).set({ hiddenFrom: next }).where(eq(schema.databaseProps.id, prop.id)));
       await writeAudit(tx, {
         workspaceId: user.workspaceId,
         actorId: user.id,

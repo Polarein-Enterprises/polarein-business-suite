@@ -49,7 +49,7 @@ create table if not exists invitations (
 );
 create unique index if not exists invitations_token_hash on invitations (token_hash);
 create unique index if not exists invitations_pending_email on invitations (workspace_id, email) where status = 'pending';
-create index if not exists invitations_ws_status on invitations (workspace_id, status, created_at desc);
+create index if not exists invitations_ws_status on invitations (workspace_id, status, created_at desc nulls last);
 
 create table if not exists invitation_teamspaces (
   id uuid primary key default gen_random_uuid(),

@@ -25,6 +25,9 @@ import { getSpeechProvider, type ProviderId } from "../src/server/meetings/provi
 import { attendeeProfiles, nameSpeaker } from "../src/server/meetings/jobs";
 import { appendTranscriptSegments, heartbeatMeeting, reportCaptureGap } from "../src/server/meetings/service";
 import type { LiveSession, SttSegment } from "./stt";
+import { SESSION_ENDED, SESSION_ENDED_CODE } from "../src/lib/session-end";
+import { endedSessions } from "./session-recheck";
+import { closedByDeletion } from "../src/server/org-lifecycle";
 
 type Channel = "mic" | "tab";
 const CHANNELS: Channel[] = ["mic", "tab"];
@@ -53,7 +56,7 @@ type Room = { workspaceId: string; meetingId: string; recordingId: string; mode:
 const rooms = new Map<string, Room>();
 const usedTokens = new Map<string, number>();
 /** 7.6 AC-15: who is behind each open socket, for the 60 s recheck. */
-const who = new Map<WebSocket, { userId: string; meetingId: string }>();
+const who = new Map<WebSocket, { userId: string; meetingId: string; session?: string }>();
 
 const send = (ws: WebSocket, msg: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
 const broadcast = (room: Room, msg: unknown) => room.watchers.forEach((w) => send(w, msg));
@@ -200,13 +203,19 @@ function reopen(room: Room) {
 /** 7.6 AC-15: every 60 s a socket whose person was removed, deactivated or lost the meeting is closed (the stream token is checked only at connect). A database error keeps it. */
 export async function recheckSockets() {
   const seen = new Map<string, boolean>();
+  // R33-2: a socket of an ended session closes with a code the recorder retries, so a renewed sign-in reconnects.
+  const ended = await endedSessions(db.$client, [...new Set([...who.values()].flatMap((w) => (w.session ? [w.session] : [])))]).catch(() => new Set<string>());
   for (const [ws, w] of [...who]) {
+    if (w.session && ended.has(w.session)) {
+      ws.close(SESSION_ENDED_CODE, SESSION_ENDED);
+      continue;
+    }
     const key = `${w.userId}:${w.meetingId}`;
     if (!seen.has(key)) {
       seen.set(key, true);
       try {
         const [user] = await db.select().from(schema.users).where(eq(schema.users.id, w.userId));
-        const access = user && user.active && !user.removedAt ? await meetingAccess(user, w.meetingId) : null;
+        const access = user && user.active && !user.removedAt && !(await closedByDeletion(user.workspaceId, user.role)) ? await meetingAccess(user, w.meetingId) : null;
         seen.set(key, !!access && access.scope.transcript);
       } catch {
         seen.set(key, true);
@@ -254,7 +263,7 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
     reopen(room);
   }
   room.watchers.add(ws);
-  who.set(ws, { userId: claims.userId, meetingId });
+  who.set(ws, { userId: claims.userId, meetingId, session: claims.session });
   send(ws, { type: "hello", role: capture ? "capture" : "watch" });
   ws.on("message", (data, isBinary) => {
     if (!capture) return;
@@ -297,7 +306,8 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
 }
 
 export function startRealtime(port = Number(process.env.REALTIME_PORT ?? 1235), host = process.env.COLLAB_HOST ?? "127.0.0.1") {
-  const server = createServer((_, res) => res.writeHead(404).end());
+  // /rt/health: the container's health check (the collab process answers, so its event loop is alive).
+  const server = createServer((req, res) => res.writeHead(req.url === "/rt/health" ? 200 : 404).end());
   const wss = new WebSocketServer({ server, maxPayload: 1 << 20 });
   wss.on("connection", (ws, req) => void onConnection(ws, req).catch((e) => (Sentry.captureException(e, { tags: { service: "realtime" } }), ws.close(1011, "Server error"))));
   setInterval(checkSilence, 1000).unref();

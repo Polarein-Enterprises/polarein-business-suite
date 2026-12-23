@@ -38,7 +38,7 @@ const STATUS_GROUPS = ["todo", "in_progress", "complete"] as const;
 
 export const countConditions = (g: FilterGroup): number => g.children.reduce((n, c) => n + (isGroup(c) ? countConditions(c) : 1), 0);
 
-export function FilterEditor({ props, people, filter, onChange, disabled }: { props: Prop[]; people: Person[]; filter: FilterGroup; onChange: (f: FilterGroup) => void; disabled?: boolean }) {
+export function FilterEditor({ props, people, filter, onChange, disabled, partHidden }: { props: Prop[]; people: Person[]; filter: FilterGroup; onChange: (f: FilterGroup) => void; disabled?: boolean; /** It also has conditions on columns hidden from this person. */ partHidden?: boolean }) {
   const t = useTranslations("databaseViews");
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(filter);
@@ -68,12 +68,13 @@ export function FilterEditor({ props, people, filter, onChange, disabled }: { pr
     >
       <RP.Trigger asChild>
         <Button size="sm" variant="ghost" icon={<IconFilter size={14} />} disabled={disabled} className={cx(n && activeTrigger)}>
-          {t("filter.button")}{n ? <span className="num opacity-75">{n}</span> : null}
+          <span className="max-sm:sr-only">{t("filter.button")}</span>{n ? <span className="num opacity-75">{n}</span> : null}
         </Button>
       </RP.Trigger>
       <RP.Portal>
         <RP.Content align="end" sideOffset={4} collisionPadding={12} className={widePopClass} aria-label={t("filter.popover")}>
-          {draft.children.length ? null : <p className="text-sm text-ink-3">{t("filter.empty")}</p>}
+          {partHidden ? <p className="mb-1.5 text-sm text-ink-3">{t("filter.partHidden")}</p> : null}
+          {draft.children.length || partHidden ? null : <p className="text-sm text-ink-3">{t("filter.empty")}</p>}
           <GroupBox group={draft} depth={1} props={props} people={people} onChange={change} />
         </RP.Content>
       </RP.Portal>
@@ -86,7 +87,8 @@ function newCondition(props: Prop[]): Condition {
   return { propId: p?.id ?? "", op: p ? OPS[kindOf(p)][0] : "contains" };
 }
 
-function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: FilterGroup; depth: number; props: Prop[]; people: Person[]; onChange: (g: FilterGroup) => void; onRemove?: () => void }) {
+/** Also the alert rule form's conditions (components/automations/alerts). */
+export function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: FilterGroup; depth: number; props: Prop[]; people: Person[]; onChange: (g: FilterGroup) => void; onRemove?: () => void }) {
   const t = useTranslations("databaseViews");
   const set = (i: number, c: Condition | FilterGroup) => onChange({ ...group, children: group.children.map((x, j) => (j === i ? c : x)) });
   const remove = (i: number) => onChange({ ...group, children: group.children.filter((_, j) => j !== i) });
@@ -118,16 +120,16 @@ function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: 
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-1">
-        <button type="button" className={cx(typeItem, "w-auto")} onClick={() => onChange({ ...group, children: [...group.children, newCondition(props)] })}>
+        <button type="button" className={cx(typeItem, "w-auto max-sm:min-h-11")} onClick={() => onChange({ ...group, children: [...group.children, newCondition(props)] })}>
           <IconPlus size={14} /> {t("filter.addRule")}
         </button>
         {depth < MAX_DEPTH ? (
-          <button type="button" className={cx(typeItem, "w-auto")} onClick={() => onChange({ ...group, children: [...group.children, { op: "and", children: [newCondition(props)] }] })}>
+          <button type="button" className={cx(typeItem, "w-auto max-sm:min-h-11")} onClick={() => onChange({ ...group, children: [...group.children, { op: "and", children: [newCondition(props)] }] })}>
             <IconPlus size={14} /> {t("filter.addGroup")}
           </button>
         ) : null}
         {onRemove ? (
-          <button type="button" className={cx(typeItem, "ml-auto w-auto")} onClick={onRemove}>
+          <button type="button" className={cx(typeItem, "ml-auto w-auto max-sm:min-h-11")} onClick={onRemove}>
             <IconClose size={14} /> {t("filter.removeGroup")}
           </button>
         ) : null}
@@ -166,7 +168,7 @@ function ConditionRow({ c, props, people, onChange, onRemove }: { c: Condition; 
         ))}
       </select>
       {prop && !NO_VALUE.includes(c.op) ? <ValueInput prop={prop} op={c.op} value={c.value} people={people} onChange={(value) => onChange({ ...c, value })} /> : null}
-      <button type="button" aria-label={t("filter.removeRule")} onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+      <button type="button" aria-label={t("filter.removeRule")} onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11">
         <IconClose size={14} />
       </button>
     </div>

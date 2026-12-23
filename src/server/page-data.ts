@@ -6,9 +6,12 @@ import "server-only";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { pageDefaultsFromSettings, readPageOptions, type PageOptions } from "@/lib/page-options";
+import { isClient } from "@/lib/access";
 import { db, schema } from "./db";
-import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace } from "./pages";
+import { AppError, lastSiblingPosition, myTeamspaceIds, openPageIds, pageLevels, requirePage, requireTeamspace } from "./pages";
 import type { CurrentUser } from "./session";
+import { homeUnder } from "./page-tree";
+import { lockRows } from "./table-engine";
 
 const { pages, pageDocs, users } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -16,18 +19,18 @@ type Home = { teamspaceId: string | null; ownerId: string | null };
 
 /**
  * Pages whose body links to or mentions this one (/p/<id> links, mention ids): any body holding the id.
- * ponytail: scans every page_docs row's bytes per page view. Fine for thousands of pages; index links
- * into a page_links table from server/collab.ts onStoreDocument when it gets slow.
+ * The ids in each body are indexed (docs/migrations/7.9-tables.sql).
  */
 export async function getBacklinks(user: CurrentUser, pageId: string) {
   const tsIds = await myTeamspaceIds(user);
   const rows = await db.execute<{ id: string; title: string; icon_emoji: string | null }>(sql`
-    select p.id, p.title, p.icon_emoji from page_docs d join pages p on p.id = d.page_id
-    where p.id <> ${pageId} and p.deleted_at is null and p.workspace_id = ${user.workspaceId}
+    select p.id, p.title, p.icon_emoji from pages p
+    where p.id in (select pbs_linking_pages(${user.workspaceId}::uuid, ${pageId})) and p.id <> ${pageId} and p.deleted_at is null and p.workspace_id = ${user.workspaceId}
       and (p.teamspace_id in (select unnest(${sql.raw(`'{${tsIds.join(",")}}'::uuid[]`)})) or (p.teamspace_id is null and p.owner_id = ${user.id}))
-      and position(convert_to(${pageId}, 'UTF8') in d.state) > 0
-    order by p.title limit 100`);
-  return [...rows].map((r) => ({ id: r.id, title: r.title, iconEmoji: r.icon_emoji }));
+    order by p.title limit 200`);
+  // Titles only of the linking pages they can open.
+  const open = await openPageIds(user, [...rows].map((r) => r.id));
+  return [...rows].filter((r) => open.has(r.id)).slice(0, 100).map((r) => ({ id: r.id, title: r.title, iconEmoji: r.icon_emoji }));
 }
 
 /** Everything PageView needs beyond getPage: options, the defaults (person's over workspace's), cover, backlinks, last edit. */
@@ -90,6 +93,10 @@ export type NewPage = { id: string; parentId: string | null; title: string; icon
  * after its last child; the rest keep their order under their new parent. Returns the first page's id.
  */
 export async function insertPages(tx: Tx, user: CurrentUser, home: Home, parentId: string | null, list: NewPage[]) {
+  if (parentId) {
+    await lockRows(tx, user.workspaceId);
+    home = await homeUnder(tx, parentId, home);
+  }
   const tops = list.filter((p) => !p.parentId);
   const topKeys = generateNKeysBetween(await lastSiblingPosition(home, parentId), null, tops.length);
   const lastKey = new Map<string, string | null>();
@@ -123,21 +130,86 @@ export async function insertPages(tx: Tx, user: CurrentUser, home: Home, parentI
   return list[0]?.id;
 }
 
+/*
+ * "Move to…" and Import. Up to MOVE_TARGETS.all pages the picker gets them all and searches them itself; past that it
+ * gets the recently changed ones and asks for a search (findMoveTargets). The same pages either way: ones I can open,
+ * in my teamspaces or My pages, under pages that are all such pages too.
+ */
+export const MOVE_TARGETS = { all: 1000, found: 50 };
+
+type Target = { id: string; parentId: string | null; teamspaceId: string | null; title: string; iconEmoji: string | null };
+type TargetRow = { id: string; parent_id: string | null; teamspace_id: string | null; title: string; icon_emoji: string | null; owner_id: string | null; access_restricted: boolean };
+const targetCols = sql`p.id, p.parent_id, p.teamspace_id, p.title, p.icon_emoji, p.owner_id, p.access_restricted`;
+const targetWhere = (user: CurrentUser, tsIds: string[]) => sql`p.deleted_at is null and p.kind = 'page' and p.workspace_id = ${user.workspaceId}
+  and (p.teamspace_id in (select unnest(${sql.raw(`'{${tsIds.join(",")}}'::uuid[]`)})) or (p.teamspace_id is null and p.owner_id = ${user.id}))
+  and not exists (select 1 from pages db where db.id = p.parent_id and db.kind = 'database')`;
+const openTargets = async (user: CurrentUser, rows: TargetRow[]) => {
+  // Judged from the rows just read; only ancestors outside the list are read again (pageLevels).
+  const levels = await pageLevels(user, rows.map((p) => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, ownerId: p.owner_id, kind: "page", accessRestricted: p.access_restricted })));
+  return rows.filter((p) => levels.get(p.id));
+};
+
+/** Recently changed first: the pages whose title holds `q` (all of them for ""), each with the titles above it. */
+async function searchTargets(user: CurrentUser, tsIds: string[], q: string, exclude?: string, homes?: (string | null)[]) {
+  const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+  const inHomes = homes ? sql`and coalesce(p.teamspace_id::text, '') in (select jsonb_array_elements_text(${JSON.stringify(homes.map((h) => h ?? ""))}::jsonb))` : sql``;
+  const found: { id: string; teamspaceId: string | null; title: string; iconEmoji: string | null; path: string[] }[] = [];
+  const known = new Map<string, TargetRow & { fits: boolean }>();
+  const batch = MOVE_TARGETS.found * 4;
+  for (let at = 0; found.length < MOVE_TARGETS.found; at += batch) {
+    const rows = [...(await db.execute<TargetRow>(sql`
+      select ${targetCols} from pages p where ${targetWhere(user, tsIds)} ${q ? sql`and p.title ilike ${like}` : sql``} ${inHomes}
+      order by greatest(p.updated_at, p.last_edited_at) desc, p.id limit ${batch} offset ${at}`))];
+    // The ways up, then one judgement over all of them.
+    const above = [...new Set(rows.flatMap((p) => (p.parent_id && !known.has(p.parent_id) ? [p.parent_id] : [])))];
+    const ups = above.length
+      ? [...(await db.execute<TargetRow & { fits: boolean }>(sql`
+          with recursive up as (
+            select id, parent_id from pages where id in (select jsonb_array_elements_text(${JSON.stringify(above)}::jsonb)::uuid)
+            union select p.id, p.parent_id from pages p join up on p.id = up.parent_id
+          ) select ${targetCols}, coalesce((${targetWhere(user, tsIds)}), false) as fits from up join pages p on p.id = up.id`))]
+      : [];
+    const open = new Set((await openTargets(user, [...rows, ...ups])).map((p) => p.id));
+    for (const p of ups) known.set(p.id, { ...p, fits: p.fits && open.has(p.id) });
+    for (const p of rows) {
+      if (found.length >= MOVE_TARGETS.found) break;
+      if (!open.has(p.id) || p.id === exclude) continue;
+      const path: string[] = [];
+      let ok = true;
+      for (let up = p.parent_id, hops = 0; up && ok && hops < 100; hops++) {
+        const x = known.get(up);
+        ok = Boolean(x?.fits) && up !== exclude; // a page can't move inside itself
+        if (x) path.unshift(x.title);
+        up = x?.parent_id ?? null;
+      }
+      if (ok) found.push({ id: p.id, teamspaceId: p.teamspace_id, title: p.title, iconEmoji: p.icon_emoji, path });
+    }
+    if (rows.length < batch) break;
+  }
+  return found;
+}
+
+/** The server's search of a long list, at most MOVE_TARGETS.found. */
+export async function findMoveTargets(user: CurrentUser, q: string, exclude?: string, homes?: (string | null)[]) {
+  if (isClient(user)) return [];
+  return searchTargets(user, await myTeamspaceIds(user), q, exclude, homes);
+}
+
 /** Live teamspaces and pages I can move or import into (no tables, no rows). */
-export async function moveTargets(user: CurrentUser) {
+/** `recent` is there only for a long list, which is searched on the server instead. */
+export async function moveTargets(user: CurrentUser): Promise<{ teamspaces: { id: string; name: string; iconEmoji: string | null; iconUrl: string | null }[]; pages: Target[]; recent?: Awaited<ReturnType<typeof searchTargets>> }> {
+  if (isClient(user)) return { teamspaces: [], pages: [] }; // 7.6: a guest moves nothing
   const tsIds = await myTeamspaceIds(user);
   const [teamspaces, list] = await Promise.all([
     tsIds.length
       ? db.select({ id: schema.teamspaces.id, name: schema.teamspaces.name, iconEmoji: schema.teamspaces.iconEmoji, iconUrl: schema.teamspaces.iconUrl }).from(schema.teamspaces).where(inArray(schema.teamspaces.id, tsIds)).orderBy(asc(schema.teamspaces.name))
       : [],
-    db.execute<{ id: string; parent_id: string | null; teamspace_id: string | null; title: string; icon_emoji: string | null; position: string }>(sql`
-      select p.id, p.parent_id, p.teamspace_id, p.title, p.icon_emoji, p.position from pages p
-      where p.deleted_at is null and p.kind = 'page' and p.workspace_id = ${user.workspaceId}
-        and (p.teamspace_id in (select unnest(${sql.raw(`'{${tsIds.join(",")}}'::uuid[]`)})) or (p.teamspace_id is null and p.owner_id = ${user.id}))
-        and not exists (select 1 from pages db where db.id = p.parent_id and db.kind = 'database')
-      order by p.position collate "C"`),
+    db.execute<TargetRow>(sql`select ${targetCols} from pages p where ${targetWhere(user, tsIds)} order by p.position collate "C" limit ${MOVE_TARGETS.all + 1}`),
   ]);
-  return { teamspaces, pages: [...list].map((p) => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, title: p.title, iconEmoji: p.icon_emoji })) };
+  if (list.length > MOVE_TARGETS.all) return { teamspaces, pages: [], recent: await searchTargets(user, tsIds, "") };
+  // Titles only of pages they can open: a restricted page in their teamspace is not theirs to see.
+  const open = await openTargets(user, [...list]);
+  return { teamspaces, pages: open.map((p): Target => ({ id: p.id, parentId: p.parent_id, teamspaceId: p.teamspace_id, title: p.title, iconEmoji: p.icon_emoji })) };
 }
 export type MoveTargets = Awaited<ReturnType<typeof moveTargets>>;
 

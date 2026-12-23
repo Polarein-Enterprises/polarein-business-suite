@@ -17,9 +17,10 @@ export const groupKeys = {
   form: (formId: string) => `form:${formId}`,
   comment: (threadId: string, authorId: string) => `comment:${threadId}:${authorId}`,
   view: (viewId: string) => `view:${viewId}`,
+  alert: (ruleId: string) => `alert:${ruleId}`,
 };
 
-const FOLDING_PREFIXES = ["assign:", "review:", "form:", "comment:", "view:"];
+const FOLDING_PREFIXES = ["assign:", "review:", "form:", "comment:", "view:", "alert:"];
 /** Can an alert with this key fold (and so hold its push)? */
 export const canFold = (groupKey: string | null | undefined): boolean => !!groupKey && FOLDING_PREFIXES.some((p) => groupKey.startsWith(p));
 

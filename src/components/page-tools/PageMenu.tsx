@@ -7,8 +7,9 @@
  */
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
-import { movePage, trashPage } from "@/server/actions";
+import { useEffect, useState, useSyncExternalStore, useTransition, type ReactNode, useContext } from "react";
+import { movePage, restorePage, trashPage } from "@/server/actions";
+import { say } from "@/lib/say";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
 import { UNDO_EVENT } from "@/components/editor/CommentsButton";
@@ -49,10 +50,13 @@ import { googleConnected, useGoogleConnected } from "@/components/drive/google-c
 import { clearDriveFolder, getPageDriveFolder, setPageDriveFolder, type OwnFolder } from "@/server/drive-folder-actions";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Destinations, type Destination } from "./Destinations";
+import { ClientShellContext } from "@/components/shell/ClientContext";
 import { HistoryPanel, useFormatWhen } from "./HistoryPanel";
 import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconTable } from "@/components/ui/icons"; // 5B
 import { SwitchTrack } from "@/components/ui/Switch";
+import { useTrashConfirm } from "@/components/database/views/RowDialogs";
+import { useCopy } from "@/lib/use-copy";
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
 type Notify = (text: string, undo?: () => void) => void;
@@ -138,19 +142,28 @@ const undoInEditor = () => window.dispatchEvent(new Event(UNDO_EVENT));
 
 /** Copy link, Move to Trash: shared with the sidebar row menu if it wants them. */
 export function usePageActions(pageId: string, homeHref: string, notify: Notify) {
+  const copy = useCopy();
   const t = useTranslations("page.menu");
   const router = useRouter();
   const [, start] = useTransition();
   return {
     copyLink: async () => {
-      await navigator.clipboard.writeText(new URL(`/p/${pageId}`, location.origin).href);
-      notify(t("linkCopied"));
+      if (await copy(new URL(`/p/${pageId}`, location.origin).href)) notify(t("linkCopied"));
     },
-    trash: () =>
+    trash: (withSubItems = false) =>
       start(async () => {
-        const r = await trashPage(pageId);
+        const r = await trashPage(pageId, withSubItems);
         if (!r.ok) return notify(r.error);
         router.push(homeHref);
+        // The page menu goes away with the page, so the Undo is said by the shell.
+        say(t("movedToTrash"), () =>
+          start(async () => {
+            const u = await restorePage(pageId);
+            if (!u.ok) return say(u.error);
+            say(t("restored"));
+            router.push(`/p/${pageId}`);
+          }),
+        );
       }),
   };
 }
@@ -198,6 +211,7 @@ export function PageMenu({
   const router = useRouter();
   const [dialog, setDialog] = useState<null | "move" | "import" | "csv" | "template" | "history" | "copy">(null);
   const [words, setWords] = useState(0);
+  const isClient = useContext(ClientShellContext); // PRD 7.6: page history doesn't exist for clients
   const googleOn = useGoogleConnected(); // no Google connection: no Drive entries, no Drive call
   const [drivePick, setDrivePick] = useState(false);
   const [ownDrive, setOwnDrive] = useState<OwnFolder>(null); // this page's own Drive folder (GW-5), read when the menu opens
@@ -207,6 +221,7 @@ export function PageMenu({
     return () => window.removeEventListener(OPEN_HISTORY_EVENT, open);
   }, []);
   const actions = usePageActions(page.id, homeHref, notify);
+  const confirmTrash = useTrashConfirm(); // TB-17: a row with sub-items asks first
   const close = (o: boolean) => !o && setDialog(null);
   // Under 640 px the menu is a bottom sheet (globals.css "Phones"): the same entries, grouped, with 48 px rows.
   const phone = useSyncExternalStore(
@@ -249,7 +264,7 @@ export function PageMenu({
   const favorite: Entry = { icon: <IconStar size={phone ? 18 : 15} />, label: fav ? t("unfavorite") : t("favorite"), run: toggleFav };
   const duplicate = copyOff ? null : item({ icon: <IconCopy size={15} />, label: t("duplicate"), run: () => setDialog("copy") });
   const moveTo = item({ icon: <IconArrowUpRight size={15} />, label: t("moveToEntry"), run: () => setDialog("move") });
-  const trash: Entry = { icon: <IconTrash size={15} />, label: t("trash"), run: actions.trash };
+  const trash: Entry = { icon: <IconTrash size={15} />, label: t("trash"), run: () => void confirmTrash.ask([page.id], actions.trash) };
   const fonts = (
     <>
       <div role="radiogroup" aria-label={t("fontStyle")} className="grid grid-cols-3 gap-1 px-1 pb-1">
@@ -309,7 +324,7 @@ export function PageMenu({
   const history = (
     <>
       {item({ icon: <IconUndo size={15} />, label: t("undo"), run: undoInEditor, disabled: opts.locked, hint: /Mac/.test(typeof navigator === "undefined" ? "" : navigator.platform) ? "⌘Z" : "Ctrl+Z" })}
-      {item({ icon: <IconClock size={15} />, label: t("pageHistory"), run: () => setDialog("history") })}
+      {isClient ? null : item({ icon: <IconClock size={15} />, label: t("pageHistory"), run: () => setDialog("history") })}
       {item({ icon: <IconActivity size={15} />, label: t("pageAnalytics"), run: openPageAnalytics }) /* 5B */}
     </>
   );
@@ -468,6 +483,7 @@ export function PageMenu({
           </DM.Content>
         </DM.Portal>
       </DM.Root>
+      {confirmTrash.dialog}
 
       {dialog === "move" ? (
         <Dialog open onOpenChange={close} title={t("moveTo")} description={t("moveNote", { title: page.title || t("untitled") })}>
@@ -502,7 +518,7 @@ export function PageMenu({
       {dialog === "csv" ? <ImportSpreadsheetDialog open onOpenChange={(o) => !o && setDialog(null)} parentId={page.id} /> : null}
       {dialog === "import" ? <ImportDialog pageId={page.id} onClose={() => setDialog(null)} notify={notify} /> : null}
       {dialog === "template" ? <TemplateDialog page={page} onClose={() => setDialog(null)} notify={notify} /> : null}
-      <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} />
+      <HistoryPanel pageId={page.id} open={dialog === "history"} onOpenChange={close} locked={opts.locked} canRestore={canEdit} />
       <PageAnalytics pageId={page.id} /* 5B */ />
     </>
   );

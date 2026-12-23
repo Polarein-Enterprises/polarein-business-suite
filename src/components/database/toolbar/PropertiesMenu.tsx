@@ -20,7 +20,7 @@ export function PropertiesMenu({ props, value, onChange, disabled }: { props: Pr
     <RP.Root>
       <RP.Trigger asChild>
         <Button size="sm" variant="ghost" icon={<IconSliders size={14} />} disabled={disabled} className={cx(hidden && "bg-hover! text-ink!")}>
-          {t("properties.title")}{hidden ? <span className="num text-ink-3">{t("properties.hidden", { count: hidden })}</span> : null}
+          <span className="max-sm:sr-only">{t("properties.title")}</span>{hidden ? <span className="num text-ink-3">{t("properties.hidden", { count: hidden })}</span> : null}
         </Button>
       </RP.Trigger>
       <RP.Portal>

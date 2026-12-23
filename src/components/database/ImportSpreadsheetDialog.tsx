@@ -9,7 +9,7 @@
  */
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
@@ -24,6 +24,7 @@ import {
   type DuplicateResolution,
   type MergeMode,
   type SheetPreview,
+  type SkippedRow,
   type UnmatchedCells,
 } from "@/lib/import-types";
 import type { Prop, PropType } from "@/lib/props/types";
@@ -33,6 +34,8 @@ type ImportResult = {
   inserted: number;
   merged: number;
   skipped: number;
+  skippedRows: SkippedRow[];
+  stopped?: string;
   textColumns: string[];
   unmatched: UnmatchedCells;
   cellErrors: CellError[];
@@ -43,6 +46,16 @@ type ImportResult = {
 const selectClass = selectAutoClass;
 /** Each step's buttons: pinned to the bottom of the scrolling body so they stay reachable on a phone. */
 const actionsClass = "sticky bottom-0 flex justify-end gap-2 bg-overlay pt-3";
+
+/** The skipped lines as CSV: sheet, line, why, then the file's own columns. Formula-like cells get an apostrophe (TB-12 logic 11). */
+function downloadSkipped(rows: SkippedRow[], head: string[]) {
+  const columns = [...new Set(rows.flatMap((r) => Object.keys(r.values)))];
+  const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+  const lines = [[...head, ...columns], ...rows.map((r) => [r.sheet, String(r.line), r.reason, ...columns.map((c) => r.values[c] ?? "")])];
+  const url = URL.createObjectURL(new Blob([`\uFEFF${lines.map((l) => l.map(cell).join(",")).join("\r\n")}\r\n`], { type: "text/csv;charset=utf-8" }));
+  Object.assign(document.createElement("a"), { href: url, download: "skipped-rows.csv" }).click();
+  URL.revokeObjectURL(url);
+}
 
 function CellErrorList({ errors, total }: { errors: CellError[]; total: number }) {
   const t = useTranslations("database.import");
@@ -102,6 +115,10 @@ export function ImportSpreadsheetDialog({
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [header, setHeader] = useState(true);
+  const [matchCount, setMatchCount] = useState(0);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const abort = useRef<AbortController | null>(null); // closing the dialog cancels a running import
 
   // Formula, rollup, file and other read-only columns can't be filled; Person and Relation fill by name / title.
   const targets = (existingProps ?? []).filter((p) => MAPPABLE_TYPES.includes(p.type));
@@ -117,9 +134,13 @@ export function ImportSpreadsheetDialog({
     setCheckErrors({ errors: [], total: 0 });
     setResult(null);
     setError(null);
+    setHeader(true);
+    setProgress(null);
+    abort.current?.abort();
+    abort.current = null;
   };
 
-  async function post<T>(op: "parse" | "check" | "import", f: File, config: unknown): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  async function post<T>(op: "parse" | "check" | "import", f: File, config: object): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
     const qs = new URLSearchParams({ op, mode });
     if (databaseId) qs.set("databaseId", databaseId);
     else {
@@ -128,9 +149,26 @@ export function ImportSpreadsheetDialog({
     }
     const fd = new FormData();
     fd.set("file", f);
-    fd.set("config", JSON.stringify(config));
+    fd.set("config", JSON.stringify({ header, ...config }));
+    if (op === "import") qs.set("progress", "1");
+    abort.current = new AbortController();
     try {
-      const res = await fetch(`/api/databases/import?${qs}`, { method: "POST", body: fd });
+      const res = await fetch(`/api/databases/import?${qs}`, { method: "POST", body: fd, signal: abort.current.signal });
+      if (res.ok && res.headers.get("content-type")?.includes("ndjson") && res.body) {
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let rest = "";
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+          const lines = (rest + chunk.value).split("\n");
+          rest = lines.pop()!;
+          for (const line of lines) {
+            const m = JSON.parse(line);
+            if (m.result) return { ok: true, data: m.result as T };
+            if (m.error) return { ok: false, error: m.error };
+            setProgress(m);
+          }
+        }
+        return { ok: false, error: t("failed") };
+      }
       const body = await res.json().catch(() => null);
       if (!res.ok) return { ok: false, error: body?.error ?? t("failed") };
       return { ok: true, data: body as T };
@@ -147,11 +185,11 @@ export function ImportSpreadsheetDialog({
     setMappings(next);
   };
 
-  const parse = (f: File, order: DateOrder) => {
+  const parse = (f: File, order: DateOrder, withHeader = header) => {
     setError(null);
     if (f.size > MAX_IMPORT_BYTES) return setError(t("tooBig", { max: String(MAX_IMPORT_BYTES / 1024 / 1024) }));
     start(async () => {
-      const r = await post<{ sheets: SheetPreview[] }>("parse", f, { dateOrder: order });
+      const r = await post<{ sheets: SheetPreview[] }>("parse", f, { dateOrder: order, header: withHeader });
       if (!r.ok) return setError(r.error);
       setFile(f);
       setSheets(r.data.sheets);
@@ -167,7 +205,8 @@ export function ImportSpreadsheetDialog({
     activeSheet.headers.map((h) => ({ header: h, targetPropId: mappings[h]?.targetPropId ?? "new", newType: mappings[h]?.newType ?? "text" }));
 
   const finish = (r: ImportResult) => {
-    if (r.cellErrorCount || r.textColumns.length || r.unmatched.length) {
+    setProgress(null);
+    if (r.skipped || r.stopped || r.textColumns.length || r.unmatched.length) {
       setResult(r);
       setStep("done");
       router.refresh();
@@ -191,7 +230,7 @@ export function ImportSpreadsheetDialog({
         defaultResolution: defaultRes,
         mergeMode,
       });
-      if (!r.ok) return setError(r.error);
+      if (!r.ok) return (setProgress(null), setError(r.error));
       finish(r.data);
     } else {
       const chosen = sheets.map((s, index) => ({ s, index })).filter(({ index }) => selectedSheets.has(index));
@@ -200,7 +239,7 @@ export function ImportSpreadsheetDialog({
         dateOrder,
         sheets: chosen.map(({ s, index }) => ({ index, name: s.name, columns: s.columns.map((c) => ({ header: c.header, type: c.type })) })),
       });
-      if (!r.ok) return setError(r.error);
+      if (!r.ok) return (setProgress(null), setError(r.error));
       finish(r.data);
     }
   };
@@ -210,7 +249,7 @@ export function ImportSpreadsheetDialog({
     setError(null);
     if (mode !== "existing") return start(commitImport);
     start(async () => {
-      const res = await post<{ matches: DuplicateMatch[]; cellErrors: CellError[]; cellErrorCount: number }>("check", file, {
+      const res = await post<{ matches: DuplicateMatch[]; matchCount: number; cellErrors: CellError[]; cellErrorCount: number }>("check", file, {
         sheetIndex: activeSheetIdx,
         dateOrder,
         mappings: mappingList(),
@@ -220,6 +259,7 @@ export function ImportSpreadsheetDialog({
       setCheckErrors({ errors: res.data.cellErrors, total: res.data.cellErrorCount });
       if (res.data.matches.length) {
         setMatches(res.data.matches);
+        setMatchCount(res.data.matchCount);
         setStep("duplicates");
       } else await commitImport();
     });
@@ -315,6 +355,19 @@ export function ImportSpreadsheetDialog({
                 ))}
               </div>
             ) : null}
+
+            <label className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-ink-3">{t("firstLine")}</span>
+              <input
+                type="checkbox"
+                checked={header}
+                disabled={pending}
+                onChange={(e) => {
+                  setHeader(e.target.checked);
+                  if (file) parse(file, dateOrder, e.target.checked);
+                }}
+              />
+            </label>
 
             <label className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-ink-3">{t("datesMean")}</span>
@@ -427,7 +480,7 @@ export function ImportSpreadsheetDialog({
         {step === "duplicates" ? (
           <div className="flex flex-col gap-3 text-sm">
             <p className="font-medium text-ink">
-              {t("exists", { count: matches.length })}
+              {t("exists", { count: matchCount })}
             </p>
             <div role="radiogroup" aria-label={t("duplicates")} className="inline-flex w-fit gap-0.5 rounded-sm bg-hover p-0.5">
               {(
@@ -462,7 +515,7 @@ export function ImportSpreadsheetDialog({
                   {t("matchRow", { row: String(m.incomingIndex + 1), title: m.existingTitle })}
                 </li>
               ))}
-              {matches.length > 50 ? <li>{t("andMore", { count: String(matches.length - 50) })}</li> : null}
+              {matchCount > 50 ? <li>{t("andMore", { count: String(matchCount - 50) })}</li> : null}
             </ul>
             <CellErrorList errors={checkErrors.errors} total={checkErrors.total} />
             <div className={actionsClass}>
@@ -489,7 +542,13 @@ export function ImportSpreadsheetDialog({
                 {t("unmatched", { list: result.unmatched.map((u) => t("unmatchedItem", { column: u.column, count: u.count })).join(", ") })}
               </p>
             ) : null}
+            {result.stopped ? <p role="alert" className="text-xs text-danger-ink">{t("stopped", { reason: result.stopped })}</p> : null}
             <CellErrorList errors={result.cellErrors} total={result.cellErrorCount} />
+            {result.skippedRows.length ? (
+              <Button variant="secondary" size="sm" className="self-start" onClick={() => downloadSkipped(result.skippedRows, [t("sheet"), t("line"), t("reason")])}>
+                {t("downloadSkipped")}
+              </Button>
+            ) : null}
             <div className={actionsClass}>
               <Button
                 variant="primary"
@@ -504,6 +563,13 @@ export function ImportSpreadsheetDialog({
               </Button>
             </div>
           </div>
+        ) : null}
+
+        {progress ? (
+          <label className="flex flex-col gap-1 text-xs text-ink-3">
+            {t("progress", { done: String(progress.done), total: String(progress.total) })}
+            <progress className="h-2 w-full accent-accent" max={progress.total} value={progress.done} />
+          </label>
         ) : null}
 
         {error ? (

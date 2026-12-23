@@ -19,8 +19,9 @@ import type { OrgRole } from "@/lib/org";
 import { copyInvitationLink, listInvitations, resendInvitation, revokeInvitation, type InvitationListRow } from "@/server/general/invitation-actions";
 import type { InviteOptions } from "@/server/org";
 import { EditDialog, InviteDialog, touch, type Prefill } from "./InviteDialogs";
-import { LinkField, copyText } from "./LinkField";
+import { LinkField } from "./LinkField";
 import { matches, rowActions, type RowAction } from "./rules";
+import { useCopy } from "@/lib/use-copy";
 
 const FILTERS = ["pending", "accepted", "expired", "revoked", "all"] as const;
 const PAGE = 100;
@@ -40,6 +41,7 @@ function Cell({ label, children, className }: { label: string; children: React.R
 type Notice = { text: string; link?: string; email: string };
 
 export function InvitationsPanel({ meRole, options, presetTeamspaceIds, emailOn, locale }: { meRole: OrgRole; options: InviteOptions; presetTeamspaceIds: string[]; emailOn: boolean; locale: UserLocale }) {
+  const copy = useCopy();
   const t = useTranslations("invitations");
   const [rows, setRows] = useState<InvitationListRow[]>();
   const [loadError, setLoadError] = useState<string>();
@@ -93,7 +95,7 @@ export function InvitationsPanel({ meRole, options, presetTeamspaceIds, emailOn,
       act(async () => {
         const r = await copyInvitationLink(row.id);
         if (!r.ok) return setError(r.error);
-        setNotice({ email: row.email, text: (await copyText(r.link)) ? t("notice.copied") : t("notice.newLink"), link: r.link });
+        setNotice({ email: row.email, text: (await copy(r.link)) ? t("notice.copied") : t("notice.newLink"), link: r.link });
       }),
   };
 

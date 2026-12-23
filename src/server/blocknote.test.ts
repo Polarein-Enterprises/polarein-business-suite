@@ -8,6 +8,9 @@ const req = createRequire(import.meta.url);
 const so = req.resolve("server-only");
 req.cache[so] = { id: so, filename: so, loaded: true, exports: {} } as never;
 
+// The worker is unref'd (it must not keep a script alive), so a bare test has to keep the loop going itself.
+const alive = setInterval(() => {}, 1000);
+after(() => clearInterval(alive));
 after(() => void (globalThis as { pbsBlocknote?: { worker: { terminate: () => unknown } } }).pbsBlocknote?.worker.terminate());
 const bad = async (blocks: unknown[]) => (await import("./blocknote")).blocksToState(blocks as never);
 const BLOCKS = [

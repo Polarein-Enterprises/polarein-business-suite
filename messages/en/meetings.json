@@ -23,7 +23,6 @@
     "recordingNotice": "This meeting is being recorded",
     "copyNotice": "Copy recording notice for the call chat",
     "addIcs": "Add to calendar (.ics)",
-    "rescheduleMenu": "Reschedule…",
     "invitationSent": "Invitation sent to {count} {who}",
     "sendInvitation": "Send invitation",
     "transferMenu": "Transfer ownership…",
@@ -52,7 +51,7 @@
     "cancel": "Cancel",
     "step": {
       "audio": "Finishing audio",
-      "transcript": "Finishing transcript",
+      "transcript": "Finishing transcript{progress}",
       "notes": "Writing your notes",
       "summary": "Writing the summary{progress}"
     },
@@ -92,7 +91,8 @@
     "enhanceAgain": "Enhance again",
     "enhanceAgainTitle": "Enhance your notes again?",
     "enhanceAgainBody": "The Enhanced tab is replaced, including AI text you kept and anything you typed there.",
-    "person": "{count, plural, one {person} other {people}}"
+    "person": "{count, plural, one {person} other {people}}",
+    "callerNumber": "Caller: {number}"
   },
   "calendar": {
     "metaTitle": "Meetings calendar",
@@ -215,9 +215,7 @@
     "joinNamed": "Join {title}",
     "started": "Started {time}",
     "recorded": " · recorded {time}",
-    "guests": "{count, plural, one { · {count} guest} other { · {count} guests}}",
-    "open": "Open",
-    "openNamed": "Open {title}"
+    "guests": "{count, plural, one { · {count} guest} other { · {count} guests}}"
   },
   "home": {
     "title": "Meetings",
@@ -325,8 +323,10 @@
     "section": "Meeting notes",
     "changed": "Transcript changed since the notes were written.",
     "writing": "Writing the notes…",
+    "stalled": "These notes were written from an unfinished transcript: transcription stopped moving. Write them again once it is complete.",
     "tooShort": "Too short to summarise.",
     "couldNotWrite": "The notes couldn't be written.",
+    "write": "Write notes",
     "tryAgain": "Try again",
     "needKey": "AI notes need an Anthropic key — add it in <link>Settings ▸ Keys & connections</link> (an admin can). Your own notes and action items work without it.",
     "regenerate": "Regenerate notes",
@@ -526,7 +526,8 @@
     "shareWith": "Share with",
     "access": "Access",
     "accessLevel": "Access level",
-    "clientHint": "Clients are guests of the organisation: at most {level}; they see the summary and action items, agenda, join link and attendee names until you change it. Groups and teamspaces reach members only, never clients.",
+    "clientHint": "Clients are guests of the organisation: at most {level}; they see the summary and action items, agenda, join link and attendee names until you change it. Teamspaces and member groups reach members only, never clients.",
+    "shareAgain": "Clients can’t see this until you share it again.",
     "noClients": "Clients can't be added in this organisation (Settings, Security).",
     "sharedWith": "Shared with {count} {who}. People have a note in their Inbox.",
     "personOrGroup": "{count, plural, one {person or group} other {people and groups}}",
@@ -591,6 +592,7 @@
     "quoted": "“{text}”",
     "beforeMeeting": "Before the meeting",
     "openTask": "Open task",
+    "taskCreated": "Task created",
     "removed": "Task removed",
     "restore": "Restore",
     "dismiss": "Dismiss",
@@ -780,7 +782,8 @@
     "micTimeout": "The microphone didn't respond. Allow it in the browser prompt (or the lock icon in the address bar) and try again, or take notes without recording.",
     "callCancelled": "Call audio was not added.",
     "callNoAudio": "No sound in that share. Pick the call's Chrome tab and tick Also share tab audio.",
-    "unsupported": "This browser can't record audio. Try Chrome, Edge or Safari."
+    "unsupported": "This browser can't record audio. Try Chrome, Edge or Safari.",
+    "insecure": "The microphone only works over a secure address. Open PBS with https, or with localhost on the computer it runs on."
   },
   "planned": {
     "reschedule": "Reschedule",
@@ -972,6 +975,8 @@
     "unsent": "{count, plural, one {{count} piece of the safety copy couldn't be sent.{saved}} other {{count} pieces of the safety copy couldn't be sent.{saved}}}",
     "transcriptSaved": " The live transcript is saved.",
     "noLive": "The live transcript isn't available.",
+    "signedOutRecording": "You were signed out, so the recording stopped. What was recorded stays on this device and uploads after you sign in.",
+    "signedOut": "You were signed out. Sign in again to keep following.",
     "lostConnection": "Connection lost. Still recording on this device.{waiting}",
     "waiting": "{count, plural, one { {count} piece waiting to upload.} other { {count} pieces waiting to upload.}}",
     "reconnecting": "Reconnecting…",
@@ -1015,9 +1020,10 @@
     "partly": "{sent} sent, {failed} couldn't be sent. Check your connection and try again; the rest is still saved here.",
     "notClosed": "The audio was sent, but the meeting couldn't be closed. Try again.",
     "done": "{count, plural, one {Recovered {count} piece of audio.{late}} other {Recovered {count} pieces of audio.{late}}}",
-    "late": " {count} arrived after the recording was finished and were not kept.",
+    "late": " {count} arrived after the recording was finished and couldn''t be added. They are still saved on this device.",
     "saved": "Audio from this meeting is still saved on this device. Recover it to add it to the transcript.",
     "recovering": "Recovering…",
-    "recover": "Recover recording"
+    "recover": "Recover recording",
+    "download": "Download the audio"
   }
 }

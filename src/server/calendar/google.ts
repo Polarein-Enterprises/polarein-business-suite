@@ -14,9 +14,11 @@ export { GoogleReconnect, GoogleUnavailable };
 export const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
 export const BACKOFF_MS = [10_000, 30_000, 120_000, 600_000] as const;
 export const MAX_TRIES = BACKOFF_MS.length + 1;
-export type CalendarFetchDeps = GoogleFetchDeps;
+/** Waits while a person is looking at the screen; the long ones are for the background sync. */
+export const INTERACTIVE_BACKOFF_MS = [500, 1500] as const;
+export type CalendarFetchDeps = GoogleFetchDeps & { backoffMs?: readonly number[] };
 
 /** `path` is relative to the Calendar API ("/calendars/primary/events") or a full https://www.googleapis.com/ URL. JSON bodies: pass `json`. */
 export function calendarFetch(ctx: PlatformCtx, path: string, init: Omit<RequestInit, "body"> & { json?: unknown; body?: BodyInit } = {}, deps: CalendarFetchDeps = {}): Promise<Response> {
-  return googleFetch(ctx, path.startsWith("https://") ? path : `${CALENDAR_API}${path}`, init, deps, { backoffMs: BACKOFF_MS, unavailable: (why) => new GoogleUnavailable(why), reconnect: (why) => new GoogleReconnect(why) });
+  return googleFetch(ctx, path.startsWith("https://") ? path : `${CALENDAR_API}${path}`, init, deps, { backoffMs: deps.backoffMs ?? BACKOFF_MS, unavailable: (why) => new GoogleUnavailable(why), reconnect: (why) => new GoogleReconnect(why) });
 }

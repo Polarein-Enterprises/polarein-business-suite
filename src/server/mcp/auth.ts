@@ -13,6 +13,8 @@ import { authFailRate } from "../api/rate";
 import { hit } from "../rate-limit";
 import { getPlatformSettings } from "../platform-settings";
 import { oauthOrigin } from "./oauth";
+import { asSystem, setWorkspace } from "../db/tenant";
+import { closedByDeletion } from "../org-lifecycle";
 
 type Person = typeof schema.users.$inferSelect;
 export const CALLS_PER_MINUTE = 60;
@@ -40,8 +42,9 @@ export async function authenticateMcpRequest(request: Request): Promise<McpAuth>
   const secret = parseBearer(request.headers.get("authorization"), MCP_TOKEN_PREFIX);
   if (!secret) return refuse("Sign in to connect.", "UNAUTHENTICATED");
   const hash = hashToken(secret);
-  const [g] = await db.select().from(schema.mcpGrants).where(eq(schema.mcpGrants.accessHash, hash)).limit(1);
+  const [g] = await asSystem(() => db.select().from(schema.mcpGrants).where(eq(schema.mcpGrants.accessHash, hash)).limit(1)); // whose token is it?
   if (!g || !g.accessHash || !safeEqual(g.accessHash, hash)) return refuse("Sign in to connect.", "UNAUTHENTICATED");
+  setWorkspace(g.workspaceId);
   const ref = { id: g.id, workspaceId: g.workspaceId, userId: g.userId };
   if (g.status !== "active") return refuse("This connection was removed. Connect again.", "REVOKED", ref);
   if (!g.accessExpiresAt || g.accessExpiresAt.getTime() <= Date.now()) return refuse("The access token expired.", "EXPIRED", ref);
@@ -49,6 +52,7 @@ export async function authenticateMcpRequest(request: Request): Promise<McpAuth>
   if (!settings.mcpEnabled) return refuse("The connector is switched off.", "MCP_OFF", ref);
   const [user] = await db.select().from(schema.users).where(and(eq(schema.users.id, g.userId), eq(schema.users.workspaceId, g.workspaceId))).limit(1);
   if (!user || !user.active || user.removedAt || user.role === "guest") return refuse("This person can't use the connector.", "USER_GONE", ref);
+  if (await closedByDeletion(user.workspaceId, user.role)) return refuse("This organisation is being deleted.", "ORG_DELETED", ref);
 
   if ((await hit(`mcp-grant:${g.id}`, minute())) > CALLS_PER_MINUTE) {
     await logApiCall({ workspaceId: g.workspaceId, source: "mcp", grantId: g.id, userId: user.id, method: "POST", path: "/mcp", statusCode: 429, errorCode: "RATE_LIMITED", durationMs: Date.now() - started, ip });

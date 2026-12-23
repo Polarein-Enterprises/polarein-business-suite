@@ -6,19 +6,27 @@
  * package.json overrides exceljs>unzipper to 0.12.5 (zip-slip fix in 0.10.x). That breaks exceljs's streaming
  * WorkbookReader (checked); load() (JSZip) and writeBuffer() (archiver) don't use unzipper. Don't use the stream reader.
  */
+import { refusalDigest } from "../lib/refusal";
 import ExcelJS from "exceljs";
 import { cleanValue, nextColor, textOf } from "@/lib/db-props";
 import { cleanFormUrl } from "@/lib/forms";
 import { parseDateText } from "@/lib/grid-clipboard";
-import { MAX_IMPORT_ROWS, MAX_IMPORT_SHEETS, type DateOrder, type DuplicateMatch, type FieldChange, type MergeMode } from "@/lib/import-types";
+import { MAX_IMPORT_BYTES, MAX_IMPORT_COLUMNS, MAX_IMPORT_ROWS, MAX_IMPORT_SHEETS, type DateOrder, type DuplicateMatch, type FieldChange, type MergeMode } from "@/lib/import-types";
 import { parseDuration, parseNumber } from "@/lib/number-format";
 import { ACTOR_TYPES, isMore } from "@/lib/props/more";
 import { REGISTRY } from "@/lib/props/registry";
 import type { Prop, PropOption, PropType, Row } from "@/lib/props/types";
-import { readZip } from "@/lib/zip";
+import { makeZip, readZip } from "@/lib/zip";
+import { PARSE_LIMITS, parseInWorker, ParseBusy, ParseStopped, type Who } from "./parse-worker";
 
 /** A file the importer refuses or can't read; its message is shown to the person. */
-export class SpreadsheetError extends Error {}
+const UNREADABLE_XLSX = "Couldn't read this .xlsx file. Save it again from Excel or export it as CSV.";
+
+export class SpreadsheetError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
+}
+/** Not the file's fault: no place to read it in right now. */
+export class SpreadsheetBusy extends SpreadsheetError {}
 
 /** .xlsx unzip limits, checked on the zip's directory before exceljs unpacks anything. */
 export const XLSX_LIMITS = { maxEntries: 1000, maxTotal: 50 * 1024 * 1024, maxRatio: 100 };
@@ -27,139 +35,69 @@ export type ParsedSheet = {
   name: string;
   headers: string[];
   rows: Record<string, string>[];
+  /** The line of the file each row starts on, for the list of skipped rows. */
+  lines?: number[];
 };
 
-/** RFC-4180 CSV parser (handles BOM, quoted commas/newlines and escaped quotes). */
-export function parseCsvText(rawText: string): string[][] {
-  const text = rawText.replace(/^﻿/, "");
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let i = 0;
-  let inQuotes = false;
-
-  while (i < text.length) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i += 2;
-        } else {
-          inQuotes = false;
-          i++;
-        }
-      } else {
-        field += ch;
-        i++;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-      i++;
-    } else if (ch === ",") {
-      row.push(field);
-      field = "";
-      i++;
-    } else if (ch === "\r" || ch === "\n") {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-      i++;
-    } else {
-      field += ch;
-      i++;
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows.filter((r) => r.some((cell) => cell.trim() !== ""));
-}
-
-function matrixToSheet(name: string, matrix: string[][]): ParsedSheet | null {
-  matrix = matrix.filter((r) => r.some((c) => c !== ""));
+function matrixToSheet(name: string, matrix: string[][], lines: number[], header: boolean): ParsedSheet | null {
+  const kept = matrix.map((_, n) => n).filter((n) => matrix[n].some((c) => c !== ""));
+  matrix = kept.map((n) => matrix[n]);
+  lines = kept.map((n) => lines[n]);
   if (!matrix.length) return null;
-  const rawHeaders = matrix[0].map((h, i) => String(h ?? "").trim() || `Column ${i + 1}`);
-  // Deduplicate header names within the sheet
-  const seen = new Map<string, number>();
+  const width = matrix.reduce((n, r) => Math.max(n, r.length), 0);
+  const rawHeaders = header ? matrix[0].map((h, i) => String(h ?? "").trim() || `Column ${i + 1}`) : Array.from({ length: width }, (_, i) => `Column ${i + 1}`);
+  if (rawHeaders.length > MAX_IMPORT_COLUMNS) throw new SpreadsheetError(`"${name}" has more than ${MAX_IMPORT_COLUMNS} columns.`);
+  const first = header ? 1 : 0;
+  if (matrix.length - first > MAX_IMPORT_ROWS) throw new SpreadsheetError(`"${name}" has more than ${MAX_IMPORT_ROWS.toLocaleString("en-US")} rows. Split the file and import the parts.`);
+  // Deduplicate header names within the sheet: cut to 100 first, then number until the name is free.
+  const used = new Set<string>();
   const headers = rawHeaders.map((h) => {
-    const count = (seen.get(h) ?? 0) + 1;
-    seen.set(h, count);
-    return (count === 1 ? h : `${h} (${count})`).slice(0, 100);
+    let name = h.slice(0, 100);
+    for (let n = 2; used.has(name); n++) name = `${h.slice(0, 100 - ` (${n})`.length)} (${n})`;
+    used.add(name);
+    return name;
   });
   // fromEntries defines own keys, so a "__proto__" header stays a plain column instead of hitting the prototype.
-  const rows = matrix.slice(1, MAX_IMPORT_ROWS + 1).map((r) => Object.fromEntries(headers.map((h, idx) => [h, String(r[idx] ?? "").trim()])));
-  return { name: name.slice(0, 100) || "Sheet 1", headers, rows };
-}
-
-/** An Excel date as the calendar date it shows (exceljs gives UTC dates): "2026-01-05", with "T10:30" when it has a time. */
-function excelDate(d: Date): string {
-  if (Number.isNaN(d.getTime())) return "";
-  const iso = d.toISOString();
-  const time = iso.slice(11, 16);
-  if (iso.startsWith("1899-12-3")) return time; // a time-only cell
-  return time === "00:00" ? iso.slice(0, 10) : `${iso.slice(0, 10)}T${time}`;
-}
-
-function cellText(v: ExcelJS.CellValue | undefined): string {
-  if (v === null || v === undefined) return "";
-  if (v instanceof Date) return excelDate(v);
-  if (typeof v === "number" || typeof v === "string") return String(v);
-  if (typeof v === "boolean") return v ? "true" : "false";
-  if ("richText" in v) return v.richText.map((r) => r.text).join("");
-  if ("formula" in v || "sharedFormula" in v) return cellText(v.result as ExcelJS.CellValue);
-  if ("hyperlink" in v) return typeof v.text === "string" ? v.text : cellText(v.text as ExcelJS.CellValue);
-  return ""; // { error } cells and anything else
+  const rows = matrix.slice(first).map((r) => Object.fromEntries(headers.map((h, idx) => [h, String(r[idx] ?? "").trim()])));
+  return { name: name.slice(0, 100) || "Sheet 1", headers, rows, lines: lines.slice(first) };
 }
 
 /** Parses `.csv`, `.tsv` or `.xlsx` bytes into normalized sheets. Throws SpreadsheetError for files it won't read. */
-export async function parseSpreadsheetBuffer(fileName: string, buffer: Uint8Array): Promise<ParsedSheet[]> {
+export async function parseSpreadsheetBuffer(fileName: string, buffer: Uint8Array, { header = true, who }: { header?: boolean; who?: Who } = {}): Promise<ParsedSheet[]> {
+  if (buffer.byteLength > MAX_IMPORT_BYTES) throw new SpreadsheetError(`Files up to ${MAX_IMPORT_BYTES / 1024 / 1024} MB can be imported.`);
   const lower = fileName.toLowerCase();
+  const limits = { maxRows: MAX_IMPORT_ROWS, maxColumns: MAX_IMPORT_COLUMNS };
   if (lower.endsWith(".csv") || lower.endsWith(".tsv")) {
-    const raw = new TextDecoder("utf-8").decode(buffer);
-    const matrix = lower.endsWith(".tsv")
-      ? raw
-          .replace(/^﻿/, "")
-          .split(/\r?\n/)
-          .filter((l) => l.trim() !== "")
-          .map((l) => l.split("\t"))
-      : parseCsvText(raw);
-    const sheet = matrixToSheet(fileName.replace(/\.[^.]+$/, ""), matrix);
+    // Read in the parsing process, which stops at the limits: a small file of millions of short lines takes gigabytes to split.
+    const { matrix, lines } = await inWorker<{ matrix: string[][]; lines: number[] }>({ kind: "csv", bytes: buffer, tsv: lower.endsWith(".tsv"), ...limits }, "Couldn't read this file. Save it again as CSV and try again.", who);
+    const sheet = matrixToSheet(fileName.replace(/\.[^.]+$/, ""), matrix, lines, header);
     return sheet ? [sheet] : [];
   }
   const ole = buffer[0] === 0xd0 && buffer[1] === 0xcf && buffer[2] === 0x11 && buffer[3] === 0xe0;
   if (lower.endsWith(".xls") || ole) throw new SpreadsheetError("Old .xls files can't be imported. Save as .xlsx or CSV and try again.");
   if (!lower.endsWith(".xlsx")) throw new SpreadsheetError("Import a .csv or .xlsx file.");
 
+  let checked: Uint8Array;
   try {
-    readZip(buffer, XLSX_LIMITS); // sizes, entry count and ratio, before exceljs unpacks it
+    // exceljs gets an archive rebuilt from the measured entries only, never the upload itself.
+    checked = makeZip(readZip(buffer, XLSX_LIMITS), { store: true }); // sizes, entry count and ratio, before anything else unpacks it
   } catch (e) {
-    throw new SpreadsheetError((e as Error).message.replace(".zip", ".xlsx"));
+    // A damaged file can also break the reader itself (a RangeError): that text is not for people.
+    throw new SpreadsheetError(e instanceof Error && Object.getPrototypeOf(e) === Error.prototype && !("code" in e) ? e.message.replace(".zip", ".xlsx") : UNREADABLE_XLSX);
   }
-  const wb = new ExcelJS.Workbook();
-  try {
-    await wb.xlsx.load(Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength) as never);
-  } catch {
-    throw new SpreadsheetError("Couldn't read this .xlsx file. Save it again from Excel or export it as CSV.");
-  }
+  // exceljs expands ranges cell by cell, so a tiny file can ask for billions: it runs in a worker with memory and time limits.
+  const book = await inWorker<{ name: string; matrix: string[][]; lines: number[] }[]>({ kind: "xlsx", bytes: checked, maxSheets: MAX_IMPORT_SHEETS, ...limits }, UNREADABLE_XLSX, who);
+  return book.map((ws) => matrixToSheet(ws.name, ws.matrix, ws.lines, header)).filter((x): x is ParsedSheet => Boolean(x));
+}
 
-  const sheets: ParsedSheet[] = [];
-  for (const ws of wb.worksheets.slice(0, MAX_IMPORT_SHEETS)) {
-    const matrix: string[][] = [];
-    ws.eachRow({ includeEmpty: false }, (row) => {
-      if (matrix.length > MAX_IMPORT_ROWS) return;
-      const vals = row.values as (ExcelJS.CellValue | undefined)[];
-      const out: string[] = [];
-      for (let c = 1; c < vals.length; c++) out.push(cellText(vals[c]).trim());
-      matrix.push(out);
-    });
-    const parsed = matrixToSheet(ws.name, matrix);
-    if (parsed) sheets.push(parsed);
+/** The parsing process's answer; its "busy" and "stopped" become sentences for the person. */
+async function inWorker<T>(task: Parameters<typeof parseInWorker>[0], unreadable: string, who?: Who): Promise<T> {
+  try {
+    return await parseInWorker<T>(task, PARSE_LIMITS, who);
+  } catch (e) {
+    if (!(e instanceof ParseStopped)) throw e;
+    throw e instanceof ParseBusy ? new SpreadsheetBusy(e.message) : new SpreadsheetError(unreadable);
   }
-  return sheets;
 }
 
 export type XlsxCell = string | number | boolean | Date | null | undefined;

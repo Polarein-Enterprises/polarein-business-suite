@@ -12,8 +12,8 @@ import { setCell } from "@/server/database-actions";
 import { setCells } from "@/server/template-actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
-import { addDays } from "@/lib/views/apply";
-import { daysBetween, shiftDateValue, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
+import { addDays, ALL } from "@/lib/views/apply";
+import { canResizeBar, daysBetween, resizeBar, shiftDateValue, timelineDep, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
 import type { ViewSpec } from "@/lib/views/spec";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
@@ -60,10 +60,7 @@ export function TimelineView(v: ViewProps) {
       endPropId: picked.end?.id,
       zoom: spec.timeline?.zoom ?? "month",
       showTable: spec.timeline?.showTable ?? true,
-      depPropId:
-        spec.timeline?.depPropId && relationProps.some((p) => p.id === spec.timeline!.depPropId)
-          ? spec.timeline.depPropId
-          : (relationProps.find((p) => p.config?.relation?.blockedBy) ?? relationProps.find((p) => /block/i.test(p.name)))?.id,
+      depPropId: timelineDep(spec.timeline, relationProps)?.id,
     }),
     [spec.timeline, relationProps, picked],
   );
@@ -73,14 +70,15 @@ export function TimelineView(v: ViewProps) {
   const writable = Boolean(!ro && startProp?.type === "date");
   const { link, peek } = useRowOpen(v);
   const rows = allRows(state);
-  const today = useMemo(() => todayIn(), []);
+  const tz = state.data.timeZone;
+  const today = useMemo(() => todayIn(tz), [tz]);
   const scroller = useRef<HTMLDivElement>(null);
 
   const spans = useMemo(() => {
     const m = new Map<string, { start: string; end: string }>();
     if (!startProp) return m;
     for (const r of rows) {
-      const s = timelineSpan(r, startProp, endProp);
+      const s = timelineSpan(r, startProp, endProp, tz);
       if (s) m.set(r.id, s);
     }
     return m;
@@ -135,30 +133,86 @@ export function TimelineView(v: ViewProps) {
         const nextEnd = shiftDateValue(row.props[endProp.id], deltaDays, today);
         // L3: start and end in one write, so a failure can't leave them apart.
         void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart, [endProp.id]: nextEnd } })), () =>
-          setCells(databaseId, { cells: [{ rowId: row.id, propId: startProp.id, value: nextStart }, { rowId: row.id, propId: endProp.id, value: nextEnd }] }),
+          setCells(databaseId, { cells: [{ rowId: row.id, propId: startProp.id, value: nextStart }, { rowId: row.id, propId: endProp.id, value: nextEnd }] }, true),
         );
       } else {
-        void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart } })), () => setCell(row.id, startProp.id, nextStart));
+        void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart } })), () => setCell(row.id, startProp.id, nextStart, true));
       }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
   };
 
+  // TB-16: an edge of the bar changes only the first or the last day. With an end column, the right edge writes that column;
+  // without one, the start column holds the range.
+  const [edge, setEdge] = useState<{ rowId: string; side: "start" | "end"; days: number } | null>(null);
+  const resize = (row: TableRow, side: "start" | "end", days: number) => {
+    const span = spans.get(row.id);
+    if (!writable || !startProp || !span || !days) return;
+    const next = resizeBar(row.props, startProp, endProp, span, side, days);
+    if (!next) return;
+    const { propId: prop, value } = next;
+    void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [prop]: value } })), () => setCell(row.id, prop, value, true));
+  };
+  const beginResize = (e: React.PointerEvent, row: TableRow, side: "start" | "end") => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    const x0 = e.clientX;
+    let days = 0;
+    const move = (ev: PointerEvent) => {
+      days = Math.round((ev.clientX - x0) / pxDay);
+      setEdge({ rowId: row.id, side, days });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setEdge(null);
+      if (days) dragged.current = true;
+      resize(row, side, days);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  };
+
+  // A long timeline arrives a page at a time: the next one is asked for as its end comes near the screen.
+  const sent = state.data.timeline;
+  const more = Boolean(sent && sent.total > rows.length);
+  const end = useRef<HTMLDivElement>(null);
+  const { loadMore } = v;
+  useEffect(() => {
+    if (!more || !end.current) return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        seen.disconnect();
+        loadMore(ALL, rows.length);
+      },
+      { rootMargin: "0px 0px 1500px 0px" },
+    );
+    seen.observe(end.current);
+    return () => seen.disconnect();
+  }, [more, rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Dependency arrows (from 3C relation ids stored in row.props[depPropId] or row.relations if attached).
   const rowIndex = useMemo(() => new Map(rows.map((r, i) => [r.id, i])), [rows]);
   const arrows = useMemo(() => {
     if (!tl.depPropId) return [];
     const out: { fromX: number; fromY: number; toX: number; toY: number }[] = [];
-    for (const r of rows) {
-      const raw = r.props[tl.depPropId];
-      const deps = Array.isArray(raw) ? raw.map((x) => (typeof x === "string" ? x : (x as { id?: string })?.id)).filter((x): x is string => Boolean(x)) : [];
-      const toSpan = spans.get(r.id);
-      const toIdx = rowIndex.get(r.id);
+    // Lines that reach a row not sent yet end at its place further down.
+    const ghosts = new Map((sent?.ghosts ?? []).filter((g) => !rowIndex.has(g.id)).map((g) => [g.id, g]));
+    const spanOf = (id: string) => spans.get(id) ?? ghosts.get(id);
+    const indexOf = (id: string) => rowIndex.get(id) ?? ghosts.get(id)?.index;
+    const linked = (r: TableRow) => {
+      const raw = r.props[tl.depPropId!];
+      return Array.isArray(raw) ? raw.map((x) => (typeof x === "string" ? x : (x as { id?: string })?.id)).filter((x): x is string => Boolean(x)) : [];
+    };
+    for (const { id, deps } of [...rows.map((r) => ({ id: r.id, deps: linked(r) })), ...ghosts.values()]) {
+      const toSpan = spanOf(id);
+      const toIdx = indexOf(id);
       if (!toSpan || toIdx === undefined) continue;
       for (const depId of deps) {
-        const fromSpan = spans.get(depId);
-        const fromIdx = rowIndex.get(depId);
+        const fromSpan = spanOf(depId);
+        const fromIdx = indexOf(depId);
         if (!fromSpan || fromIdx === undefined) continue;
         const fromX = (daysBetween(axisStart, fromSpan.end) + 1) * pxDay;
         const fromY = HEADER_H + fromIdx * ROW_H + ROW_H / 2;
@@ -168,19 +222,19 @@ export function TimelineView(v: ViewProps) {
       }
     }
     return out;
-  }, [tl.depPropId, rows, spans, rowIndex, axisStart, pxDay]);
+  }, [tl.depPropId, rows, spans, rowIndex, sent, axisStart, pxDay]);
 
   const setTl = (patch: Partial<TlSpec>) => setSpec({ timeline: { ...tl, ...patch } });
 
   return (
     <div className="flex flex-col">
       <ViewBar>
-        <div className="mr-auto flex min-w-0 items-center gap-1">
-          <Button size="sm" onClick={scrollToday}>
+        <div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
+          <Button size="sm" onClick={scrollToday} className="max-sm:h-11">
             {t("today")}
           </Button>
-          <IconButton label={t("timeline.earlier")} icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} />
-          <IconButton label={t("timeline.later")} icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} />
+          <IconButton label={t("timeline.earlier")} icon={<IconChevronLeft size={15} />} size="sm" onClick={() => page(-1)} className="max-sm:size-11" />
+          <IconButton label={t("timeline.later")} icon={<IconChevronRight size={15} />} size="sm" onClick={() => page(1)} className="max-sm:size-11" />
           <div role="radiogroup" aria-label={t("timeline.zoom")} className="ml-1 flex rounded-full bg-active p-0.5">
             {ZOOMS.map((z) => (
               <button
@@ -189,13 +243,13 @@ export function TimelineView(v: ViewProps) {
                 role="radio"
                 aria-checked={tl.zoom === z}
                 onClick={() => !specReadOnly && setTl({ zoom: z })}
-                className={cx("h-6 rounded-full px-2 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
+                className={cx("h-6 rounded-full px-2 max-sm:h-10 text-xs font-medium transition-colors", tl.zoom === z ? "bg-surface-raised text-ink shadow-sm" : "text-ink-3 hover:text-ink")}
               >
                 {t(`bucket.${z}`)}
               </button>
             ))}
           </div>
-          <label className="ml-2 flex items-center gap-1.5 text-xs text-ink-2">
+          <label className="ml-2 flex max-sm:min-h-11 items-center gap-1.5 text-xs text-ink-2">
             <input type="checkbox" checked={tl.showTable} disabled={specReadOnly} onChange={(e) => setTl({ showTable: e.target.checked })} className={checkClass} />
             {t("timeline.table")}
           </label>
@@ -251,8 +305,9 @@ export function TimelineView(v: ViewProps) {
                 // Bars that run past either edge of the window are cut at it.
                 const from = span ? Math.max(0, daysBetween(axisStart, span.start) + shift) : 0;
                 const to = span ? Math.min(totalDays, daysBetween(axisStart, span.end) + shift + 1) : 0;
-                const left = from * pxDay;
-                const width = span ? Math.max(24, (to - from) * pxDay) : 0;
+                const grow = edge?.rowId === r.id ? edge : null;
+                const left = from * pxDay + (grow?.side === "start" ? Math.min(grow.days * pxDay, (to - from - 1) * pxDay) : 0);
+                const width = span ? Math.max(24, (to - from) * pxDay + (grow ? (grow.side === "start" ? -grow.days : grow.days) * pxDay : 0)) : 0;
                 // ponytail: ~6.5 px per 12 px character; a title that won't fit goes after the bar, as in Notion.
                 const inside = width - 16 >= (r.title || t("untitled")).length * 6.5;
                 return (
@@ -272,16 +327,36 @@ export function TimelineView(v: ViewProps) {
                         style={{ left, width }}
                         title={`${r.title || t("untitled")}: ${span.start}${span.end !== span.start ? ` → ${span.end}` : ""}`}
                         className={cx(
-                          "absolute top-1.5 flex h-6 min-w-0 items-center rounded-sm border border-transparent bg-accent-soft px-2 text-xs text-ink transition-colors hover:border-(--accent-mark)",
+                          "absolute top-1.5 flex h-6 min-w-0 items-center rounded-sm border border-accent/35 bg-accent-soft px-2 text-xs text-ink transition-colors hover:border-(--accent-mark)",
                           writable && "cursor-grab active:cursor-grabbing",
                           drag?.rowId === r.id && "opacity-75",
                         )}
                       >
                         {inside ? <RowLink row={r} link={link(r)} className="truncate text-xs font-medium" /> : null}
+                        {writable
+                          ? (["start", "end"] as const).filter((side) => canResizeBar(side, startProp!, endProp)).map((side) => (
+                              <span
+                                key={side}
+                                role="slider"
+                                tabIndex={0}
+                                aria-label={t(`timeline.${side}Edge`, { title: r.title || t("untitled") })}
+                                aria-valuetext={side === "start" ? span.start : span.end}
+                                aria-valuenow={daysBetween(axisStart, side === "start" ? span.start : span.end)}
+                                onPointerDown={(e) => beginResize(e, r, side)}
+                                onKeyDown={(e) => {
+                                  const days = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+                                  if (!days) return;
+                                  e.preventDefault();
+                                  resize(r, side, days);
+                                }}
+                                className={cx("absolute inset-y-0 w-2 cursor-ew-resize touch-none rounded-sm hover:bg-accent/40 focus-visible:bg-accent/60", side === "start" ? "left-0 pointer-coarse:-left-11" : "right-0 pointer-coarse:-right-11", "pointer-coarse:-inset-y-1.5 pointer-coarse:w-11")}
+                              />
+                            ))
+                          : null}
                       </div>
                     ) : null}
                     {span && !inside ? (
-                      <span className="absolute top-1.5 flex h-6 items-center text-xs font-medium whitespace-nowrap text-ink" style={{ left: left + width + 6 }}>
+                      <span className={cx("absolute top-1.5 flex h-6 items-center text-xs font-medium whitespace-nowrap text-ink", writable && "pointer-coarse:ml-11")} style={{ left: left + width + 6 }}>
                         <RowLink row={r} link={link(r)} className="text-xs font-medium" />
                       </span>
                     ) : null}
@@ -297,6 +372,13 @@ export function TimelineView(v: ViewProps) {
           </div>
         </div>
       )}
+      {startProp && more ? (
+        <div ref={end} className="py-2">
+          <Button size="sm" variant="ghost" onClick={() => loadMore(ALL, rows.length)} className="max-sm:h-11">
+            {t("loadMore")} <span className="num text-ink-3">{t("moreCount", { count: sent!.total - rows.length })}</span>
+          </Button>
+        </div>
+      ) : null}
       {peek}
     </div>
   );

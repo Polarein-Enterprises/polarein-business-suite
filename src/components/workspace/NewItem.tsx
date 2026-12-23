@@ -169,7 +169,7 @@ export function NewItem() {
         autoFocus
         autoComplete="off"
         style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
-        className="min-w-0 bg-transparent px-3 text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
+        className="min-w-0 bg-transparent px-3 text-page-title font-bold text-ink outline-none pointer-coarse:min-h-11 placeholder:text-ink-4"
       />
       <p role="alert" className="min-h-5 px-3 pt-2 text-sm text-danger-ink">
         {error}

@@ -17,7 +17,7 @@ import { deriveClientState, needsOf } from "@/lib/client-doc";
 import { canManageOrg } from "@/lib/org";
 import { writeAudit } from "./audit";
 import { listClientNav, type ClientNav } from "./client-shell";
-import { readClientView, resolveClientViewScope } from "./client-views";
+import { previewTellsHidden, readClientView, resolveClientViewScope } from "./client-views";
 import { db, schema } from "./db";
 import { AppError, pageAccess } from "./pages";
 import type { CurrentUser } from "./session";
@@ -28,8 +28,11 @@ const NIL = "00000000-0000-0000-0000-000000000000";
 /** One answer for "no such client", "not yours to preview" and "not shared": nothing says which. */
 const GONE = () => new AppError("NOT_FOUND", "There's nothing to preview here.");
 
-/** A real client, or a draft: a company and the pages about to be shared with it (at most 20). */
-export type Subject = { userId: string } | { companyId: string; pageIds: string[] };
+/**
+ * A real client (with `draftPage`: as if that page were already shared with them), or a draft: a company, or with a null
+ * company "a client with nothing else shared", and the pages about to be shared (at most 20).
+ */
+export type Subject = { userId: string; draftPage?: string } | { companyId: string | null; pageIds: string[] };
 
 const isAdmin = (u: CurrentUser) => canManageOrg(u.role);
 
@@ -52,10 +55,12 @@ async function loadSubject(previewer: CurrentUser, s: Subject) {
     if (!UUID.test(s.userId)) throw GONE();
     const [u] = await db.select().from(users).where(and(eq(users.id, s.userId), eq(users.workspaceId, previewer.workspaceId), eq(users.active, true), isNull(users.removedAt)));
     if (!u || !isClient(u)) throw GONE();
-    return { kind: "user" as const, user: u, label: u.name };
+    // A draft share is only previewed by someone who may share that page.
+    const draftPage = s.draftPage && (await mayPreviewPage(previewer, s.draftPage)) ? s.draftPage : null;
+    return { kind: "user" as const, user: u, label: draftPage ? `${u.name} (draft)` : u.name, draftPage };
   }
-  if (!UUID.test(s.companyId) || s.pageIds.length > 20 || !s.pageIds.every((p) => UUID.test(p))) throw GONE();
-  const [c] = await db.select({ name: clientCompanies.name }).from(clientCompanies).where(and(eq(clientCompanies.id, s.companyId), eq(clientCompanies.workspaceId, previewer.workspaceId)));
+  if ((s.companyId !== null && !UUID.test(s.companyId)) || s.pageIds.length > 20 || !s.pageIds.every((p) => UUID.test(p))) throw GONE();
+  const [c] = s.companyId === null ? [{ name: "A client with nothing else shared" }] : await db.select({ name: clientCompanies.name }).from(clientCompanies).where(and(eq(clientCompanies.id, s.companyId), eq(clientCompanies.workspaceId, previewer.workspaceId)));
   if (!c) throw GONE();
   return { kind: "draft" as const, pageIds: [...new Set(s.pageIds)], label: `${c.name} (draft)` };
 }
@@ -69,8 +74,14 @@ export async function previewNav(previewer: CurrentUser, s: Subject): Promise<Cl
   if (isClient(previewer) || !isAdmin(previewer)) throw GONE();
   const sub = await loadSubject(previewer, s);
   let nav: ClientNav;
-  if (sub.kind === "user") nav = await listClientNav(sub.user);
-  else {
+  if (sub.kind === "user") {
+    nav = await listClientNav(sub.user);
+    const draft = sub.draftPage;
+    if (draft && !nav.pages.some((p) => p.id === draft)) {
+      const [r] = await db.select({ title: pages.title, iconEmoji: pages.iconEmoji }).from(pages).where(eq(pages.id, draft));
+      if (r) nav = { ...nav, pages: [...nav.pages, { id: draft, title: r.title || "Untitled", iconEmoji: r.iconEmoji, sharedBy: null, sharedAt: new Date(0).toISOString() }] };
+    }
+  } else {
     const rows = sub.pageIds.length ? await db.select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji }).from(pages).where(and(inArray(pages.id, sub.pageIds), eq(pages.workspaceId, previewer.workspaceId), isNull(pages.deletedAt), eq(pages.kind, "page"))) : [];
     nav = { pages: rows.map((r) => ({ id: r.id, title: r.title || "Untitled", iconEmoji: r.iconEmoji, sharedBy: null, sharedAt: new Date(0).toISOString() })), views: [] };
   }
@@ -99,9 +110,11 @@ export async function previewPage(previewer: CurrentUser, s: Subject, pageId: st
   const sub = await loadSubject(previewer, s);
   const nav = sub.kind === "user" ? await listClientNav(sub.user) : { pages: sub.pageIds.map((id) => ({ id })) };
   const open = new Set(nav.pages.map((p) => p.id));
+  const draft = sub.kind === "user" && sub.draftPage === pageId;
+  if (draft) open.add(pageId);
   // Only an exact share opens a page; the member's level on it is checked by the real resolver for a real client.
   if (!open.has(pageId)) return null;
-  if (sub.kind === "user" && !(await pageAccess(sub.user, pageId))?.level) return null;
+  if (sub.kind === "user" && !draft && !(await pageAccess(sub.user, pageId))?.level) return null;
   const [page] = await db.select({ title: pages.title, iconEmoji: pages.iconEmoji, kind: pages.kind, parentId: pages.parentId }).from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, previewer.workspaceId), isNull(pages.deletedAt)));
   if (!page || page.kind !== "page") return null;
   const [row] = await db.select({ state: pageDocs.state }).from(pageDocs).where(eq(pageDocs.pageId, pageId));
@@ -139,22 +152,30 @@ export async function previewView(previewer: CurrentUser, s: Subject, viewShareI
   const r = await resolveClientViewScope(sub.user, viewShareId).catch(() => null);
   if (!r || !(await mayPreviewPage(previewer, r.database.id))) throw GONE();
   const out = await readClientView(sub.user, viewShareId);
+  // 7.6 AC-25: the client may see more than the previewer.
+  if (await previewTellsHidden(previewer, r, out.fields.map((f) => f.id))) throw new AppError("FORBIDDEN", "You can't preview this view: it uses a column that is hidden from you.");
   await audit(previewer, sub.label, r.database.id, "view");
   return { as: sub.label, ...out };
 }
 
+type Target = { id: string; name: string; company: string | null };
+
 /** The people the Share dialog's "View as client" can pick for this page: clients with a live share, and client companies for a draft. */
-export async function previewTargets(previewer: CurrentUser, pageId: string) {
+export async function previewTargets(previewer: CurrentUser, pageId: string): Promise<{ clients: Target[]; companies: { id: string; name: string }[]; others?: Target[] }> {
   if (!(await mayPreviewPage(previewer, pageId))) return { clients: [], companies: [] };
   const shares = await db.select({ userId: pageShares.userId, teamId: pageShares.teamId }).from(pageShares).where(and(eq(pageShares.pageId, pageId), or(isNull(pageShares.expiresAt), gt(pageShares.expiresAt, new Date()))));
   const teamIds = shares.map((x) => x.teamId).filter((x): x is string => Boolean(x));
-  const viaTeam = teamIds.length ? await db.select({ userId: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, teamIds)) : [];
+  const viaTeam = teamIds.length ? await db.select({ userId: teamMembers.userId }).from(teamMembers).innerJoin(schema.teams, eq(schema.teams.id, teamMembers.teamId)).where(and(inArray(teamMembers.teamId, teamIds), eq(schema.teams.kind, "clients"))) : [];
   const ids = [...new Set([...shares.map((x) => x.userId).filter((x): x is string => Boolean(x)), ...viaTeam.map((x) => x.userId)])];
+  const person = () => db.select({ id: users.id, name: users.name, company: clientCompanies.name }).from(users).leftJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId));
+  const active = and(eq(users.workspaceId, previewer.workspaceId), eq(users.active, true), isNull(users.removedAt), eq(users.role, "guest"));
+  // Before sharing: any client with an account can be picked too.
+  const others = (await person().where(active).orderBy(users.name)).filter((c) => !ids.includes(c.id));
   const [clients, companies] = await Promise.all([
     ids.length
       ? db.select({ id: users.id, name: users.name, company: clientCompanies.name }).from(users).leftJoin(clientCompanies, eq(clientCompanies.id, users.clientCompanyId)).where(and(inArray(users.id, ids), eq(users.workspaceId, previewer.workspaceId), eq(users.active, true), isNull(users.removedAt), eq(users.role, "guest"))).orderBy(users.name)
       : [],
     db.select({ id: clientCompanies.id, name: clientCompanies.name }).from(clientCompanies).where(eq(clientCompanies.workspaceId, previewer.workspaceId)).orderBy(clientCompanies.name),
   ]);
-  return { clients, companies };
+  return { clients, companies, others };
 }

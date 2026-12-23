@@ -17,10 +17,10 @@ export function widgetTitle(w: Widget, t: ReturnType<typeof useTranslations<"wor
 }
 
 /** The widget's body. `toolbar` (Customize) goes in the header widget when it heads the page. */
-export function WidgetBody({ w, data, toolbar }: { w: Widget; data: HomeData; toolbar?: ReactNode }) {
+export function WidgetBody({ w, data, toolbar, quickNote }: { w: Widget; data: HomeData; toolbar?: ReactNode; quickNote?: boolean }) {
   switch (w.type) {
     case "greeting":
-      return <Greeting w={w} data={data} toolbar={toolbar} />;
+      return <Greeting w={w} data={data} toolbar={toolbar} quickNote={quickNote} />;
     case "tasks":
       return <Tasks w={w} />;
     case "meetings":

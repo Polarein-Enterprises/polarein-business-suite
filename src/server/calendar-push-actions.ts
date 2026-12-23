@@ -11,7 +11,7 @@ import { MeetingError } from "./meetings/core";
 import { AppError, pageAccess, requirePage } from "./pages";
 import { atLeast } from "@/lib/access";
 import { appOrigin } from "./app-url";
-import { createPushCalendar, listPushCalendars, removePushCalendar, requireAdminActor, takeOverPushCalendar, updatePushCalendar, type PushCalendarCard } from "./calendar/push-calendars";
+import { createPushCalendar, listPushCalendars, reconcilePushAcl, removePushCalendar, requireAdminActor, takeOverPushCalendar, updatePushCalendar, type PushCalendarCard } from "./calendar/push-calendars";
 import { applySourcePush, getCalendarPushStatus, getPushPreview, PushError, reconcilePushCalendar, retryPushItem, type PushPreview, type PushStatusView, type ReconcileResult } from "./calendar/push";
 import type { CalendarUser } from "./calendar/action";
 
@@ -71,6 +71,7 @@ export async function checkPushCalendarNowAction(pushCalendarId: string) {
     const cid = id.parse(pushCalendarId);
     const mine = (await listPushCalendars(actor(user))).some((c) => c.id === cid);
     if (!mine) throw new MeetingError("NOT_FOUND", "That shared calendar doesn't exist.");
+    await reconcilePushAcl(cid);
     return reconcilePushCalendar(cid, { origin: await appOrigin() });
   });
 }

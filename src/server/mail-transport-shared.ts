@@ -6,6 +6,7 @@
  */
 import type postgres from "postgres";
 import { open } from "./secret-box";
+import { smtpTransport } from "./smtp-host";
 
 export type MailConfig = { mode?: string; smtp?: { host?: string; port?: number; secure?: boolean; user?: string; pass?: string; fromName?: string; fromAddress?: string } };
 export type OutMail = { to: string; subject: string; html: string; text: string; listUnsubscribe?: string };
@@ -22,8 +23,21 @@ export async function orgMailConfig(sql: postgres.Sql, workspaceId: string): Pro
 /** A header value on one line: no line breaks, so a title can't add a header. */
 const line = (s: string) => s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
 
+/**
+ * True only when the message was surely not accepted, so sending it again can't make a second copy: the server answered "try
+ * later" (4xx) or refused the sign-in, or the failure happened before the message was handed over. A dropped or silent connection
+ * in between (nodemailer's plain "Timeout", "Connection closed") is unknown, and unknown is never retried.
+ */
+export function safeToRetry(e: unknown): boolean {
+  const x = (e ?? {}) as { responseCode?: number; code?: string; command?: string; message?: string };
+  if (x.code === "EAUTH" || x.code === "EDNS") return true;
+  if (x.responseCode) return x.responseCode < 500;
+  if (/^(EHLO|HELO|STARTTLS|AUTH|MAIL FROM|RCPT TO)/.test(x.command ?? "")) return true;
+  return /^(Connection timeout|Greeting never received)$|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH/.test(x.message ?? "");
+}
+
 /** Sends (smtp) or only logs (log mode). Never throws: a failure comes back as status "failed" with the reason. */
-export async function sendMail(cfg: MailConfig, m: OutMail): Promise<{ status: "sent" | "logged" | "failed"; error: string | null }> {
+export async function sendMail(cfg: MailConfig, m: OutMail): Promise<{ status: "sent" | "logged" | "failed"; error: string | null; retry?: boolean }> {
   const subject = line(m.subject);
   if (cfg.mode === "log") {
     console.info(`[pbs mail] log only: to=${m.to} subject=${JSON.stringify(subject)}`);
@@ -32,20 +46,10 @@ export async function sendMail(cfg: MailConfig, m: OutMail): Promise<{ status: "
   const s = cfg.smtp;
   if (cfg.mode !== "smtp" || !s?.host || !s.fromAddress) return { status: "failed", error: "Email isn't set up." };
   try {
-    const nodemailer = await import("nodemailer");
-    const t = nodemailer.createTransport({
-      host: s.host,
-      port: s.port,
-      secure: s.secure,
-      requireTLS: !s.secure && s.port !== 25,
-      auth: s.user ? { user: s.user, pass: s.pass ? open(s.pass) : "" } : undefined,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 20_000,
-    });
+    const t = await smtpTransport(s, s.user && s.pass ? open(s.pass) : "");
     await t.sendMail({ from: { name: line(s.fromName || "PBS"), address: s.fromAddress }, to: m.to, subject, text: m.text, html: m.html, headers: m.listUnsubscribe ? { "List-Unsubscribe": `<${line(m.listUnsubscribe)}>` } : undefined });
     return { status: "sent", error: null };
   } catch (e) {
-    return { status: "failed", error: (e instanceof Error ? e.message : String(e)).slice(0, 500) };
+    return { status: "failed", error: (e instanceof Error ? e.message : String(e)).slice(0, 500), retry: safeToRetry(e) };
   }
 }

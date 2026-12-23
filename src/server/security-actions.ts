@@ -18,7 +18,7 @@ export type AuditRow = AuditLine;
  */
 export async function listAudit(input: AuditFilter = {}): Promise<{ rows: AuditRow[]; next: { at: string; id: string } | null }> {
   const user = await requireCapability("view_audit");
-  return queryAudit(user.workspaceId, input);
+  return queryAudit(user, input);
 }
 
 /** The filter choices: everyone who has an entry here, and the actions recorded. */

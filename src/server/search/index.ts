@@ -6,6 +6,7 @@
  * what changed. ponytail: the version has a hash of the columns' visibility but none of cell values; a cell edit that doesn't touch last_edited_at waits for
  * reindexTable or Rebuild.
  */
+import { READING_TYPES } from "../../lib/props/sources";
 import { sql } from "drizzle-orm";
 import { hiddenForAudience } from "../hidden-props";
 import { db } from "../db";
@@ -16,8 +17,9 @@ export const INDEXED_KINDS = ["page", "database", "dashboard"] as const;
 const CHUNK = 100;
 
 // The last term hashes the table's columns' hidden_from, type and config (formulas read other columns), so hiding a field by any path makes its rows stale.
-const VERSION = sql`concat_ws('|', p.last_edited_at, p.updated_at, d.updated_at, p.title, p.parent_id, p.teamspace_id, p.kind,
-  (select md5(coalesce(string_agg(dp.id::text || array_to_string(dp.hidden_from, ',') || dp.type || case when dp.type in ('formula', 'rollup') then dp.config::text else '' end, ';' order by dp.id), ''))
+// The leading number goes up when what counts as hidden changes, so every entry is built again (2: progress, SLA, history).
+const VERSION = sql`concat_ws('|', 2, p.last_edited_at, p.updated_at, d.updated_at, p.title, p.parent_id, p.teamspace_id, p.kind,
+  (select md5(coalesce(string_agg(dp.id::text || array_to_string(dp.hidden_from, ',') || dp.type || case when dp.type in (${sql.join(READING_TYPES.map((t) => sql`${t}`), sql`, `)}) then dp.config::text else '' end, ';' order by dp.id), ''))
    from database_props dp where dp.database_page_id = case when p.kind = 'database' then p.id else p.parent_id end))`;
 
 /** True when the file (alias f) sits in a Files cell of a column hidden from any audience: its name then goes to the hidden half, like the cell text. */
@@ -25,7 +27,7 @@ const FILE_HIDDEN = sql`exists (select 1 from pages r join database_props dp on 
   where r.id = f.page_id and r.props -> dp.id::text @> jsonb_build_array(jsonb_build_object('url', '/api/files/' || f.id::text)))`;
 const FILE_VERSION = sql`case when ${FILE_HIDDEN} then 'file|hidden' else 'file|open' end`;
 
-/** Property ids hidden from ANY audience in a workspace (guest or member), formulas and rollups that read them included. */
+/** Property ids hidden from ANY audience in a workspace (guest or member), columns that read them included. */
 export async function hiddenFromAnyone(workspaceId: string): Promise<Set<string>> {
   const [g, m] = await Promise.all([hiddenForAudience("guest", workspaceId), hiddenForAudience("member", workspaceId)]);
   return new Set([...g, ...m]);
@@ -140,13 +142,18 @@ export type StaleOpts = { workspaceId?: string; force?: boolean; since?: Date; q
 
 /** Live pages whose document is missing or out of date. `since` limits it to pages touched after that time; `quietSeconds` waits for edits to stop (the debounce). */
 export async function stalePageIds(o: StaleOpts = {}): Promise<string[]> {
+  // With `since`, start from the pages touched after it (two indexes) instead of reading every page every few seconds.
+  const since = o.since?.toISOString();
+  const touched = since
+    ? sql`(select id as touched_id from pages where greatest(updated_at, last_edited_at) >= ${since}::timestamptz
+        union select page_id from page_docs where updated_at >= ${since}::timestamptz) t join pages p on p.id = t.touched_id`
+    : sql`pages p`;
   const rows = await db.execute<{ id: string }>(sql`
-    select p.id from pages p left join page_docs d on d.page_id = p.id
+    select p.id from ${touched} left join page_docs d on d.page_id = p.id
     left join search_documents s on s.entity_id = p.id and s.entity_type in ('page', 'row')
     where p.deleted_at is null and p.kind in ('page', 'database', 'dashboard')
       and (${o.workspaceId ?? null}::uuid is null or p.workspace_id = ${o.workspaceId ?? null}::uuid)
       and (${o.force === true} or s.id is null or s.source_version is distinct from ${VERSION})
-      and (${o.since?.toISOString() ?? null}::timestamptz is null or greatest(p.updated_at, p.last_edited_at, d.updated_at) >= ${o.since?.toISOString() ?? null}::timestamptz)
       and (${o.quietSeconds ?? 0} = 0 or greatest(p.updated_at, p.last_edited_at, d.updated_at) <= now() - make_interval(secs => ${o.quietSeconds ?? 0}))
     limit 5000`);
   return [...rows].map((r) => r.id);

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # its pg_dump is version 16, like the database: a newer one writes dumps that 16 cannot restore
     timeout-minutes: 25
     services:
       postgres:
@@ -49,18 +49,62 @@ jobs:
           psql "$DATABASE_URL" -c "create extension if not exists pg_trgm"
           pnpm exec drizzle-kit push --force
           # Objects drizzle-kit does not create (triggers, raw CHECKs); the files are idempotent.
-          for f in 7.6-access 7.6-notifications-teamspace 7.7-platform 7.7-page-origins-api 7.7-page-origins-mcp 7.8-general 7.8-checks; do
+          for f in 7.6-access 7.6-notifications-teamspace 7.7-platform 7.7-page-origins-api 7.7-page-origins-mcp 7.8-general 7.8-checks 7.8-rls 7.9-automations 7.9-tables; do
             psql -v ON_ERROR_STOP=1 -q "$DATABASE_URL" -f "docs/migrations/$f.sql"
           done
           pnpm exec tsx scripts/seed.ts
-      - run: pnpm test
-        env:
-          ISOLATION_SHARD: "off"  # the isolation suite runs in its own jobs below
+      - run: pnpm exec tsx scripts/test-parts.ts checks # every test file that needs no database of its own
       - run: pnpm build
+
+  # The *.db.test.ts files, one at a time on each part's own database (side by side on one they disturb each other).
+  # A file still running after 5 minutes is stopped and named.
+  db:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pbs
+          POSTGRES_PASSWORD: pbs
+          POSTGRES_DB: pbs
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pbs" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # CI-only throwaway values; no real secrets.
+      DATABASE_URL: postgres://pbs:pbs@localhost:5432/pbs
+      APP_SECRET: ci-dummy-app-secret-not-real-0000000000000000
+      COLLAB_SECRET: ci-dummy-collab-secret-not-real-000000000000
+      PBS_DEV_USER_EMAIL: ci-dev@example.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg  # meetings audio tests
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec next typegen
+      - name: Database schema and seed (for the *.db.test.ts files)
+        run: |
+          psql "$DATABASE_URL" -c "create extension if not exists pg_trgm"
+          pnpm exec drizzle-kit push --force
+          # Objects drizzle-kit does not create (triggers, raw CHECKs); the files are idempotent.
+          for f in 7.6-access 7.6-notifications-teamspace 7.7-platform 7.7-page-origins-api 7.7-page-origins-mcp 7.8-general 7.8-checks 7.8-rls 7.9-automations 7.9-tables; do
+            psql -v ON_ERROR_STOP=1 -q "$DATABASE_URL" -f "docs/migrations/$f.sql"
+          done
+          pnpm exec tsx scripts/seed.ts
+      - run: pnpm exec tsx scripts/test-parts.ts db ${{ matrix.part }}/4
 
   # 7.8 GP-1: the isolation suite, in four parts at once (each on its own database).
   isolation:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -88,11 +132,48 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsx scripts/isolation-parallel.ts ${{ matrix.part }}/4
+      - run: pnpm exec tsx scripts/isolation-parallel.ts ${{ matrix.part }}/4 # again with the database separating organisations
+        env:
+          PBS_RLS: "1"
 
-  # The one check branch protection requires: green only when both jobs above are.
+  # The sweep of rights: every entry point again as someone who lacks exactly one thing (lacks-sweep.db.test.ts).
+  lacks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pbs
+          POSTGRES_PASSWORD: pbs
+          POSTGRES_DB: pbs
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pbs" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://pbs:pbs@localhost:5432/pbs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsx scripts/isolation-parallel.ts ${{ matrix.part }}/4 lacks
+      - run: pnpm exec tsx scripts/isolation-parallel.ts ${{ matrix.part }}/4 lacks # again with the database separating organisations
+        env:
+          PBS_RLS: "1"
+
+  # The one check branch protection requires: green only when all jobs above are.
   ci:
     if: always()
-    needs: [checks, isolation]
-    runs-on: ubuntu-latest
+    needs: [checks, db, isolation, lacks]
+    runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ needs.checks.result }}" = success && test "${{ needs.isolation.result }}" = success
+      - run: test "${{ needs.checks.result }}" = success && test "${{ needs.db.result }}" = success && test "${{ needs.isolation.result }}" = success && test "${{ needs.lacks.result }}" = success

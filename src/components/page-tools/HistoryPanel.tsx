@@ -12,10 +12,12 @@ import { formatDateTime, formatTime, type UserLocale } from "@/lib/format";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { listPageVersions, previewPageVersion, restorePageVersion } from "@/server/page-tools";
 import { diffBlocks, diffHTML } from "@/lib/history-diff";
+import { listRowChanges, type RowChange } from "@/server/automations/history";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
+import { errorText } from "@/lib/refusal";
 
 type Version = Awaited<ReturnType<typeof listPageVersions>>[number];
 
@@ -39,7 +41,7 @@ export const frame = (html: string, empty = "This version is empty.") =>
 /** A preview's top-level blocks, one HTML string each (lists come as one block: the export groups their items). */
 const blocksOf = (html: string) => [...new DOMParser().parseFromString(html, "text/html").body.children].map((e) => e.outerHTML);
 
-export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: string; open: boolean; onOpenChange: (o: boolean) => void; locked: boolean }) {
+export function HistoryPanel({ pageId, open, onOpenChange, locked, canRestore = true }: { pageId: string; open: boolean; onOpenChange: (o: boolean) => void; locked: boolean; canRestore?: boolean }) {
   const t = useTranslations("page.history");
   const when = useFormatWhen();
   const [versions, setVersions] = useState<Version[] | null>(null);
@@ -48,11 +50,13 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
   const previews = useRef(new Map<string, Promise<string>>());
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [changes, setChanges] = useState<RowChange[]>([]);
   const [pending, start] = useTransition();
 
   useEffect(() => {
     if (!open) return;
     setError("");
+    void listRowChanges(pageId).then(setChanges, () => setChanges([]));
     void listPageVersions(pageId).then((v) => {
       setVersions(v);
       setSelected((s) => s ?? v[0]?.id ?? null);
@@ -80,7 +84,7 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
           return diffHTML(diffBlocks(blocksOf(older.h), blocksOf(newer.h)), when(older.v.at), when(newer.v.at), (count) => (count ? t("changes", { count }) : t("noChanges")));
         })
       : preview(selected);
-    job.then((h) => live && setHtml(h), (e: Error) => live && (setError(e.message), setHtml(`<p style='color:#888'>${t("cantShow")}</p>`)));
+    job.then((h) => live && setHtml(h), (e: Error) => live && (setError(errorText(e, t("cantShow"))), setHtml(`<p style='color:#888'>${t("cantShow")}</p>`)));
     return () => void (live = false);
   }, [selected, compare, versions]);
 
@@ -108,9 +112,11 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {t("close")}
           </Button>
-          <Button variant="primary" disabled={!selected || pending || locked} onClick={restore} title={locked ? t("unlockFirst") : undefined}>
-            {pending ? t("restoring") : t("restore")}
-          </Button>
+          {canRestore ? (
+            <Button variant="primary" disabled={!selected || pending || locked} onClick={restore} title={locked ? t("unlockFirst") : undefined}>
+              {pending ? t("restoring") : t("restore")}
+            </Button>
+          ) : null}
         </>
       }
     >
@@ -151,6 +157,20 @@ export function HistoryPanel({ pageId, open, onOpenChange, locked }: { pageId: s
           </div>
         </div>
       )}
+      {changes.length ? (
+        <section className="mt-4">
+          <h3 className="text-sm font-medium text-ink-3">{t("automatic")}</h3>
+          <ul className="mt-1 flex max-h-40 flex-col overflow-y-auto">
+            {changes.map((c) => (
+              <li key={c.id} className="flex flex-wrap gap-x-2 py-1 text-base">
+                <span className="num text-ink-3">{when(c.at)}</span>
+                <span>{c.by}</span>
+                <span className="text-ink-3">{c.created ? t("addedRow") : c.columns.join(", ")}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </Sheet>
   );
 }

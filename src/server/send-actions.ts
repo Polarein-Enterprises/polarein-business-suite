@@ -41,12 +41,14 @@ import { exportAllowed, EXPORT_OFF } from "./org-security";
 import { AppError, emailFor, NOT_ALLOWED_DOWNLOAD, pageAccess } from "./pages";
 import { liveLink } from "./public-share";
 import { seal } from "./secret-box";
-import { smtpTargetError } from "./smtp-host";
+import { smtpSaveError } from "./smtp-host";
 import { appOrigin } from "./app-url";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { invite, setGeneralAccess } from "./share-actions";
 import { translator } from "@/i18n/translator";
 import { localesFor, perLanguage, workspaceLanguage } from "./recipient-words";
+import { expiryDay } from "@/lib/access";
+import { workspaceTimeZone } from "./views";
 
 const { pages, pageDocs, users, workspaces, notifications, auditLog, outbox } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -237,7 +239,7 @@ export async function sendItem(input: SendInput) {
       if (!r.ok) throw new AppError("FORBIDDEN", r.error);
     }
     if (linkNeeded) {
-      const r = await setGeneralAccess(page.id, { level: wantLink!, expiresOn: link?.expiresAt ? link.expiresAt.toISOString().slice(0, 10) : null });
+      const r = await setGeneralAccess(page.id, { level: wantLink!, expiresOn: link?.expiresAt ? expiryDay(link.expiresAt, await workspaceTimeZone(user.workspaceId)) : null });
       if (!r.ok) throw new AppError("FORBIDDEN", r.error);
       link = await liveLink(page.id);
     }
@@ -338,7 +340,7 @@ const emailForm = z.object({
   mode: z.enum(["off", "smtp", "log"]),
   smtp: z.object({
     host: z.string().trim().max(253),
-    port: z.coerce.number().int("Port must be a whole number.").min(1, "Port must be 1 to 65535.").max(65535, "Port must be 1 to 65535."),
+    port: z.coerce.number({ error: "Port must be 1 to 65535." }).int("Port must be a whole number.").min(1, "Port must be 1 to 65535.").max(65535, "Port must be 1 to 65535."),
     secure: z.boolean(),
     user: z.string().trim().max(254),
     fromName: z.string().trim().max(100),
@@ -356,7 +358,7 @@ export async function saveEmailSettings(input: z.input<typeof emailForm>) {
     const v = emailForm.parse(input);
     const prev = await emailConfig(user.workspaceId);
     if (v.mode === "smtp") {
-      const refused = smtpTargetError(v.smtp.host, v.smtp.port);
+      const refused = await smtpSaveError(v.smtp.host, v.smtp.port);
       if (refused) throw new AppError("VALIDATION", refused);
       if (!/^[A-Za-z0-9.:-]+$/.test(v.smtp.host)) throw new AppError("VALIDATION", "Enter the SMTP server's host name, e.g. smtp.example.com.");
       if (!isEmail(v.smtp.fromAddress)) throw new AppError("VALIDATION", "Enter the From address, e.g. pbs@example.com.");

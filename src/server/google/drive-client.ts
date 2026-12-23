@@ -10,6 +10,7 @@
  *     mentions `/permissions`, and drive-client.test.ts fails if the words appear anywhere in the source tree.
  * No "server-only": the collab process loads this too.
  */
+import { refusalDigest } from "../../lib/refusal";
 import { and, eq } from "drizzle-orm";
 import { googleCaps } from "../../lib/google-scopes";
 import { db, schema } from "../db";
@@ -22,6 +23,7 @@ export const DRIVE_RATE_PER_SECOND = 10;
 
 export type DriveErrorCode = "NOT_CONNECTED" | "NEEDS_RECONNECT" | "SCOPE_MISSING" | "GOOGLE_UNAVAILABLE" | "FORBIDDEN" | "NOT_FOUND" | "VALIDATION" | "CONFLICT" | "LIMIT";
 export class DriveError extends Error {
+  readonly digest = refusalDigest(this.message); // see lib/refusal.ts
   constructor(readonly code: DriveErrorCode, message: string, /** For SCOPE_MISSING: which permission is off. */ readonly missing?: "view" | "save") {
     super(message);
   }

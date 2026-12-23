@@ -21,6 +21,7 @@ import { formatDateTime } from "@/lib/format";
 import { AttendeePicker, type Attendee } from "./AttendeePicker";
 import { PagePicker, type PageRef } from "./PagePicker";
 import { attendeesFor, autoTitle, checkboxClass, LanguageSelect, TemplateSelect, type Language, type MeetingFormContext } from "./StartDialog";
+import { errorText } from "@/lib/refusal";
 
 const EXTS = ["mp3", "m4a", "wav", "ogg", "webm", "mp4", "mov", "aac", "flac"]; // UPLOAD_EXTS in server/meetings/service.ts
 const PIECE = 8 * 1024 * 1024;
@@ -185,7 +186,8 @@ function UploadForm({ templates, people, defaultLanguage, timeZone, maxUploadMb,
       if (abort.current.signal.aborted) return;
       busy.current = false;
       setProgress(null);
-      setError(err instanceof Error ? (err.message === STOPPED ? t("stopped") : err.message) : String(err));
+      const why = errorText(err, t("wrong"));
+      setError(why === STOPPED ? t("stopped") : why);
     }
   };
 

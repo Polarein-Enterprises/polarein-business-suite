@@ -4,6 +4,7 @@ import "server-only";
  * retype (src/lib/prop-impact.ts does the matching). Names of things the person can't open are replaced
  * by a neutral phrase, so the warning never leaks a page, table or someone's personal view.
  */
+import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import * as Y from "yjs";
 import { analyzePropImpact, impactSummaryLines, redactImpactInput, type ImpactBlock, type ImpactProp, type PropImpact } from "@/lib/prop-impact";
@@ -11,6 +12,7 @@ import { db, schema } from "./db";
 import { listCalendarSyncsForField } from "./calendar/sources";
 import { AppError, pageAccess } from "./pages";
 import type { CurrentUser } from "./session";
+import { hiddenPropIds } from "./hidden-props";
 
 const { pages, databaseProps, databaseViews } = schema;
 
@@ -100,14 +102,30 @@ export async function propImpactFor(user: CurrentUser, prop: { id: string }, dat
       }
     }),
   };
-  const impact = analyzePropImpact(redactImpactInput(input, user.id, canOpen));
+  // AC-25: a column hidden from this person still counts as a dependant, but isn't named.
+  const hidden = await hiddenPropIds(user);
+  const unnamed = (list: ImpactProp[]) => (hidden.size ? list.map((p) => (hidden.has(p.id) ? { ...p, name: "Hidden column" } : p)) : list);
+  const impact = analyzePropImpact(redactImpactInput({ ...input, props: unnamed(input.props), remoteProps: unnamed(input.remoteProps), remoteButtons: unnamed(input.remoteButtons) }, user.id, canOpen));
   // 7.4: calendar sources on this column (the source breaks if the column goes). They sit on this table, which the person can open.
   const calendars = (await listCalendarSyncsForField(prop.id)).map((n) => `Calendar: ${n}`);
   return calendars.length ? { ...impact, blocks: [...impact.blocks, ...calendars], total: impact.total + calendars.length } : impact;
 }
 
-/** Refuses a delete or retype that would break dependents unless the person confirmed it after seeing them. */
-export function requireImpactConfirmed(impact: PropImpact, confirmed: boolean) {
+export const STALE = "Things changed while you were looking. Review again.";
+
+/** A short fingerprint of what the preview shows (the API token names are a notice, not a dependant). */
+export const impactToken = ({ apiTokens: _t, mcpWriters: _w, token: _k, total: _n, ...shown }: PropImpact & { mcpWriters?: number }) =>
+  createHash("sha256").update(JSON.stringify(shown)).digest("hex").slice(0, 32);
+
+/**
+ * Refuses a delete or retype that would break dependents unless the person confirmed it after seeing them. A token is
+ * what their preview showed: when that is no longer what there is, nothing changes and they look again (TB-13).
+ */
+export function requireImpactConfirmed(impact: PropImpact, confirmed: boolean | string) {
+  if (typeof confirmed === "string") {
+    if (confirmed !== impactToken(impact)) throw new AppError("CONFLICT", STALE);
+    return;
+  }
   if (confirmed || !impact.total) return;
   throw new AppError("CONFLICT", `This column is used elsewhere (${impactSummaryLines(impact).join("; ")}). Confirm to continue.`);
 }

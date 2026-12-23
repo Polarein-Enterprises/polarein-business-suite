@@ -9,15 +9,17 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { setNotificationsRead } from "@/server/editor-actions";
 import { isGoogleNotice } from "@/lib/inbox";
+import { sentence } from "@/lib/notify/sentences";
 import { Button } from "@/components/ui/Button";
 
 const TOAST_MS = 20_000;
 
-type Item = { id: string; kind: string; pageId: string; pageTitle: string; actorName: string | null; detail: { message?: string; blockId?: string; label?: string; subject?: string } | null };
+type Item = { id: string; kind: string; pageId: string; pageTitle: string; actorName: string | null; detail: { message?: string; blockId?: string; label?: string; subject?: string } | null; params?: { title?: string | null } | null };
 
 export function LiveToasts({ enabled }: { enabled: boolean }) {
   const router = useRouter();
   const t = useTranslations("shell.liveToasts");
+  const words = useTranslations("events");
   const [items, setItems] = useState<Item[]>([]);
   const after = useRef<string | null>(null);
   const seen = useRef(new Set<string>());
@@ -68,6 +70,8 @@ export function LiveToasts({ enabled }: { enabled: boolean }) {
             <p className="text-ink">
               {isGoogleNotice(i.kind) ? (
                 <span className="font-semibold">{i.detail?.subject ?? "Google"}</span>
+              ) : i.kind === "form" ? (
+                <span className="font-semibold">{sentence("form.submitted", { title: i.params?.title ?? title, count: 1 }, undefined, words)}</span>
               ) : i.kind === "reminder" ? (
                 t.rich("reminder", { title, b: (c) => <span className="font-semibold">{c}</span> })
               ) : i.kind === "show" ? (

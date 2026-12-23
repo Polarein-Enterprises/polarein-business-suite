@@ -118,7 +118,9 @@ export async function getRowContext(user: CurrentUser, page: { id: string; paren
   const primary = primaryOf(props);
   const ctx = { people: new Map(people.map((p) => [p.id, { name: p.name }])) };
   const titleLock = isDerived(primary) ? { from: primary!.config?.title?.template ? "the table's title template" : `the ${primary!.name} column`, raw: primary!.config?.title?.heading === "raw" ? deriveTitle({ id: page.id, title: "", props: values, computed: fresh?.computed ?? stripValues(row?.computed ?? {}, hidden), meta }, props, ctx, { raw: true }) : null } : null;
-  return { database: { id: parent.id, title: parent.title }, props, values, computed: fresh?.computed ?? stripValues(row?.computed ?? {}, hidden), meta, people, titleLock };
+  // A row shared on its own doesn't name the table it sits in, or link to it.
+  const closed = !(await (await import("./pages")).openPageIds(user, [parent.id])).has(parent.id);
+  return { database: { id: parent.id, title: closed ? "" : parent.title, closed }, props, values, computed: fresh?.computed ?? stripValues(row?.computed ?? {}, hidden), meta, people, titleLock };
 }
 
 /** Saved table templates in my workspace, newest first. */

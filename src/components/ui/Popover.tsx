@@ -16,14 +16,17 @@ export interface PopoverProps {
   onOpenChange?: (open: boolean) => void;
   /** `trigger` is only a position anchor (the popover is opened from elsewhere, e.g. a menu), not a button. */
   anchorOnly?: boolean;
+  /** The panel's accessible name. */
+  label?: string;
 }
 
-export function Popover({ trigger, children, side = "bottom", align = "start", className, anchorOnly, ...root }: PopoverProps) {
+export function Popover({ trigger, children, side = "bottom", align = "start", className, anchorOnly, label, ...root }: PopoverProps) {
   return (
     <RP.Root {...root}>
       {anchorOnly ? <RP.Anchor asChild>{trigger}</RP.Anchor> : <RP.Trigger asChild>{trigger}</RP.Trigger>}
       <RP.Portal>
         <RP.Content
+          aria-label={label}
           side={side}
           align={align}
           sideOffset={6}

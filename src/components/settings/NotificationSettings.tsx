@@ -17,6 +17,7 @@ import { EMAIL_DELAY_CHOICES } from "@/lib/notify/delivery";
 import { listFollows, setFollow } from "@/server/follow-actions";
 import { getNotificationPreferences, previewDigest, resetNotificationPreferences, sendTestEmail, updateNotificationPreferences, type NotificationPrefs, type NotificationPrefsPatch } from "@/server/notification-prefs-actions";
 import { PushDevices } from "./PushDevices";
+import { errorText } from "@/lib/refusal";
 
 const h2 = "text-sm font-semibold text-ink";
 const row = "flex min-h-11 items-center gap-3 text-sm text-ink";
@@ -25,7 +26,7 @@ export function NotificationSettings() {
   const t = useTranslations("settings.notifications");
   const loc = useUserLocale();
   const delay = (m: number) => (m < 60 ? t("minutes", { count: m }) : m === 60 ? t("oneHour") : t("hours", { count: m / 60 }));
-  const msg = (e: unknown) => (e instanceof Error && e.message ? e.message : t("somethingWentWrong"));
+  const msg = (e: unknown) => errorText(e, t("somethingWentWrong"));
   const hourLabel = (h: number) => formatTime(`2000-01-01T${String(h).padStart(2, "0")}:00`, loc, { locale: "en-IN", timeZone: "UTC" });
   const [p, setP] = useState<NotificationPrefs | null>(null);
   const [note, setNote] = useState<string | null>(null);

@@ -10,6 +10,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { cx } from "@/components/ui/cx";
 import type { Prop, TitleConfig } from "@/lib/props/types";
 import { canBeTemplatePart, canBeTitle, deriveTitle, idsToNames, isDerived, namesToIds, primaryOf } from "@/lib/title";
@@ -22,6 +23,21 @@ import { checkClass, inputClass, selectClass } from "./toolbar/styles";
 const label = "text-xs font-medium text-ink-3";
 const DATE_FORMATS = [["", "ownFormat"], ["full", "dateFull"], ["dmy", "dateDmy"], ["mdy", "dateMdy"], ["ymd", "dateYmd"], ["relative", "dateRelative"], ["month", "dateMonth"]] as const;
 const NUMBER_KINDS = [["", "ownFormat"], ["number", "plain"], ["commas", "commas"], ["percent", "percent"], ["currency", "currency"]] as const;
+
+/** Settings that only shape a computed title: while the title is typed (`off`) they stay in place, disabled, and say why on hover, focus or tap. */
+function Typed({ off, reason, children }: { off: boolean; reason: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (!off) return <>{children}</>;
+  return (
+    <Tooltip content={reason} open={open} onOpenChange={setOpen} className="pbs-tip-tap">
+      <div tabIndex={0} aria-label={reason} onClick={(e) => (e.preventDefault(), setOpen(true))} className="min-h-11 cursor-not-allowed rounded-sm">
+        <fieldset disabled className="pointer-events-none flex min-w-0 flex-col gap-2 opacity-50">
+          {children}
+        </fieldset>
+      </div>
+    </Tooltip>
+  );
+}
 
 export function TitleSettings({
   databaseId,
@@ -146,61 +162,67 @@ export function TitleSettings({
               <p className="text-ink-3">{tr("addRow")}</p>
             )}
           </div>
-          <label className="flex items-center gap-2">
-            <span className="text-ink-2">{tr("fallback")}</span>
-            <Input value={d.fallback ?? ""} onChange={(e) => patch({ fallback: e.target.value })} placeholder={tr("untitled")} maxLength={200} aria-label={tr("fallbackLabel")} className="flex-1" />
-          </label>
+          <Typed off={editable} reason={tr("typedOff")}>
+            <label className="flex items-center gap-2">
+              <span className="text-ink-2">{tr("fallback")}</span>
+              <Input value={d.fallback ?? ""} onChange={(e) => patch({ fallback: e.target.value })} placeholder={tr("untitled")} maxLength={200} aria-label={tr("fallbackLabel")} className="flex-1" />
+            </label>
+          </Typed>
         </section>
 
-        <section className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2" aria-label={tr("formatting")}>
-          <p className={cx(label, "col-span-2")}>{tr("formatting")}</p>
-          <label htmlFor="ts-date">{tr("dates")}</label>
-          <select id="ts-date" value={d.date ?? ""} onChange={(e) => patch({ date: (e.target.value || undefined) as TitleConfig["date"] })} className={selectClass}>
-            {DATE_FORMATS.map(([v, l]) => (
-              <option key={v} value={v}>
-                {tr(l)}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="ts-num">{tr("numbers")}</label>
-          <span className="flex gap-2">
-            <select id="ts-num" value={numberKind} onChange={(e) => patch({ number: e.target.value ? { kind: e.target.value as NonNullable<TitleConfig["number"]>["kind"], currency: e.target.value === "currency" ? (d.number?.currency ?? "INR") : undefined, decimals: d.number?.decimals } : undefined })} className={cx(selectClass, "flex-1")}>
-              {NUMBER_KINDS.map(([v, l]) => (
+        <Typed off={editable} reason={tr("typedOff")}>
+          <section className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2" aria-label={tr("formatting")}>
+            <p className={cx(label, "col-span-2")}>{tr("formatting")}</p>
+            <label htmlFor="ts-date">{tr("dates")}</label>
+            <select id="ts-date" value={d.date ?? ""} onChange={(e) => patch({ date: (e.target.value || undefined) as TitleConfig["date"] })} className={selectClass}>
+              {DATE_FORMATS.map(([v, l]) => (
                 <option key={v} value={v}>
                   {tr(l)}
                 </option>
               ))}
             </select>
-            {numberKind ? (
-              <input type="number" min={0} max={10} aria-label={tr("decimals")} placeholder={tr("auto")} value={d.number?.decimals ?? ""} onChange={(e) => patch({ number: { ...d.number!, decimals: e.target.value === "" ? null : Math.max(0, Math.min(10, Number(e.target.value))) } })} className={cx(inputClass, "w-20")} />
-            ) : null}
-            {numberKind === "currency" ? <input aria-label={tr("currencyCode")} maxLength={3} value={d.number?.currency ?? ""} onChange={(e) => patch({ number: { ...d.number!, currency: e.target.value.toUpperCase() } })} className={cx(inputClass, "w-20")} /> : null}
-          </span>
-          <label htmlFor="ts-person">{tr("people")}</label>
-          <select id="ts-person" value={d.person ?? "name"} onChange={(e) => patch({ person: e.target.value as TitleConfig["person"] })} className={selectClass}>
-            <option value="name">{tr("fullName")}</option>
-            <option value="initials">{tr("initials")}</option>
-          </select>
-          <label htmlFor="ts-prefix">{tr("prefix")}</label>
-          <Input id="ts-prefix" value={d.prefix ?? ""} onChange={(e) => patch({ prefix: e.target.value })} maxLength={100} placeholder={tr("prefixPlaceholder")} />
-          <label htmlFor="ts-suffix">{tr("suffix")}</label>
-          <Input id="ts-suffix" value={d.suffix ?? ""} onChange={(e) => patch({ suffix: e.target.value })} maxLength={100} />
-        </section>
+            <label htmlFor="ts-num">{tr("numbers")}</label>
+            <span className="flex gap-2">
+              <select id="ts-num" value={numberKind} onChange={(e) => patch({ number: e.target.value ? { kind: e.target.value as NonNullable<TitleConfig["number"]>["kind"], currency: e.target.value === "currency" ? (d.number?.currency ?? "INR") : undefined, decimals: d.number?.decimals } : undefined })} className={cx(selectClass, "flex-1")}>
+                {NUMBER_KINDS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {tr(l)}
+                  </option>
+                ))}
+              </select>
+              {numberKind ? (
+                <input type="number" min={0} max={10} aria-label={tr("decimals")} placeholder={tr("auto")} value={d.number?.decimals ?? ""} onChange={(e) => patch({ number: { ...d.number!, decimals: e.target.value === "" ? null : Math.max(0, Math.min(10, Number(e.target.value))) } })} className={cx(inputClass, "w-20")} />
+              ) : null}
+              {numberKind === "currency" ? <input aria-label={tr("currencyCode")} maxLength={3} value={d.number?.currency ?? ""} onChange={(e) => patch({ number: { ...d.number!, currency: e.target.value.toUpperCase() } })} className={cx(inputClass, "w-20")} /> : null}
+            </span>
+            <label htmlFor="ts-person">{tr("people")}</label>
+            <select id="ts-person" value={d.person ?? "name"} onChange={(e) => patch({ person: e.target.value as TitleConfig["person"] })} className={selectClass}>
+              <option value="name">{tr("fullName")}</option>
+              <option value="initials">{tr("initials")}</option>
+            </select>
+            <label htmlFor="ts-prefix">{tr("prefix")}</label>
+            <Input id="ts-prefix" value={d.prefix ?? ""} onChange={(e) => patch({ prefix: e.target.value })} maxLength={100} placeholder={tr("prefixPlaceholder")} />
+            <label htmlFor="ts-suffix">{tr("suffix")}</label>
+            <Input id="ts-suffix" value={d.suffix ?? ""} onChange={(e) => patch({ suffix: e.target.value })} maxLength={100} />
+          </section>
+        </Typed>
 
         <section className="flex flex-col gap-2" aria-label={tr("behaviour")}>
           <p className={label}>{tr("behaviour")}</p>
           <p className="text-ink-2">{editable ? tr("editable") : tr("readOnly")}</p>
-          <label className={cx("flex items-center gap-2", editable && "opacity-50")}>
-            <input type="checkbox" className={checkClass} disabled={editable} checked={d.autoFill !== false} onChange={(e) => patch({ autoFill: e.target.checked ? undefined : false })} />
-            {tr("autoFill")}
-          </label>
-          <label className="flex items-center gap-2">
-            <span>{tr("headingShows")}</span>
-            <select aria-label={tr("heading")} disabled={editable} value={d.heading ?? "title"} onChange={(e) => patch({ heading: e.target.value === "raw" ? "raw" : undefined })} className={cx(selectClass, "flex-1")}>
-              <option value="title">{tr("formatted")}</option>
-              <option value="raw">{tr("raw")}</option>
-            </select>
-          </label>
+          <Typed off={editable} reason={tr("typedOff")}>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className={checkClass} checked={d.autoFill !== false} onChange={(e) => patch({ autoFill: e.target.checked ? undefined : false })} />
+              {tr("autoFill")}
+            </label>
+            <label className="flex items-center gap-2">
+              <span>{tr("headingShows")}</span>
+              <select aria-label={tr("heading")} value={d.heading ?? "title"} onChange={(e) => patch({ heading: e.target.value === "raw" ? "raw" : undefined })} className={cx(selectClass, "flex-1")}>
+                <option value="title">{tr("formatted")}</option>
+                <option value="raw">{tr("raw")}</option>
+              </select>
+            </label>
+          </Typed>
         </section>
 
         {!specReadOnly ? (

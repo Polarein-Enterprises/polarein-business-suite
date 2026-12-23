@@ -5,12 +5,13 @@
  * out here in SQL by the one shared rule (src/server/access-sql.ts, the same as pageAccess). Every query is scoped to the workspace.
  */
 import type postgres from "postgres";
+import { noticeLink } from "../lib/automations/links";
 import { categoryOf, resolveChoices, type NotifyCategory } from "../lib/notify/categories";
 import { DEFAULT_EMAIL_DELAY_MINUTES, planEmail, planPush } from "../lib/notify/delivery";
 import { canFold, foldInto, shouldFold } from "../lib/notify/folding";
 import { mayReceive, ROUTES } from "../lib/notify/routing";
 import type { NotifyEvent } from "../lib/notify/sentences";
-import { canOpenLivePage } from "./access-sql";
+import { canOpenNow } from "./notify/can-open";
 
 export type Sql = ReturnType<typeof postgres>;
 type Tx = postgres.TransactionSql;
@@ -29,12 +30,14 @@ const KIND: Record<NotifyEvent, string> = {
   "row.person_added": "assignment", "review.requested": "review", "review.completed": "review", "form.submitted": "form",
   "teamspace.member_added": "update", "meeting.added": "meeting", "meeting.started": "meeting", "summary.ready": "meeting",
   "summary.failed": "meeting", "notes.enhanced": "meeting", "table.recompute_failed": "system", "user.removed": "system",
+  "alert.fired": "alert", "alert.broken": "alert",
+  "workflow.approval": "review", "workflow.broken": "alert",
 };
 
 /* ---------------------------------------------------------------- access */
 
 /** Can this person open this page right now (live page, their organisation)? The one shared rule: src/server/access-sql.ts, the same as pageAccess. */
-export const canOpenPage = canOpenLivePage;
+export const canOpenPage = (sql: Sql, userId: string, pageId: string) => canOpenNow(sql, userId, pageId);
 
 /* --------------------------------------------------------------- following */
 
@@ -74,8 +77,14 @@ export type NotifyInput = {
   aimed?: boolean;
   /** A client receiver: the thread is client-visible and they started or replied to it. */
   inOwnClientThread?: boolean;
-  outcome?: "approved" | "changes_requested";
+  outcome?: "approved" | "changes_requested" | "full";
   reviewState?: "open" | "approved" | "changes_requested" | "cancelled" | null;
+  /** What the Inbox shows under the sentence (a rule's own wording). */
+  detail?: { message?: string } | null;
+  /** 7.9: this item only goes out on these, as far as the person's own choices allow. Left out: their choices alone. */
+  channels?: ("push" | "email")[];
+  /** An item counting rows (7.9 "N rows"): folding adds `params.rows` and this writes the title for the sum. */
+  foldRows?: (since: Date) => Promise<{ rows: number; title: string }>;
   /** Extra ids for the Inbox to open at (thread_id, comment_id, ...). Merged into `params`. */
   params?: Record<string, string | number | boolean | null>;
   /** The same sourceId again: skip (default) or refresh the item (read and archived cleared, delivery re-planned: a repeated review request). */
@@ -110,8 +119,11 @@ export async function notify(sql: Sql, i: NotifyInput): Promise<NotifyResult> {
     if (!pg || pg.workspace_id !== i.workspaceId || !(await canOpenPage(sql, i.userId, i.pageId))) return { ok: false, skipped: "no_access" };
     title ??= pg.title;
   }
-  const params = { ...(i.params ?? {}), event: i.event, title, ...(i.targetId ? { target_ids: [i.targetId] } : {}), ...(i.outcome ? { outcome: i.outcome } : {}) };
+  const params = { ...(i.params ?? {}), event: i.event, title, ...(i.targetId ? { target_ids: [i.targetId] } : {}), ...(i.outcome ? { outcome: i.outcome } : {}), ...(i.channels ? { channels: i.channels.join(",") } : {}) };
   const directed = route.directed || Boolean(i.aimed);
+  // 7.9: a notice about a workflow opens its own screen.
+  const href = noticeLink(i.event, i.params);
+  const detail = href ? { ...i.detail, href } : i.detail;
 
   const result = await sql.begin(async (tx: Tx): Promise<NotifyResult> => {
     const [dup] = await tx<{ id: string }[]>`select id from notifications where user_id = ${i.userId} and source_id = ${i.sourceId} for update`;
@@ -131,14 +143,15 @@ export async function notify(sql: Sql, i: NotifyInput): Promise<NotifyResult> {
       if (open && shouldFold({ groupKey: open.group_key, readAt: open.read_at, archivedAt: open.archived_at, createdAt: at(open.created_at), updatedAt: at(open.updated_at) }, i.groupKey, now)) {
         if (i.targetId && open.params.target_ids?.includes(i.targetId)) return { ok: false, skipped: "duplicate" }; // the same target again is a replay
         const next = foldInto({ groupCount: open.group_count, params: open.params as { target_ids?: string[] } }, i.targetId);
+        if (i.foldRows) Object.assign(next.params, await i.foldRows(at(open.created_at)));
         await tx`update notifications set group_count = ${next.groupCount}, params = ${JSON.stringify(next.params)}::text::jsonb, updated_at = ${iso(now)} where id = ${open.id}`;
         return { ok: true, id: open.id, folded: true };
       }
     }
     const [row] = await tx<{ id: string }[]>`
-      insert into notifications (workspace_id, user_id, actor_id, actor_label, page_id, kind, source_id, category, params, group_key, is_directed, review_state, created_at, updated_at)
+      insert into notifications (workspace_id, user_id, actor_id, actor_label, page_id, kind, source_id, category, params, group_key, is_directed, review_state, detail, created_at, updated_at)
       values (${i.workspaceId}, ${i.userId}, ${i.actorId ?? null}, ${i.actorLabel ?? null}, ${i.pageId ?? null}, ${KIND[i.event]}, ${i.sourceId}, ${route.category},
-        ${JSON.stringify(params)}::text::jsonb, ${i.groupKey ?? null}, ${directed}, ${i.reviewState ?? null}, ${iso(now)}, ${iso(now)})
+        ${JSON.stringify(params)}::text::jsonb, ${i.groupKey ?? null}, ${directed}, ${i.reviewState ?? null}, ${detail ? JSON.stringify(detail) : null}::text::jsonb, ${iso(now)}, ${iso(now)})
       on conflict (user_id, source_id) do nothing returning id`;
     return row ? { ok: true, id: row.id, folded: false } : { ok: false, skipped: "duplicate" };
   });
@@ -148,7 +161,7 @@ export async function notify(sql: Sql, i: NotifyInput): Promise<NotifyResult> {
 
 /* ------------------------------------------------------- delivery evaluator */
 
-type EvalRow = { id: string; workspace_id: string; user_id: string; kind: string; category: NotifyCategory | null; group_key: string | null; page_id: string | null; read_at: Date | null; archived_at: Date | null; review_state: string | null };
+type EvalRow = { id: string; workspace_id: string; user_id: string; kind: string; category: NotifyCategory | null; group_key: string | null; page_id: string | null; read_at: Date | null; archived_at: Date | null; review_state: string | null; only: string | null };
 type EmailCfg = { mode?: string; smtp?: { host?: string; fromAddress?: string } } | null;
 
 /**
@@ -162,7 +175,7 @@ export async function evaluateDelivery(sql: Sql, o: { ids?: string[]; now?: Date
   const since = new Date(now.getTime() - EVALUATE_WINDOW_MS);
   return sql.begin(async (tx: Tx) => {
     const rows = await tx<EvalRow[]>`
-      select id, workspace_id, user_id, kind, category, group_key, page_id, read_at, archived_at, review_state from notifications
+      select id, workspace_id, user_id, kind, category, group_key, page_id, read_at, archived_at, review_state, params ->> 'channels' as only from notifications
       where delivery_state is null and created_at > ${iso(since)} ${o.ids ? tx`and id = any(${o.ids}::uuid[])` : tx``}
       order by created_at limit ${o.limit ?? 200} for update skip locked`;
     if (!rows.length) return 0;
@@ -193,7 +206,9 @@ export async function evaluateDelivery(sql: Sql, o: { ids?: string[]; now?: Date
         await tx`update notifications set delivery_state = 'skipped', push_state = 'none', email_state = 'none', push_after = null, email_due_at = null where id = ${r.id}`;
         continue;
       }
-      const choice = resolveChoices(pref.get(r.user_id)?.categories)[r.category ?? categoryOf(r.kind)];
+      const own = resolveChoices(pref.get(r.user_id)?.categories)[r.category ?? categoryOf(r.kind)];
+      const only = r.only === null ? null : r.only.split(",");
+      const choice = { push: own.push && (only?.includes("push") ?? true), email: own.email && (only?.includes("email") ?? true) };
       const s = setting.get(r.workspace_id);
       const push = planPush({ now, categoryPush: choice.push, hasDevice: hasDevice.has(r.user_id), canFold: canFold(r.group_key), appVisible: o.appVisible?.(r.user_id) ?? false });
       const email = planEmail({

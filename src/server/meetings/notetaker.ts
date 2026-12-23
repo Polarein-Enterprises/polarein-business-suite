@@ -6,15 +6,16 @@
  * a meeting someone already records in the browser only gets the bot's presence, never a second transcript.
  * Never logs transcript text.
  */
-import { and, eq, isNull, lte, sql } from "drizzle-orm";
-import { botConfigured, botConsentText, dueForDispatch, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
+import { and, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { labelFor, splitLong, wordCount } from "../../lib/meetings/transcript";
+import { botConfigured, botConsentText, dueForDispatch, LEAVE_FOR_MS, LOOKBACK_MS, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
-import { MeetingError, notify, requireMeeting, workspaceMeta } from "./core";
+import { MeetingError, notify, orgStaying, requireMeeting, workspaceMeta } from "./core";
 import { vexaBlocking, vexaTick } from "./vexa-manager";
 import { botAdapter, BotUnavailable, type BotLine } from "./notetaker-bot";
 import { appendTranscriptSegments, heartbeatMeeting, openRecording, providerFor, stopMeeting } from "./service";
 
-const { meetings, pages, recordings, meetingAttendees } = schema;
+const { meetings, pages, recordings, meetingAttendees, transcripts, transcriptSegments } = schema;
 type MeetingRow = typeof meetings.$inferSelect;
 
 const nowIso = () => new Date().toISOString();
@@ -53,14 +54,14 @@ export async function notetakerTick(now = new Date(), workspaceId?: string) {
     .select({ m: meetings })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
+    .where(and(eq(meetings.status, "scheduled"), eq(meetings.mode, "online"), sql`${meetings.joinUrl} is not null`, lte(meetings.heldAt, new Date(now.getTime() + 60_000)), sql`coalesce(${meetings.scheduledEnd}, ${meetings.heldAt} + interval '1 hour') > ${now.toISOString()}::timestamptz`, isNull(pages.deletedAt), orgStaying, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   for (const { m } of planned) {
     if (vexaBlocking()) break; // the stack is still starting: a join now would fail for good, so wait for the next tick
     if (!dueForDispatch(now, m, await settingsOf(m.workspaceId))) continue;
     if (await dispatch(m, (await settingsOf(m.workspaceId)).notetakerName, now)) out.dispatched++;
   }
   const active = await db
-    .select({ m: meetings, gone: pages.deletedAt })
+    .select({ m: meetings, gone: sql<boolean>`${pages.deletedAt} is not null or not ${orgStaying}` })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
     .where(and(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
@@ -102,6 +103,15 @@ async function fail(id: string, e: unknown, now: Date) {
   });
 }
 
+/** One last look before the bot is no longer followed (Stop, Remove): what was said since the last tick would be lost. */
+export async function lastLines(meetingId: string) {
+  const [m] = await db.select().from(meetings).where(and(eq(meetings.id, meetingId), orgStaying));
+  const nt = m && readNt(m.options);
+  if (!nt?.ref || !nt.capture || nt.state !== "in_call") return;
+  const poll = await botAdapter().poll(nt.ref, Math.max(0, (nt.cursorMs ?? 0) - LOOKBACK_MS), nt.name ?? "").catch(() => null);
+  if (poll) await ingest(m, nt, poll.lines);
+}
+
 /** Looks after one bot: its state, the meeting it belongs to, the lines it has heard. */
 async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) {
   const nt = readNt(m.options);
@@ -114,14 +124,25 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
   }
   const ref = nt.ref;
   const leave = async (state: NtState, error?: string) => {
-    await botAdapter().leave(ref).catch(() => undefined);
-    await mutate(m.id, (_c, cur) => (cur ? { ...cur, state, error, since: nowIso(), retryAt: undefined, attempts: state === "failed" ? MAX_AUTO_TRIES : cur.attempts } : undefined));
+    try {
+      await botAdapter().leave(ref);
+    } catch {
+      // Still in the call, as far as PBS knows: the state stays, so the next tick asks again.
+      if (!nt.leavingSince) return void (await mutate(m.id, (_c, cur) => (cur ? { ...cur, leavingSince: now.toISOString() } : undefined)));
+      if (now.getTime() - Date.parse(nt.leavingSince) < LEAVE_FOR_MS) return;
+      state = "failed";
+      error = "The notetaker may still be in the call: its service did not answer when PBS asked it to leave. Remove it in the call itself.";
+    }
+    await mutate(m.id, (_c, cur) => (cur ? { ...cur, state, error, since: nowIso(), retryAt: undefined, leavingSince: undefined, attempts: state === "failed" ? MAX_AUTO_TRIES : cur.attempts } : undefined));
   };
   // The meeting was cancelled, trashed or stopped by a person, or it ran long past its end without the bot being let in.
-  if (!live) return leave("left");
+  if (!live) {
+    if (!trashed) await lastLines(m.id);
+    return leave("left");
+  }
   if (nt.state !== "in_call" && overdue(now, m)) return leave("failed", "The meeting ended before the notetaker was let in.");
 
-  const poll = await botAdapter().poll(ref, nt.cursorMs ?? 0, nt.name ?? name).catch(() => null);
+  const poll = await botAdapter().poll(ref, Math.max(0, (nt.cursorMs ?? 0) - LOOKBACK_MS), nt.name ?? name).catch(() => null);
   if (!poll) return; // the service is busy; the next tick asks again
   const { bot, lines } = poll;
 
@@ -185,7 +206,7 @@ async function enterCall(m: MeetingRow, nt: Nt, now: Date): Promise<Nt> {
 /**
  * Saves the bot's confirmed lines on the "tab" channel (everyone else in the call), speakers named after the call's
  * own display names: a name that matches an attendee names that attendee's label, others become outside attendees.
- * Idempotent: the transcript ignores a line it already has (same recording, channel and start).
+ * The same lines come again and again: one already stored is left alone, one the service has since corrected replaces it.
  */
 export async function ingest(m: Pick<MeetingRow, "id" | "ownerUserId" | "workspaceId">, nt: Nt, lines: BotLine[]) {
   if (!nt.capture || !lines.length) return;
@@ -193,9 +214,60 @@ export async function ingest(m: Pick<MeetingRow, "id" | "ownerUserId" | "workspa
   if (!rec) return;
   const speakers = { ...(nt.speakers ?? {}) };
   for (const name of new Set(lines.map((l) => l.speaker).filter(Boolean))) if (!speakers[name]) speakers[name] = await labelSpeaker(m, name, `speaker_${Object.keys(speakers).length + 1}`);
-  await appendTranscriptSegments(m.id, rec.id, "tab", lines.map((l) => ({ startMs: l.startMs, endMs: Math.max(l.endMs, l.startMs + 1), text: l.text, speaker: l.speaker ? speakers[l.speaker] : undefined, language: l.language })), "live", { mode: "online", offsetMs: nt.offsetMs ?? 0 });
+  const offsetMs = nt.offsetMs ?? 0;
+  const fresh = await unstored(m.id, rec.id, offsetMs, lines.map((l) => ({ startMs: Math.round(l.startMs), endMs: Math.round(Math.max(l.endMs, l.startMs + 1)), text: l.text.trim(), speaker: l.speaker ? speakers[l.speaker] : undefined, language: l.language })));
+  if (fresh.length) await appendTranscriptSegments(m.id, rec.id, "tab", fresh, "live", { mode: "online", offsetMs });
   const cursorMs = Math.max(nt.cursorMs ?? 0, ...lines.map((l) => l.startMs));
   await mutate(m.id, (_c, cur) => (cur ? { ...cur, speakers, cursorMs } : undefined));
+}
+
+type Line = { startMs: number; endMs: number; text: string; speaker?: string; language?: string };
+/** Two people can start in the same millisecond, and one start holds one line: the later one is moved by up to this much. */
+const NUDGE_MS = 9;
+
+/** The lines to add. A stored line that was corrected is taken out first; its new text is among them. */
+async function unstored(meetingId: string, recordingId: string, offsetMs: number, lines: Line[]): Promise<Line[]> {
+  const [t] = await db.select({ id: transcripts.id }).from(transcripts).where(eq(transcripts.meetingId, meetingId));
+  if (!t) return [];
+  const from = offsetMs + Math.min(...lines.map((l) => l.startMs));
+  const stored = await db.select().from(transcriptSegments).where(and(eq(transcriptSegments.recordingId, recordingId), eq(transcriptSegments.channel, "tab"), gte(transcriptSegments.startMs, from))).orderBy(transcriptSegments.startMs);
+  const claimed = new Set<string>();
+  const taken = new Set(stored.map((r) => r.startMs));
+  const stale: typeof stored = [];
+  const out: Line[] = [];
+  const nobody = labelFor("tab", "online", undefined);
+  for (const l of lines) {
+    const label = labelFor("tab", "online", l.speaker);
+    const pieces = splitLong({ ...l }).map((p) => p.text.slice(0, 4000));
+    const near = stored.filter((r) => !claimed.has(r.id) && r.startMs - offsetMs - l.startMs >= 0 && r.startMs - offsetMs - l.startMs <= NUDGE_MS);
+    // The same person's line, or (the service names a speaker late) an unnamed one or the same words.
+    const first = near.find((r) => r.speakerLabel === label) ?? near.find((r) => r.speakerLabel === nobody || label === nobody || r.text === pieces[0]);
+    if (!first) {
+      let startMs = l.startMs;
+      while (taken.has(startMs + offsetMs)) startMs++;
+      taken.add(startMs + offsetMs);
+      out.push({ ...l, startMs, endMs: Math.max(l.endMs, startMs + 1) });
+      continue;
+    }
+    // A long line was stored as several rows, each starting where the one before it ends.
+    const chain = [first];
+    for (let next; (pieces.length > 1 || chain.at(-1)!.text.length > 200) && (next = stored.find((r) => r.speakerLabel === first.speakerLabel && !chain.includes(r) && r.startMs === chain.at(-1)!.endMs)); ) chain.push(next);
+    chain.forEach((r) => claimed.add(r.id));
+    const who = label === nobody ? first.speakerLabel : label;
+    const same = who === first.speakerLabel && chain.map((r) => r.text).join(" ") === pieces.join(" ");
+    if (same || chain.some((r) => r.editedBy)) continue; // a person's own correction stays
+    stale.push(...chain);
+    out.push({ ...l, startMs: first.startMs - offsetMs, endMs: Math.max(l.endMs, first.startMs - offsetMs + 1), speaker: who === nobody ? undefined : who });
+  }
+  if (stale.length)
+    await db.transaction(async (tx) => {
+      await tx.delete(transcriptSegments).where(inArray(transcriptSegments.id, stale.map((r) => r.id)));
+      await tx
+        .update(transcripts)
+        .set({ segmentCount: sql`${transcripts.segmentCount} - ${stale.length}`, wordCount: sql`${transcripts.wordCount} - ${stale.reduce((n, r) => n + wordCount(r.text), 0)}` })
+        .where(eq(transcripts.id, t.id));
+    });
+  return out;
 }
 
 /** Gives a call speaker a transcript label and an attendee to carry it (an existing one with that name, else a new outside one). */
@@ -228,6 +300,7 @@ export async function setMeetingNotetaker(user: Parameters<typeof requireMeeting
 async function leaveNow(m: MeetingRow) {
   const nt = readNt(m.options);
   if (!nt?.ref || !["requested", "lobby", "in_call"].includes(nt.state)) return;
+  await lastLines(m.id);
   try {
     await botAdapter().leave(nt.ref);
   } catch {

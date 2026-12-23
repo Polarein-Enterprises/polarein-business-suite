@@ -15,6 +15,12 @@ import { personMentions } from "../src/lib/mentions";
 export async function notifyMentions(sql: postgres.Sql, pageId: string, doc: Y.Doc) {
   const found = await clientSafe(sql, pageId, doc, personMentions(doc));
   if (!found.length) return 0;
+  // A meeting's page closed to someone (ended or partial share) sends them no line of it.
+  const [meeting] = await sql`select 1 from pages where id = ${pageId} and kind = 'meeting'`;
+  if (meeting) {
+    const { meetingPageLevel } = await import("../src/server/meetings/core");
+    for (const m of found) if (/^[0-9a-f-]{36}$/.test(m.userId) && (await meetingPageLevel(m.userId, pageId)) === null) m.text = "";
+  }
   // detail: the block to open at and the line around the mention (the Inbox snippet).
   const rows = found.map((m) => ({ uid: m.userId, mid: m.mentionId, by: m.by, kind: m.inComment ? "comment_mention" : "mention", detail: { ...(m.blockId ? { blockId: m.blockId } : {}), ...(m.text ? { message: m.text } : {}) } }));
   const res = await sql`
@@ -66,7 +72,7 @@ async function clientSafe(sql: postgres.Sql, pageId: string, doc: Y.Doc, found: 
     (await sql<{ id: string }[]>`
       select u.id::text as id from users u where u.id::text = any(${who}) and exists (
         select 1 from page_shares s where s.page_id = ${pageId} and (s.expires_at is null or s.expires_at > now())
-          and (s.user_id = u.id or s.team_id in (select tm.team_id from team_members tm where tm.user_id = u.id)))`).map((r) => r.id),
+          and (s.user_id = u.id or s.team_id in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id and t.kind = 'clients' where tm.user_id = u.id)))`).map((r) => r.id),
   );
   return found.filter((m) => {
     if (!clients.has(m.userId)) return true;

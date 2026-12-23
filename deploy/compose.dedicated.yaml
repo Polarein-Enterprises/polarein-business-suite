@@ -30,7 +30,13 @@ x-env: &env
   WHISPER_MODEL: /models/faster-whisper/large-v3-turbo
   WHISPER_BIN: ""
   WHISPER_SERVER_URL: ""
+  # Speaker separation, voice profiles and pause detection. "polarein speech-models" puts these files there.
+  SHERPA_SEGMENTATION_MODEL: /models/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx
+  SHERPA_EMBEDDING_MODEL: /models/diarization/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
+  SHERPA_DIARIZE_MODEL: /models/diarization/wespeaker_en_voxceleb_resnet34_LM.onnx # who spoke (the model above stays for voice profiles)
+  SHERPA_VAD_MODEL: /models/vad/silero_vad.onnx
   PBS_STT_FAKE: "0"
+  PBS_RLS: ${PBS_RLS:-0} # 1: the database itself separates organisations (docs/general/DATABASE-SEPARATION.md)
 
 services:
   db:
@@ -58,11 +64,25 @@ services:
         NEXT_PUBLIC_COLLAB_URL: wss://${PBS_DOMAIN:?set PBS_DOMAIN in .env}/collab
         NEXT_PUBLIC_REALTIME_URL: wss://${PBS_DOMAIN:?set PBS_DOMAIN in .env}
     command: ["pnpm", "exec", "next", "start", "-p", "3100"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 120s
     environment: *env
 
   collab:
     <<: *app
     command: ["pnpm", "exec", "tsx", "server/collab.ts"]
+    # The speech engine runs in here, one at a time (about 3 GB with voice separation). install.sh sets this from the server's memory.
+    mem_limit: ${PBS_COLLAB_MEMORY:-4g}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1235/rt/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 120s
     environment:
       <<: *env
       COLLAB_HOST: 0.0.0.0

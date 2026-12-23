@@ -55,18 +55,23 @@ export type AudienceSummary = { clients: { company: string; count: number }[]; g
 export async function getPageAudienceSummary(user: CurrentUser, pageId: string): Promise<AudienceSummary | null> {
   if (isClient(user)) return null;
   await requirePage(user, pageId, "view");
+  return audienceOf(user.workspaceId, pageId);
+}
+
+/** The counting itself. No access check: callers check first. */
+async function audienceOf(workspaceId: string, pageId: string): Promise<AudienceSummary> {
   const [pageRows, viewRows, link] = await Promise.all([
-    db.select({ userId: pageShares.userId, teamId: pageShares.teamId }).from(pageShares).innerJoin(pages, eq(pages.id, pageShares.pageId)).where(and(eq(pageShares.pageId, pageId), eq(pages.workspaceId, user.workspaceId), shareLive())),
+    db.select({ userId: pageShares.userId, teamId: pageShares.teamId }).from(pageShares).innerJoin(pages, eq(pages.id, pageShares.pageId)).where(and(eq(pageShares.pageId, pageId), eq(pages.workspaceId, workspaceId), shareLive())),
     db
       .select({ userId: viewShares.userId, teamId: viewShares.teamId })
       .from(viewShares)
       .innerJoin(databaseViews, eq(databaseViews.id, viewShares.viewId))
-      .where(and(eq(viewShares.workspaceId, user.workspaceId), or(eq(databaseViews.hostPageId, pageId), eq(databaseViews.databasePageId, pageId)), or(isNull(viewShares.expiresAt), sql`${viewShares.expiresAt} > now()`))),
+      .where(and(eq(viewShares.workspaceId, workspaceId), or(eq(databaseViews.hostPageId, pageId), eq(databaseViews.databasePageId, pageId)), or(isNull(viewShares.expiresAt), sql`${viewShares.expiresAt} > now()`))),
     liveLinkLevel(pageId),
   ]);
   const rows = [...pageRows, ...viewRows];
   const teamIds = [...new Set(rows.map((r) => r.teamId).filter((x): x is string => !!x))];
-  const teamRows = teamIds.length ? await db.select({ id: teams.id, kind: teams.kind }).from(teams).where(and(inArray(teams.id, teamIds), eq(teams.workspaceId, user.workspaceId))) : [];
+  const teamRows = teamIds.length ? await db.select({ id: teams.id, kind: teams.kind }).from(teams).where(and(inArray(teams.id, teamIds), eq(teams.workspaceId, workspaceId))) : [];
   const clientTeams = teamRows.filter((t) => t.kind === "clients").map((t) => t.id);
   const viaTeam = clientTeams.length ? await db.select({ id: teamMembers.userId }).from(teamMembers).where(inArray(teamMembers.teamId, clientTeams)) : [];
   const ids = [...new Set([...rows.map((r) => r.userId).filter((x): x is string => !!x), ...viaTeam.map((m) => m.id)])];
@@ -74,12 +79,31 @@ export async function getPageAudienceSummary(user: CurrentUser, pageId: string):
     ? await db
         .select({ company: clientCompanies.name, n: sql<number>`count(distinct ${users.id})::int` })
         .from(users)
-        .leftJoin(clientCompanies, and(eq(clientCompanies.id, users.clientCompanyId), eq(clientCompanies.workspaceId, user.workspaceId)))
-        .where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.role, "guest"), eq(users.active, true), isNull(users.removedAt)))
+        .leftJoin(clientCompanies, and(eq(clientCompanies.id, users.clientCompanyId), eq(clientCompanies.workspaceId, workspaceId)))
+        .where(and(inArray(users.id, ids), eq(users.workspaceId, workspaceId), eq(users.role, "guest"), eq(users.active, true), isNull(users.removedAt)))
         .groupBy(clientCompanies.name)
         .orderBy(clientCompanies.name)
     : [];
   return { clients: clients.map((c) => ({ company: c.company ?? "No company", count: c.n })), groups: teamRows.filter((t) => t.kind === "members").length, publicLink: !!link };
+}
+
+/**
+ * 7.5 GW-13: before a file leaves the app for Drive. How many clients can see the page it is on (a row also counts its table's
+ * shares and shared views) and whether a public link is on. A number only, no names.
+ */
+export async function getMoveAudience(user: CurrentUser, pageId: string): Promise<{ clients: number; publicLink: boolean }> {
+  await requirePage(user, pageId, "view");
+  const [page] = await db.select({ parentId: pages.parentId }).from(pages).where(and(eq(pages.id, pageId), eq(pages.workspaceId, user.workspaceId)));
+  const [parent] = page?.parentId ? await db.select({ id: pages.id, kind: pages.kind }).from(pages).where(and(eq(pages.id, page.parentId), eq(pages.workspaceId, user.workspaceId))) : [];
+  const all = await Promise.all([pageId, ...(parent?.kind === "database" ? [parent.id] : [])].map((id) => audienceOf(user.workspaceId, id)));
+  // The larger of the two, not the sum: the same client is often on both.
+  return { clients: Math.max(...all.map((a) => a.clients.reduce((n, c) => n + c.count, 0))), publicLink: all.some((a) => a.publicLink) };
+}
+
+/** Refuses a move to Drive from a page clients can see unless the person ticked the box. The count is the server's own. */
+export async function requireClientsConfirmed(user: CurrentUser, pageId: string, confirmed?: boolean) {
+  const { clients } = await getMoveAudience(user, pageId);
+  if (clients && !confirmed) throw new AppError("VALIDATION", "Clients can see this page. Confirm that they won't be able to open this file, then move it.");
 }
 
 /**

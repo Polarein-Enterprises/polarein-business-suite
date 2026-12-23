@@ -11,7 +11,8 @@ import { createReactBlockSpec } from "@blocknote/react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useContext, useState } from "react";
-import { DirectoryContext } from "../blocks";
+import { DirectoryContext } from "../directory";
+import { useLivePage } from "../live-page";
 
 const linkShortcut = createExtension({
   key: "pbsLinkShortcut",
@@ -53,14 +54,14 @@ function PagePicker({ onPick, disabled }: { onPick: (id: string, title: string) 
 
 function LinkToPageView({ pageId, title, editable, onPick }: { pageId: string; title: string; editable: boolean; onPick: (id: string, title: string) => void }) {
   const t = useTranslations("editor.linkToPage");
-  const dir = useContext(DirectoryContext);
+  const page = useLivePage(pageId);
   if (!pageId && title) return <span className="pbs-link-to-page text-ink-3" contentEditable={false}>{title}</span>; // 7.6 AC-14: "Not shared with you" for a client
   if (!pageId) return <PagePicker onPick={onPick} disabled={!editable} />;
-  const page = dir?.pages.find((p) => p.id === pageId);
+  if (!page) return <span className="pbs-link-to-page text-ink-3" contentEditable={false}>{page === null ? t("cantOpen") : "…"}</span>;
   return (
     <Link href={`/p/${pageId}`} className="pbs-link-to-page" contentEditable={false} draggable={false}>
-      <span aria-hidden>{page?.iconEmoji ?? "📄"}</span>
-      <span>{page ? page.title || t("untitled") : title || t("cantOpen")}</span>
+      <span aria-hidden>{page.iconEmoji ?? "📄"}</span>
+      <span>{page.title || t("untitled")}</span>
     </Link>
   );
 }

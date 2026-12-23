@@ -7,11 +7,17 @@
  */
 import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
+
+// Who may open a task table is judged by src/server/pages.ts, the web app's: its "server-only" guard is stubbed here.
+const req = createRequire(`${process.cwd()}/src/server/x.ts`);
+const guard = req.resolve("server-only");
+req.cache[guard] = { id: guard, filename: guard, loaded: true, exports: {} } as never;
 
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
@@ -114,7 +120,7 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     delete process.env.ANTHROPIC_BASE_URL;
 
     // 3. Task tables: found by name (A), created on request (B, mapped), none (D), missing (C is detected but read-only for me).
-    assert.equal(await tasks.taskTableOf(A.id), null);
+    assert.equal(await tasks.taskTableOf(A.id, me), null);
     const tA = await tasks.createTasksTable(me, A.id);
     assert.equal(tA.title, "Tasks");
     assert.equal(tA.source, "mapped", "the owner's create also maps it");
@@ -122,11 +128,11 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     const tB = await tasks.createTasksTable(me, B.id);
     const tCid = (await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: C.id, kind: "database", title: "Tasks", position: "a0", createdBy: ownerC.id }).returning())[0].id;
     for (const [i, n] of ["Name", "Assignee", "Due"].entries()) await db.insert(databaseProps).values({ databasePageId: tCid, name: n, type: ["title", "person", "date"][i] as "title", position: `a${i}` });
-    assert.equal((await tasks.taskTableOf(C.id))?.source, "detected");
-    assert.equal(await tasks.taskTableOf(D.id), null);
+    assert.equal((await tasks.taskTableOf(C.id, me))?.source, "detected");
+    assert.equal(await tasks.taskTableOf(D.id, me), null);
     await assert.rejects(tasks.createTasksTable(guest, D.id), /can't add a table/);
     const salary = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: D.id, kind: "database", title: "Tasks salaries", position: "a0", createdBy: me.id, accessRestricted: true }).returning();
-    assert.equal(await tasks.taskTableOf(D.id), null, "a restricted table is never offered");
+    assert.equal(await tasks.taskTableOf(D.id, me), null, "a restricted table is never offered");
     void salary;
 
     // 4. Review suggests teams; the confirmer edits.
@@ -174,6 +180,11 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     const sentItems = await db.select().from(meetingActionItems).where(inArray(meetingActionItems.id, [i1.id, i2.id, items0[0].id]));
     assert.ok(sentItems.every((i) => i.status === "sent" && i.reviewStatus === "confirmed" && i.taskRowId));
     assert.equal((await db.select().from(pageOrigins).where(eq(pageOrigins.sourceId, meetingId))).length, 3);
+    // One notice per task: the 7.7 assignment loop must not announce the same person a second time, but they still follow the row.
+    const { assignmentTick } = await import("../../../server/notify-events");
+    await assignmentTick(db.$client);
+    assert.equal((await db.select().from(notifications).where(and(eq(notifications.userId, bob.id), eq(notifications.kind, "assignment")))).length, 0, "no second notice");
+    assert.equal((await db.execute(sql`select 1 from follows where user_id = ${bob.id} and page_id = ${setup.id} and reason = 'assigned'`)).length, 1);
 
     // 6. A team I can't edit: a suggestion, no row; the owner accepts it; an assignee outside a team is refused.
     const toC = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i3.id, teamspaceId: C.id }] });
@@ -197,7 +208,26 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     assert.match(noTable.results[0].error!, /no Tasks table/);
     const made = await tasks.confirmActionItems(me, meetingId, { items: [{ id: i4.id, teamspaceId: D.id, ownerUserId: null }], createTables: [D.id] });
     assert.equal(made.results[0].ok, true, "Create a Tasks table, then the task");
-    assert.equal((await tasks.taskTableOf(D.id))?.title, "Tasks");
+    assert.equal((await tasks.taskTableOf(D.id, me))?.title, "Tasks");
+
+    // 6b. "Send to tasks" makes the same task as Review: From meeting mark, priority, starting status, and only for an assignee who can open it.
+    const target = await sum.saveTaskTarget(me, { name: "ZZ A tasks", tableId: tA.tableId, fieldMap: { title: tA.fieldMap.title, owner: tA.fieldMap.owner, due: tA.fieldMap.due } });
+    const j1 = await add("Send the minutes", { ownerUserId: bob.id });
+    await db.update(meetingActionItems).set({ priority: "high" }).where(eq(meetingActionItems.id, j1.id));
+    const out = await add("Show the guest around", { ownerUserId: guest.id });
+    const stranger = await add("Audit the A accounts", { ownerUserId: ownerC.id });
+    await db.update(teamspaces).set({ visibility: "closed" }).where(eq(teamspaces.id, A.id));
+    const sent = await sum.sendActionItems(me, meetingId, [j1.id, out.id, stranger.id], target.id);
+    assert.deepEqual(sent.results.map((r) => r.ok), [true, false, false]);
+    assert.match(sent.results[1].error!, /can't open/);
+    assert.match(sent.results[2].error!, /can't open/);
+    const rowId = sent.results[0].rowId!;
+    assert.equal((await tasks.rowOrigin(rowId))?.meetingId, meetingId, "marked From meeting");
+    const [row] = await db.select().from(pages).where(eq(pages.id, rowId));
+    const propsA = await db.select().from(databaseProps).where(eq(databaseProps.databasePageId, tA.tableId));
+    assert.ok(row.props![tA.fieldMap.priority!], "priority set");
+    assert.ok(row.props![propsA.find((x) => x.type === "status")!.id], "starting status set");
+    await db.delete(pageOrigins).where(eq(pageOrigins.pageId, rowId));
 
     // 7. The strip: today's meeting rows only; saved views untouched.
     const spec = { type: "table", sorts: [{ propId: "x", dir: "asc" }] };
@@ -214,6 +244,59 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     assert.deepEqual((await db.select().from(databaseViews).where(eq(databaseViews.id, view.id)))[0].spec, spec, "sorts untouched");
     assert.equal((await tasks.rowOrigin(estimate.id))?.meetingId, meetingId);
     assert.equal(await tasks.rowOrigin(manualRow.id), null);
+  } finally {
+    const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
+    await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
+    await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspace_task_tables where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from teamspace_members where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspaces where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);
+    if (ids.length) await db.delete(users).where(inArray(users.id, ids));
+    await db.delete(workspaces).where(eq(workspaces.id, ws.id));
+  }
+});
+
+test("R33-3: a task table that is closed to someone isn't taken for a missing one", { skip, timeout: 60_000 }, async () => {
+  const { db, schema } = await import("../db");
+  const svc = await import("./service");
+  const tasks = await import("./tasks");
+  const { workspaces, users, pages, teamspaces, teamspaceMembers, teamspaceTaskTables, meetingActionItems } = schema;
+  const tag = `zz-r333-${Date.now()}`;
+  const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}` }).returning();
+  try {
+    const person = async (name: string, role: "admin" | "member") => (await db.insert(users).values({ workspaceId: ws.id, email: `${name}-${tag}@example.com`, name, role }).returning())[0]!;
+    const me = await person("member", "member");
+    const admin = await person("admin", "admin");
+    const other = await person("other", "member");
+    const [t] = await db.insert(teamspaces).values({ workspaceId: ws.id, name: `ZZ ${tag}`, createdBy: other.id }).returning();
+    for (const u of [me, admin, other]) await db.insert(teamspaceMembers).values({ teamspaceId: t!.id, userId: u.id, role: "member", sidebarPosition: "a0" });
+    // The chosen table sits under a restricted page that neither of them can open.
+    const [closed] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: t!.id, kind: "page", title: "ZZ closed", accessRestricted: true, position: "a0", createdBy: other.id }).returning();
+    const [chosen] = await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: t!.id, parentId: closed!.id, kind: "database", title: "Tasks", position: "a0", createdBy: other.id }).returning();
+    await db.insert(teamspaceTaskTables).values({ teamspaceId: t!.id, tableId: chosen!.id, fieldMap: { title: "title" }, setBy: other.id });
+    const unchanged = async () => {
+      assert.equal((await db.select().from(pages).where(and(eq(pages.teamspaceId, t!.id), eq(pages.kind, "database")))).length, 1, "no other table is made");
+      assert.equal((await db.select().from(teamspaceTaskTables).where(eq(teamspaceTaskTables.teamspaceId, t!.id)))[0]!.tableId, chosen!.id, "the choice stays");
+    };
+
+    const CLOSED = /This teamspace's task table isn't open to you/;
+    for (const who of [me, admin]) await assert.rejects(tasks.createTasksTable(who, t!.id), CLOSED);
+    await unchanged();
+    const { meetingId } = await svc.startMeeting(me, { title: "ZZ closed table", mode: "notes_only", language: "en", consent: true });
+    const [item] = await db.insert(meetingActionItems).values({ meetingId, source: "person", text: "ZZ do it", position: "a0" }).returning();
+    for (const createTables of [undefined, [t!.id]]) {
+      const r = await tasks.confirmActionItems(me, meetingId, { items: [{ id: item!.id, teamspaceId: t!.id }], createTables });
+      assert.equal(r.results[0]!.ok, false);
+      assert.match(r.results[0]!.error!, CLOSED);
+    }
+    await unchanged();
+    // The same without a chosen table: one named "Tasks" that they can't open.
+    await db.delete(teamspaceTaskTables).where(eq(teamspaceTaskTables.teamspaceId, t!.id));
+    await assert.rejects(tasks.createTasksTable(me, t!.id), CLOSED);
   } finally {
     const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);

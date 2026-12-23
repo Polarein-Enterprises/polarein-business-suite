@@ -11,7 +11,7 @@ import { IconPage } from "@/components/ui/icons";
 import { canEdit } from "@/lib/teamspace-roles";
 import { AppError, getTeamspaceOverview } from "@/server/pages";
 import { getReckonSync } from "@/server/reckon";
-import { getTableProgress } from "@/server/teamspace-progress";
+import { progressFor } from "@/server/teamspace-progress";
 import { TableSummary } from "@/components/teamspace/TableProgress";
 import { getCurrentUser } from "@/server/session";
 import { TeamspaceMeetings } from "@/components/meetings/list/TeamspaceMeetings";
@@ -40,10 +40,10 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
   const status = tw(`statuses.${ts.status}`);
   const editable = canEdit(members.find((m) => m.userId === me.id)?.role);
   // Progress source: a table in this teamspace, else Reckon, else the hand-entered % (src/server/teamspace-progress.ts).
-  const table = ts.progressTable ? await getTableProgress(ts.progressTable) : null;
+  const table = ts.progressTable ? await progressFor(me, ts.progressTable) : null;
   const reckon = !table && ts.reckonProject ? await getReckonSync(ts.reckonProject) : null;
   const modules = table?.ok ? table.progress.modules : reckon?.ok ? reckon.progress.milestones : null;
-  const [meetings, { timeZone }, taskTable] = await Promise.all([listMeetings(me, { teamspaceId: ts.id, limit: 10 }), workspaceMeta(me.workspaceId), taskTableOf(ts.id)]);
+  const [meetings, { timeZone }, taskTable] = await Promise.all([listMeetings(me, { teamspaceId: ts.id, limit: 10 }), workspaceMeta(me.workspaceId), taskTableOf(ts.id, me)]);
   const details: [string, string | null][] = [
     [t("project"), ts.project],
     [t("client"), ts.client],
@@ -124,7 +124,7 @@ export default async function TeamspacePage({ params }: { params: Promise<{ id: 
               <div className="flex flex-col pt-2">
                 <h3 className="pb-1 text-xs font-medium text-ink-3">{t("recent")}</h3>
                 {recent.map((p) => (
-                  <Link key={p.id} href={`/p/${p.id}`} className="-mx-2 flex h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+                  <Link key={p.id} href={`/p/${p.id}`} className="-mx-2 flex h-8 items-center gap-2 rounded-sm px-2 text-base text-ink-2 transition-colors hover:bg-hover hover:text-ink pointer-coarse:h-11">
                     <span className="w-4 shrink-0 text-center text-sm">{p.iconEmoji ?? <IconPage size={15} className="inline text-ink-3" />}</span>
                     <span className="min-w-0 flex-1 truncate">{p.title || t("untitled")}</span>
                     <span className="num shrink-0 text-sm text-ink-3">{when(p.lastEditedAt!)}</span>

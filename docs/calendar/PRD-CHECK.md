@@ -1,6 +1,6 @@
 # Calendar: PRD check (7.4, CA-1 to CA-14)
 
-Source: `docs/spec/7.4.md` (PRD), `docs/spec/7.4-build-plan.md` (plan), `docs/spec/7.4-decisions.md` (owner's answers, 21 Dec 2026). Checked against the code on branch `claude/hardening-7.3-7.4` at commit `c9bd347`, 21 Dec 2026.
+Source: `docs/spec/7.4.md` (PRD), `docs/spec/7.4-build-plan.md` (plan), `docs/spec/7.4-decisions.md` (owner's answers, 21 Dec 2026). Checked against the code on branch `claude/hardening-7.3-7.4` at commit `c9bd347`, 21 Dec 2026. Re-read 23 Dec 2026: every named source file exists; the CA-6 path was corrected. No behaviour was re-tested.
 
 Marks: **Done** (built, with tests against fakes or a browser check), **Partly** (built with a named gap), **Not built**.
 
@@ -13,12 +13,12 @@ Marks: **Done** (built, with tests against fakes or a browser check), **Partly**
 
 | ID | PRD item | Mark | Evidence |
 |---|---|---|---|
-| CA-1 | Google Calendar page: Day, Week, Month, Agenda, side panel, mini month, status line, Refresh, Settings menu, drawer, Reconnect banner | Done | Built: `CalendarPage.tsx`, `CalendarGrid.tsx`, `range.ts`; tests `range.db.test.ts`, `sync.db.test.ts`, `map-event.test.ts`. The in-table calendar view now uses the same grid (T14, `d869527`). Performance proven, see the note above (D13). Not seen on a real phone. |
+| CA-1 | Google Calendar page: Day, Week, Month, side panel, mini month, status line, Settings menu, drawer, Reconnect banner. The Agenda tab and the Refresh button were removed on purpose (Rohit's review, 21 Dec, `fccfd8f`; live updates replace Refresh) | Done | Built: `CalendarPage.tsx`, `CalendarGrid.tsx`, `range.ts`; tests `range.db.test.ts`, `sync.db.test.ts`, `map-event.test.ts`. The in-table calendar view now uses the same grid (T14, `d869527`). Performance proven, see the note above (D13). Not seen on a real phone. |
 | CA-2 | Table dates on the calendar: Add table, source list, colour, hide for me, Stop showing, Remove, broken-source detection | Done | `sources.ts`, `rows.ts`, `SourceList.tsx`, `AddSourceDialog.tsx`; test `sources.db.test.ts`. "Show on calendar" in the table menu. The alert for a broken source goes to its creator through the inbox (see open questions). |
 | CA-3 | Open a row, drag or resize it, Undo, CONFLICT, Change date | Done | `move-row.ts`, `RowDrawer.tsx`, `useRowDrag.ts`, `move.ts`; tests `move.test.ts`, `move-row.db.test.ts`. The Calendar page's table items drag through `useRowDrag` and share one Undo toast (`05c0f01`). The in-table view drags through the shared grid (`d869527`). |
 | CA-4 | Edit Google events: create, change, delete, guests, Meet, Find a time, repeat, working hours | Done | `events.ts`, `freebusy.ts`, `EventDialog.tsx`, `GuestsBox.tsx`, `WorkingHours.tsx`; tests `events.db.test.ts`, `slots.test.ts`, `repeat.test.ts`, `event-body.test.ts`. Always `sendUpdates=none`. Mail from the organiser's Gmail needs `gmail.send`, still open. "This and following" is not offered (PRD). |
 | CA-5 | Push table dates to a shared Google calendar (Admin only) | Done | `push.ts`, `push-calendars.ts`, `PushDialog.tsx`, `PushStatus.tsx`, `CalendarSettings.tsx`; test `push.db.test.ts`. Shared with `sendNotifications=false`. The push worker was not run in the QA pass. |
-| CA-6 | One-way push only: all-day, ranges, Google edits overwritten | Done | `push-payload.ts` with `push-payload.test.ts`; nightly check in `server/calendar-push.ts`, tested in `push.db.test.ts`. |
+| CA-6 | One-way push only: all-day, ranges, Google edits overwritten | Done | `push-payload.ts` with `push-payload.test.ts`; nightly check in `src/server/calendar/push.ts` (section "nightly check"), tested in `src/server/calendar/push.db.test.ts`. |
 | CA-7 | Sync within 5 minutes, both ways | Done against fakes | Inbound `latency.db.test.ts`; outbound `push-latency.db.test.ts`, with a fake clock, webhook off and on, and after a restart. Not timed against real Google. |
 | CA-8 | Saved view as a source | Done | `sources.ts`, `rows.ts`, "Use a saved view" tab in `AddSourceDialog.tsx`; test `sources.db.test.ts`. |
 | CA-9 | Choose which Google calendars to show | Done | `shown.ts`, `GoogleCalendarList.tsx`; test `shown.db.test.ts`. 25-calendar limit. |
@@ -60,7 +60,7 @@ Marks: **Done** (built, with tests against fakes or a browser check), **Partly**
 | Month: clicking a day number opens Day | Done | `CalendarGrid.tsx`. |
 | My day shows Join within 15 minutes of a Meet event | Done | `agenda.ts`, `MyDay.tsx`. |
 | Phone: Calendar under More, its own Today / Week agenda | Done | `PhoneAgenda.tsx`. |
-| One Refresh re-reads events and the calendar list | Done | `adfb2c3`. |
+| One Refresh re-reads events and the calendar list | Removed | Replaced by live updates (21 Dec review, `fccfd8f`). |
 | Side panel collapses below 1100 px | Done | `CalendarPage.tsx`, `CalendarHeader.tsx`. |
 | Delete with guests asks "Send cancellation / Don't send"; Send only when Gmail is connected | Done | `deleteEvent` in `events.ts`. |
 | PBS meetings one fixed teal with a video glyph | Done | `CalendarItem.tsx` (meetings always teal). |
@@ -76,7 +76,7 @@ Run on 21 Dec 2026 in a sandbox with a fake Google. Nothing called real Google, 
 
 **Passed:**
 - Step-1 checks at 375 px: one top bar, Working hours fits, drawer Edit, Delete and Open in Google work, plain text.
-- Desktop, member: all views, quick create, drag and Undo for events and rows, repeating This / All, keys N, C, J, K, second zone, settings, Refresh, ⌘K commands, My day, Team (the 11th person is refused).
+- Desktop, member: all views, quick create, drag and Undo for events and rows, repeating This / All, keys N, C, J, K, second zone, settings, ⌘K commands, My day, Team (the 11th person is refused).
 - Admin: created a shared calendar and started pushing work against the fake. The push worker itself was not run.
 - Guest: every calendar route redirects. No calendar entry in the nav, the More sheet or ⌘K.
 

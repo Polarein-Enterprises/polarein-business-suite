@@ -77,6 +77,7 @@ export type GEvent = {
   creator?: { email?: string; self?: boolean };
   recurrence?: string[];
   recurringEventId?: string;
+  originalStartTime?: GTime;
   iCalUID?: string;
   htmlLink?: string;
   hangoutLink?: string;

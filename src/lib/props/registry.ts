@@ -36,7 +36,7 @@ export type FDate = { start: string; end?: string; time: boolean };
 export type FPerson = { id: string; name: string; email?: string };
 /** What a formula sees for a cell (1B's FType): number, text, boolean, date, person, list, or null for empty. */
 export type FValue = number | string | boolean | FDate | FPerson | FValue[] | null;
-export type PropCtx = { people?: Map<string, { name: string; email?: string }>; now?: Date };
+export type PropCtx = { people?: Map<string, { name: string; email?: string }>; now?: Date; /** Created and edited times show in this zone: the viewer's own, else the workspace's. */ timeZone?: string; /** On screen only: relative dates read "Today" and "Tomorrow" by this zone's day. Left out for anything sent or stored, which keeps the date. */ relativeIn?: string };
 /** A file in a Files cell: one in the app (`url` is our file route or https) or one in Google Drive (`type: "drive"`, resolved per viewer through 7.5 resolveDriveLinks; no URL is stored). */
 export type AppFileValue = { name: string; url: string };
 export type DriveFileValue = { name: string; type: "drive"; linkId: string };
@@ -147,7 +147,7 @@ const dtf = (o: Intl.DateTimeFormatOptions) => {
   return f;
 };
 const asUtc = (s: string) => new Date(s.length === 10 ? `${s}T00:00:00Z` : `${s}:00Z`);
-function formatPoint(s: string, cfg: NonNullable<PropConfig["date"]>, now: Date): string {
+function formatPoint(s: string, cfg: NonNullable<PropConfig["date"]>, now: Date, relativeIn?: string): string {
   const d = asUtc(s);
   const [y, m, day] = s.slice(0, 10).split("-");
   let out: string;
@@ -165,7 +165,11 @@ function formatPoint(s: string, cfg: NonNullable<PropConfig["date"]>, now: Date)
       out = dtf({ month: "short", year: "numeric" }).format(d);
       break;
     case "relative": {
-      const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+      if (!relativeIn) {
+        out = dtf({ day: "numeric", month: "short", year: "numeric" }).format(d);
+        break;
+      }
+      const today = Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone: relativeIn }).format(now)); // en-CA: YYYY-MM-DD
       const diff = Math.round((Date.UTC(+y, +m - 1, +day) - today) / 86_400_000);
       out = Math.abs(diff) <= 7 ? new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(diff, "day") : dtf({ day: "numeric", month: "short", year: "numeric" }).format(d);
       out = out[0].toUpperCase() + out.slice(1);
@@ -177,22 +181,22 @@ function formatPoint(s: string, cfg: NonNullable<PropConfig["date"]>, now: Date)
   if (s.length > 10 && cfg.time !== "none") out += " " + dtf({ hour: "numeric", minute: "2-digit", hour12: cfg.time === "12h" }).format(d).toUpperCase();
   return out;
 }
-/** A date value as text in the column's format. "now" drives the relative format. */
-export function formatDate(v: unknown, cfg: Partial<NonNullable<PropConfig["date"]>> = {}, now = new Date()): string {
+/** A date value as text in the column's format. The relative words need `relativeIn` (PropCtx); "now" drives them. */
+export function formatDate(v: unknown, cfg: Partial<NonNullable<PropConfig["date"]>> = {}, now = new Date(), relativeIn?: string): string {
   const p = parseDate(v);
   if (!p) return "";
   const c = { ...DATE_DEFAULT, ...cfg };
-  return p.end ? `${formatPoint(p.start, c, now)} → ${formatPoint(p.end, c, now)}` : formatPoint(p.start, c, now);
+  return p.end ? `${formatPoint(p.start, c, now, relativeIn)} → ${formatPoint(p.end, c, now, relativeIn)}` : formatPoint(p.start, c, now, relativeIn);
 }
-/** created_time and edited_time: an ISO timestamp shown in the workspace time zone. */
-export function formatTimestamp(v: unknown, cfg: Partial<NonNullable<PropConfig["date"]>> = {}): string {
+/** created_time and edited_time: an ISO timestamp (a real instant) shown in `timeZone`. */
+export function formatTimestamp(v: unknown, cfg: Partial<NonNullable<PropConfig["date"]>> = {}, timeZone = TIME_ZONE, relativeIn?: string): string {
   if (typeof v !== "string" || Number.isNaN(Date.parse(v))) return "";
   const d = new Date(v);
   const c = { ...DATE_DEFAULT, ...cfg, time: cfg.time && cfg.time !== "none" ? cfg.time : "12h" };
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
-  return formatPoint(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`, c, new Date());
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
+  return formatPoint(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`, c, new Date(), relativeIn);
 }
-/** ponytail: one workspace time zone (PRD default); per-person zones come with settings (2B). */
+/** The default zone when a caller has none (the workspace default, 7.8). */
 export const TIME_ZONE = "Asia/Kolkata";
 
 /* ---------- registry ---------- */
@@ -391,7 +395,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     group: "basic",
     configSchema: z.object({ date: dateSchema.optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.string().refine((s) => parseDate(s) !== null),
-    text: (p, v, ctx) => formatDate(v, dateConfig(p), ctx?.now),
+    text: (p, v, ctx) => formatDate(v, dateConfig(p), ctx?.now, ctx?.relativeIn),
     compare: (_, a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0),
     ops: DATE_OPS,
     calcs: DATE_CALCS,
@@ -750,7 +754,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     configSchema: z.object({ date: dateSchema.optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.string(),
     read: meta("createdAt"),
-    text: (p, v) => formatTimestamp(v, p.config?.date),
+    text: (p, v, ctx) => formatTimestamp(v, p.config?.date, ctx?.timeZone, ctx?.relativeIn),
     ops: DATE_OPS,
     calcs: DATE_CALCS,
     toFormula: (_, v) => tsDate(v),
@@ -764,7 +768,7 @@ export const REGISTRY: Record<PropType, PropDef> = {
     configSchema: z.object({ date: dateSchema.optional() }) as z.ZodType<PropConfig>,
     valueSchema: z.string(),
     read: meta("editedAt"),
-    text: (p, v) => formatTimestamp(v, p.config?.date),
+    text: (p, v, ctx) => formatTimestamp(v, p.config?.date, ctx?.timeZone, ctx?.relativeIn),
     ops: DATE_OPS,
     calcs: DATE_CALCS,
     toFormula: (_, v) => tsDate(v),
@@ -833,7 +837,7 @@ function computedText(p: AnyProp, v: unknown, ctx?: PropCtx): string {
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
     if (typeof o.error === "string") return "";
-    if (typeof o.start === "string") return formatDate(joinDate(o.start, o.end as string | undefined), dateConfig(p), ctx?.now);
+    if (typeof o.start === "string") return formatDate(joinDate(o.start, o.end as string | undefined), dateConfig(p), ctx?.now, ctx?.relativeIn);
     if (typeof o.name === "string") return o.name;
     if (o.type === "rich") return toText(v as FValue1B); // formula style() runs
   }
@@ -898,14 +902,43 @@ export function remapIds(config: PropConfig, idMap: Map<string, string> | Record
   return walk(config) as PropConfig;
 }
 
+export type PersonRef = { id: string; name: string; email: string };
+
+/** The one person a piece of text names: their e-mail address, else their name when exactly one person has it. */
+export function matchPerson(text: string, people: PersonRef[]): string | null {
+  const t = text.trim().toLowerCase();
+  const byMail = people.filter((p) => p.email.toLowerCase() === t);
+  const hit = byMail.length ? byMail : people.filter((p) => p.name.trim().toLowerCase() === t);
+  return t && hit.length === 1 ? hit[0].id : null;
+}
+
+/** TB-13 "Convert formula to value": a formula's or rollup's current results, kept as values of the new type. */
+function freeze(prop: AnyProp, to: PropType, values: unknown[], ctx: { people?: PersonRef[] }): { options: PropOption[]; values: unknown[] } {
+  const shown = values.map((v) => computedText(prop, v) || null);
+  const out = convert({ ...prop, type: "text", options: [], config: {} } as AnyProp, to, shown, ctx);
+  const typed = values.map((v, i) => {
+    if (typeof v === "number" && (to === "number" || to === "duration")) return v;
+    if (typeof v === "boolean" && to === "checkbox") return v || null;
+    const o = v as { start?: unknown; end?: unknown } | null;
+    if (to === "date" && typeof o?.start === "string") return joinDate(o.start, o.end as string | undefined);
+    if (to === "person") {
+      const ids = [v].flat().map((x) => (x as { id?: string } | null)?.id).filter((id): id is string => Boolean(id && ctx.people?.some((p) => p.id === id)));
+      if (ids.length) return [...new Set(ids)];
+    }
+    return out.values[i];
+  });
+  return { options: out.options, values: typed };
+}
+
 /**
  * Converts a column to another type. Returns the new options and each row's new value (same order as `values`).
  * Text becomes numbers where it parses and is dropped where it doesn't; a select becomes a one-item multi-select;
  * text becomes select options by name. Computed and automatic types keep no values.
  */
-export function convert(prop: AnyProp, to: PropType, values: unknown[]): { options: PropOption[]; values: unknown[] } {
+export function convert(prop: AnyProp, to: PropType, values: unknown[], ctx: { people?: PersonRef[] } = {}): { options: PropOption[]; values: unknown[] } {
   const from = prop.type;
   if (from === to) return { options: prop.options, values };
+  if (from === "formula" || from === "rollup") return freeze(prop, to, values, ctx);
   const fromOpts = hasOptions(from);
   let options: PropOption[] = hasOptions(to) && fromOpts ? prop.options : to in STATE_OPTIONS ? defaultOptions(to) : [];
   const optionFor = (name: string) => {
@@ -953,8 +986,12 @@ export function convert(prop: AnyProp, to: PropType, values: unknown[]): { optio
           const ids = raw(v).split(",").map(optionFor).filter((x): x is string => Boolean(x));
           return ids.length ? [...new Set(ids)] : null;
         }
-      case "person":
-        return from === "person" ? v : null;
+      case "person": {
+        if (from === "person") return v;
+        // TB-13: by e-mail, then by name. One part that matches nobody, or more than one, leaves the whole cell unmatched.
+        const found = raw(v).split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).map((x) => matchPerson(x, ctx.people ?? []));
+        return found.length && found.every((x) => x !== null) ? [...new Set(found as string[])] : null;
+      }
       case "date": {
         const s = raw(v).trim();
         return parseDate(s) ? s : null;

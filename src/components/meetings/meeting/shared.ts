@@ -4,7 +4,7 @@ import { companyOf, speakerName } from "@/lib/meetings/transcript";
 import { formatDate, formatTime, type UserLocale } from "@/lib/format";
 
 export type View = MeetingView;
-export type Segment = { id: string; channel: string; speakerLabel: string; startMs: number; endMs: number; text: string; edited: boolean; isSuppressed: boolean; source: string };
+export type Segment = { id: string; channel: string; speakerLabel: string; startMs: number; endMs: number; text: string; edited: boolean; isSuppressed: boolean; source: string; original?: string | null };
 export type Gap = { id: string; channel: string; startMs: number; endMs: number; reason: string; status: string };
 export type Pause = { at_ms: number; wall_start: string; wall_end?: string };
 export type Person = { id: string; name: string };
@@ -30,7 +30,7 @@ export const OFFLINE = "Couldn't reach the server. Check your connection and try
 export async function act<T>(p: Promise<{ ok: true; data: T } | { ok: false; error: string }>, fail: (msg: string) => void): Promise<T | undefined> {
   try {
     const r = await p;
-    if (r.ok) return r.data;
+    if (r.ok) return r.data ?? (null as T); // many actions have no data: undefined is kept for failure
     fail(r.error);
   } catch {
     fail(OFFLINE);

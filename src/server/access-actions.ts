@@ -10,6 +10,8 @@ import { z } from "zod";
 import { atLeast, isClient, LEVELS, type Level } from "@/lib/access";
 import { canManageOrg } from "@/lib/org";
 import { db, schema } from "./db";
+import { homeUnder, rehome } from "./page-tree";
+import { lockRows } from "./table-engine";
 import { AppError, chainOf, pageAccess, requireSharer } from "./pages";
 import { hit } from "./rate-limit";
 import { grantableUsers } from "./share-policy";
@@ -71,10 +73,12 @@ export async function transferOwnership(pageId: string, toUserId: string) {
     if (next.role === "guest") throw new AppError("VALIDATION", "A guest can't own a page. Pick a member.");
     const prev = a.ownerId;
     await db.transaction(async (tx) => {
+      // Before the tree is read, so nothing can be added under the old owner meanwhile.
+      await lockRows(tx, user.workspaceId);
+      await homeUnder(tx, page.id, page);
       if (!page.teamspaceId) {
-        // The page and its live subpages (and rows) move to the new owner's My pages.
-        const tree = await tx.execute<{ id: string }>(sql`with recursive sub as (select id from pages where id = ${page.id} union all select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
-        await tx.update(pages).set({ ownerId: to }).where(and(inArray(pages.id, [...tree].map((r) => r.id)), isNull(pages.teamspaceId)));
+        // The page and its subpages (and rows) move to the new owner's My pages; a meeting among them stays its owner's.
+        await rehome(tx, { workspaceId: user.workspaceId, pageId: page.id, home: { ownerId: to } });
         await tx.delete(pageShares).where(and(eq(pageShares.pageId, page.id), eq(pageShares.userId, to)));
       } else {
         await tx.update(pages).set({ pageOwnerId: to }).where(eq(pages.id, page.id));

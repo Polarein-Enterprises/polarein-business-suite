@@ -4,16 +4,18 @@
  * (requireAdmin). A company with guests in it can't be deleted.
  * Every change writes an audit line in its own transaction. Emails are returned to owners and admins only.
  */
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db";
+import { accessNow, openPagesOf } from "./access-sql";
 import { writeAudit } from "./audit";
+import { listClientNav } from "./client-shell";
 import { plainName, runClient } from "./client-run";
 import { requireAdmin } from "./org-run";
 import { AppError } from "./pages";
 import type { CurrentUser } from "./session";
 
-const { clientCompanies, users } = schema;
+const { clientCompanies, databaseViews, pages, users, viewShares } = schema;
 const uuid = z.uuid();
 const name = plainName(80, "Give the company a name.");
 const GONE = "That company isn't available.";
@@ -103,5 +105,31 @@ export async function moveClient(userId: string, companyId: string | null) {
       await tx.update(users).set({ clientCompanyId: cid }).where(eq(users.id, id));
       await writeAudit(tx, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: label(user), action: "client.company.move", targetType: "user", targetId: id, targetLabel: who.name, detail: { from: who.from, to: cid } });
     });
+  });
+}
+
+/**
+ * 7.6 "What this client can see": every page, meeting and table view shared with them, directly or through their clients
+ * groups. The same rules a client is held to (openPagesOf, listClientNav), so it lists nothing they couldn't open.
+ */
+export async function getClientAccessReport(userId: string) {
+  return runClient(async () => {
+    const admin = await requireAdmin();
+    const [client] = await db.select().from(users).where(and(eq(users.id, uuid.parse(userId)), eq(users.workspaceId, admin.workspaceId), eq(users.role, "guest"), isNull(users.removedAt)));
+    if (!client) throw new AppError("NOT_FOUND", "That guest isn't available.");
+    const shared = await db.execute<{ id: string }>(sql`
+      select distinct s.page_id as id from page_shares s where s.user_id = ${client.id} or s.team_id in (select tm.team_id from team_members tm join teams t on t.id = tm.team_id and t.kind = 'clients' where tm.user_id = ${client.id})`);
+    const open = [...(await openPagesOf(db.$client, client.id, [...shared].map((r) => r.id)))];
+    const rows = open.length ? await db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, open)).orderBy(asc(pages.title)) : [];
+    const { views } = await listClientNav(client);
+    const tables = views.length
+      ? await db.select({ share: viewShares.id, table: databaseViews.databasePageId }).from(viewShares).innerJoin(databaseViews, eq(databaseViews.id, viewShares.viewId)).where(inArray(viewShares.id, views.map((v) => v.id)))
+      : [];
+    // An admin is told a share exists, never the title of something they can't open themselves.
+    const mine = async (id: string) => (await accessNow(db.$client, admin.id, id)).level !== null;
+    return {
+      pages: await Promise.all(rows.map(async (r) => ((await mine(r.id)) ? { id: r.id, title: r.title || "Untitled", private: false } : { id: r.id, title: "", private: true }))),
+      views: await Promise.all(views.map(async (v) => ((await mine(tables.find((x) => x.share === v.id)?.table ?? "")) ? { ...v, private: false } : { ...v, label: "", private: true }))),
+    };
   });
 }

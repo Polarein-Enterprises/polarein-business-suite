@@ -1,13 +1,12 @@
 /*
  * 7.7 SN-5: the live unread count. One Postgres LISTEN on `pbs_notify` per process (the payload is a user id, set by the
  * notify_changed trigger), fanned out in memory to that user's open streams. Never one DB connection per client.
- * `unreadCount` is the Inbox's own rule: unread, not archived, page not deleted, and for a client only pages they can still open.
+ * `unreadCount` is the Inbox's own rule: unread, not archived, only pages the person can still open (items on a trashed page stay, as in the list).
  */
 import postgres from "postgres";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { isClient } from "@/lib/access";
+import { and, eq, isNull, desc } from "drizzle-orm";
 import { db, schema } from "../db";
-import { pageLevels } from "../pages";
+import { COUNT_CAP, firstVisible } from "./visible";
 import type { CurrentUser } from "../session";
 
 type Fn = () => void;
@@ -68,20 +67,19 @@ export async function closeHub() {
   await h?.pg.end();
 }
 
+/** My unread items; COUNT_CAP stands for "that many or more" (shown as "99+"). Read newest first, a chunk at a time, until known. */
 export async function unreadCount(user: CurrentUser): Promise<number> {
   const n = schema.notifications;
-  const base = and(eq(n.userId, user.id), isNull(n.readAt), isNull(n.archivedAt), isNull(schema.pages.deletedAt));
-  if (!isClient(user)) {
-    const [r] = await db.select({ c: sql<number>`count(*)::int` }).from(n).leftJoin(schema.pages, eq(schema.pages.id, n.pageId)).where(base);
-    return r.c;
+  let count = 0;
+  for (let at = 0; ; at += 500) {
+    const rows = await db
+      .select({ id: n.id, pageId: n.pageId, kind: n.kind, detail: n.detail, params: n.params })
+      .from(n)
+      .where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(n.archivedAt)))
+      .orderBy(desc(n.createdAt), n.id)
+      .limit(500)
+      .offset(at);
+    count += (await firstVisible(user, rows, COUNT_CAP - count)).length;
+    if (count >= COUNT_CAP || rows.length < 500) return count;
   }
-  // 7.6: a client counts only items whose page they can still open (the same filter as listNotifications).
-  const rows = await db
-    .select({ pageId: n.pageId, parentId: schema.pages.parentId, teamspaceId: schema.pages.teamspaceId, ownerId: schema.pages.ownerId, kind: schema.pages.kind, accessRestricted: schema.pages.accessRestricted })
-    .from(n)
-    .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
-    .where(base);
-  const pg = rows.filter((r) => r.pageId && r.kind).map((r) => ({ id: r.pageId!, parentId: r.parentId, teamspaceId: r.teamspaceId, ownerId: r.ownerId, kind: r.kind!, accessRestricted: r.accessRestricted! }));
-  const levels = await pageLevels(user, [...new Map(pg.map((p) => [p.id, p])).values()]);
-  return rows.filter((r) => r.pageId && levels.get(r.pageId)).length;
 }

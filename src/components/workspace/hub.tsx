@@ -30,7 +30,8 @@ const pageGlyph = (emoji: string | null, kind?: string) => <Glyph emoji={emoji} 
 
 /* Header ------------------------------------------------------------------------------------------------ */
 
-export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & { toolbar?: ReactNode }) {
+/** `quickNote`: the quick-note widget is on the page, so the header has no "Capture" button of its own. */
+export function Greeting({ w, data, toolbar, quickNote }: Omit<Props<"greeting">, "set"> & { toolbar?: ReactNode; quickNote?: boolean }) {
   const f = useContext(FrameCtx);
   const router = useRouter();
   const mounted = useMounted();
@@ -84,17 +85,19 @@ export function Greeting({ w, data, toolbar }: Omit<Props<"greeting">, "set"> & 
             {t("newTable")}
           </Button>
           <Button size="md" variant="secondary" asChild>
-            <Link href="/meetings">
+            <Link href="/meetings?new=1">
               <IconMeetings size={14} />
               {t("startMeeting")}
             </Link>
           </Button>
-          <Button size="md" variant="secondary" asChild>
-            <Link href="/capture">
-              <IconPencil size={14} />
-              {t("capture")}
-            </Link>
-          </Button>
+          {quickNote ? null : (
+            <Button size="md" variant="secondary" asChild>
+              <Link href="/capture">
+                <IconPencil size={14} />
+                {t("capture")}
+              </Link>
+            </Button>
+          )}
           {error ? (
             <span role="alert" className="text-sm text-danger-ink">
               {error}
@@ -212,9 +215,6 @@ export function Meetings({ w, data }: Omit<Props<"meetings">, "set">) {
       ) : !list.length ? (
         <div className="flex flex-col items-start gap-2 py-3">
           <p className="text-sm text-ink-3">{tm("empty")}</p>
-          <Link href="/meetings" className="text-sm font-medium text-accent-text hover:underline hover:underline-offset-4">
-            {tm("open")}
-          </Link>
         </div>
       ) : (
         <ul>

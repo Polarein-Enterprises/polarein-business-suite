@@ -15,7 +15,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import type { DriveDisplay } from "@/lib/drive";
 import { HostPageContext } from "../components/ComponentBlock";
 
-type Props = { linkId: string; editable: boolean; display: DriveDisplay; height: number; onCopied: (fileId: string, name: string, exported: boolean) => void; onLink: (l: { linkId: string; card: { name: string } }) => void; onDisplay: (d: DriveDisplay) => void; onHeight: (h: number) => void };
+type Props = { linkId: string; editable: boolean; display: DriveDisplay; height: number; blockId: string; onLink: (l: { linkId: string; card: { name: string } }) => void; onDisplay: (d: DriveDisplay) => void; onHeight: (h: number) => void };
 
 /** The card, or (when asked, and only for a viewer whose card is open) a live preview or the image itself. */
 function Shown({ linkId, pageId, editable, display, height, onHeight }: Pick<Props, "linkId" | "editable" | "display" | "height" | "onHeight"> & { pageId: string | null }) {
@@ -23,12 +23,12 @@ function Shown({ linkId, pageId, editable, display, height, onHeight }: Pick<Pro
   const o = card?.state === "open" ? card.open : undefined;
   if (card && o && display !== "card") {
     if (o.previewKind === "image") return <DriveImage linkId={linkId} pageId={pageId} name={card.name} />;
-    if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} />;
+    if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} canEdit={editable} />;
   }
   return <DriveCardView linkId={linkId} pageId={pageId} canEdit={editable} className="flex-1" />;
 }
 
-function DriveFileView({ linkId, editable, display, height, onCopied, onLink, onDisplay, onHeight }: Props) {
+function DriveFileView({ linkId, editable, display, height, blockId, onLink, onDisplay, onHeight }: Props) {
   const t = useTranslations("editor.driveFile");
   const pageId = useContext(HostPageContext);
   const { card } = useDriveCard(linkId, pageId);
@@ -49,7 +49,7 @@ function DriveFileView({ linkId, editable, display, height, onCopied, onLink, on
               {display === "card" ? (isImage ? t("showImage") : t("showPreview")) : t("card")}
             </Button>
           ) : null}
-          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} exportKind={exportKind} className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onDone={(v) => onCopied(v.fileId, card?.name ?? "", !!exportKind)} /> : null}
+          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} size={card?.open?.sizeBytes} exportKind={exportKind} blockId={blockId} className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" /> : null}
           {picker ? (
             <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => setPicking(true)}>
               {t("change")}
@@ -77,12 +77,7 @@ export const driveFileBlock = createReactBlockSpec(
         editable={editor.isEditable}
         display={block.props.display}
         height={block.props.height}
-        onCopied={(fileId, name, exported) => {
-          const props = { url: `/api/files/${fileId}`, name };
-          // A binary file becomes the app file (same block id, so comments stay); an export lands under the card, which stays.
-          if (exported) editor.insertBlocks([{ type: "file", props } as never], block, "after");
-          else editor.updateBlock(block, { type: "file", props } as never);
-        }}
+        blockId={block.id}
         onLink={(l) => editor.updateBlock(block, { props: { linkId: l.linkId, name: l.card.name } })}
         onDisplay={(d) => editor.updateBlock(block, { props: { display: d } })}
         onHeight={(h) => editor.updateBlock(block, { props: { height: h } })}

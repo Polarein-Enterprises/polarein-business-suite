@@ -94,8 +94,8 @@ test("only Viewer and Commenter shares can end; an ended share isn't live", () =
   assert.equal(isLive({ expiresAt: null }), true);
   assert.equal(isLive({ expiresAt: new Date(Date.now() + 1000) }), true);
   assert.equal(isLive({ expiresAt: new Date(Date.now() - 1000) }), false);
-  assert.equal(expiryFor(null), null);
-  assert.equal(expiryFor("2030-05-06")!.getFullYear(), 2030);
+  assert.equal(expiryFor(null, "UTC"), null);
+  assert.equal(expiryFor("2030-05-06", "UTC")!.toISOString(), "2030-05-06T23:59:59.000Z");
 });
 
 test("a workspace-wide share is one more principal: it adds to what a person has, a closer share on a subpage replaces it", () => {

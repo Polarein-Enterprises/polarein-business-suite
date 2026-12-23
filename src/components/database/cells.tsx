@@ -1,6 +1,8 @@
 "use client";
 
 /* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
+import { rowAssigned } from "./ShareRowPrompt";
+import { useUserLocale } from "@/i18n/user-locale";
 import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import Link from "next/link";
@@ -8,12 +10,13 @@ import { useRouter } from "next/navigation";
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { uuid } from "@/lib/uuid";
 import type { PropOption, PropType } from "@/lib/props/types";
-import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, valueOf, type AnyProp, type AnyRow, type FileValue, isDriveFile } from "@/lib/props/registry";
+import { COLOR_VAR, dateConfig, isDurationValued, nextColor, TAG_BG, TAG_INK, numberFormatOf, REGISTRY, textOf, TIME_ZONE, valueOf, type AnyProp, type AnyRow, type FileValue, isDriveFile } from "@/lib/props/registry";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { formulaToLatex } from "@/lib/formula/latex";
 import type { FormulaAst } from "@/lib/formula";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
+import { say } from "@/lib/say";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { uploadFile } from "@/lib/upload-client";
 import {
@@ -61,6 +64,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import type { LibraryOption } from "@/server/workspace-options";
 import { safeHref } from "@/lib/safe-url";
 import { useCreatedText, useLibrary } from "./option-library";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 export type Person = { id: string; name: string };
 type Prop = AnyProp;
@@ -111,13 +115,14 @@ function DraftInput({
   value,
   onCommit,
   parse,
+  invalid,
   onDone,
   slashRow,
   slashProp,
   mention,
   className,
   ...rest
-}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string; /** Title and Text cells: "@" offers people. With the row's page and the field, a picked person is notified once the text is saved. */ mention?: { pageId?: string; field: string } } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; /** With `parse`: what to say about text it can't read. The text then stays in the field (Escape puts the saved value back); without it the saved value returns. */ invalid?: string; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string; /** Title and Text cells: "@" offers people. With the row's page and the field, a picked person is notified once the text is saved. */ mention?: { pageId?: string; field: string } } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const ref = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
   const [focused, setFocused] = useState(false);
@@ -127,12 +132,19 @@ function DraftInput({
     if (document.activeElement !== ref.current) setDraft(value);
   }, [value]);
   const slash = useSlash({ rowId: slashRow, propId: slashProp, readOnly: rest.readOnly, inputRef: ref, reset: () => setDraft(value) });
+  const unreadable = draft !== value && !!parse && !parse(draft);
+  /** False when the text stays in the field, unsaved. */
   const commit = () => {
-    if (draft === value) return;
-    if (parse && !parse(draft)) return setDraft(value);
+    if (draft === value) return true;
+    if (unreadable) {
+      if (!invalid) return setDraft(value), true;
+      say(invalid);
+      return false;
+    }
     onCommit(draft);
     const userIds = at.taken(draft);
     if (mention?.pageId && userIds.length) void notifyTextMentions({ pageId: mention.pageId, field: mention.field, userIds, text: draft }).catch(() => {});
+    return true;
   };
   const input = (
     <>
@@ -141,10 +153,14 @@ function DraftInput({
         value={draft}
         onChange={(e) => (slash.change(e.target.value, draft), at.change(e.target.value), setDraft(e.target.value))}
         onFocus={() => setFocused(true)}
-        onBlur={() => (setFocused(false), at.close(), commit(), onDone?.())}
+        onBlur={() => {
+          setFocused(false);
+          at.close();
+          if (commit()) onDone?.();
+        }}
         onKeyDown={(e) => {
           if (slash.key(e) || at.key(e)) return e.preventDefault();
-          if (e.key === "Enter") ref.current?.blur();
+          if (e.key === "Enter") unreadable && invalid ? (e.preventDefault(), say(invalid)) : ref.current?.blur();
           if (e.key === "Escape") {
             setDraft(value);
             requestAnimationFrame(() => ref.current?.blur());
@@ -153,6 +169,7 @@ function DraftInput({
         className={className ?? inputClass}
         {...rest}
         {...at.aria}
+        aria-invalid={(invalid && unreadable) || undefined}
         style={chips && !focused ? { ...rest.style, color: "transparent" } : rest.style}
       />
       {slash.menu}
@@ -222,6 +239,7 @@ export function NumberDisplay({ prop, value }: { prop: Prop; value: unknown }) {
 /** Number or duration: shows the formatted value, edits the raw one. */
 function NumberCell({ prop, value, label, onChange }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void }) {
   const [edit, setEdit] = useState(false);
+  const t = useTranslations("database.cells");
   const duration = prop.type === "duration";
   const n = typeof value === "number" ? value : null;
   if (edit)
@@ -235,6 +253,7 @@ function NumberCell({ prop, value, label, onChange }: { prop: Prop; value: unkno
         className={cx(inputClass, "num text-right")}
         value={n === null ? "" : duration ? formatDuration(n) : String(n)}
         parse={(v) => !v.trim() || (duration ? parseDuration(v) : parseNumber(v)) !== null}
+        invalid={duration ? t("badDuration") : undefined}
         onCommit={(v) => onChange(v.trim() ? (duration ? parseDuration(v) : parseNumber(v)) : null)}
         onDone={() => setEdit(false)}
       />
@@ -288,8 +307,11 @@ export const Cell = memo(function Cell({
       return <DateCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
     case "checkbox":
       return (
-        <span className="flex h-9 items-center px-2">
-          <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
+        <span className="flex h-9 items-center px-2 max-sm:h-11">
+          {/* Phones: the label makes the 16 px box a 44 px target. */}
+          <label className="grid place-items-center max-sm:-mx-3.5 max-sm:size-11">
+            <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
+          </label>
         </span>
       );
     case "select":
@@ -297,7 +319,7 @@ export const Cell = memo(function Cell({
     case "multi_select":
       return <OptionPicker prop={prop} value={value} onChange={onChange} onOptions={onOptions} label={label} />;
     case "person":
-      return <PersonPicker people={people} single={prop.config?.person?.limit === 1} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} label={label} />;
+      return <PersonPicker people={people} single={prop.config?.person?.limit === 1} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} label={label} rowId={row?.id} />;
     case "files":
       return <FilesCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
     case "relation":
@@ -413,6 +435,7 @@ function ErrorText({ title }: { title: string }) {
 
 /** A value shown read-only: computed and automatic types, and any type where editing isn't allowed. */
 export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknown; people: Person[] }) {
+  const { timeZone, firmTimeZone: relativeIn = TIME_ZONE } = useUserLocale(); // relative words go by the organisation's day
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
   if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <ErrorText title={err} />;
@@ -436,7 +459,7 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
         <input type="checkbox" disabled checked={value} aria-label={prop.name} className="size-4 accent-(--accent)" />
       </span>
     );
-  const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map }) : "";
+  const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map, timeZone, relativeIn }) : "";
   const numeric = typeof value === "number" || prop.type === "unique_id";
   return <span className={cx("flex h-9 min-w-0 items-center px-2 text-ink-2", numeric && "num justify-end")}><span className="truncate">{text}</span></span>;
 }
@@ -508,10 +531,11 @@ function PickChip({ name, onRemove, children }: { name: string; onRemove: () => 
 const pickItem = "flex min-h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-base text-ink-2 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:bg-hover focus-visible:text-ink focus-visible:outline-1 focus-visible:outline-(--accent-mark) disabled:opacity-45";
 
 function DateCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
+  const { timeZone, firmTimeZone: relativeIn = TIME_ZONE } = useUserLocale(); // relative words go by the organisation's day
   const [open, setOpen] = useState(false);
   const cfg = dateConfig(prop);
   return (
-    <Picker label={label} open={open} setOpen={setOpen} display={<span className="num truncate text-ink-2">{textOf(prop, value)}</span>}>
+    <Picker label={label} open={open} setOpen={setOpen} display={<span className="num truncate text-ink-2">{textOf(prop, value, { timeZone, relativeIn })}</span>}>
       <div className="p-1">
         {/* A picked day closes it, unless a time is still to set; a range closes once its end is picked. */}
         <DatePicker value={typeof value === "string" ? value : null} onChange={onChange} time={cfg.time !== "none"} range={cfg.range} onDone={() => cfg.time === "none" && setOpen(false)} />
@@ -536,6 +560,7 @@ const useGoogleConnected = () => {
 const NewGoogleFileDialog = lazy(() => import("@/components/drive/NewGoogleFileDialog").then((m) => ({ default: m.NewGoogleFileDialog })));
 
 function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void; rowId?: string }) {
+  const errText = useErrorText();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -560,7 +585,7 @@ function FilesCell({ prop, value, label, onChange, rowId }: { prop: Prop; value:
       for (const f of [...list].slice(0, Math.max(0, max - files.length))) added.push({ name: f.name.slice(0, 255), url: await uploadFile(f, rowId, { ask: true }) });
       onChange(max === 1 ? added.slice(-1) : [...files, ...added]);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     } finally {
       setBusy(false);
       if (input.current) input.current.value = "";
@@ -714,8 +739,13 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
   );
 }
 
-function PersonPicker({ people, value, onChange, label, single }: { people: Person[]; value: string[]; onChange: (v: unknown) => void; label: string; single?: boolean }) {
+function PersonPicker({ people, value, onChange, label, single, rowId }: { people: Person[]; value: string[]; onChange: (v: unknown) => void; label: string; single?: boolean; rowId?: string }) {
   const [open, setOpen] = useState(false);
+  const added = useRef(new Set<string>()); // TB-2 logic 9: asked about once, when the picker closes
+  const close = () => {
+    if (rowId) rowAssigned(rowId, [...added.current]);
+    added.current.clear();
+  };
   const [q, setQ] = useState("");
   const router = useRouter();
   const t = useTranslations("database.cells");
@@ -724,9 +754,12 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
   // Limit to one: a pick sets it and closes. Otherwise a pick adds a chip and the picker stays open for more.
   const pick = (id: string) => {
     const on = value.includes(id);
+    if (on) added.current.delete(id);
+    else added.current.add(id);
     if (single) {
       onChange(on ? null : [id]);
       setOpen(false);
+      close();
     } else onChange(on ? (value.length > 1 ? value.filter((x) => x !== id) : null) : [...value, id]);
     setQ("");
   };
@@ -734,7 +767,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
     <Picker
       label={label}
       open={open}
-      setOpen={(o) => (setOpen(o), setQ(""))}
+      setOpen={(o) => (setOpen(o), setQ(""), o || close())}
       display={
         <span className="flex min-w-0 items-center gap-2 text-ink-2">
           {value.map((id, i) => (

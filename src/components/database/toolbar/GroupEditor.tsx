@@ -22,7 +22,7 @@ export function GroupEditor({ props, group, subGroup, onChange, disabled }: { pr
     <RP.Root>
       <RP.Trigger asChild>
         <Button size="sm" variant="ghost" icon={<IconProjects size={14} />} disabled={disabled} className={cx(group && activeTrigger)}>
-          {name ? t("groupBy.buttonNamed", { name }) : t("groupBy.button")}
+          <span className="max-sm:sr-only">{name ? t("groupBy.buttonNamed", { name }) : t("groupBy.button")}</span>
         </Button>
       </RP.Trigger>
       <RP.Portal>

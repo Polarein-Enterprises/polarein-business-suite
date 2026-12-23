@@ -52,7 +52,7 @@ export async function searchObjects(
       where p.workspace_id = ${user.workspaceId} and p.deleted_at is null and p.kind in ('page', 'database', 'dashboard', 'meeting')
         and not (p.kind = 'database' and coalesce(p.props->>'inline', '') = 'true')
         and (${q === ""} or p.title ilike ${pattern})
-        ${exclude ? sql`and not exists (select 1 from row_links l where l.prop_id = ${exclude.propId} and l.from_row_id = ${exclude.rowId} and l.to_row_id = p.id)` : sql``}`);
+        ${exclude ? sql`and p.id <> ${exclude.rowId} and not exists (select 1 from row_links l where l.prop_id = ${exclude.propId} and l.from_row_id = ${exclude.rowId} and l.to_row_id = p.id)` : sql``}`);
   if (want.includes("teamspace") && ts.length)
     parts.push(sql`
       select 'teamspace' as kind, t.id::text as id, t.name as title, t.icon_emoji as icon, t.icon_url as icon_url, null as hint, t.created_at as at

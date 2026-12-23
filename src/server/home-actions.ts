@@ -6,6 +6,7 @@
 import { eq, sql } from "drizzle-orm";
 import { LAYOUT_KEY, readLayout } from "@/lib/home-layout";
 import { db, schema } from "./db";
+import { blankOutsiders } from "./outsiders";
 import { AppError } from "./pages";
 import { requireAdmin } from "./org-run";
 import { getCurrentUser } from "./session";
@@ -28,7 +29,8 @@ export async function saveHomeLayout(input: unknown): Promise<Saved> {
   const p = parse(input);
   if (!p.ok) return p;
   const user = await getCurrentUser();
-  await db.update(schema.users).set({ settings: put(schema.users.settings, p.json) }).where(eq(schema.users.id, user.id));
+  const json = await blankOutsiders(user.workspaceId, p.json);
+  await db.update(schema.users).set({ settings: put(schema.users.settings, json) }).where(eq(schema.users.id, user.id));
   return { ok: true };
 }
 
@@ -46,8 +48,9 @@ export async function saveWorkspaceHomeLayout(input: unknown): Promise<Saved> {
     if (e instanceof AppError) return { ok: false, error: e.message };
     throw e;
   }
+  const json = await blankOutsiders(user.workspaceId, p.json);
   await db.transaction(async (tx) => {
-    await tx.update(schema.workspaces).set({ settings: put(schema.workspaces.settings, p.json) }).where(eq(schema.workspaces.id, user.workspaceId));
+    await tx.update(schema.workspaces).set({ settings: put(schema.workspaces.settings, json) }).where(eq(schema.workspaces.id, user.workspaceId));
     await tx.insert(schema.auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, action: "workspace.home_layout", detail: { cleared: p.json === null } });
   });
   return { ok: true };

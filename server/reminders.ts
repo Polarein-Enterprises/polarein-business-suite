@@ -18,10 +18,14 @@ import * as Y from "yjs";
 import { translator } from "../src/i18n/translator";
 import { formatDate, formatDateTime, resolveUserLocale, type UserLocale } from "../src/lib/format";
 import { reminderMentions } from "../src/lib/mentions";
+import type { OrgRole } from "../src/lib/org";
 import { initialSent, notificationSource, propRemindAt } from "../src/lib/reminders";
 import { escapeHtml } from "../src/lib/send";
+import { hiddenPropIds } from "../src/server/hidden-props";
+import { canOpenNow } from "../src/server/notify/can-open";
 import { perLanguage } from "../src/server/recipient-words";
 import { open } from "../src/server/secret-box";
+import { smtpTransport } from "../src/server/smtp-host";
 
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
 const OVERLAP_MS = 10_000; // re-read docs stored around the last tick; every step is idempotent
@@ -61,7 +65,7 @@ export async function reminderTick(sql: postgres.Sql, since: Date) {
   await syncProps(sql);
   await meetingReminders(sql);
   const fired = await fire(sql);
-  if (fired.length) await email(sql, fired).catch((e) => console.error("[reminders] email", e));
+  if (fired.length) await sendReminderEmails(sql, fired).catch((e) => console.error("[reminders] email", e));
   return next;
 }
 
@@ -106,13 +110,24 @@ type Fired = { id: string; workspace_id: string; user_id: string; page_id: strin
 
 async function fire(sql: postgres.Sql): Promise<Fired[]> {
   return sql.begin(async (tx) => {
-    const due = await tx<{ id: string; workspace_id: string; user_id: string; page_id: string; source_id: string; remind_at: Date; title: string; props: Record<string, unknown> | null; prop_name: string | null }[]>`
+    const claimed = await tx<{ id: string; workspace_id: string; user_id: string; page_id: string; parent_id: string | null; source_id: string; remind_at: Date; title: string; props: Record<string, unknown> | null; prop_name: string | null }[]>`
       update reminders r set sent_at = now()
       from pages p
       where p.id = r.page_id and p.deleted_at is null
         and r.id in (select id from reminders where sent_at is null and remind_at <= now() for update skip locked)
-      returning r.id, r.workspace_id, r.user_id, r.page_id, r.source_id, r.remind_at, p.title, p.props,
+      returning r.id, r.workspace_id, r.user_id, r.page_id, p.parent_id, r.source_id, r.remind_at, p.title, p.props,
         (select name from database_props where id::text = substring(r.source_id from 6) and r.source_id like 'prop:%') as prop_name`;
+    // 7.6 AC-25: checked again when it falls due. One for a page the person lost, or a column since hidden from them,
+    // stays claimed (it never fires) and says nothing.
+    const due: typeof claimed[number][] = [];
+    for (const r of claimed) {
+      if (!(await canOpenNow(tx as unknown as postgres.Sql, r.user_id, r.page_id))) continue;
+      if (r.source_id.startsWith("prop:")) {
+        const [u] = await tx<{ role: OrgRole }[]>`select role from users where id = ${r.user_id}`;
+        if (!u || (await hiddenPropIds({ workspaceId: r.workspace_id, role: u.role }, r.parent_id ?? r.page_id)).has(r.source_id.slice(5))) continue;
+      }
+      due.push(r);
+    }
     if (!due.length) return [];
     // Chip reminders: the block's current text and id, from the stored body.
     const chipPages = [...new Set(due.filter((r) => !r.source_id.startsWith("prop:")).map((r) => r.page_id))];
@@ -152,7 +167,8 @@ async function fire(sql: postgres.Sql): Promise<Fired[]> {
 
 type EmailCfg = { mode?: string; smtp?: { host?: string; port?: number; secure?: boolean; user?: string; pass?: string; fromName?: string; fromAddress?: string } };
 
-async function email(sql: postgres.Sql, fired: Fired[]) {
+/** Exported for the tests. */
+export async function sendReminderEmails(sql: postgres.Sql, fired: Fired[]) {
   const wsIds = [...new Set(fired.map((f) => f.workspace_id))];
   const ws = await sql<{ id: string; email: EmailCfg | null }[]>`select id, settings -> 'email' as email from workspaces where id = any(${wsIds}::uuid[])`;
   const users = new Map(
@@ -172,9 +188,8 @@ async function email(sql: postgres.Sql, fired: Fired[]) {
     if (!ready) continue; // "Not set up": Inbox only
     let send: ((to: string, subject: string, text: string, html: string) => Promise<unknown>) | null = null;
     if (cfg.mode === "smtp" && s) {
-      const nodemailer = await import("nodemailer");
-      const t = nodemailer.createTransport({ host: s.host, port: s.port, secure: s.secure, requireTLS: !s.secure && s.port !== 25, auth: s.user ? { user: s.user, pass: s.pass ? open(s.pass) : "" } : undefined, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 });
-      send = (to, subject, text, html) => t.sendMail({ from: { name: s.fromName || "PBS", address: s.fromAddress! }, to, subject, text, html });
+      let t: ReturnType<typeof smtpTransport> | null = null;
+      send = async (to, subject, text, html) => (await (t ??= smtpTransport(s, s.user && s.pass ? open(s.pass) : ""))).sendMail({ from: { name: s.fromName || "PBS", address: s.fromAddress! }, to, subject, text, html });
     }
     for (const f of fired.filter((x) => x.workspace_id === w.id)) {
       const person = users.get(f.user_id);

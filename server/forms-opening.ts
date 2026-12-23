@@ -5,7 +5,7 @@
  * (FOR UPDATE SKIP LOCKED) and moves `opens_at` on (the next repeat, or cleared), so a form opens once even with
  * a restart or two processes; the notification is also keyed per form and opening time. In-app only, no email.
  * A tick after downtime opens a missed form late, once; a repeating one skips to its next future time.
- * ponytail: workspace time zone isn't read; repeats keep the India wall time (src/lib/forms.ts nextOpening).
+ * Repeats keep the wall time of the workspace's own time zone (Asia/Kolkata unless set).
  */
 import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
@@ -40,15 +40,16 @@ export async function openDueForms(sql: postgres.Sql, now = new Date(), only?: s
     return t;
   });
   return sql.begin(async (tx) => {
-    const due = await tx<{ id: string; opens_at: Date; opens_repeat: "daily" | "weekly" | "monthly" | null; name: string; database_page_id: string; chosen: string[]; token: string; workspace_id: string }[]>`
-      select f.id, f.opens_at, f.opens_repeat, f.name, f.database_page_id, f.chosen_user_ids as chosen, f.token, p.workspace_id
+    const due = await tx<{ id: string; opens_at: Date; opens_repeat: "daily" | "weekly" | "monthly" | null; name: string; database_page_id: string; chosen: string[]; token: string; workspace_id: string; time_zone: string | null }[]>`
+      select f.id, f.opens_at, f.opens_repeat, f.name, f.database_page_id, f.chosen_user_ids as chosen, f.token, p.workspace_id, w.settings ->> 'workspace.timezone' as time_zone
       from database_forms f join pages p on p.id = f.database_page_id and p.deleted_at is null
+      join workspaces w on w.id = p.workspace_id and w.deleted_at is null
       where f.deleted_at is null and f.opens_at is not null and f.opens_at <= ${now.toISOString()}::timestamptz
         and (${only ?? null}::text[] is null or f.id::text = any(${only ?? null}::text[]))
       for update of f skip locked`;
     for (const f of due) {
       const at = new Date(f.opens_at); // the driver may hand back text
-      const next = nextOpening(at, f.opens_repeat, now);
+      const next = nextOpening(at, f.opens_repeat, now, f.time_zone ?? undefined);
       await tx`
         update database_forms set status = 'open', enabled = true, opens_at = ${next ? next.toISOString() : null}::timestamptz, opens_repeat = ${next ? f.opens_repeat : null},
           submissions_count = case when ${next !== null} then 0 else submissions_count end, updated_at = now()

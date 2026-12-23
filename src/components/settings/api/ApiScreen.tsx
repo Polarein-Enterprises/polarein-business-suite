@@ -10,10 +10,12 @@ import { createApiToken, reassignApiToken, revokeApiToken, updateApiToken, listA
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, Input, selectClass } from "@/components/ui/Input";
+import { Field, Input, selectClass, Textarea } from "@/components/ui/Input";
 import { Switch } from "@/components/ui/Switch";
 import { IconCheck, IconCopy } from "@/components/ui/icons";
 import { apiPickerData, apiTokenActivity, saveApiSwitches } from "./api-screen-actions";
+import { errorText } from "@/lib/refusal";
+import { useCopy } from "@/lib/use-copy";
 
 type Tok = Omit<ApiTokenView, "expiresAt" | "lastUsedAt" | "revokedAt" | "createdAt"> & { expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null; createdAt: string };
 type Picker = Awaited<ReturnType<typeof apiPickerData>>;
@@ -24,9 +26,9 @@ const here = () => Intl.DateTimeFormat().resolvedOptions();
 /** An error's own words, else "Something went wrong". */
 function useErrorText() {
   const t = useTranslations("settings.api");
-  return (e: unknown) => (e instanceof Error && e.message ? e.message : t("somethingWentWrong"));
+  return (e: unknown) => errorText(e, t("somethingWentWrong"));
 }
-const daysLeft = (iso: string | null) => (iso ? Math.max(1, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000)) : 90);
+const EXPIRY_DAYS = [30, 90, 365];
 
 export function ApiScreen({ initial, apiEnabled, expiryDays }: { initial: Tok[]; apiEnabled: boolean; expiryDays: number }) {
   const t = useTranslations("settings.api");
@@ -133,7 +135,12 @@ function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok
   const [mode, setMode] = useState<"read" | "write">(edit?.mode ?? "read");
   const [sel, setSel] = useState(new Set(edit?.scopes.map((s) => `${s.type}:${s.id}`) ?? []));
   const [q, setQ] = useState("");
-  const [exp, setExp] = useState(String(edit ? daysLeft(edit.expiresAt) : defaultDays));
+  const loc = useUserLocale();
+  const [description, setDescription] = useState(edit?.description ?? "");
+  const [rate, setRate] = useState(String(edit?.rateLimitPerMin ?? 120));
+  // "keep": leave an edited token's end date as it is. The default may be a number outside the three choices.
+  const [exp, setExp] = useState(edit ? (edit.expiresAt ? "keep" : "never") : String(defaultDays));
+  const days = !edit && !EXPIRY_DAYS.includes(defaultDays) ? [...EXPIRY_DAYS, defaultDays].sort((a, b) => a - b) : EXPIRY_DAYS;
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
   const items = [...picker.spaces.map((s) => ({ key: `teamspace:${s.id}`, label: s.label, kind: t("teamspace") })), ...picker.tables.map((x) => ({ key: `table:${x.id}`, label: x.label, kind: t("table") }))].filter((i) => i.label.toLowerCase().includes(q.toLowerCase()));
@@ -142,10 +149,11 @@ function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok
   async function save() {
     setBusy(true); setErr(undefined);
     const scopes = [...sel].map((k) => { const [type, id] = k.split(":"); return { type: type as "table" | "teamspace", id }; });
-    const expiresInDays = Number(exp);
+    const expiresInDays = exp === "keep" ? undefined : exp === "never" ? null : Number(exp);
+    const fields = { name, description: description.trim() || null, mode, scopes, rateLimitPerMin: Number(rate), expiresInDays };
     try {
-      if (edit) { await updateApiToken(edit.id, { name, mode, scopes, expiresInDays }); onSaved(); }
-      else { const r = await createApiToken({ name, mode, scopes, rateLimitPerMin: 120, expiresInDays }); onSaved({ name, token: r.token }); }
+      if (edit) { await updateApiToken(edit.id, fields); onSaved(); }
+      else { const r = await createApiToken(fields); onSaved({ name, token: r.token }); }
     } catch (e) { setErr(msg(e)); setBusy(false); }
   }
   return (
@@ -153,8 +161,18 @@ function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok
       footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" disabled={busy || !name.trim()} onClick={save}>{edit ? t("save") : t("create")}</Button></>}>
       {err ? <p role="alert" className="text-sm text-danger-ink">{err}</p> : null}
       <Field label={t("name")}>{(p) => <Input {...p} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
+      <Field label={t("description")}>{(p) => <Textarea {...p} rows={2} value={description} maxLength={280} onChange={(e) => setDescription(e.target.value)} />}</Field>
       <Field label={t("mode")}>{(p) => <select {...p} value={mode} onChange={(e) => setMode(e.target.value as "read" | "write")} className={selectClass}><option value="read">{t("read")}</option><option value="write">{t("readAndWrite")}</option></select>}</Field>
-      <Field label={t("expiresInDays")}>{(p) => <Input {...p} type="number" min={1} max={365} value={exp} onChange={(e) => setExp(e.target.value)} />}</Field>
+      <Field label={t("expires")}>
+        {(p) => (
+          <select {...p} value={exp} onChange={(e) => setExp(e.target.value)} className={selectClass}>
+            {edit?.expiresAt ? <option value="keep">{t("keepExpiry", { date: formatDate(edit.expiresAt, loc, here(), { dateStyle: "medium" }) })}</option> : null}
+            {days.map((d) => <option key={d} value={d}>{t("expiryIn", { days: d })}</option>)}
+            <option value="never">{t("never")}</option>
+          </select>
+        )}
+      </Field>
+      <Field label={t("rateLimit")}>{(p) => <Input {...p} type="number" inputMode="numeric" min={10} max={600} value={rate} onChange={(e) => setRate(e.target.value)} />}</Field>
       <div className="flex flex-col gap-1.5">
         <span className="text-sm font-medium text-ink-2">{t("reachesPicked", { count: sel.size })}</span>
         <Input type="search" aria-label={t("searchTablesAndTeamspaces")} placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -170,13 +188,14 @@ function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok
 }
 
 function SecretDialog({ name, token, onClose }: { name: string; token: string; onClose: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("settings.api");
   const [copied, setCopied] = useState(false);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={t("nameCreated", { name })} footer={<Button variant="primary" onClick={onClose}>{t("done")}</Button>}>
       <div className="flex items-center gap-2">
         <code data-testid="api-secret" className="min-w-0 flex-1 rounded-sm bg-hover p-2 text-xs break-all text-ink">{token}</code>
-        <Button aria-label={t("copyToken")} className="max-sm:h-11" onClick={async () => { await navigator.clipboard?.writeText(token); setCopied(true); }}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</Button>
+        <Button aria-label={t("copyToken")} className="max-sm:h-11" onClick={async () => { if (await copy(token)) setCopied(true); }}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</Button>
       </div>
       <p className="text-sm font-medium text-ink">{t("copyItNowIt")}</p>
     </Dialog>

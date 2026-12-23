@@ -6,7 +6,7 @@
  */
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState, useTransition } from "react";
-import { listTableVersions, previewTableVersion, restoreTableVersion, saveTableVersion } from "@/server/table-version-actions";
+import { listTableVersions, previewTableVersion, restoreDeletedField, restoreTableVersion, saveTableVersion } from "@/server/table-version-actions";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
@@ -55,12 +55,22 @@ export function TableHistoryPanel({ tableId, open, onOpenChange, locked, onResto
       setError("");
       await load(r.data);
     });
+  const field = versions?.find((v) => v.id === selected)?.field;
+  const restoreField = () =>
+    start(async () => {
+      const r = await restoreDeletedField(selected!);
+      if (!r.ok) return setError(r.error);
+      onOpenChange(false);
+      onRestored?.();
+    });
   const restore = () =>
     start(async () => {
       const r = await restoreTableVersion(selected!);
       if (!r.ok) return setError(r.error);
-      onOpenChange(false);
       onRestored?.();
+      // Stays open to say what was not put back.
+      if (r.data.left) return setError(t("leftElsewhere", { count: r.data.left }));
+      onOpenChange(false);
     });
 
   return (
@@ -83,6 +93,11 @@ export function TableHistoryPanel({ tableId, open, onOpenChange, locked, onResto
           <Button variant="secondary" disabled={pending} onClick={save}>
             {t("save")}
           </Button>
+          {field ? (
+            <Button variant="secondary" disabled={pending || locked} onClick={restoreField} title={locked ? t("unlockFirst") : undefined}>
+              {t("restoreField", { name: field })}
+            </Button>
+          ) : null}
           <Button variant="primary" disabled={!selected || pending || locked} onClick={restore} title={locked ? t("unlockFirst") : undefined}>
             {pending ? t("working") : t("restore")}
           </Button>

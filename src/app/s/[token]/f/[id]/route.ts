@@ -6,6 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { contentDisposition, isInline } from "@/lib/files";
 import { db, schema } from "@/server/db";
+import { setWorkspace } from "@/server/db/tenant";
 import { openFile } from "@/server/files";
 import { ipAllowed, linkAllowed, liveLink } from "@/server/public-share";
 
@@ -16,6 +17,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/s/[token]/f/[id
   if (!(await ipAllowed("file"))) return notFound();
   const link = await liveLink(null, /^[A-Za-z0-9_-]{16,64}$/.test(token) ? token : "");
   if (!link || !z.uuid().safeParse(id).success || !(await linkAllowed(link.id, "file"))) return notFound();
+  setWorkspace(link.workspaceId);
   const [file] = await db.select().from(schema.files).where(and(eq(schema.files.id, id), eq(schema.files.pageId, link.pageId)));
   if (file?.storage === "drive") return notFound(); // a public link has no signed-in Google token: never Drive bytes (7.5)
   const stored = file ? await openFile(file.storageKey) : null;

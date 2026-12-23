@@ -9,6 +9,7 @@
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { SUBJECT_NOTICE_KINDS } from "@/lib/inbox";
 import { db, schema } from "@/server/db";
+import { visibleNotices } from "@/server/notify/visible";
 import { getCurrentUser } from "@/server/session";
 
 export async function GET(request: Request) {
@@ -18,12 +19,12 @@ export async function GET(request: Request) {
   if (Number.isNaN(after.getTime())) return Response.json({ now: now.toISOString(), items: [] }, { headers: { "cache-control": "no-store" } });
   const n = schema.notifications;
   const rows = await db
-    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, detail: n.detail, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, actorName: schema.users.name })
+    .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, detail: n.detail, params: n.params, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, actorName: schema.users.name })
     .from(n)
     .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
-    .where(and(eq(n.userId, user.id), inArray(n.kind, ["show", "sent_to_you", "reminder", ...SUBJECT_NOTICE_KINDS]), isNull(n.readAt), gt(n.createdAt, after), isNull(schema.pages.deletedAt)))
+    .where(and(eq(n.userId, user.id), inArray(n.kind, ["show", "sent_to_you", "form", "reminder", ...SUBJECT_NOTICE_KINDS]), isNull(n.readAt), gt(n.createdAt, after), isNull(schema.pages.deletedAt)))
     .orderBy(desc(n.createdAt))
     .limit(5);
-  return Response.json({ now: now.toISOString(), items: rows }, { headers: { "cache-control": "no-store" } });
+  return Response.json({ now: now.toISOString(), items: (await visibleNotices(user, rows)).map(({ params, ...r }) => (r.kind === "form" ? { ...r, params } : r)) }, { headers: { "cache-control": "no-store" } });
 }

@@ -25,7 +25,7 @@ import type { ClientNav } from "@/server/client-shell";
 import { ClientNavList } from "./ClientNavList";
 import { ClientShellContext } from "./ClientContext";
 /** 7.6 AC-14: a client's sidebar carries `client` (their shares); every other person's does not. */
-type Sidebar = MemberSidebar & { client?: ClientNav };
+type Sidebar = Omit<MemberSidebar, "people"> & { client?: ClientNav };
 import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog, Sheet } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Input";
@@ -64,6 +64,7 @@ import { PageMenuItems, type Prim } from "./RowMenus";
 import { ContextMenu as CM } from "radix-ui";
 import { menuClass } from "@/components/database/AddMenu";
 import { TrashDrop } from "./TrashDrop";
+import { ShareRowPrompt } from "@/components/database/ShareRowPrompt";
 import { AccountMenu } from "./AccountMenu";
 import { UnreadTitle } from "./UnreadTitle";
 import { InboxButton, MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
@@ -567,7 +568,7 @@ function ConnectGoogle({ mode }: { mode: "connect" | "reconnect" }) {
   const label = mode === "reconnect" ? t("reconnectGoogle") : t("connectGoogle");
   return (
     <Tooltip content={label} side="right">
-      <a href="/api/connections/google" onClick={(e) => { e.preventDefault(); window.location.href = googleConnectUrl({ returnTo: window.location.pathname + window.location.search }); }} className="sb-row max-[767px]:min-h-11">
+      <a href="/api/connections/google" onClick={(e) => { e.preventDefault(); window.location.href = googleConnectUrl({ returnTo: window.location.pathname + window.location.search }); }} className="sb-row max-[767px]:min-h-11" data-google-connect>
         <span className="sb-ico"><ServiceLogo id="google" size={20} decorative /></span>
         <span className="sb-label">{label}</span>
       </a>
@@ -679,7 +680,7 @@ function TopBar() {
       <IconButton id={MENU_ID} data-tour="sidebar" label={t("openMenu")} noTooltip icon={<IconMenu size={20} />} aria-expanded={drawer} aria-controls={SIDEBAR_ID} onClick={() => setDrawer(true)} className="size-11" />
       <p className="min-w-0 flex-1 truncate px-1 text-md font-semibold text-ink">
         {title || (
-          <Link href="/" aria-label={t("home")} className="inline-flex">
+          <Link href="/" aria-label={t("home")} className="inline-flex h-11 items-center">
             <Logo />
           </Link>
         )}
@@ -823,6 +824,7 @@ export function Shell({
       <CustomizeSidebar sections={sections} onChange={changeSections} />
       <CommandPalette />
       <UnreadTitle />
+      {sidebar.client ? null : <ShareRowPrompt />}
       </DndProvider>
     </TreeProvider>
     </ClientShellContext.Provider>

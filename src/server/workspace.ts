@@ -3,9 +3,11 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, max, ne, notInArray, or, sql } from "drizzle-orm";
 import { BUILTIN_PAGE_TEMPLATES } from "@/lib/page-templates";
 import { db, schema } from "./db";
-import { emailFor, getSidebar, myTeamspaceIds, pageLevels } from "./pages";
+import { emailFor, myTeamspaceIds, pageLevels, sharedWithMe } from "./pages";
 import { createTeamspaceError, listsTeamspace } from "./teamspace-access";
-import { notARow, realPage } from "./page-filters";
+import { visibleNotices } from "./notify/visible";
+import { unreadCount } from "./notify/stream";
+import { notARow, notARowIn, notInlineTable } from "./page-filters";
 import type { CurrentUser } from "./session";
 import { readRecent, RECENT_KEY } from "@/lib/sidebar-prefs";
 
@@ -34,11 +36,21 @@ export async function openable<T extends { id: string }>(user: CurrentUser, rows
   return rows.filter((r) => levels.get(r.id));
 }
 
+/** openable() for several lists at once: the chains they share are read and judged once. */
+async function openableLists<T extends Record<string, { id: string }[]>>(user: CurrentUser, lists: T): Promise<T> {
+  const all = new Map(Object.values(lists).flat().map((r) => [r.id, r]));
+  const open = new Set((await openable(user, [...all.values()])).map((r) => r.id));
+  return Object.fromEntries(Object.entries(lists).map(([k, rows]) => [k, rows.filter((r) => open.has(r.id))])) as T;
+}
+
+/** `realPage` for rows already known to be live and not table rows: asking that again per row triples the time. */
+const listed = and(ne(pages.kind, "synced"), notInlineTable)!;
+
 /** Everything the Workspace home (/) shows: counts, my teamspaces with their stats, recent pages, My pages, Favorites, people. */
 export async function getWorkspaceHome(user: CurrentUser) {
   const tsIds = await myTeamspaceIds(user);
   const live = and(isNull(pages.deletedAt), visibleTo(user, tsIds));
-  const [[ws], tsRows, memberCounts, pageAgg, [pageTotal], people, recent, myPages, favs] = await Promise.all([
+  const [[ws], tsRows, memberCounts, pageAgg, people, recent, myPages, favs] = await Promise.all([
     db.select({ name: workspaces.name }).from(workspaces).where(eq(workspaces.id, user.workspaceId)),
     tsIds.length
       ? db
@@ -63,15 +75,18 @@ export async function getWorkspaceHome(user: CurrentUser) {
     tsIds.length
       ? db.select({ id: teamspaceMembers.teamspaceId, n: count() }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds)).groupBy(teamspaceMembers.teamspaceId)
       : [],
-    tsIds.length
-      ? db
-          .select({ id: pages.teamspaceId, n: count(), lastEditedAt: max(pages.lastEditedAt) })
-          .from(pages)
-          .where(and(inArray(pages.teamspaceId, tsIds), realPage))
-          .groupBy(pages.teamspaceId)
-      : [],
-    // Real pages only: table rows (a 10k-row table would be 10k "pages") and Trash don't count.
-    db.select({ n: count() }).from(pages).where(and(live, notARow)),
+    // Real pages only: table rows (a 10k-row table would be 10k "pages") and Trash don't count. One pass for both
+    // numbers: each teamspace's pages (without synced blocks and inline tables) and the total I see on the home.
+    db
+      .select({
+        id: pages.teamspaceId,
+        all: count(),
+        n: sql<number>`(count(*) filter (where ${listed}))::int`,
+        lastEditedAt: sql<string | null>`max(${pages.lastEditedAt}) filter (where ${listed})`.mapWith(pages.lastEditedAt),
+      })
+      .from(pages)
+      .where(and(live, notARowIn(user.workspaceId)))
+      .groupBy(pages.teamspaceId),
     db
       .select({ id: users.id, name: users.name, jobTitle: users.jobTitle, email: emailFor(user) })
       .from(users)
@@ -82,7 +97,8 @@ export async function getWorkspaceHome(user: CurrentUser) {
       .from(pages)
       .leftJoin(teamspaces, eq(teamspaces.id, pages.teamspaceId))
       .leftJoin(users, eq(users.id, pages.lastEditedBy))
-      .where(and(live, notARow, isNotNull(pages.lastEditedAt)))
+      // The organisation is named for the index (pages_recent): the newest are then read, not sorted out of all.
+      .where(and(eq(pages.workspaceId, user.workspaceId), live, notARow, isNotNull(pages.lastEditedAt)))
       .orderBy(desc(pages.lastEditedAt))
       // The Recently edited widgets filter (kind, teamspace) and cut (5 to 25) this list on the client.
       // ponytail: a narrow filter can come up short of its count; query per widget if that bites.
@@ -103,7 +119,7 @@ export async function getWorkspaceHome(user: CurrentUser) {
   const agg = new Map(pageAgg.map((r) => [r.id, r]));
   return {
     workspaceName: ws?.name ?? "",
-    counts: { teamspaces: tsRows.length, pages: pageTotal.n, people: people.length },
+    counts: { teamspaces: tsRows.length, pages: pageAgg.reduce((n, r) => n + r.all, 0), people: people.length },
     teamspaces: await Promise.all(tsRows.map(async ({ reckonProject, progressTable, ...t }) => ({
       ...t,
       progress: await teamspaceProgress({ progress: t.progress, reckonProject, progressTable }),
@@ -111,9 +127,7 @@ export async function getWorkspaceHome(user: CurrentUser) {
       pageCount: agg.get(t.id)?.n ?? 0,
       lastEditedAt: agg.get(t.id)?.lastEditedAt ?? null,
     }))),
-    recent: await openable(user, recent),
-    myPages,
-    favorites: await openable(user, favs),
+    ...(await openableLists(user, { recent, myPages, favorites: favs })),
     /** Active people, for the Members list (drag people into a teamspace). */
     people,
   };
@@ -169,14 +183,14 @@ export type WorkspaceHome = Awaited<ReturnType<typeof getWorkspaceHome>>;
 /*
  * What the home's other widgets need (src/lib/home-layout.ts): teamspaces beyond mine (open ones I'm not in, and my
  * archived ones), who is in which of my teamspaces, the Inbox summary, page templates, and Shared with me (only when
- * a visible widget asks: it walks every page, as the sidebar does).
+ * a visible widget asks).
  */
 export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; meetings?: boolean }) {
   const tsIds = await myTeamspaceIds(user);
   const n = schema.notifications;
   const t = schema.pageTemplates;
   const member = sql<boolean>`exists (select 1 from teamspace_members m where m.teamspace_id = ${teamspaces.id} and m.user_id = ${user.id})`;
-  const [extra, memberships, [unread], latest, saved, shared, cantCreateTeamspace, visited, meetings] = await Promise.all([
+  const [extra, memberships, unread, latest, saved, shared, cantCreateTeamspace, visited, meetings] = await Promise.all([
     db
       .select({
         id: teamspaces.id,
@@ -199,17 +213,18 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; 
     tsIds.length
       ? db.select({ teamspaceId: teamspaceMembers.teamspaceId, userId: teamspaceMembers.userId, role: teamspaceMembers.role, title: teamspaceMembers.title }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, tsIds))
       : [],
-    db.select({ n: count() }).from(n).leftJoin(pages, eq(pages.id, n.pageId)).where(and(eq(n.userId, user.id), isNull(n.readAt), isNull(pages.deletedAt))),
+    unreadCount(user),
     db
-      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${pages.title}, '')`, pageIcon: pages.iconEmoji, actorName: users.name, detail: n.detail })
+      .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, readAt: n.readAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${pages.title}, '')`, pageIcon: pages.iconEmoji, actorName: users.name, detail: n.detail, params: n.params, groupCount: n.groupCount })
       .from(n)
       .leftJoin(pages, eq(pages.id, n.pageId))
       .leftJoin(users, eq(users.id, n.actorId))
       .where(and(eq(n.userId, user.id), isNull(n.archivedAt), isNull(pages.deletedAt)))
       .orderBy(desc(n.createdAt))
-      .limit(5),
+      .limit(30)
+      .then(async (rows) => (await visibleNotices(user, rows)).slice(0, 5)),
     db.select({ id: t.id, name: t.name, icon: sql<string | null>`${t.content} -> 0 ->> 'iconEmoji'` }).from(t).where(eq(t.workspaceId, user.workspaceId)).orderBy(asc(t.name)),
-    need.shared ? getSidebar(user).then((s) => s.shared) : [],
+    need.shared ? sharedWithMe(user) : [],
     createTeamspaceError(user),
     recentlyVisited(user),
     need.meetings ? meetingsToday(user).catch(() => []) : null,
@@ -218,7 +233,7 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; 
   const [memberCounts, pageAgg] = ids.length
     ? await Promise.all([
         db.select({ id: teamspaceMembers.teamspaceId, n: count() }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, ids)).groupBy(teamspaceMembers.teamspaceId),
-        db.select({ id: pages.teamspaceId, n: count(), lastEditedAt: max(pages.lastEditedAt) }).from(pages).where(and(inArray(pages.teamspaceId, ids), realPage)).groupBy(pages.teamspaceId),
+        db.select({ id: pages.teamspaceId, n: count(), lastEditedAt: max(pages.lastEditedAt) }).from(pages).where(and(inArray(pages.teamspaceId, ids), isNull(pages.deletedAt), listed, notARowIn(user.workspaceId))).groupBy(pages.teamspaceId),
       ])
     : [[], []];
   const members = new Map(memberCounts.map((r) => [r.id, r.n]));
@@ -234,7 +249,7 @@ export async function getHomeExtras(user: CurrentUser, need: { shared: boolean; 
       })),
     ),
     memberships,
-    inbox: { unread: unread?.n ?? 0, latest },
+    inbox: { unread, latest },
     templates: [...saved, ...BUILTIN_PAGE_TEMPLATES.map((b) => ({ id: b.key, name: b.name, icon: b.icon }))],
     shared: [...shared].sort((a, b) => a.title.localeCompare(b.title)),
     visited,

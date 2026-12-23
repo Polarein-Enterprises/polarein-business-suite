@@ -7,11 +7,36 @@
   "next": "Next",
   "cancel": "Cancel",
   "openRowsIn": "Open rows in",
-  "openIn": { "side": "Side peek", "center": "Centre peek", "full": "Full page" },
+  "openIn": {
+    "side": "Side peek",
+    "center": "Centre peek",
+    "full": "Full page"
+  },
   "loadMore": "Load more",
   "moreCount": "({count} more)",
-  "month": { "1": "Jan", "2": "Feb", "3": "Mar", "4": "Apr", "5": "May", "6": "Jun", "7": "Jul", "8": "Aug", "9": "Sep", "10": "Oct", "11": "Nov", "12": "Dec" },
-  "weekday": { "0": "Sun", "1": "Mon", "2": "Tue", "3": "Wed", "4": "Thu", "5": "Fri", "6": "Sat" },
+  "month": {
+    "1": "Jan",
+    "2": "Feb",
+    "3": "Mar",
+    "4": "Apr",
+    "5": "May",
+    "6": "Jun",
+    "7": "Jul",
+    "8": "Aug",
+    "9": "Sep",
+    "10": "Oct",
+    "11": "Nov",
+    "12": "Dec"
+  },
+  "weekday": {
+    "0": "Sun",
+    "1": "Mon",
+    "2": "Tue",
+    "3": "Wed",
+    "4": "Thu",
+    "5": "Fri",
+    "6": "Sat"
+  },
   "date": {
     "day": "{day} {month} {year}",
     "dayMonth": "{day} {month}",
@@ -19,7 +44,14 @@
     "quarterYear": "Q{quarter} {year}",
     "weekOf": "Week of {day}"
   },
-  "bucket": { "relative": "Relative", "day": "Day", "week": "Week", "month": "Month", "quarter": "Quarter", "year": "Year" },
+  "bucket": {
+    "relative": "Relative",
+    "day": "Day",
+    "week": "Week",
+    "month": "Month",
+    "quarter": "Quarter",
+    "year": "Year"
+  },
   "group": {
     "today": "Today",
     "tomorrow": "Tomorrow",
@@ -108,6 +140,7 @@
     "button": "Filter",
     "popover": "Filters",
     "empty": "No filters. Rows show when they match every rule you add here.",
+    "partHidden": "Part of this filter was set by someone else and can't be changed here.",
     "where": "Where",
     "match": "Match",
     "and": "And",
@@ -131,7 +164,11 @@
     "exactDate": "Exact date",
     "dateValue": "Date value",
     "days": "Number of days",
-    "statusGroup": { "todo": "To-do", "in_progress": "In progress", "complete": "Complete" },
+    "statusGroup": {
+      "todo": "To-do",
+      "in_progress": "In progress",
+      "complete": "Complete"
+    },
     "relative": {
       "today": "Today",
       "tomorrow": "Tomorrow",
@@ -258,7 +295,9 @@
     "grouping": "Grouping this board…",
     "needsGroup": "A board needs a status, select, multi-select, person or checkbox property to make its columns. Add one, then group by it.",
     "draggable": "draggable card",
-    "move": "Move {name}"
+    "move": "Move {name}",
+    "columnTotal": "Column total",
+    "columnMenu": "Column total: {name}"
   },
   "calendar": {
     "span": "Calendar span",
@@ -276,7 +315,10 @@
     "weekStart": "Week starts on",
     "monday": "Monday",
     "sunday": "Sunday",
-    "weekends": "Show weekends"
+    "weekends": "Show weekends",
+    "setDate": "Set date",
+    "setDateFor": "Set date for {name}",
+    "set": "Set"
   },
   "chart": {
     "countRows": "Count of rows",
@@ -303,7 +345,9 @@
     "cumulative": "Cumulative",
     "omitZero": "Omit zero values",
     "labels": "Show data labels",
-    "gridLines": "Show grid lines"
+    "gridLines": "Show grid lines",
+    "splitBy": "Split by",
+    "noSplit": "Nothing"
   },
   "number": {
     "rows": "Rows ({count})",
@@ -311,9 +355,24 @@
     "viewOptions": "Number view options",
     "calculate": "Calculate",
     "field": "Field",
-    "chooseColumn": "Choose a column…"
+    "chooseColumn": "Choose a column…",
+    "compare": "Compare with",
+    "noCompare": "Nothing",
+    "dateColumn": "Date column",
+    "period": {
+      "day": "Previous day",
+      "week": "Previous week",
+      "month": "Previous month",
+      "quarter": "Previous quarter",
+      "year": "Previous year"
+    },
+    "change": "{change} from {period, select, day {yesterday} week {last week} month {last month} quarter {last quarter} other {last year}} ({previous})",
+    "noPrevious": "No figure for {period, select, day {yesterday} week {last week} month {last month} quarter {last quarter} other {last year}} to compare with"
   },
-  "actionBar": { "label": "Table actions", "more": "More table actions" },
+  "actionBar": {
+    "label": "Table actions",
+    "more": "More table actions"
+  },
   "bulk": {
     "rows": "{count, plural, one {{count} row} other {{count} rows}}",
     "cellsFailed": "{count, plural, one {{count} cell couldn't be changed: {error}} other {{count} cells couldn't be changed: {error}}}",
@@ -334,9 +393,11 @@
     "addsOne": "Adds to what the row already has.",
     "setsOne": "Sets the value on the row.",
     "addsMany": "Adds to what each of the {count} rows already has.",
-    "setsMany": "Sets the value on all {count} rows."
+    "setsMany": "Sets the value on all {count} rows.",
+    "move": "Move to table"
   },
   "table": {
+    "changedMeanwhile": "Things changed while you were looking. Review again.",
     "changeFailed": "Couldn't change {name}: {error}",
     "changedCells": "Changed {count} cells",
     "movedToTrash": "{count, plural, one {Moved {count} row to Trash} other {Moved {count} rows to Trash}}",
@@ -398,7 +459,11 @@
     "wrapAll": "Wrap all",
     "gridLines": "Grid lines",
     "rowHeight": "Row height: {height}",
-    "height": { "compact": "compact", "default": "default", "tall": "tall" },
+    "height": {
+      "compact": "compact",
+      "default": "default",
+      "tall": "tall"
+    },
     "exportCsv": "Export CSV",
     "sortableColumn": "sortable column",
     "resize": "Resize {name}",
@@ -435,7 +500,9 @@
     "start": "Start date",
     "end": "End date",
     "sameAsStart": "Same as start",
-    "dependencies": "Dependencies"
+    "dependencies": "Dependencies",
+    "startEdge": "Start of {title}",
+    "endEdge": "End of {title}"
   },
   "workload": {
     "items": "{count, plural, one {{count} item} other {{count} items}}",
@@ -467,7 +534,11 @@
     "capacityDay": "Capacity per day ({unit}; default {count})"
   },
   "dashboard": {
-    "kind": { "view": "Linked view", "chart": "Chart", "kpi": "Number" },
+    "kind": {
+      "view": "Linked view",
+      "chart": "Chart",
+      "kpi": "Number"
+    },
     "noAccess": "No access",
     "breadcrumb": "Breadcrumb",
     "untitled": "Untitled dashboard",
@@ -501,9 +572,21 @@
     "movedTo": "Moved to {place}"
   },
   "templates": {
-    "section": { "page": "Page templates", "table": "Table templates", "component": "Components" },
-    "filter": { "all": "All", "page": "Pages", "table": "Tables", "component": "Components" },
-    "kind": { "page": "page", "table": "table" },
+    "section": {
+      "page": "Page templates",
+      "table": "Table templates",
+      "component": "Components"
+    },
+    "filter": {
+      "all": "All",
+      "page": "Pages",
+      "table": "Tables",
+      "component": "Components"
+    },
+    "kind": {
+      "page": "page",
+      "table": "table"
+    },
     "noneSaved": "No saved templates yet. Save a page or table as a template from its ⋯ menu.",
     "search": "Search templates",
     "show": "Show",
@@ -541,5 +624,35 @@
     "description": "Description",
     "deleteTitle": "Delete template?",
     "deleteDescription": "“{name}” will be deleted for everyone. Pages and tables made from it stay. This can't be undone."
+  },
+  "trashRows": {
+    "title": "{count, plural, one {Move {count} row to Trash?} other {Move {count} rows to Trash?}}",
+    "subItems": "{count, plural, one {Also delete {count} sub-item?} other {Also delete {count} sub-items?}}",
+    "cancel": "Cancel",
+    "confirm": "Move to Trash",
+    "keep": "Keep sub-items",
+    "also": "{count, plural, one {Delete sub-item too} other {Delete sub-items too}}"
+  },
+  "moveRows": {
+    "title": "{count, plural, one {Move {count} row to another table} other {Move {count} rows to another table}}",
+    "table": "Table",
+    "choose": "Choose a table…",
+    "untitled": "Untitled",
+    "cancel": "Cancel",
+    "move": "Move",
+    "lost": "These values will be lost. Links are removed too.",
+    "lostField": "{count, plural, one {{name}: {count} row} other {{name}: {count} rows}}",
+    "kept": "Kept: {names}",
+    "subItems": "{count, plural, one {{count} sub-item moves too.} other {{count} sub-items move too.}}"
+  },
+  "subItems": {
+    "menu": "Sub-item actions for {name}",
+    "handle": "Drag onto a row to nest it",
+    "makeSubItemOf": "Make sub-item of",
+    "moveOut": "Move out",
+    "search": "Search rows",
+    "none": "No rows found",
+    "parent": "Sub-item of {name}",
+    "insideItself": "A row can't go inside itself"
   }
 }

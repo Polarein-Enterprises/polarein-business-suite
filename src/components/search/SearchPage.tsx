@@ -1,27 +1,29 @@
 "use client";
 /*
- * 7.7 SN-1: the /search page. Type chips, teamspace, edited by, edited date and sort. The query and filters live in the URL, so a
+ * 7.7 SN-1: the /search page. Type chips, teamspaces (several), edited by, edited date (or a custom range) and sort. The query and filters live in the URL, so a
  * result list can be shared and the Back button works. Snippets are plain React text.
  */
 import { useTranslations } from "next-intl";
 import { useUserLocale } from "@/i18n/user-locale";
+import { Popover } from "@/components/ui/Popover";
 import { formatDate } from "@/lib/format";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { selectAutoClass } from "@/components/ui/Input";
+import { checkClass, Input, selectAutoClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
-import { IconMeetings, IconPage, IconSearch, IconTable } from "@/components/ui/icons";
+import { IconChevronDown, IconMeetings, IconPage, IconSearch, IconTable } from "@/components/ui/icons";
 import { searchAll, searchFilterOptions, type SearchFilterOptions } from "@/server/search-actions";
 import type { SearchItem, SearchResult } from "@/server/search/workspace-search";
-import { RebuildPanel } from "./RebuildPanel";
 import { Snippet } from "./Snippet";
 
 const TYPES = ["page", "row", "meeting", "file"] as const;
 type T = (typeof TYPES)[number];
-const WHEN = [["", "anyTime"], ["1", "day"], ["7", "week"], ["30", "month"], ["365", "year"]] as const;
+const WHEN = [["", "anyTime"], ["1", "day"], ["7", "week"], ["30", "month"], ["365", "year"], ["custom", "custom"]] as const;
 const sinceOf = (days: string) => (days ? new Date(Date.now() - Number(days) * 864e5).toISOString() : undefined);
+/** A custom range's day, in the reader's time zone; `end` takes the whole of it. */
+const dayOf = (day: string, end: boolean) => (/^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T${end ? "23:59:59.999" : "00:00:00"}`).toISOString() : undefined);
 
 function Icon({ it }: { it: SearchItem }) {
   if (it.iconEmoji) return <span aria-hidden>{it.iconEmoji}</span>;
@@ -55,9 +57,11 @@ export function SearchPage() {
   const sp = useSearchParams();
   const q = sp.get("q") ?? "";
   const types = (sp.get("type") ?? "").split(",").filter((x): x is T => TYPES.some((v) => v === x));
-  const ts = sp.get("ts") ?? "";
+  const ts = (sp.get("ts") ?? "").split(",").filter(Boolean);
   const by = sp.get("by") ?? "";
   const when = sp.get("when") ?? "";
+  const from = sp.get("from") ?? "";
+  const to = sp.get("to") ?? "";
   const sort = sp.get("sort") === "edited" ? "edited" : "relevance";
 
   const [text, setText] = useState(q);
@@ -82,8 +86,8 @@ export function SearchPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
 
-  const filters = (cursor: string | null) => ({ types: types.length ? types : undefined, teamspaceId: ts || undefined, editedBy: by || undefined, editedFrom: sinceOf(when), sort, cursor });
-  const key = [q, types.join(), ts, by, when, sort].join("|");
+  const filters = (cursor: string | null) => ({ types: types.length ? types : undefined, teamspaceIds: ts.length ? ts : undefined, editedBy: by || undefined, editedFrom: when === "custom" ? dayOf(from, false) : sinceOf(when), editedTo: when === "custom" ? dayOf(to, true) : undefined, sort, cursor });
+  const key = [q, types.join(), ts.join(), by, when, from, to, sort].join("|");
   useEffect(() => {
     const me = ++seq.current;
     if (!q.trim()) return (setRes(null), setItems([]), setError(""), undefined);
@@ -109,7 +113,10 @@ export function SearchPage() {
   };
 
   const toggle = (v: T) => set({ type: (types.includes(v) ? types.filter((x) => x !== v) : [...types, v]).join(",") });
-  const filtered = types.length > 0 || ts || by || when;
+  const filtered = types.length > 0 || ts.length > 0 || by || when;
+  const spaceName = opts?.teamspaces.find((x) => x.id === ts[0])?.name ?? "";
+  // With "Last edited", later batches (and meetings) slot into date order.
+  const ordered = sort === "edited" ? [...items].sort((a, b) => (b.editedAt ?? "").localeCompare(a.editedAt ?? "")) : items;
   const sel = cx(selectAutoClass, "max-w-44");
   return (
     <div className="flex max-w-3xl flex-col gap-5">
@@ -122,24 +129,42 @@ export function SearchPage() {
         {TYPES.map((v) => (
           <button key={v} type="button" aria-pressed={types.includes(v)} onClick={() => toggle(v)} className={cx("h-8 rounded-full border px-3 text-sm pointer-coarse:h-11", types.includes(v) ? "border-accent bg-accent-soft text-accent-text" : "border-line text-ink-2 hover:bg-hover")}>{t(`type.${v}`)}</button>
         ))}
-        <select aria-label={t("teamspace")} value={ts} onChange={(e) => set({ ts: e.target.value })} className={sel}>
-          <option value="">{t("anyTeamspace")}</option>
-          {opts?.teamspaces.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-        </select>
+        <Popover
+          className="w-64 p-1"
+          trigger={
+            <button type="button" aria-label={t("teamspace")} className={cx(sel, "flex items-center gap-1.5")}>
+              <span className="truncate">{ts.length ? t("teamspaces", { count: ts.length, name: spaceName }) : t("anyTeamspace")}</span>
+              <IconChevronDown size={14} className="shrink-0 text-ink-3" />
+            </button>
+          }
+        >
+          {opts?.teamspaces.map((x) => (
+            <label key={x.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-sm px-2 hover:bg-hover pointer-coarse:min-h-11">
+              <input type="checkbox" className={checkClass} checked={ts.includes(x.id)} onChange={() => set({ ts: (ts.includes(x.id) ? ts.filter((v) => v !== x.id) : [...ts, x.id]).join(",") })} />
+              <span className="min-w-0 truncate">{x.name}</span>
+            </label>
+          ))}
+        </Popover>
         {opts?.people.length ? (
           <select aria-label={t("editedBy")} value={by} onChange={(e) => set({ by: e.target.value })} className={sel}>
             <option value="">{t("anyone")}</option>
             {opts.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         ) : null}
-        <select aria-label={t("edited")} value={when} onChange={(e) => set({ when: e.target.value })} className={sel}>
-          {WHEN.map(([v, l]) => <option key={v} value={v}>{v ? t("editedWhen", { when: t(`when.${l}`).toLowerCase() }) : t("anyEditDate")}</option>)}
+        <select aria-label={t("edited")} value={when} onChange={(e) => set({ when: e.target.value, from: "", to: "" })} className={sel}>
+          {WHEN.map(([v, l]) => <option key={v} value={v}>{v === "custom" ? t("custom") : v ? t("editedWhen", { when: t(`when.${l}`).toLowerCase() }) : t("anyEditDate")}</option>)}
         </select>
+        {when === "custom" ? (
+          <>
+            <Input type="date" aria-label={t("from")} value={from} max={to || undefined} onChange={(e) => set({ from: e.target.value })} className="num w-40 pointer-coarse:h-11" />
+            <Input type="date" aria-label={t("to")} value={to} min={from || undefined} onChange={(e) => set({ to: e.target.value })} className="num w-40 pointer-coarse:h-11" />
+          </>
+        ) : null}
         <select aria-label={t("sort")} value={sort} onChange={(e) => set({ sort: e.target.value === "edited" ? "edited" : "" })} className={sel}>
           <option value="relevance">{t("bestMatch")}</option>
           <option value="edited">{t("recentlyEdited")}</option>
         </select>
-        {filtered ? <Button variant="ghost" size="sm" onClick={() => set({ type: "", ts: "", by: "", when: "" })} className="pointer-coarse:h-11">{t("clear")}</Button> : null}
+        {filtered ? <Button variant="ghost" size="sm" onClick={() => set({ type: "", ts: "", by: "", when: "", from: "", to: "" })} className="pointer-coarse:h-11">{t("clear")}</Button> : null}
       </div>
 
       <div aria-live="polite" className="flex flex-col gap-1">
@@ -156,7 +181,7 @@ export function SearchPage() {
           <p className="py-8 text-center text-base text-ink-3">{filtered ? t("noMatchFilters") : t("nothingFound")}</p>
         ) : (
           <>
-            <ul className="flex flex-col">{items.map((it) => <Row key={it.type + it.id} it={it} />)}</ul>
+            <ul className="flex flex-col">{ordered.map((it) => <Row key={it.type + it.id} it={it} />)}</ul>
             {res?.similar.length ? (
               <>
                 <h2 className="px-3 pt-4 text-xs font-medium text-ink-3">{t("similar")}</h2>
@@ -167,7 +192,6 @@ export function SearchPage() {
           </>
         )}
       </div>
-      {opts?.admin ? <RebuildPanel /> : null}
     </div>
   );
 }

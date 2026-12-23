@@ -220,7 +220,7 @@ function Provider({ health, v, onViews, redirectUri, google, microsoft, microsof
                 </Button>
               </>
             ) : v.state === "saved" || v.state === "env" ? (
-              <Button size="sm" variant="secondary" onClick={() => (window.location.href = "/api/connections/google?return=/settings/organisation/keys")}>
+              <Button size="sm" variant="secondary" data-google-dup onClick={() => (window.location.href = "/api/connections/google?return=/settings/organisation/keys")}>
                 {t("connectMyGoogleAccount")}
               </Button>
             ) : (

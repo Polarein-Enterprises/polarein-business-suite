@@ -9,7 +9,7 @@
  * count and the form_submissions row written in one transaction. If anything after saving fails, the saved
  * files are deleted. Alerts to the "Tell these people" list (and table owners) never quote the answers.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { and, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { atLeast } from "@/lib/access";
@@ -34,27 +34,30 @@ import {
   type FormFieldConfig,
 } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
+import { dateIn } from "@/lib/views/apply";
 import { resolveDefaults } from "@/lib/row-templates";
 import { db, schema } from "./db";
+import { asSystem, setWorkspace } from "./db/tenant";
+import { notify } from "./notify";
 import { getProps } from "./databases";
 import { deleteFiles, saveFileBytes, sweepFormUploads } from "./files";
+import { copyFileRows, linkedFiles, relinkDoc } from "./file-rows";
 import { normalizeImage } from "./heic";
+import { ParseBusy } from "./parse-worker";
+import { AppError } from "./app-error";
 import { uploadLimit } from "./general/upload-limit";
 import { findForm } from "./org-security";
 import { pageAccess } from "./pages";
 import { hit } from "./rate-limit";
 import type { CurrentUser } from "./session";
-import { rowWritten } from "./table-engine";
-import { translator } from "@/i18n/translator";
-import { localesFor, perLanguage } from "./recipient-words";
+import { workspaceTimeZone } from "./views";
+import { lockRows, rowWritten } from "./table-engine";
+import { homeUnder } from "./page-tree";
 
 const { auditLog, files, formRateLimits, formSubmissions, databaseForms, notifications, pageDocs, pageOrigins, pageShares, pages, rowTemplates, teamspaceMembers, users } = schema;
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 const PLACEHOLDER_URL = "/api/files/00000000-0000-4000-8000-000000000000";
-const TZ = "Asia/Kolkata";
-
-const todayIn = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
 /** sha256 of the address plus a salt that changes every day (UTC); the address itself is never stored. */
 export const dailyIpHash = (ip: string, secret: string, now = new Date()) =>
@@ -75,11 +78,18 @@ export async function submitForm(req: Request, token: string, user: CurrentUser 
   }
 }
 
+/** SN-14 form.submitted: the fixed sentence with the form's name, never an answer. Unread ones for the same form fold. */
+async function tellOfAnswer(userId: string, row: { table: { id: string; workspaceId: string }; form: { id: string; name: string } }, rowId: string) {
+  await notify(db.$client, { workspaceId: row.table.workspaceId, userId, event: "form.submitted", sourceId: `form:${rowId}`, actorLabel: row.form.name, pageId: row.table.id, title: row.form.name, targetId: rowId, groupKey: `form:${row.form.id}` });
+}
+
 async function submit(req: Request, token: string, user: CurrentUser | null, opts: { now?: Date }, take: (bytes: number) => boolean): Promise<Response> {
   const now = opts.now ?? new Date();
   if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) return fail(404, "This form link isn't valid.");
   const row = await findForm(token); // null too while Settings ▸ Security "Allow public forms" is off
   if (!row) return fail(404, "This form link isn't valid.");
+  setWorkspace(row.table.workspaceId); // 7.8 GP-1: the answer goes into the form's organisation
+  const timeZone = await workspaceTimeZone(row.table.workspaceId); // "today" for this organisation
   const limit = formUploadLimit(row.form.access, await uploadLimit(row.table.workspaceId)); // known before any of the body is read
   const MAX_BODY = limit.bytes + 256 * 1024;
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, `Submission exceeds ${limit.mb} MB.`);
@@ -112,7 +122,7 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
       const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(formSubmissions).where(and(eq(formSubmissions.ipHash, ipHash), gte(formSubmissions.createdAt, dayStart)));
       if (n >= FORM_DAILY_PER_IP) return fail(429, "Too many submissions today. Please try again tomorrow.");
     }
-    void sweepFormUploads().catch(() => {});
+    void asSystem(() => sweepFormUploads()).catch(() => {}); // leftovers of every organisation's forms
   }
 
   if (!req.body) return fail(400, "Invalid form payload.");
@@ -174,7 +184,7 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
 
   if (!isMembers && totalBytes > 0 && !(await checkFormDaily("bytes", row.form.id, totalBytes, hit, now.getTime()))) return fail(429, "This form has had too many uploads today. Please try again tomorrow.");
 
-  const base = { fields, props, submitted, todayISO: todayIn(now), access: row.form.access };
+  const base = { fields, props, submitted, todayISO: dateIn(now, timeZone), access: row.form.access };
   const placeholders: Record<string, { name: string; url: string }[]> = {};
   for (const pf of pendingFiles) (placeholders[pf.propId] ??= []).push({ name: pf.name, url: PLACEHOLDER_URL });
   const precheck = buildFormRowPayload({ ...base, uploadedFiles: placeholders });
@@ -213,7 +223,11 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
   try {
     const uploadedFiles: Record<string, { name: string; url: string }[]> = {};
     for (const pf of pendingFiles) {
-      const norm = await normalizeImage({ bytes: pf.bytes, name: pf.name, mime: pf.mime }).catch(() => null);
+      // Counted apart from the members' own uploads (parse-worker.ts).
+      const norm = await normalizeImage({ bytes: pf.bytes, name: pf.name, mime: pf.mime }, { org: row.table.workspaceId, form: true }).catch((e) => {
+        if (e instanceof ParseBusy) throw new Error(e.message, { cause: "user" });
+        return null;
+      });
       if (!norm) throw new Error(`Could not read ${pf.name}.`, { cause: "user" });
       const stored = await saveFileBytes(row.table.workspaceId, row.form.createdBy, { ...norm, pageId: null }, "forms/");
       savedIds.push(stored.id);
@@ -222,9 +236,10 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
     const cleaned = buildFormRowPayload({ ...base, uploadedFiles });
     if (!cleaned.ok) throw new Error(cleaned.error, { cause: "user" });
     // The template's defaults first, then what the form collected on top.
-    const cells = { ...(template ? resolveDefaults(template.defaults, props, { me: creatorId, now, timeZone: TZ }) : {}), ...cleaned.cells };
+    const cells = { ...(template ? resolveDefaults(template.defaults, props, { me: creatorId, now, timeZone }) : {}), ...cleaned.cells };
 
     const createdId = await db.transaction(async (tx) => {
+      await lockRows(tx, row.table.workspaceId);
       // Lock the form (limits can't be overrun by two answers at once) and the table row (positions are taken one after another).
       const [locked] = await tx.select().from(databaseForms).where(eq(databaseForms.id, row.form.id)).for("update");
       if (!locked || !formIsOpen(locked, { now })) throw new ClosedError();
@@ -248,8 +263,7 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
         .insert(pages)
         .values({
           workspaceId: row.table.workspaceId,
-          teamspaceId: row.table.teamspaceId,
-          ownerId: row.table.ownerId,
+          ...(await homeUnder(tx, row.table.id)),
           parentId: row.table.id,
           title: cleaned.title || "Form response",
           props: cells,
@@ -263,11 +277,16 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
 
       if (template?.contentPageId) {
         const [doc] = await tx.select({ state: pageDocs.state }).from(pageDocs).where(eq(pageDocs.pageId, template.contentPageId));
-        if (doc?.state) await tx.insert(pageDocs).values({ pageId: created.id, state: doc.state });
+        if (doc?.state) {
+          // R34-6: the new row gets its own rows for the files the template's page holds.
+          const own = await copyFileRows(tx, row.form.createdBy, row.table.workspaceId, linkedFiles(doc.state), new Map([[template.contentPageId, created.id]]));
+          await own.add();
+          await tx.insert(pageDocs).values({ pageId: created.id, state: relinkDoc(doc.state, own.map) });
+        }
       }
       if (savedIds.length) await tx.update(files).set({ pageId: created.id }).where(inArray(files.id, savedIds));
       await rowWritten(tx, created.id);
-      await tx.insert(pageOrigins).values({ pageId: created.id, source: "form", sourceId: row.form.id, createdOn: todayIn(now) });
+      await tx.insert(pageOrigins).values({ pageId: created.id, source: "form", sourceId: row.form.id, createdOn: dateIn(now, timeZone) });
       await tx.update(databaseForms).set({ submissionsCount: sql`${databaseForms.submissionsCount} + 1` }).where(eq(databaseForms.id, row.form.id));
       await tx.insert(formSubmissions).values({ formId: row.form.id, rowId: created.id, submittedBy: submitter?.id ?? null, ipHash, outcome: "accepted" });
       await tx.insert(auditLog).values({
@@ -277,34 +296,19 @@ async function submit(req: Request, token: string, user: CurrentUser | null, opt
         action: "form.submit",
         detail: { formId: row.form.id, databasePageId: row.table.id, formTitle: row.form.name, ipHash, userAgent: (req.headers.get("user-agent") ?? "").slice(0, 300) },
       });
-      if (recipients.length) {
-        const locale = await localesFor(tx, recipients);
-        const words = perLanguage((language) => {
-          const t = translator(language, "server.form");
-          return t;
-        });
-        const detail = (uid: string) => {
-          const t = words(locale(uid).language);
-          return { subject: row.form.name, label: t("newAnswerOn", { name: row.form.name }), message: t("newAnswer") };
-        };
-        await tx.insert(notifications).values(
-          recipients.map((uid) => ({
-            workspaceId: row.table.workspaceId,
-            userId: uid,
-            actorId: null,
-            pageId: created.id,
-            kind: "sent_to_you" as const,
-            sourceId: `form:${created.id}:${randomUUID()}`,
-            detail: detail(uid),
-          })),
-        );
-      }
       return created.id;
     });
+    // SN-14: one fixed sentence, and answers to one form fold. After the commit, so a failed alert never loses the answer.
+    for (const userId of recipients) await tellOfAnswer(userId, row, createdId).catch((e) => console.error("[form-submit] alert", e instanceof Error ? e.message : e));
     return done({ id: createdId }, 201);
   } catch (e) {
     await deleteFiles(savedIds).catch(() => {});
     if (e instanceof ClosedError) return fail(403, FORM_CLOSED);
+    // A full table takes no more answers; the person who made the form hears it once (one notice per form, ever).
+    if (e instanceof AppError && e.code === "LIMIT") {
+      await notify(db.$client, { workspaceId: row.table.workspaceId, userId: row.form.createdBy, event: "form.submitted", sourceId: `form-full:${row.form.id}`, actorLabel: row.form.name, pageId: row.table.id, title: row.form.name, outcome: "full" }).catch((x) => console.error("[form-submit] full", x instanceof Error ? x.message : x));
+      return fail(403, FORM_CLOSED);
+    }
     if (e instanceof Error && e.cause === "user") return fail(400, e.message);
     throw e;
   }

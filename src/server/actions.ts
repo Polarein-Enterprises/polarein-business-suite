@@ -3,23 +3,28 @@
  * Server actions for 7.1. Each one: who is asking, validate with zod, check access, change in one
  * transaction, refresh the app shell. Errors come back as { error } with a plain message.
  */
+import { keepHiddenUnder } from "./hidden-props";
+import { settleTable } from "./table-work";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { isSelfOrDescendant } from "@/lib/tree";
 import { removeMemberError } from "@/lib/teamspace-roles";
 import { isFileUrl, isIconEmojiValue } from "@/lib/teamspace-icon";
-import { checkIconFile } from "./files";
+import { checkIconFile, requireNewFile } from "./files";
 import { db, schema } from "./db";
 import { copyPageTree } from "./duplicate";
+import { filesOfDeleted } from "./file-rows";
+import { followAsCreator, tellAdded } from "./notify/events";
+import { homeUnder, reparent } from "./page-tree";
 import { grantableUsers } from "./share-policy";
 import { isClient } from "@/lib/access";
-import { AppError, lastSiblingPosition, requirePage, requireTeamspace, requireTeamspaceManager } from "./pages";
+import { AppError, lastSiblingPosition, requireFiledPage, requirePage, requireTeamspace, requireTeamspaceManager } from "./pages";
 import { createTeamspaceError, teamJoiners } from "./teamspace-access";
 import { canManageOrg } from "@/lib/org";
 import { parseReckonProject } from "./reckon";
-import { rowsChanged, rowWritten, setRollupsPaused, tableNotify, tablesAmong } from "./table-engine";
+import { subItemIds } from "./sub-items";
+import { lockRows, MAX_ROWS, rowsChanged, rowWritten, setRollupsPaused, tableNotify, tablesAmong } from "./table-engine";
 import { getCurrentUser } from "./session";
 import { getProps } from "./databases";
 import { isDerived, primaryOf } from "@/lib/title";
@@ -27,10 +32,10 @@ import { isDerived, primaryOf } from "@/lib/title";
 const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
-async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
+async function run<T>(fn: () => Promise<T>, refresh: (data: T) => boolean = () => true): Promise<Result<T>> {
   try {
     const data = await fn();
-    revalidatePath("/", "layout");
+    if (refresh(data)) revalidatePath("/", "layout");
     return { ok: true, data };
   } catch (e) {
     if (e instanceof AppError) return { ok: false, error: e.message };
@@ -54,6 +59,7 @@ export async function createTeamspace(input: { name: string; iconEmoji?: string 
     const cant = await createTeamspaceError(user);
     if (cant) throw new AppError("FORBIDDEN", cant);
     await checkIconFile(user.workspaceId, v.iconUrl);
+    await requireNewFile(user, v.iconUrl, null);
     return db.transaction(async (tx) => {
       const taken = await tx.select({ id: teamspaces.id }).from(teamspaces).where(and(eq(teamspaces.workspaceId, user.workspaceId), isNull(teamspaces.archivedAt), sql`lower(${teamspaces.name}) = lower(${v.name})`));
       if (taken.length) throw new AppError("CONFLICT", "A teamspace with this name already exists.");
@@ -124,6 +130,7 @@ export async function updateTeamspace(
     await requireTeamspace(user, id);
     if (v.name !== undefined || v.iconEmoji !== undefined || v.iconUrl !== undefined || v.visibility !== undefined) await requireTeamspaceManager(user, id);
     await checkIconFile(user.workspaceId, v.iconUrl);
+    if (v.iconUrl) await requireNewFile(user, v.iconUrl, (await db.select({ iconUrl: teamspaces.iconUrl }).from(teamspaces).where(eq(teamspaces.id, id)))[0]?.iconUrl);
     if (v.progressTable) {
       const [t] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.id, v.progressTable), eq(pages.teamspaceId, id), eq(pages.kind, "database"), isNull(pages.deletedAt)));
       if (!t) throw new AppError("VALIDATION", "Pick a table in this teamspace for progress.");
@@ -157,7 +164,8 @@ export async function addTeamspaceMember(teamspaceId: string, userId: string) {
     if (!person) throw new AppError("NOT_FOUND", "That person isn't in this workspace.");
     await grantableUsers(user, [person.id], "view"); // a guest (client) joins only where this person may share with clients
     const [last] = await db.select({ p: teamspaceMembers.sidebarPosition }).from(teamspaceMembers).where(eq(teamspaceMembers.userId, person.id)).orderBy(sql`${teamspaceMembers.sidebarPosition} collate "C" desc`).limit(1);
-    await db.insert(teamspaceMembers).values({ teamspaceId: v.teamspaceId, userId: person.id, sidebarPosition: generateKeyBetween(last?.p ?? null, null) }).onConflictDoNothing();
+    const added = await db.insert(teamspaceMembers).values({ teamspaceId: v.teamspaceId, userId: person.id, sidebarPosition: generateKeyBetween(last?.p ?? null, null) }).onConflictDoNothing().returning({ userId: teamspaceMembers.userId });
+    await tellAdded(user, v.teamspaceId, added.map((a) => a.userId));
   });
 }
 
@@ -172,12 +180,14 @@ export async function addTeamspaceMembers(teamspaceId: string, userIds: string[]
     const v = z.object({ teamspaceId: uuid, userIds: z.array(uuid).min(1, "Pick at least one person.").max(500) }).parse({ teamspaceId, userIds });
     await requireTeamspaceManager(user, v.teamspaceId, true);
     const ids = [...new Set(v.userIds)];
-    return db.transaction(async (tx) => {
+    const added = await db.transaction(async (tx) => {
       const people = await tx.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.workspaceId, user.workspaceId), eq(users.active, true)));
       if (people.length !== ids.length) throw new AppError("NOT_FOUND", "Some of those people aren't active in this workspace.");
       await grantableUsers(user, ids, "view"); // guests (clients) only where this person may share with clients
       return insertMembers(tx, v.teamspaceId, ids);
     });
+    await tellAdded(user, v.teamspaceId, added);
+    return added.length;
   });
 }
 
@@ -187,15 +197,17 @@ export async function addTeamToTeamspace(teamspaceId: string, teamId: string) {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid, teamId: uuid }).parse({ teamspaceId, teamId });
     await requireTeamspaceManager(user, v.teamspaceId, true);
-    return db.transaction(async (tx) => {
+    const added = await db.transaction(async (tx) => {
       const ids = await teamJoiners(user, v.teamspaceId, v.teamId, tx);
       if (!ids) throw new AppError("NOT_FOUND", "That team isn't in this organisation.");
-      return ids.length ? insertMembers(tx, v.teamspaceId, ids) : 0;
+      return ids.length ? insertMembers(tx, v.teamspaceId, ids) : [];
     });
+    await tellAdded(user, v.teamspaceId, added);
+    return added.length;
   });
 }
 
-/** Inserts members at the end of each one's own sidebar, skipping people already in; returns how many were added. */
+/** Inserts members at the end of each one's own sidebar, skipping people already in; returns who was added. */
 async function insertMembers(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], teamspaceId: string, ids: string[]) {
   const last = await tx
     .select({ userId: teamspaceMembers.userId, p: sql<string>`max(${teamspaceMembers.sidebarPosition} collate "C")` })
@@ -208,7 +220,7 @@ async function insertMembers(tx: Parameters<Parameters<typeof db.transaction>[0]
     .values(ids.map((id) => ({ teamspaceId, userId: id, sidebarPosition: generateKeyBetween(lastOf.get(id) ?? null, null) })))
     .onConflictDoNothing()
     .returning({ userId: teamspaceMembers.userId });
-  return added.length;
+  return added.map((a) => a.userId);
 }
 
 /**
@@ -283,6 +295,7 @@ export async function createPage(input: { teamspaceId?: string | null; parentId?
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid.nullish(), parentId: uuid.nullish(), title: z.string().max(500).default("") }).parse(input);
+    if (isClient(user)) throw new AppError("FORBIDDEN", "Guests can't create pages."); // 7.6: they could never open it again
     let home: { teamspaceId: string | null; ownerId: string | null };
     if (v.parentId) {
       const parent = await requirePage(user, v.parentId);
@@ -293,28 +306,36 @@ export async function createPage(input: { teamspaceId?: string | null; parentId?
       home = { teamspaceId: v.teamspaceId, ownerId: null };
     } else home = { teamspaceId: null, ownerId: user.id };
     const position = generateKeyBetween(await lastSiblingPosition(home, v.parentId ?? null), null);
-    const [page] = await db
-      .insert(pages)
-      .values({ workspaceId: user.workspaceId, ...home, parentId: v.parentId ?? null, title: v.title, position, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
-      .returning({ id: pages.id });
-    if (v.parentId) await rowWritten(db, page.id); // 1D: a page made inside a table is a row: number it, compute its formulas
+    const page = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      if (v.parentId) home = await homeUnder(tx, v.parentId, home); // moved or trashed since the check above
+      const [made] = await tx
+        .insert(pages)
+        .values({ workspaceId: user.workspaceId, ...home, parentId: v.parentId ?? null, title: v.title, position, createdBy: user.id, lastEditedBy: user.id, lastEditedAt: new Date() })
+        .returning({ id: pages.id });
+      if (v.parentId) await rowWritten(tx, made.id); // 1D: a page made inside a table is a row: number it, compute its formulas
+      return made;
+    });
+    await followAsCreator(user, page.id);
     return page.id;
   });
 }
 
-export async function updatePageMeta(pageId: string, patch: { title?: string; iconEmoji?: string | null }) {
+export async function updatePageMeta(pageId: string, patch: { title?: string; iconEmoji?: string | null }, inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ title: z.string().max(500).optional(), iconEmoji: emoji.optional() }).parse(patch);
     const page = await requirePage(user, uuid.parse(pageId));
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to edit it.");
+    const [parent] = page.parentId ? await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId)) : [];
     if (v.title !== undefined && v.title !== page.title && page.parentId) {
-      const [parent] = await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId));
       if (parent?.kind === "database" && isDerived(primaryOf(await getProps(page.parentId)))) throw new AppError("VALIDATION", "This row's title comes from the table's title column. Edit that column instead.");
     }
     await db.update(pages).set({ ...v, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, page.id));
     if (v.title !== undefined && page.parentId) await rowWritten(db, page.id); // 1D: formulas can read a row's title
-  });
+    // A row renamed in an open view: the view loads its rows again. Any other page is named in the sidebar.
+    return { local: inView === true && parent?.kind === "database" };
+  }, (d) => !d.local);
 }
 
 /**
@@ -326,7 +347,8 @@ export async function movePage(input: { pageId: string; parentId: string | null;
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ pageId: uuid, parentId: uuid.nullable(), teamspaceId: uuid.nullable(), beforeId: uuid.nullish(), afterId: uuid.nullish() }).parse(input);
-    const page = await requirePage(user, v.pageId);
+    const page = await requireFiledPage(user, v.pageId);
+    if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to move it.");
     let home: { teamspaceId: string | null; ownerId: string | null };
     let movedIntoDb = false;
     if (v.parentId) {
@@ -334,8 +356,8 @@ export async function movePage(input: { pageId: string; parentId: string | null;
       if (parent.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
       home = { teamspaceId: parent.teamspaceId, ownerId: parent.ownerId };
       movedIntoDb = parent.kind === "database";
-      const rows = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.workspaceId, user.workspaceId));
-      if (isSelfOrDescendant(new Map(rows.map((r) => [r.id, r.parentId])), page.id, v.parentId)) throw new AppError("VALIDATION", "A page can't move inside itself.");
+      // docs/7.1-nesting-rules.md section 3: only the table itself makes rows (reordering a row it already holds is fine).
+      if (movedIntoDb && page.parentId !== parent.id) throw new AppError("VALIDATION", "Add rows to a table from the table itself.");
     } else if (v.teamspaceId) {
       await requireTeamspace(user, v.teamspaceId);
       home = { teamspaceId: v.teamspaceId, ownerId: null };
@@ -347,27 +369,30 @@ export async function movePage(input: { pageId: string; parentId: string | null;
     const position = before || after ? generateKeyBetween(before, after) : generateKeyBetween(await lastSiblingPosition(home, v.parentId), null);
 
     await db.transaction(async (tx) => {
-      await tx.update(pages).set({ parentId: v.parentId, position, updatedAt: new Date() }).where(eq(pages.id, page.id));
-      await tx.execute(sql`
-        with recursive sub as (select id from pages where id = ${page.id} union all select p.id from pages p join sub on p.parent_id = sub.id)
-        update pages set teamspace_id = ${home.teamspaceId}, owner_id = ${home.ownerId} where id in (select id from sub)`);
+      const { from } = await reparent(tx, { workspaceId: user.workspaceId, pageId: page.id, parentId: v.parentId, home, set: { position, updatedAt: new Date() } });
+      if (movedIntoDb && from !== v.parentId) throw new AppError("VALIDATION", "Add rows to a table from the table itself.");
       if (movedIntoDb) await rowWritten(tx, page.id);
-      if (page.parentId && page.parentId !== v.parentId) await tableNotify(tx, page.parentId); // 7.2.15: a row left its table
+      if (from && from !== v.parentId) await tableNotify(tx, from); // 7.2.15: a row left its table
     });
   });
 }
 
 /** Sends the page and its live subpages to Trash, all tied to this page so they come back together. */
-export async function trashPage(pageId: string) {
+/** `withSubItems`: a row's sub-items go to Trash in the same entry, and come back with it (TB-17 logic 5). */
+export async function trashPage(pageId: string, withSubItems = false) {
   return run(async () => {
     const user = await getCurrentUser();
-    const page = await requirePage(user, uuid.parse(pageId));
+    const page = await requireFiledPage(user, uuid.parse(pageId));
     if (page.deletedAt) return;
     await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      const extra = withSubItems === true ? await subItemIds(tx, [page.id]) : [];
+      for (const id of extra) await requirePage(user, id, "edit");
+      const roots = sql.join([page.id, ...extra].map((id) => sql`${id}::uuid`), sql`, `);
       const trashed = await tx.execute<{ id: string }>(sql`
         with recursive sub as (
-          select id from pages where id = ${page.id}
-          union all select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null
+          select id from pages where id in (${roots})
+          union select p.id from pages p join sub on p.parent_id = sub.id where p.deleted_at is null
         ) update pages set deleted_at = now(), deleted_by = ${user.id}, trash_root_id = ${page.id} where id in (select id from sub) returning id`);
       // TB-6 (9): rollups that read a trashed table pause; H3: rollups elsewhere that read a trashed row drop it now.
       await setRollupsPaused(tx, await tablesAmong(tx, [...trashed].map((r) => r.id)), true);
@@ -380,9 +405,26 @@ export async function trashPage(pageId: string) {
 export async function restorePage(pageId: string) {
   return run(async () => {
     const user = await getCurrentUser();
-    const page = await requirePage(user, uuid.parse(pageId));
+    let page = await requireFiledPage(user, uuid.parse(pageId));
     if (!page.deletedAt) return;
+    // One rule, so nothing ever loses its place: a row waits for its table (TB-1 logic 13), and a page that went to Trash with
+    // its parent brings that whole Trash entry back.
+    const requireTable = async (p: typeof page) => {
+      if (!p.parentId) return;
+      const [parent] = await db.select({ kind: pages.kind, deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, p.parentId));
+      if (parent?.kind === "database" && parent.deletedAt) throw new AppError("CONFLICT", "Restore the table first.");
+    };
+    await requireTable(page);
+    if (page.trashRootId && page.trashRootId !== page.id) {
+      page = await requirePage(user, page.trashRootId);
+      await requireTable(page);
+    }
     await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      // Read again under the lock: it may have been deleted for good meanwhile (FL-2).
+      const [fresh] = await tx.select({ parentId: pages.parentId, deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.id));
+      if (!fresh) throw new AppError("CONFLICT", "This page was deleted for good, so it can't be restored.");
+      if (!fresh.deletedAt) return;
       let detached = false;
       if (page.parentId) {
         const [parent] = await tx.select({ deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.parentId));
@@ -393,7 +435,12 @@ export async function restorePage(pageId: string) {
         }
       }
       const restoring = await tx.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.trashRootId, page.id));
-      await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null }).where(eq(pages.trashRootId, page.id));
+      await tx.update(pages).set({ deletedAt: null, deletedBy: null, trashRootId: null, updatedAt: new Date() }).where(eq(pages.trashRootId, page.id));
+      // TB-1: a table holds at most 50,000 rows, also after rows come back from Trash.
+      for (const tableId of new Set(restoring.flatMap((r) => (r.parentId ? [r.parentId] : [])))) {
+        const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(pages).where(and(eq(pages.parentId, tableId), isNull(pages.deletedAt), sql`${pages.rowNumber} is not null`));
+        if (n > MAX_ROWS) throw new AppError("LIMIT", "This table is full. Delete some rows before restoring.");
+      }
       await setRollupsPaused(tx, await tablesAmong(tx, restoring.map((r) => r.id)), false);
       // H3: restored rows (and the rollups that read them) are recomputed; a detached root is no longer a row.
       await rowsChanged(tx, restoring.map((r) => r.id));
@@ -404,15 +451,22 @@ export async function restorePage(pageId: string) {
 export async function deletePageForever(pageId: string) {
   return run(async () => {
     const user = await getCurrentUser();
-    const page = await requirePage(user, uuid.parse(pageId));
+    const page = await requireFiledPage(user, uuid.parse(pageId));
     if (!page.deletedAt) throw new AppError("CONFLICT", "Move the page to Trash first.");
     // Returns every id deleted (subpages and synced blocks included), so the browser drops their offline copies (M6).
     return db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      // Read again under the lock: a restore may have won (FL-2).
+      const [fresh] = await tx.select({ deletedAt: pages.deletedAt }).from(pages).where(eq(pages.id, page.id));
+      if (!fresh?.deletedAt) throw new AppError("CONFLICT", "This page is no longer in Trash, so it was not deleted.");
       // H3: recompute what reads these rows before their links cascade away with them.
       const gone = await tx.execute<{ id: string }>(sql`
-        with recursive sub as (select id from pages where id = ${page.id} union all select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
+        with recursive sub as (select id from pages where id = ${page.id} union select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
       await rowsChanged(tx, [...gone].map((r) => r.id));
+      const dropFiles = await filesOfDeleted(tx, user.workspaceId, [page.id]); // R34-6
+      await keepHiddenUnder(tx, user.workspaceId, page.id); // 7.6 AC-25
       await tx.delete(pages).where(eq(pages.id, page.id)); // subpages and page_docs cascade
+      await dropFiles();
       return [...gone].map((r) => r.id);
     });
   });
@@ -427,7 +481,9 @@ export async function duplicatePage(pageId: string) {
     if (root.deletedAt) throw new AppError("CONFLICT", "That page is in Trash.");
     // A row is a new row in its table: Can edit on the table is needed too.
     if (root.parentId && (await db.select({ k: pages.kind }).from(pages).where(eq(pages.id, root.parentId)))[0]?.k === "database") await requirePage(user, root.parentId, "edit");
+    await settleTable(root.id);
     const copy = await db.transaction((tx) => copyPageTree(tx, user.id, root, { viewer: user }));
+    await followAsCreator(user, copy);
     return copy;
   });
 }

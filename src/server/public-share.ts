@@ -4,12 +4,14 @@ import "server-only";
  * read checks the link is live (not revoked, not expired) and the page is not in Trash.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { deriveClientState, needsOf } from "@/lib/client-doc";
 import { readPageOptions } from "@/lib/page-options";
 import { threadsOf, visitorName } from "@/lib/threads";
 import { stateToBlocksHTML } from "./blocknote";
 import { headers } from "next/headers";
 import { clientIp } from "@/lib/forms";
 import { db, schema } from "./db";
+import { withWorkspace } from "./db/tenant";
 import { dailyIpHash } from "./form-submit";
 import { live, liveLink } from "./org-security";
 import { hit, sweep } from "./rate-limit";
@@ -24,7 +26,7 @@ export { liveLink };
  * address is hashed with the daily salt, as forms do; without TRUST_PROXY it is unknown and only the per-link cap
  * holds. False = over the cap (the caller shows the same failure page, and the view is not counted).
  */
-export const PUBLIC_RATE = { perIp: 120, perLink: 1200, windowMs: 60_000, fileFactor: 5 };
+export const PUBLIC_RATE = { perIp: 60, perLink: 1200, windowMs: 60_000, fileFactor: 5 };
 const windowStart = () => new Date(Math.floor(Date.now() / PUBLIC_RATE.windowMs) * PUBLIC_RATE.windowMs);
 /** First, before any lookup, so guessing tokens is capped too. */
 export async function ipAllowed(kind: "page" | "file") {
@@ -45,6 +47,17 @@ export const countView = (linkId: string) =>
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 /**
+ * The body a public visitor may read: a page it mentions or links to keeps its name only when that page has a live link of
+ * its own; any other (rows and meetings too) reads "Not shared with you", as a client's copy does.
+ */
+async function publicBody(state: Uint8Array | null) {
+  const ids = [...needsOf(state).pageRefs];
+  if (!ids.length) return state;
+  const open = await db.select({ id: shareLinks.pageId }).from(shareLinks).innerJoin(pages, eq(pages.id, shareLinks.pageId)).where(and(inArray(shareLinks.pageId, ids), live(), isNull(pages.deletedAt)));
+  return deriveClientState(state, { viewerId: "", clientIds: new Set(), openPages: new Set(open.map((r) => r.id)) });
+}
+
+/**
  * Links in shared HTML: another page opens through its own live link or not at all, and uploaded files go
  * through this link's file route (src/app/s/[token]/f/[id]/route.ts).
  */
@@ -55,16 +68,21 @@ async function rewriteLinks(html: string, token: string) {
     : new Map<string, string>();
   return html
     .replace(new RegExp(`href="(?:https?://[^"/]+)?/p/(${UUID})[^"]*"`, "g"), (_, id: string) => (shared.has(id) ? `href="/s/${shared.get(id)}"` : `data-unshared="true"`))
+    .replace(/href="(?:\/p\/)?"/g, `data-unshared="true"`) // a blanked link has no address left
     .replace(new RegExp(`(src|href)="(?:https?://[^"/]+)?/api/files/(${UUID})"`, "g"), (_, attr: string, id: string) => `${attr}="/s/${token}/f/${id}"`);
 }
 
-const NOTE: Record<string, string> = { linkedView: "This table isn't available in public links.", board: "This table isn't available in public links.", inlineTable: "This table isn't available in public links.", meeting_list: "Meetings aren't available in public links." };
+const NOTE: Record<string, string> = { linkedView: "This table isn't available in public links.", board: "This table isn't available in public links.", inlineTable: "This table isn't available in public links.", meeting_list: "Meetings aren't available in public links.", meetingLink: "Meetings aren't available in public links." };
 
 /** Everything the public page renders, or null when the link doesn't work (revoked, expired, unknown, page in Trash). */
 export async function loadPublicPage(token: string) {
   // Every failure takes the same one lookup, a malformed token included, so timing doesn't tell the cases apart.
   const link = await liveLink(null, /^[A-Za-z0-9_-]{16,64}$/.test(token) ? token : "");
   if (!link) return null;
+  return withWorkspace(link.workspaceId, () => publicPage(link)); // 7.8 GP-1: the link's organisation, whoever is looking
+}
+
+async function publicPage(link: NonNullable<Awaited<ReturnType<typeof liveLink>>>) {
   const [page] = await db
     .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, coverUrl: pages.coverUrl, coverPosition: pages.coverPosition, pageOptions: pages.pageOptions, kind: pages.kind, state: pageDocs.state })
     .from(pages)
@@ -84,7 +102,7 @@ export async function loadPublicPage(token: string) {
     blocks = [{ id: "table-note", type: "paragraph", html: "<p>This table isn't available in public links.</p>" }];
   } else {
     blocks = await Promise.all(
-      (await stateToBlocksHTML(page.state)).map(async (b) =>
+      (await stateToBlocksHTML(await publicBody(page.state))).map(async (b) =>
         // PRD AC-12: table views and meeting lists give a plain note; nothing from them loads.
         NOTE[b.type] ? { ...b, html: `<p>${NOTE[b.type]}</p>` } : { ...b, html: await rewriteLinks(b.html, link.token) },
       ),

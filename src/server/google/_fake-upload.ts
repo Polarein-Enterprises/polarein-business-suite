@@ -6,8 +6,10 @@
  */
 import { createHash } from "node:crypto";
 
-export type UpFile = { id: string; name: string; mime: string; bytes: Buffer; trashed: boolean; parents: string[] };
-export function fakeUploadDrive(o: { dropPut?: number; badMd5?: boolean; onGet?: () => Promise<void>; folderCanAdd?: boolean } = {}) {
+export type UpFile = { id: string; name: string; mime: string; bytes: Buffer; trashed: boolean; parents: string[]; appProperties?: Record<string, string> };
+export function fakeUploadDrive(o: { dropPut?: number; badMd5?: boolean; onGet?: () => Promise<void>; folderCanAdd?: boolean; /** this many uploads store the file but never answer */ lostFinal?: number } = {}) {
+  let lost = o.lostFinal ?? 0;
+  const dead = new Set<string>();
   const files = new Map<string, UpFile>();
   const sessions = new Map<string, { file: UpFile; size: number }>();
   const calls: { method: string; url: string; range?: string }[] = [];
@@ -22,15 +24,16 @@ export function fakeUploadDrive(o: { dropPut?: number; badMd5?: boolean; onGet?:
     const h = new Headers(init?.headers);
     calls.push({ method, url: url.toString(), range: h.get("content-range") ?? undefined });
     if (url.pathname === "/upload/drive/v3/files" && method === "POST") {
-      const b = JSON.parse(String(init?.body)) as { name: string; mimeType: string; parents: string[] };
+      const b = JSON.parse(String(init?.body)) as { name: string; mimeType: string; parents: string[]; appProperties?: Record<string, string> };
       const id = `up-${++n}`;
-      const file: UpFile = { id, name: b.name, mime: b.mimeType, bytes: Buffer.alloc(0), trashed: false, parents: b.parents };
+      const file: UpFile = { id, name: b.name, mime: b.mimeType, bytes: Buffer.alloc(0), trashed: false, parents: b.parents, appProperties: b.appProperties };
       sessions.set(`s${n}`, { file, size: Number(h.get("x-upload-content-length")) });
       return json({}, 200, { location: `https://www.googleapis.com/upload/drive/v3/files?upload_id=s${n}&uploadType=resumable` });
     }
     if (url.pathname === "/upload/drive/v3/files" && method === "PUT") {
       const s = sessions.get(url.searchParams.get("upload_id") ?? "");
       if (!s) return json({ error: { code: 404 } }, 404);
+      if (dead.has(url.searchParams.get("upload_id")!)) return json({ error: { code: 503 } }, 503);
       const range = h.get("content-range") ?? "";
       const part = init?.body ? Buffer.from(init.body as Uint8Array) : Buffer.alloc(0);
       const got = s.file.bytes.length;
@@ -45,9 +48,20 @@ export function fakeUploadDrive(o: { dropPut?: number; badMd5?: boolean; onGet?:
       s.file.bytes = Buffer.concat([s.file.bytes, part]);
       if (s.file.bytes.length === s.size) {
         files.set(s.file.id, s.file);
+        if (lost > 0) {
+          lost--;
+          dead.add(url.searchParams.get("upload_id")!);
+          throw new TypeError("answer lost");
+        }
         return json(view(s.file));
       }
       return new Response(null, { status: 308, headers: { range: `bytes=0-${s.file.bytes.length - 1}` } });
+    }
+    if (url.pathname === "/drive/v3/files" && method === "GET") {
+      const q = url.searchParams.get("q") ?? "";
+      const [, key, value] = /appProperties has \{ key='([^']+)' and value='([^']+)' \}/.exec(q) ?? [];
+      const parent = /'([^']+)' in parents/.exec(q)?.[1] ?? "";
+      return json({ files: [...files.values()].filter((f) => !f.trashed && f.parents.includes(parent) && f.appProperties?.[key] === value).map(view) });
     }
     const m = /^\/drive\/v3\/files\/([^/]+)(\/export)?$/.exec(url.pathname);
     if (m) {

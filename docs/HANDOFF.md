@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 22 Dec 2026. Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 23 Dec 2026 (read §4, first section, and §5). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Private: keep it private.** The Switzer font licence requires this. |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | Local `7.3` (module 7.3 Meetings). It is pushed as `origin/7.3-Meetings`. All work goes here, including fixes to 7.1 and 7.2 features. |
+| Current branch | `7.9-nwewno`, PR 47 (23 Dec). |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -28,11 +28,12 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Containers | Docker through colima (no Docker Desktop). Compose project `pbs` from `compose.yaml`. One image `pbs-app`, built from the root `Dockerfile`. |
 
 ### PRD modules (built in this order)
-- **7.1** Pages, blocks and workspace: done, now being reviewed. Design passes P1 and P4 are done (see §4).
-- **7.2** Tables and databases: done, now being reviewed. The spec is `docs/spec/7.2.md`.
-- **7.3** Meetings: **in progress, the current module.** The spec is `docs/spec/7.3.md` and the build plan is `docs/spec/7.3-build-plan.md`.
-- **7.4** Calendar: starts after 7.3 is finished and pushed (Aman's words, 17 Dec). Do not build it before then. The PRD export is `docs/spec/7.4.md` and the plan is `docs/spec/7.4-build-plan.md` (commit `e050a77`). Aman's wishes for 7.4 are Google Calendar parity, with views, click or hover to add events, meetings and tasks, drag to edit, recurrence and guests.
-- 7.5 and later: rollups and other modules. Some rollup work already exists.
+- **7.1** Pages, blocks and workspace: built and live.
+- **7.2** Tables and databases: built and live. Spec: `docs/spec/7.2.md`, status: `docs/tables/PRD-CHECK.md`.
+- **7.3** Meetings: built and live, **but not done until a real meeting has been checked** with the new transcriber. Spec: `docs/spec/7.3.md`, status: `docs/meetings/PRD-CHECK.md`.
+- **7.4** Calendar, **7.5** Google Workspace, **7.6** Access and clients, **7.7** Search, notifications and API: built and live (7.7). Fixes since then are not live.
+- **7.8** General platform: built, in `main`, not live. Its leftovers are on the 7.9 branch.
+- **7.9** Automations and connectors: **built**, in PR 47, not live. AU-12 (cloud costs) is design only in the PRD and is not built. Status: `docs/automations/PRD-CHECK.md`.
 
 ---
 
@@ -52,7 +53,7 @@ Aman set these rules himself. They are not optional.
 10. **Email.** Never send mail from **tech@dkd.co.in** (Double Click Design). The Gmail connector in Claude sessions was signed in to that account. All meeting invitations must come from **aman.raj@polarein.com**, through PBS's own Google connection with the `gmail.send` scope, and appear in his Sent folder.
 11. **Data that is off limits.** Never send salary data to AI or anywhere else. Never open the "Polarein Payroll Tracker" teamspace. Don't touch Team Salaries, Vareeka or Polyvion data. Don't edit PBS Tasks rows without his OK. Never write to Reckon. PBS's own tasks are tracked in the **PBS Tasks** table inside PBS, not in Reckon.
 12. **Packages.** No GPL dependencies, and never `@blocknote/xl-*`. Use only MIT, Apache, BSD or ISC licences, and add a package only when needed.
-13. **Browsers.** Never use Puppeteer, Playwright or Chrome for Testing. Use Claude in Chrome (Aman's Chrome) in its own tab group and close the tabs afterwards. Don't change his home or sidebar layout. **Exception (18 Dec, Aman):** the built-in browser (`mcp__Claude_Browser__*`) is approved for localhost UI checks, because Claude in Chrome only reaches a remote Windows browser. Each agent uses its own tab.
+13. **Browsers.** Never use Puppeteer, Playwright or Chrome for Testing. Use Claude in Chrome (Aman's Chrome) in its own tab group and close the tabs afterwards. Don't change his home or sidebar layout. **Exception (18 Dec, Aman):** the built-in browser (`mcp__Claude_Browser__*`) is approved for localhost UI checks, because Claude in Chrome only reaches a remote Windows browser. Each agent uses its own tab. **Exception (23 Dec, Aman):** Playwright with the preinstalled Chromium may be used on the Claude cloud machine, only there and only to click through the app. On the Mac the rule stands.
 14. **Test hygiene.**
     - Scratch data is named "ZZ …", kept in the **Test** teamspace, and trashed afterwards.
     - DB tests run one file at a time: `pnpm exec tsx --env-file=.env --test <file>`.
@@ -87,15 +88,26 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
+### 4.000000 23 Dec: 7.9 built and the whole app reviewed, not live (read first)
+
+- **Branch `7.9-nwewno`, PR 47.** Not merged, not live. The live database has none of the 7.8 or 7.9 migrations.
+- **What is in it:** 7.9 (alerts, workflows, Slack, GitHub, TallyPrime, webhooks, phone calls, WhatsApp; a new transcriber run by PBS itself), the leftovers of 7.5 and 7.8, and fixes to 7.1 to 7.8 from the test of the whole app (access and security, hidden columns, speed for large firms, files of copies and deleted pages, table views, double buttons, daily backup and health checks).
+- **Every choice made, and the ones for Aman to decide:** `docs/DECISIONS-LOG.md`.
+- **Deploy order:** merge PR 47, then `docs/general/ADMIN.md` §1 (backup, try on a copy, migrate, start), after Aman's yes. Then `bash scripts/setup-transcription.sh` and restart `collab`. Aman's own steps: `docs/GO-LIVE.md`.
+- **Not proven:** any 7.9 connector with a real account (Knowlarity is built from a 2013 guide, Tally's field names need a real Tally); a real meeting with the new transcriber; live Google; a real phone; a rented x86 server with a domain; the update on the live Postgres 14 (step 5 of the deploy tries it on a copy).
+
 ### 4.00000 22 Dec, evening: 7.8 built and sent to `main`, not live (read first)
 
-- **7.8 General platform is built** on branch `7.8`, pushed as `origin/7.8-General-Platform`; Aman said on 22 Dec to push and merge it (check `git log origin/main` for the merge). Not live. Status per item: `docs/general/PRD-CHECK.md`; owner steps: `docs/general/ADMIN.md`; where it lives: `docs/general/README.md`; plan and defaults: `docs/spec/7.8-build-plan.md` §9.
+- **7.8 General platform is in `main`** (PR #45, `a1efdfb`). **Not live.** Status per item: `docs/general/PRD-CHECK.md`; owner steps: `docs/general/ADMIN.md`; where it lives: `docs/general/README.md`; plan and defaults: `docs/spec/7.8-build-plan.md` §9.
+- **The leftovers of 7.5 and 7.8 are on local branch `7.8-completion`, not pushed** (Aman, 22 Dec: "complete all items from 7.8 and 7.5"): moving files to and from Drive with server-side block switching (GW-13), `polarein import` (GP-5), `polarein speech-models` (GP-2), other organisations' ids never stored, and database separation (GP-1, `docs/general/DATABASE-SEPARATION.md`), off until `PBS_RLS=1`. An independent review was done and its findings fixed. All suites pass on `0c268d3`.
+- **Speaker separation was off since the move to Docker (18 Dec):** `.env` held Mac paths for the `SHERPA_*` models. `compose.yaml` now sets them (`70fa7f3`). It works again from the next image and restart.
+- **Skipped on Aman's word, in a drafted mail (not sent):** Hindi, firm wording, Gmail threads, domain-only sign-in, `/w/{slug}` addresses, support access.
 - **All screen text is in `messages/en/*.json`.** Never write text into a component: `pnpm i18n:check` and the tests fail on it. Rules: top of `src/i18n/config.ts`.
 - **Checked 22 Dec:** typecheck and production build clean; all 118 DB test files pass on fresh databases; the isolation suite passes (`pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts`, about a minute); an independent security review, findings fixed (`PBS-SEC:` commits); browser checks at 1440 and 375 px.
 - **CI:** the job `ci` that branch protection requires now waits for `checks` and the four `isolation` jobs.
-- **The local app was stopped** on 22 Dec at Aman's request (`docker compose stop`; the data is kept). Start it with `docker compose up -d --no-build` (still the 7.7 image, not published on the Wi-Fi without `PBS_BIND`).
+- **The local app is stopped and has no image** (22 Dec, Aman: delete all previous images). The data is untouched (`pbs-db-1`, volume `pbs_pbs-db`). It starts again only with the live update to 7.8 (`docs/general/ADMIN.md` §1: backup, build, migrate, start). **Do not run a plain `docker compose up`:** it would build the new code and start it on the live database before the migrations. There is no older image to fall back to; 7.7 can be rebuilt from commit `4e13ca6`.
 - **Deploy order:** follow `docs/general/ADMIN.md` §1. The migrations (`7.8-general.sql`, `7.8-checks.sql`) go to the live DB before the new image starts, after a backup, and only with Aman's yes. Never run `pnpm migrate` on the Mac for this: `.env` points at the stale copy.
-- **Not proven:** the install scripts on a real Ubuntu server and a real Google sign-in in the setup wizard. Try both before a client uses them.
+- **Not proven:** the install scripts on a rented server with a public domain (they pass in an Ubuntu 24.04 container) and a real Google sign-in in the setup wizard. Try both before a client uses them.
 - **For Aman to confirm:** four choices marked "Claude's default" in `docs/spec/7.8-with-decisions.md`.
 - The 7.6 follow-up below (CHECKs missed on fresh installs) is solved by `7.8-checks.sql`.
 
@@ -126,7 +138,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 - **Branches and PRs (22 Dec, Aman: raise and merge in order).** 7.1, 7.2, 7.3 and #39 were already in `main`. #40 (`7.4-Calendar`, the 7.4 commits after #39) merged as `410f467`. `7.5` goes to `main` next through `origin/7.5-Google-Workspace`. Then `7.6` is cut from the merged `main`.
 - **Docs:** PRD `docs/spec/7.5.md`, decisions `docs/spec/7.5-with-decisions.md`, plan `docs/spec/7.5-build-plan.md`, status `docs/google/PRD-CHECK.md` (marks, deviations, owner steps), overview `docs/google/README.md`, Google Cloud steps `docs/google/ADMIN.md`.
-- **Built (all 11 phases):** GW-2 to GW-14. GW-13 is Partly (GW-10 perf script passes: picker p95 685 ms on fake Drive); GW-1 and GW-15 are Excluded. Everything is tested against fake Google only. Commits:
+- **Built (all 11 phases):** GW-2 to GW-14. GW-13 is Done since 22 Dec (GW-10 perf script passes: picker p95 685 ms on fake Drive); GW-1 and GW-15 are Excluded. Everything is tested against fake Google only. Commits:
   - `6178cbc` PBS-7.5: an editor's legacy attach only adopts a Drive link the page really holds (body or row cells) (GW-6, GW-7)
   - `55155a7` PBS-7.5: review fixes: folder path hidden without access, Drive caches cleared on account change and after writes, cancelled move trashes its copy, content size guard, one storage key, shared Drive id check and connect URL, worker block props (GW-2, GW-3, GW-5, GW-8, GW-12, GW-13)
   - `2d9d72e` PBS-7.5: integration: Upload here in the Drive folder block, New Google file in table Files cells (GW-3, GW-8, GW-11)
@@ -423,20 +435,16 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ---
 
-## 5. Plan for the next session (from 22 Dec), in this order
-1. 7.8: make sure the PR is merged; then, with Aman's yes, the live update (`docs/general/ADMIN.md` §1). Then the next module (7.9).
+## 5. Plan for the next session (from 23 Dec), in this order
 
-2. 7.5: read §4.00. Finish whatever the browser check found. Then ask Aman for: the owner steps in `docs/google/PRD-CHECK.md`, a yes for live Google checks, and whether to push `7.5`.
-3. Read `git status`, `git log --oneline -20` and draft PR #39. The paused pass C and E work of 18 Dec (editing toolbar) may still be unfinished: check `git diff` and §4.0.2.
-4. **Phone and admin checks still open** (`docs/calendar/PRD-CHECK.md`, "Browser checks"): on a 375 px phone, add a table source, quick-create a Task or Meeting, the side panel toggle and ⌘K. Then a full admin click-through, and CA-12 in the browser (locked rows, drop onto Day and Month, touch drag). Then T14's embedded view and Undo.
-5. **Rebuild the image with `c9bd347`** (§8), then check the Undated panel on the live app at 1440 px and 375 px. The image build needs the pre-downloaded wheels step in §8 if PyPI is slow.
-6. Get Aman's answers to the owner actions in §4.0.1 (steps 3, 4 and 7 are still open), and to the open questions in `docs/calendar/PRD-CHECK.md`. Open for him now: whether `gmail.send` and the Calendar scope are added.
-7. Once the Google scope is added, people have reconnected, and Aman says yes: run the live Calendar checks with "ZZ" data only, no guests, and clean up (build plan §6, risk 10). Record the results in `docs/calendar/PRD-CHECK.md`.
-8. 7.4 leftovers, if Aman agrees: an inbox notification kind for calendar alerts. The perf script `scripts/perf-calendar.ts` exists and its figures are in `PRD-CHECK.md`. CA-12 is built, so it is not a leftover.
-9. Ask Aman about: the Notion controls PBS has no feature for; template rename and delete in the `+` chooser; the 66 stuck meetings; the older open decisions in §4.0.2. The Notion "PBS — Project Home" log is a private page; Aman moves it into a "PBS" teamspace himself.
-10. Check Aman's 18 Dec 11:14 meeting, and run one two-speaker meeting to verify speaker separation on faster-whisper. Then the Notetaker after-call transcription.
-11. Next module after 7.4: the order is in §1 (PRD modules).
-12. Push only when Aman says so, per branch. Push at the end of the day if he asks. Update §4 and §5 of this file before the end of the day.
+1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 47 with its checks.
+2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
+3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
+4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.
+5. Phone check on real devices.
+6. Try each connector he sets up, with "ZZ" data first (`docs/automations/ADMIN.md`). Record the results in `docs/automations/PRD-CHECK.md`.
+7. Open items: `docs/tables/PRD-CHECK.md` (TB-13, TB-15), `docs/meetings/PRD-CHECK.md` (MT-9, MT-15), and the older open questions in §4.0.2 and `docs/calendar/PRD-CHECK.md`.
+8. Push only when Aman says so. Update §4 and §5 before the end of the day.
 
 ---
 
@@ -542,7 +550,7 @@ The sandbox uses the stale host database, and page body editors do not connect t
 
 ```bash
 pnpm typecheck                                              # TypeScript
-pnpm test                                                   # unit tests (DB tests skip)
+pnpm test                                                   # all tests; with DATABASE_URL set, the DB files run one at a time after the others
 pnpm exec tsx --env-file=.env --test src/server/<name>.db.test.ts   # one DB test file at a time
 ```
 

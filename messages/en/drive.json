@@ -36,7 +36,9 @@
     "notLoading": "Preview not loading? Open in Google",
     "openGoogle": "Open in Google",
     "live": "Show live preview",
-    "image": "Show as image"
+    "image": "Show as image",
+    "asPictures": "Show previews as pictures",
+    "asPicturesHint": "Still pictures instead of live previews, for you only"
   },
   "picker": {
     "unavailableShortcut": "Shortcut to an unavailable item",
@@ -96,10 +98,16 @@
     "close": "Close",
     "moving": "Moving to Drive",
     "moveToDrive": "Move to Drive",
-    "continue": "Continue",
     "copying": "Copying to the app",
     "format": "Format",
-    "copyToApp": "Copy to app"
+    "copyToApp": "Copy to app",
+    "effect": "People who can open this page but not this Drive folder will see only the file's name.",
+    "clients": "{count, plural, one {{count} client} other {{count} clients}} can see this page. They can't open files saved in Drive from here.",
+    "chooseFolder": "Choose a folder",
+    "choose": "Choose",
+    "change": "Change",
+    "size": "Size: {size}",
+    "googleComments": "Google's own comments aren't copied."
   },
   "newFile": {
     "myDriveTip": "Files in My Drive belong to you. If you leave the firm they may be lost. Pick a Shared drive to keep them with the team.",

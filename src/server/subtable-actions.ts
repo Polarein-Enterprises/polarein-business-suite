@@ -10,9 +10,10 @@ import { SUBTABLE_TEMPLATES, resolveSubtable, templateOf } from "@/lib/subtable"
 import { appendBlocks } from "./collab-append";
 import { db, schema } from "./db";
 import { insertInlineDatabase } from "./inline-table";
-import { AppError, requirePage } from "./pages";
+import { AppError, requirePage, requireUnlocked } from "./pages";
+import { hiddenPropIds } from "./hidden-props";
 import { getCurrentUser } from "./session";
-import { tableNotify } from "./table-engine";
+import { tableNotify, lockRows } from "./table-engine";
 import { inlineChildren } from "./subtable";
 
 const { pages, databaseProps, databaseViews } = schema;
@@ -35,7 +36,8 @@ export async function ensureRowTable(input: { rowId: string; propId?: string }):
     const parent = row.parentId ? await requirePage(user, row.parentId, "view") : null;
     if (parent?.kind !== "database") throw new AppError("VALIDATION", "Only a row of a table can hold a table here.");
     const all = await db.select({ id: databaseProps.id, name: databaseProps.name, type: databaseProps.type, config: databaseProps.config }).from(databaseProps).where(eq(databaseProps.databasePageId, parent.id));
-    const prop = v.propId ? all.find((p) => p.id === v.propId && p.type === "subtable") : undefined;
+    const hidden = await hiddenPropIds(user, parent.id); // 7.6 AC-25
+    const prop = v.propId && !hidden.has(v.propId) ? all.find((p) => p.id === v.propId && p.type === "subtable") : undefined;
     if (v.propId && !prop) throw new AppError("NOT_FOUND", "That Sub-table column no longer exists.");
     const rowProps = (row.props ?? {}) as Record<string, unknown>;
     if (prop) {
@@ -46,8 +48,10 @@ export async function ensureRowTable(input: { rowId: string; propId?: string }):
         return { ok: true, data: { databaseId: found, viewId: await firstViewId(found), created: false, placed: true } };
       }
     }
+    requireUnlocked(row); // only from here on is the row's body written
     const blockId = crypto.randomUUID();
     const made = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
       const r = await insertInlineDatabase(tx, {
         host: row,
         userId: user.id,

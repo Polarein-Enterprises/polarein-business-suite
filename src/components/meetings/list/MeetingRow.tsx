@@ -165,9 +165,6 @@ export function MeetingRow({
               </span>
             </span>
           </Link>
-          <Button asChild variant="primary" className="shrink-0 pointer-coarse:h-11">
-            <Link href={`/meetings/${m.id}`} aria-label={t("openNamed", { title })}>{t("open")}</Link>
-          </Button>
         </div>
       </li>
     );

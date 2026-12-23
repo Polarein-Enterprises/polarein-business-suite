@@ -5,6 +5,7 @@
  * and the companies themselves. Owners and admins only; the server re-checks every action (client-*-actions.ts).
  */
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -12,7 +13,7 @@ import { Field, Input, fieldClass } from "@/components/ui/Input";
 import { IconPlus } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { addClient } from "@/server/client-invite-actions";
-import { createClientCompany, deleteClientCompany, listClientCompanies, listClients, moveClient } from "@/server/client-company-actions";
+import { createClientCompany, deleteClientCompany, getClientAccessReport, listClientCompanies, listClients, moveClient } from "@/server/client-company-actions";
 
 type Client = { id: string; name: string; email: string; active: boolean; companyId: string | null; company: string | null };
 type Company = { id: string; name: string; clients: number };
@@ -83,11 +84,45 @@ function AddClient({ companies, onClose, onDone }: { companies: Company[]; onClo
   );
 }
 
+function CanSee({ client, onClose }: { client: Client; onClose: () => void }) {
+  const t = useTranslations("settings.org_clients");
+  const [data, setData] = useState<{ pages: { id: string; title: string; private: boolean }[]; views: { id: string; label: string; private: boolean }[] }>();
+  const [error, setError] = useState<string>();
+  useEffect(() => void getClientAccessReport(client.id).then((r) => (r.ok ? setData(r.data) : setError(r.error))), [client.id]);
+  return (
+    <Dialog open onOpenChange={(o) => o || onClose()} className="max-[767px]:[&_[data-close]]:size-11" title={t("canSeeName", { name: client.name })}>
+      {!data ? <p className="text-sm text-ink-3">{error ?? t("loading")}</p> : null}
+      {data && !data.pages.length && !data.views.length ? <p className="text-sm text-ink-3">{t("nothingShared")}</p> : null}
+      {data ? (
+        <ul className="flex max-h-80 flex-col gap-1 overflow-y-auto text-sm">
+          {data.pages.map((p) => (
+            <li key={p.id}>
+              {p.private ? (
+                <span className="text-ink-3">{t("privatePage")}</span>
+              ) : (
+                <Link href={`/p/${p.id}`} className="text-ink underline decoration-line-strong underline-offset-2">
+                  {p.title}
+                </Link>
+              )}
+            </li>
+          ))}
+          {data.views.map((v) => (
+            <li key={v.id} className="text-ink">
+              {v.private ? <span className="text-ink-3">{t("privatePage")}</span> : v.label}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Dialog>
+  );
+}
+
 export function OrgClients({ query }: { query: string }) {
   const t = useTranslations("settings.org_clients");
   const [clients, setClients] = useState<Client[] | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [adding, setAdding] = useState(false);
+  const [seeing, setSeeing] = useState<Client | null>(null);
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
@@ -133,6 +168,14 @@ export function OrgClients({ query }: { query: string }) {
                   </option>
                 ))}
               </select>
+              <Button variant="ghost" size="sm" className="max-[767px]:h-11" onClick={() => setSeeing(c)}>
+                {t("canSee")}
+              </Button>
+              {c.active ? (
+                <Link href={`/preview-client?as=${c.id}`} className="inline-flex min-h-7 items-center rounded-sm px-2 text-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:min-h-11">
+                  {t("viewAs")}
+                </Link>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -172,6 +215,7 @@ export function OrgClients({ query }: { query: string }) {
           {error}
         </p>
       ) : null}
+      {seeing ? <CanSee client={seeing} onClose={() => setSeeing(null)} /> : null}
       {adding ? <AddClient key={companies.map((c) => c.id).join()} companies={companies} onClose={() => setAdding(false)} onDone={() => void load()} /> : null}
     </div>
   );

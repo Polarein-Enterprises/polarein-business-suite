@@ -20,9 +20,12 @@ Trademarks belong to their owners. The licence below is the licence of the *file
 | anthropic | Anthropic (AI notes key) | Simple Icons `anthropic` | CC0-1.0; https://www.anthropic.com/brand |
 | claude | Claude | SVG Logos `claude-icon`, colour D97757 | CC0-1.0; https://www.anthropic.com/brand |
 | openai | Local Whisper (OpenAI model) | SVG Logos `openai-icon` | CC0-1.0; https://openai.com/brand/ (shown only to name the Whisper model, not as a partnership) |
+| slack | Slack (alerts, connector) | Slack's published four-colour mark (E01E5A / 36C5F0 / 2EB67D / ECB22E), viewBox 0 0 122.8 122.8; Simple Icons dropped it | https://slack.com/media-kit (do not alter proportions or colours) |
+| github | GitHub (connector) | Simple Icons `github`, text colour | CC0-1.0; https://github.com/logos |
+| whatsapp | WhatsApp (connector) | Simple Icons `whatsapp`, colour 25D366 | CC0-1.0; https://about.meta.com/brand/resources/whatsapp/whatsapp-brand/ |
 | link | Other link | `IconLink` from the app icon set | Own |
 | phone | Dial-in | Own 20 px handset on the app icon grid | Own |
 
-Slack, GitHub and Notion are not shown anywhere in PBS, so they are not included.
+TallyPrime, Exotel and Knowlarity have no freely licensed mark there, so their names are written. Notion is not shown anywhere in PBS.
 
 Simple Icons: https://github.com/simple-icons/simple-icons (CC0-1.0, package `simple-icons`). SVG Logos: https://github.com/gilbarbara/logos (CC0-1.0 files). To refresh, replace the entry in `serviceLogos.ts` with the new SVG body and viewBox.

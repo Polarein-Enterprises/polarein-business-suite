@@ -20,6 +20,7 @@ import { IconClose, IconPlay, IconPlus } from "@/components/ui/icons";
 import { localToday } from "@/lib/components";
 import { buttonActionsListSchema, type ButtonAction } from "@/lib/buttons";
 import type { Prop } from "@/lib/props/types";
+import { errorText } from "@/lib/refusal";
 
 type SimpleDb = { id: string; title: string; iconEmoji: string | null };
 
@@ -72,7 +73,7 @@ export async function executeButtonSteps(
     await flushServer();
     return { ok: true, added, updated };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: errorText(e, "Something went wrong.") };
   }
 }
 

@@ -11,6 +11,8 @@ import { WORKSPACE_KEYS, workspaceSettingsSchema } from "@/lib/workspace-setting
 import { LAYOUT_KEY } from "@/lib/home-layout";
 import { builtinChoicesToKeep, FORMAT_KEYS, PERSON_GENERAL_KEYS } from "@/lib/general-settings";
 import { canManageOrg } from "@/lib/org";
+import { AppError } from "./pages";
+import { requireNewFile } from "./files";
 import { db, schema } from "./db";
 import { z } from "zod";
 import { audit } from "./org-run";
@@ -20,6 +22,7 @@ import { fileIdOf, isFileUrl } from "@/lib/teamspace-icon";
 import { AVATAR_KEY } from "@/lib/avatar";
 import { SHORTCUTS_KEY } from "@/lib/shortcuts";
 import { RECENT_KEY, SECTIONS_KEY } from "@/lib/sidebar-prefs";
+import { asSystem } from "./db/tenant";
 
 const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const AVATAR_MAX = 2 * 1024 * 1024;
@@ -160,6 +163,12 @@ export async function setAvatar(url: string | null): Promise<Saved> {
       .where(and(eq(schema.files.id, fileIdOf(url)), eq(schema.files.workspaceId, me.workspaceId)));
     if (!f || !AVATAR_TYPES.includes(f.mime)) return { ok: false, error: "Use a PNG, JPEG or WebP image." };
     if (f.size > AVATAR_MAX) return { ok: false, error: "Photos can be up to 2 MB." };
+    try {
+      await requireNewFile(me, url, (me.settings as Record<string, unknown> | null)?.[AVATAR_KEY] as string | undefined);
+    } catch (e) {
+      if (e instanceof AppError) return { ok: false, error: e.message };
+      throw e;
+    }
   }
   const set = url
     ? sql`coalesce(${u.settings}, '{}'::jsonb) || jsonb_build_object(${AVATAR_KEY}::text, ${url}::text)`
@@ -175,7 +184,7 @@ export async function setAvatar(url: string | null): Promise<Saved> {
 /** My account ▸ Log out of all devices: every session for this email, this browser's too; then the sign-in page. */
 export async function logOutEverywhere(): Promise<void> {
   const email = await sessionEmail();
-  if (email) await db.delete(schema.sessions).where(eq(schema.sessions.email, email));
+  if (email) await asSystem(() => db.delete(schema.sessions).where(eq(schema.sessions.email, email)));
   await endSession();
   redirect("/login");
 }

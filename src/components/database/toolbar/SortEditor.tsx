@@ -18,7 +18,7 @@ export function SortEditor({ props, sorts, onChange, disabled }: { props: Prop[]
     <RP.Root>
       <RP.Trigger asChild>
         <Button size="sm" variant="ghost" icon={<IconSort size={14} />} disabled={disabled} className={cx(sorts.length && activeTrigger)}>
-          {t("sort.button")}{sorts.length ? <span className="num opacity-75">{sorts.length}</span> : null}
+          <span className="max-sm:sr-only">{t("sort.button")}</span>{sorts.length ? <span className="num opacity-75">{sorts.length}</span> : null}
         </Button>
       </RP.Trigger>
       <RP.Portal>

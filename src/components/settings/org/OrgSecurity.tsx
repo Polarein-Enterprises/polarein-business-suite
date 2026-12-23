@@ -3,7 +3,7 @@
 /* Settings ▸ Organisation ▸ Security (docs/org-settings-spec.md §2.4). Saves on change; owners only. Server: saveSecurity. */
 import { useTranslations } from "next-intl";
 import { useId, useState, type ReactNode } from "react";
-import { CREATE_ORG_RULES, type Security } from "@/lib/org-security";
+import { CREATE_ORG_RULES, SESSION_FIELDS, type Security } from "@/lib/org-security";
 import { saveSecurity } from "@/server/security-actions";
 import { Section, Switch, selectClass, useAutosave } from "./autosave";
 
@@ -66,6 +66,27 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
           ))}
           {toggle("pageExport", t("allowPageExport"), t("everyoneWhoCanOpenA"), t("onlyOwnersAndAdminsCan2"))}
         </Section>
+        <Section title={t("sessions")}>
+          {(Object.keys(SESSION_FIELDS) as (keyof typeof SESSION_FIELDS)[]).map((k) =>
+            row(k, t(k), t("daysRange", { min: SESSION_FIELDS[k][0], max: SESSION_FIELDS[k][1] }), (id, d) => (
+              <input
+                id={id}
+                aria-describedby={d}
+                type="number"
+                min={SESSION_FIELDS[k][0]}
+                max={SESSION_FIELDS[k][1]}
+                defaultValue={v[k]}
+                onBlur={(e) => {
+                  const n = e.target.valueAsNumber;
+                  const [min, max] = SESSION_FIELDS[k];
+                  if (Number.isInteger(n) && n >= min && n <= max) put(k, n);
+                  else commit(k, {}, t("wholeNumber", { min, max }));
+                }}
+                className={`${selectClass} w-20`}
+              />
+            )),
+          )}
+        </Section>
       </fieldset>
     </div>
   );
@@ -74,9 +95,10 @@ export function OrgSecurity({ initial, canEdit }: { initial: Security; canEdit: 
 function Row({ label, hint, status, control }: { label: string; hint: ReactNode; status: { saved?: boolean; error?: string }; control: (id: string, describedBy: string) => ReactNode }) {
   const t = useTranslations("settings.org_security");
   const id = useId();
+  // On a phone a wide control goes under its label; a switch stays beside it.
   return (
-    <div className="flex items-start justify-between gap-6">
-      <div className="flex min-w-0 flex-col gap-0.5">
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
         <label htmlFor={id} className="text-base text-ink">
           {label}
         </label>
@@ -90,7 +112,7 @@ function Row({ label, hint, status, control }: { label: string; hint: ReactNode;
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-3">
-        <span role="status" className="text-sm text-ink-3">
+        <span role="status" className="text-sm text-ink-3 empty:absolute">
           {status.saved ? t("saved") : ""}
         </span>
         {control(id, `${id}-hint`)}

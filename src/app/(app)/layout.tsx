@@ -1,7 +1,8 @@
 import { Shell } from "@/components/shell/Shell";
+import { DeviceAudio } from "@/components/meetings/live/DeviceAudio";
 import { getSidebar } from "@/server/pages";
 import { isClient } from "@/lib/access";
-import { clientPeople, listClientNav } from "@/server/client-shell";
+import { listClientNav } from "@/server/client-shell";
 import { recentItems } from "@/server/workspace";
 import { readSections, SECTIONS_KEY } from "@/lib/sidebar-prefs";
 import { connection } from "next/server";
@@ -9,13 +10,15 @@ import { getBaseUser, getCurrentUser, getSignedInEmail, getViewAs, getWorkspace 
 import { getMyGoogleStatus } from "@/server/google/connection";
 import { getCredential } from "@/server/integrations";
 import { organisationCreation } from "@/server/org-security";
-import { workspaceList } from "@/server/auth";
+import { isEmergencySession, workspaceList } from "@/server/auth";
+import { getTranslations } from "next-intl/server";
 import { ViewingAsPill } from "@/components/settings/ViewAs";
 import { DEFAULTS, readSettings, resolveSettings, toCssText, toCssVars } from "@/lib/appearance";
 import { SettingsShortcut } from "@/components/settings/SettingsShortcut";
 import { RouteEnter } from "@/components/ui/RouteEnter";
 import { LiveToasts } from "@/components/shell/LiveToasts";
 import { RecordPrompt } from "@/components/shell/RecordPrompt";
+import { FileMoveHost } from "@/components/drive/FileMoveMenu";
 import { OfflineUser } from "@/components/page/OfflineUser";
 import { db, schema } from "@/server/db";
 import { and, eq, isNull } from "drizzle-orm";
@@ -58,11 +61,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const email = (await getSignedInEmail()) ?? user.email;
   const [memberSidebar, recent, ws, workspaces, me, links, mayCreateOrg, welcome] = await Promise.all([getSidebar(user), recentItems(user), getWorkspace(user.workspaceId), workspaceList(email), getBaseUser(), accountLinks(user.workspaceId), organisationCreation(email), getBaseUser().then((m) => (m && m.role !== "guest" ? welcomeState(m) : null))]);
   // 7.6 AC-14: a client's shell lists only what is shared with them: no teamspaces, favourites or colleagues' emails.
-  const sidebar = isClient(user) ? { ...memberSidebar, teamspaces: [], pages: [], favorites: [], shared: [], people: (await clientPeople(user)).map((p) => ({ ...p, jobTitle: null, email: "" })), client: await listClientNav(user) } : memberSidebar;
+  // The shell shows no people list, so names and emails stay on the server.
+  const { people: _, ...tree } = memberSidebar;
+  const sidebar = isClient(user) ? { ...tree, teamspaces: [], pages: [], favorites: [], shared: [], client: await listClientNav(user) } : tree;
   // The switcher lists the signed-in email's workspaces; under "View as" the current one is still mine.
   // role and canInvite are the effective person's (View as included), so the menus hide what they can't do.
   const role = user.role as OrgRole;
   const canInvite = canInviteBy(readSecurity(ws?.settings), role);
+  const emergency = (await isEmergencySession()) ? (await getTranslations("workspace.emergency"))("bar") : null;
   const account = { email, currentId: me?.workspaceId ?? user.workspaceId, role, canInvite, canCreateOrg: mayCreateOrg.ok, workspaces, ...links };
   const googleConnect = me ? await googleConnectMode(me.workspaceId, me.id, me.role) : null;
   // Pending deletion (only its owners get here): one screen with Cancel deletion instead of the app.
@@ -77,9 +83,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Appearance settings (workspace defaults, then the person's own) as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
       <style id="pbs-appearance" dangerouslySetInnerHTML={{ __html: toCssText(toCssVars(resolveSettings(DEFAULTS, ws?.settings, user.settings))) }} />
       <SettingsShortcut />
+      {/* 7.6 AC-8: a red bar on every screen of an emergency session; the shell moves down to make room. */}
+      {emergency ? (
+        <>
+          <style>{".app-frame{padding-top:28px}.app-frame .sticky.top-0{top:28px}.app-frame .h-dvh{height:calc(100dvh - 28px)}.app-frame .preview-bar{top:28px}"}</style>
+          <div role="status" className="fixed inset-x-0 top-0 z-50 flex h-7 items-center justify-center bg-(--danger-fill) text-sm font-medium text-white">{emergency}</div>
+        </>
+      ) : null}
+      <DeviceAudio userId={me?.id ?? user.id} />
       {canInvite ? <InviteDialogHost key={account.currentId} /> : null}
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />
       <RecordPrompt key={`rp${user.id}`} enabled={user.role !== "guest"} />
+      <FileMoveHost />
       {(await getViewAs()) ? <ViewingAsPill name={user.name} /> : null}
       <OfflineUser id={user.id}>
         {/* key: switching organisation remounts the shell, so no client state (tree, drafts, open menus) carries over. */}

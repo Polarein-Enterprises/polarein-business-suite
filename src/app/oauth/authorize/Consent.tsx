@@ -19,6 +19,11 @@ export function Notice({ kind, signIn, next }: { kind: Code | "signin" | "bad"; 
     <Card>
       <p role="status" className="text-center text-sm text-ink-2">{t(`notice.${kind}`)}</p>
       {signIn || kind === "signin" ? <Button asChild variant="primary" size="lg"><Link href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"}>{t("signIn")}</Link></Button> : null}
+      {kind === "off" ? (
+        <a href="/" className="flex min-h-11 items-center justify-center text-sm text-ink-3 hover:text-ink">
+          {t("goToApp")}
+        </a>
+      ) : null}
     </Card>
   );
 }

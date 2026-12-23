@@ -14,6 +14,7 @@ import { EXPORT_OFF, exportAllowed } from "@/server/org-security";
 import { pageSubtree } from "@/server/page-data";
 import { pruneToViewable } from "@/server/relations";
 import { AppError, requireDownload } from "@/server/pages";
+import { bodyFor } from "@/server/reader-body";
 import { getCurrentUser } from "@/server/session";
 
 const download = (body: Uint8Array | string, name: string, type: string) =>
@@ -39,7 +40,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const tree = all.filter((p) => kept.has(p.id));
     const format = new URL(request.url).searchParams.get("format") === "html" ? "html" : "markdown";
     if (new URL(request.url).searchParams.get("format") === "html") {
-      const pages = await Promise.all(tree.map(async (p) => ({ key: p.id, parent: p.id === page.id ? null : p.parentId, title: p.title, icon: p.iconEmoji, cover: p.coverUrl, html: await stateToHTML(p.state) })));
+      const pages = await Promise.all(tree.map(async (p) => ({ key: p.id, parent: p.id === page.id ? null : p.parentId, title: p.title, icon: p.iconEmoji, cover: p.coverUrl, html: await stateToHTML(await bodyFor(user, p.state)) })));
       const assets: Asset[] = [];
       let total = 0;
       for (const fid of fileIdsIn(pages.map((p) => `${p.cover ?? ""} ${p.html}`).join(" "))) {
@@ -51,7 +52,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       }
       return download(makeZip(htmlTreeToFiles(pages, assets, new URL(request.url).origin)), `${fileName(page.title)}.zip`, "application/zip");
     }
-    const md = await Promise.all(tree.map(async (p) => ({ key: p.id, parent: p.id === page.id ? null : p.parentId, title: p.title, markdown: await stateToMarkdown(p.state) })));
+    const md = await Promise.all(tree.map(async (p) => ({ key: p.id, parent: p.id === page.id ? null : p.parentId, title: p.title, markdown: await stateToMarkdown(await bodyFor(user, p.state)) })));
     const files = treeToFiles(md);
     if (files.length === 1) return download(files[0].text, `${fileName(page.title)}.md`, "text/markdown; charset=utf-8");
     return download(makeZip(files.map((f) => ({ name: f.name, data: new TextEncoder().encode(f.text) }))), `${fileName(page.title)}.zip`, "application/zip");

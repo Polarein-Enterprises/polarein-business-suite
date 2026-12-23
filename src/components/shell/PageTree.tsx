@@ -5,11 +5,12 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type CSSProperties, type ReactNode, type RefObject, type SyntheticEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type CSSProperties, type ReactNode, type RefObject, type SyntheticEvent } from "react";
 import { useDndMonitor, useDraggable, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { createPage, movePage, removeTeamspaceMember, updatePageMeta, updateTeamspace } from "@/server/actions";
+import { loadSidebarBranches } from "@/server/sidebar-branch-actions";
 import { updateOrgTeamspace } from "@/server/org-actions";
 import { shareTitle } from "@/lib/live-page";
 import { IconPicker } from "@/components/ui/IconPicker";
@@ -39,12 +40,85 @@ type Ctx = {
   teamspaces: Map<string, Sidebar["teamspaces"][number]>;
   meId: string;
   isAdmin: boolean;
+  /** Pages whose own pages weren't sent with the sidebar: they get the arrow, and are fetched when opened. */
+  more: Set<string>;
+  /** A tree says which pages it has open (and, for the sidebar, the current page), so what's missing is fetched. */
+  want: (ids: Iterable<string>, active?: string | null) => void;
+  /** A change the server has taken, kept on the fetched pages until they are fetched again. */
+  patch: (id: string, change: Partial<Sidebar["pages"][number]>) => void;
 };
 const TreeCtx = createContext<Ctx | null>(null);
 export const useTree = () => useContext(TreeCtx)!;
 
-export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children: ReactNode }) {
-  const [pages, guess] = useOptimistic(sidebar.pages, (rows: Sidebar["pages"], m: PageMove) => movePageRows(rows, m));
+const PAGE_ID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/;
+const NONE: Sidebar["pages"] = [];
+
+/**
+ * The sidebar arrives with the top of each tree; the rest of a large workspace is fetched as branches are opened, all the
+ * missing open ones in one request. What was fetched stays on screen while it is fetched again after a change.
+ */
+function useBranches(top: Sidebar["pages"], topMore: string[]) {
+  const [open, setOpen] = useState<{ ids: Set<string>; active: string | null }>({ ids: new Set(), active: null });
+  const [got, setGot] = useState<{ pages: Sidebar["pages"]; more: string[] }>({ pages: NONE, more: [] });
+  const asked = useRef<{ top: Sidebar["pages"]; ids: Set<string> }>({ top: NONE, ids: new Set() });
+  const latest = useRef(0);
+  const want = useCallback((ids: Iterable<string>, active?: string | null) => {
+    setOpen((prev) => {
+      const add = [...ids].filter((id) => PAGE_ID.test(id) && !prev.ids.has(id));
+      const next = active === undefined ? prev.active : active && PAGE_ID.test(active) ? active : null;
+      return add.length || next !== prev.active ? { ids: new Set([...prev.ids, ...add]), active: next } : prev;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!topMore.length) return; // everything came with the page
+    const sent = new Set(top.map((p) => p.id));
+    const waiting = new Set(topMore);
+    const need = [...open.ids].filter((id) => waiting.has(id) || !sent.has(id)).slice(-600);
+    const active = open.active && !sent.has(open.active) ? open.active : null;
+    if (active) need.push(active);
+    const before = asked.current;
+    if (!need.length || (before.top === top && need.every((id) => before.ids.has(id)))) return;
+    asked.current = { top, ids: new Set(need) };
+    const n = ++latest.current;
+    loadSidebarBranches(need.slice(-600).filter((id) => id !== active), active).then(
+      (r) => {
+        if (n !== latest.current) return;
+        // What came back is known too: opening the way down to the current page needs no second request.
+        for (const p of r.pages) if (p.parentId) asked.current.ids.add(p.parentId);
+        setGot(r);
+      },
+      () => {
+        if (n === latest.current) asked.current = { top: NONE, ids: new Set() }; // offline: ask again next time
+      },
+    );
+  }, [top, topMore, open]);
+
+  const pages = useMemo(() => {
+    if (!topMore.length || !got.pages.length) return top;
+    const have = new Set(top.map((p) => p.id));
+    const out = [...top];
+    // A fetched page joins only under a page that is here: its parent may have moved or closed since.
+    for (let rest = got.pages.filter((p) => !have.has(p.id)); ; ) {
+      const next = rest.filter((p) => p.parentId && have.has(p.parentId));
+      if (!next.length) return out;
+      for (const p of next) (have.add(p.id), out.push(p));
+      rest = rest.filter((p) => !have.has(p.id));
+    }
+  }, [top, topMore, got]);
+  const more = useMemo(() => new Set([...topMore, ...got.more]), [topMore, got]);
+  const change = useCallback((fn: (all: Sidebar["pages"]) => Sidebar["pages"]) => setGot((g) => ({ ...g, pages: fn(g.pages) })), []);
+  return { pages, more, want, change };
+}
+
+/** `movePageRows`, leaving out a page sent into a branch that isn't here yet (it is fetched with that branch). */
+function moveRows(rows: Sidebar["pages"], m: PageMove) {
+  return m.parentId && !rows.some((r) => r.id === m.parentId) ? rows.filter((r) => r.id !== m.pageId) : movePageRows(rows, m);
+}
+
+export function TreeProvider({ sidebar, children }: { sidebar: Omit<Sidebar, "people">; children: ReactNode }) {
+  const branches = useBranches(sidebar.pages, sidebar.more);
+  const [pages, guess] = useOptimistic(branches.pages, moveRows);
   const [, start] = useTransition();
   const trees = useMemo(() => buildTrees(pages), [pages]);
   const parents = useMemo(() => new Map(pages.map((p) => [p.id, p.parentId])), [pages]);
@@ -52,6 +126,9 @@ export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children
     favIds: new Set(sidebar.favorites.map((f) => f.id)),
     trees,
     parents,
+    more: branches.more,
+    want: branches.want,
+    patch: (id, change) => branches.change((all) => all.map((p) => (p.id === id ? { ...p, ...change } : p))),
     teamspaces: new Map(sidebar.teamspaces.map((t) => [t.id, t])),
     meId: sidebar.meId,
     isAdmin: sidebar.isAdmin,
@@ -59,7 +136,10 @@ export function TreeProvider({ sidebar, children }: { sidebar: Sidebar; children
       start(async () => {
         guess(m);
         const r = await movePage(m);
-        if (!r.ok) alert(r.error);
+        if (!r.ok) return alert(r.error);
+        const after = moveRows(branches.pages, m);
+        const kept = new Set(after.map((p) => p.id));
+        branches.change((all) => all.flatMap((p) => (kept.has(p.id) ? [after.find((x) => x.id === p.id)!] : [])));
       }),
   };
   return <TreeCtx.Provider value={ctx}>{children}</TreeCtx.Provider>;
@@ -79,7 +159,7 @@ const useExpansion = () => useContext(ExpansionCtx)!;
  */
 export function ExpansionProvider({ storageKey, followActive = false, children }: { storageKey: string; followActive?: boolean; children: ReactNode }) {
   const pathname = usePathname();
-  const { parents } = useTree();
+  const { parents, want } = useTree();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -101,6 +181,10 @@ export function ExpansionProvider({ storageKey, followActive = false, children }
       return next.size === prev.size ? prev : next;
     });
   }, [activeId, parents]);
+
+  useEffect(() => {
+    want(expanded, followActive ? activeId : undefined);
+  }, [expanded, activeId, followActive, want]);
 
   const value: Expansion = {
     expanded,
@@ -178,7 +262,7 @@ const samePlace = (a: Placement, b: Placement) => a.parentId === b.parentId && a
  * so React renders nothing while the pointer moves.
  */
 function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansion) {
-  const { move } = useTree();
+  const { move, trees } = useTree();
   const { announce } = useDnd();
   const t = useTranslations("shell.tree");
   const st = useRef<TreeDrag | null>(null);
@@ -387,7 +471,7 @@ function useTreeDrag(root: RefObject<HTMLDivElement | null>, expansion: Expansio
     if (!d) return;
     measure(d);
     apply(d);
-  }, [expansion.expanded]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [expansion.expanded, trees]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /* ---------- inline rename ---------- */
@@ -778,9 +862,10 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
   const t = useTranslations("shell.tree");
   const pathname = usePathname();
   const { expanded, toggle, scope } = useExpansion();
-  const { favIds, teamspaces: tsMap, move } = useTree();
+  const { favIds, teamspaces: tsMap, move, more, patch } = useTree();
   const [, start] = useTransition();
   const open = expanded.has(node.id);
+  const hasKids = node.children.length > 0 || more.has(node.id);
   const active = pathname === `/p/${node.id}`;
   const canEdit = node.canEdit !== false;
   // Inline rename, Change icon and Move to…: from the ⋯ menu, the right-click menu, F2 or a double-click.
@@ -802,7 +887,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
       if (!r.ok) {
         alert(r.error);
         shareTitle(node.id, node.title);
-      }
+      } else patch(node.id, { title: next });
       setShown((x) => (x ? { ...x, title: undefined } : x));
     });
   };
@@ -811,6 +896,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
     start(async () => {
       const r = await updatePageMeta(node.id, { iconEmoji: emoji });
       if (!r.ok) alert(r.error);
+      else patch(node.id, { iconEmoji: emoji });
       setShown((x) => (x ? { ...x, icon: undefined } : x));
     });
   };
@@ -844,7 +930,7 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         data-parent={depth ? (node.parentId ?? "") : ""}
         data-home={node.teamspaceId ?? ""}
         data-title={title}
-        data-kids={node.children.length ? "" : undefined}
+        data-kids={hasKids ? "" : undefined}
         {...noNativeDrag}
         {...h.pointer}
         data-active={active || undefined}
@@ -855,9 +941,9 @@ function Row({ node, depth }: { node: TreeNode; depth: number }) {
         <button
           type="button"
           aria-label={open ? t("collapse") : t("expand")}
-          aria-expanded={node.children.length ? open : undefined}
+          aria-expanded={hasKids ? open : undefined}
           onClick={() => toggle(node.id)}
-          className={cx("sb-chev", !node.children.length && "invisible")}
+          className={cx("sb-chev", !hasKids && "invisible")}
         >
           <IconChevronRight size={14} className={cx("transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />
         </button>

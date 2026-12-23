@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { acquireCapture, setPendingCapture, type CaptureMode } from "@/components/meetings/live/capture";
 import { beginScheduledMeeting } from "@/server/meeting-actions";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 type Item = { id: string; title: string; startsAt: string };
 /** A meeting set to "Transcribe automatically": its start is the owner's consent, so the open tab starts the microphone with no click (when no notetaker bot took it). */
@@ -25,6 +26,7 @@ const dismissed = (): string[] => {
 };
 
 export function RecordPrompt({ enabled }: { enabled: boolean }) {
+  const errText = useErrorText();
   const router = useRouter();
   const t = useTranslations("shell.recordPrompt");
   const [items, setItems] = useState<Item[]>([]);
@@ -72,7 +74,7 @@ export function RecordPrompt({ enabled }: { enabled: boolean }) {
           setPendingCapture(a.id, handle);
           router.push(`/meetings/${a.id}`);
         } catch (err) {
-          setFailed((f) => ({ ...f, [a.id]: err instanceof Error ? err.message : String(err) }));
+          setFailed((f) => ({ ...f, [a.id]: errText(err) }));
         }
       })();
     }
@@ -99,7 +101,7 @@ export function RecordPrompt({ enabled }: { enabled: boolean }) {
             {t.rich("failed", { title: a.title, reason: failed[a.id], b: (c) => <span className="font-semibold">{c}</span> })}
           </p>
           <div className="flex justify-end">
-            <Button variant="primary" size="sm" onClick={() => router.push(`/meetings/${a.id}?begin=1`)}>{t("start")}</Button>
+            <Button variant="primary" size="sm" onClick={() => (setFailed((f) => Object.fromEntries(Object.entries(f).filter(([id]) => id !== a.id))), router.push(`/meetings/${a.id}?begin=1`))}>{t("start")}</Button>
           </div>
         </div>
       ))}

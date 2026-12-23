@@ -1,0 +1,289 @@
+/*
+ * 7.9 the transcriber from end to end: stop -> transcribe -> filter -> speakers -> audio deleted -> clean-up -> notes,
+ * and a failure at each step. The speech engine, the voice separator and Claude are fakes on this machine. Needs ffmpeg.
+ * Run: pnpm exec tsx --env-file=.env --test src/server/meetings/pipeline.db.test.ts
+ */
+import { purgeAuditLog } from "../test-support/purge-audit";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { and, asc, eq, sql } from "drizzle-orm";
+
+const skip = !process.env.DATABASE_URL;
+const tmp = mkdtempSync(path.join(tmpdir(), "pbs-pipeline-"));
+process.env.MEETINGS_DATA_DIR = tmp;
+for (const k of ["MEETINGS_LIVE_TRANSCRIPT", "PBS_STT_FAKE", "GROQ_API_KEY", "SHERPA_VAD_MODEL", "ANTHROPIC_API_KEY"]) delete process.env[k];
+process.env.PBS_STT_POLL_MS = "100";
+
+// What each part does in the running test: flipped to make one step fail.
+const down = { engine: false, voices: false, cleanup: false, notes: false };
+let hold: Promise<void> | null = null; // the engine answers only once this resolves
+const asked = { engine: [] as string[], cleanup: 0, notes: [] as string[] };
+
+const line = (start: number, end: number, text: string, more: object = {}) => ({ start, end, text, avg_logprob: -0.1, no_speech_prob: 0.01, compression_ratio: 1.2, ...more });
+const engine = createServer((req, res) => {
+  const chunks: Buffer[] = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    if (req.method !== "POST") return void res.writeHead(200).end("ok");
+    if (down.engine) return void res.writeHead(400).end("no");
+    asked.engine.push(Buffer.concat(chunks).toString("latin1"));
+    const answer = () => res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        language: "en",
+        segments: [
+          line(0, 20, " um so we will send the file to kasif on Friday"),
+          line(20, 40, " we will not pay 40000 rupees"),
+          line(40, 42, " Thank you.", { avg_logprob: -1.6, no_speech_prob: 0.8 }),
+        ],
+      }),
+    );
+    void (hold ?? Promise.resolve()).then(answer);
+  });
+});
+
+const ai = createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const j = JSON.parse(body);
+    const tool = j.tools[0].name as string;
+    const user = String(j.messages[0].content);
+    const cleaning = tool === "submit_clean_lines";
+    if (cleaning) asked.cleanup++;
+    else asked.notes.push(JSON.stringify(j.system) + user);
+    if (cleaning ? down.cleanup : down.notes) return void res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "no" } }));
+    let input: object;
+    if (cleaning) {
+      // Tidies the first line; changes a figure and drops a "not" in the second (the guards must refuse it).
+      input = { lines: [...user.matchAll(/^\[(L\d+)\] [^:]*: (.*)$/gm)].map((m) => ({ ref: m[1], text: m[2].startsWith("um so") ? "So we will send the file to Kasif on Friday." : "We will pay 4000 rupees." })) };
+    } else {
+      const refs = [...String(j.system.at(-1).text).matchAll(/\[(t\d+)\]/g)].map((m) => m[1]);
+      input = { title: "ZZ notes", headlines: [{ heading: "File", bullets: [{ text: "File goes on Friday", segment_ids: refs.slice(0, 1) }] }], decisions: [{ text: "Do not pay", segment_ids: refs.slice(1, 2) }, { text: "Invented", segment_ids: [] }], action_items: [], key_facts: [] };
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: tool, input }], usage: { input_tokens: 10, output_tokens: 5 } }));
+  });
+});
+
+const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+async function load() {
+  const { db, schema } = await import("../db");
+  return { db, schema, svc: await import("./service"), jobs: await import("./jobs"), worker: await import("../../../server/meetings-worker"), core: await import("./core") };
+}
+let x: Awaited<ReturnType<typeof load>>;
+let ws: { id: string };
+let owner: Parameters<Awaited<ReturnType<typeof load>>["svc"]["startMeeting"]>[0];
+let bytes: Buffer;
+
+before(async () => {
+  if (skip) return;
+  await Promise.all([engine, ai].map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", r))));
+  const at = (s: typeof ai) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  const voices = path.join(tmp, "voices.cjs");
+  writeFileSync(voices, `require("fs").appendFileSync(${JSON.stringify(path.join(tmp, "voices-runs"))}, "x");
+if (require("fs").existsSync(${JSON.stringify(path.join(tmp, "voices-down"))})) process.exit(1); console.log(JSON.stringify([{start:0,end:20,speaker:0},{start:20,end:42,speaker:1}]));`);
+  Object.assign(process.env, { WHISPER_ENGINE: "faster-whisper", WHISPER_SERVER_URL: at(engine), PBS_DIARIZE_CLI: voices, SHERPA_SEGMENTATION_MODEL: voices, SHERPA_EMBEDDING_MODEL: voices, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: `${at(ai)}/v1/messages` });
+  x = await load();
+  [ws] = await x.db.insert(x.schema.workspaces).values({ name: `ZZ zz-pipeline-${Date.now()}` }).returning();
+  process.env.MEETINGS_JOBS_WORKSPACE = ws.id;
+  [owner] = await x.db.insert(x.schema.users).values({ workspaceId: ws.id, email: `owner-${ws.id.slice(0, 6)}@example.com`, name: "Owner", role: "member" }).returning();
+  const file = path.join(tmp, "tone.ogg");
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-ac", "1", "-c:a", "libopus", file]);
+  bytes = readFileSync(file);
+});
+
+after(async () => {
+  if (x) {
+    await x.db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
+    await purgeAuditLog(x.db, [ws.id]);
+    await x.db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
+    await x.db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
+    await x.db.delete(x.schema.users).where(eq(x.schema.users.workspaceId, ws.id)).catch(() => undefined);
+    await x.db.delete(x.schema.workspaces).where(eq(x.schema.workspaces.id, ws.id)).catch(() => undefined);
+  }
+  engine.close();
+  ai.close();
+  rmSync(tmp, { recursive: true, force: true });
+  await (globalThis as { sql?: { end: () => Promise<void> } }).sql?.end();
+});
+
+const piece = (rec: string, seq: number, channel = "mic", who = owner) => {
+  const size = Math.ceil(bytes.length / 3);
+  const b = new Uint8Array(bytes.subarray(seq * size, (seq + 1) * size));
+  return x.svc.uploadRecordingChunk(who, rec, { channel, seq, startMs: seq * 2000, durationMs: 2000, mime: "audio/ogg", sha256: sha(b), bytes: b });
+};
+const all = async (rec: string, channel = "mic", who = owner) => {
+  for (let i = 0; i < 3; i++) await piece(rec, i, channel, who);
+};
+// "in_person": one room microphone, whose whole file is separated into voices.
+const run = async (title: string) => {
+  const [who] = await x.db.insert(x.schema.users).values({ workspaceId: ws.id, email: `${title.replace(/\W/g, "")}-${ws.id.slice(0, 6)}@example.com`, name: "ZZ Kasif", role: "member" }).returning();
+  const m = await x.svc.startMeeting(who, { title, mode: "in_person", language: "en", attendees: [], consent: true });
+  const id = { id: m.meetingId, rec: m.recordingId!, who };
+  await all(id.rec, "mic", who);
+  await x.svc.stopMeeting(who, id.id);
+  await drainAll();
+  return id;
+};
+const drainAll = async () => {
+  for (let i = 0; i < 5; i++) {
+    await x.db.execute(sql`update meeting_jobs set run_at = now() where status = 'queued'`);
+    await x.worker.drain();
+  }
+};
+const lines = async (meetingId: string) =>
+  x.db
+    .select({ s: x.schema.transcriptSegments })
+    .from(x.schema.transcriptSegments)
+    .innerJoin(x.schema.transcripts, eq(x.schema.transcripts.id, x.schema.transcriptSegments.transcriptId))
+    .where(and(eq(x.schema.transcripts.meetingId, meetingId), eq(x.schema.transcriptSegments.isSuppressed, false)))
+    .orderBy(asc(x.schema.transcriptSegments.startMs))
+    .then((r) => r.map((v) => v.s));
+const audio = (rec: string) => existsSync(path.join(tmp, "ws", ws.id, rec));
+const meeting = async (id: string) => (await x.db.select().from(x.schema.meetings).where(eq(x.schema.meetings.id, id)))[0];
+const notes = async (id: string) => (await x.db.select().from(x.schema.meetingSummaries).where(eq(x.schema.meetingSummaries.meetingId, id)));
+
+test("stop, transcribe, filter, speakers, clean, notes, audio deleted", { skip, timeout: 120_000 }, async () => {
+  const m = await run("ZZ pipeline whole");
+  assert.equal((await meeting(m.id)).status, "ready");
+  const l = await lines(m.id);
+  assert.deepEqual(l.map((s) => s.text), ["So we will send the file to Kasif on Friday.", "we will not pay 40000 rupees"], "invented line gone, tidy line cleaned, changed figure refused");
+  assert.equal(l[0].originalText, "um so we will send the file to kasif on Friday");
+  assert.equal(l[1].originalText, null);
+  assert.equal(new Set(l.map((s) => s.speakerLabel)).size, 2, "two voices");
+  assert.equal(readFileSync(path.join(tmp, "voices-runs"), "utf8"), "x", "the recording is separated into voices once, not twice");
+  assert.equal(audio(m.rec), false, "audio deleted");
+  assert.equal((await meeting(m.id)).summaryStatus, "ready");
+  assert.ok(asked.notes.some((n) => n.includes("send the file to Kasif")));
+  const [s] = await notes(m.id);
+  assert.deepEqual(s.decisions.map((d) => d.text), ["Do not pay", "Invented (unverified)"]);
+  assert.match(asked.engine[0], /name="hotwords"[\s\S]*ZZ Kasif/);
+});
+
+test("the engine fails: the audio is kept and Try again finishes the job", { skip, timeout: 120_000 }, async () => {
+  down.engine = true;
+  const m = await run("ZZ pipeline engine");
+  assert.equal((await meeting(m.id)).status, "failed");
+  assert.equal(audio(m.rec), true);
+  down.engine = false;
+  await x.svc.completeRecordingUpload(m.who, m.rec);
+  await drainAll();
+  assert.equal((await meeting(m.id)).status, "ready");
+  assert.equal((await lines(m.id)).length, 2);
+  assert.equal(audio(m.rec), false);
+});
+
+test("voice separation fails: the transcript and notes are still made", { skip, timeout: 120_000 }, async () => {
+  writeFileSync(path.join(tmp, "voices-down"), "");
+  const m = await run("ZZ pipeline voices");
+  rmSync(path.join(tmp, "voices-down"));
+  assert.equal((await meeting(m.id)).status, "ready");
+  assert.equal((await meeting(m.id)).summaryStatus, "ready");
+  assert.equal((await lines(m.id)).length, 2);
+});
+
+test("the clean-up fails: the notes are written from the text as it is", { skip, timeout: 120_000 }, async () => {
+  down.cleanup = true;
+  const m = await run("ZZ pipeline cleanup");
+  down.cleanup = false;
+  assert.equal((await meeting(m.id)).summaryStatus, "ready");
+  assert.deepEqual((await lines(m.id)).map((s) => s.originalText), [null, null]);
+  assert.ok(asked.notes.some((n) => n.includes("um so we will send")));
+});
+
+test("the notes fail: the cleaned transcript stays and they can be asked for again", { skip, timeout: 120_000 }, async () => {
+  down.notes = true;
+  const m = await run("ZZ pipeline notes");
+  assert.equal((await meeting(m.id)).status, "ready");
+  assert.equal((await meeting(m.id)).summaryStatus, "failed");
+  assert.match((await lines(m.id))[0].text, /^So we will/);
+  down.notes = false;
+  const before = asked.cleanup;
+  const { requestSummary } = await import("./summary");
+  assert.equal((await requestSummary(m.who, m.id, "regenerate")).status, "queued");
+  await drainAll();
+  assert.equal((await meeting(m.id)).summaryStatus, "ready");
+  assert.equal(asked.cleanup, before, "lines are not cleaned twice");
+});
+
+test("a long transcription holds up no other meeting job, and only one is transcribed at a time", { skip, timeout: 120_000 }, async () => {
+  const until = async (what: string, ok: () => Promise<boolean> | boolean, ms = 30_000) => {
+    for (const end = Date.now() + ms; !(await ok()); ) {
+      assert.ok(Date.now() < end, what);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  const jobsOf = async (rec: string, kind: string) => [...(await x.db.execute<{ status: string }>(sql`select status from meeting_jobs where kind = ${kind} and payload->>'recordingId' = ${rec}`))].map((r) => r.status);
+  const record = async (title: string) => {
+    const [who] = await x.db.insert(x.schema.users).values({ workspaceId: ws.id, email: `${title.replace(/\W/g, "")}-${ws.id.slice(0, 6)}@example.com`, name: title, role: "member" }).returning();
+    const m = await x.svc.startMeeting(who, { title, mode: "in_person", language: "en", attendees: [], consent: true });
+    await all(m.recordingId!, "mic", who);
+    await x.svc.stopMeeting(who, m.meetingId);
+    return { id: m.meetingId, rec: m.recordingId! };
+  };
+  let release = () => {};
+  hold = new Promise<void>((r) => (release = r));
+  let notetaker = 0;
+  const { startMeetingsWorker } = await import("../../../server/meetings-worker");
+  const timer = startMeetingsWorker(200, async () => void notetaker++);
+  try {
+    const before = asked.engine.length;
+    const long = await record("ZZ pipeline long");
+    await until("the long one is being transcribed", () => asked.engine.length === before + 1);
+    const next = await record("ZZ pipeline next");
+    await until("the next one is finalized meanwhile", async () => (await jobsOf(next.rec, "finalize"))[0] === "done");
+    await until("and its notes job runs", async () => [...(await x.db.execute(sql`select 1 from meeting_jobs where kind = 'summarize' and locked_at is not null and payload->>'summaryId' in (select id::text from meeting_summaries where meeting_id = ${next.id})`))].length > 0);
+    const seen = notetaker;
+    await until("the notetaker scheduler keeps running", () => notetaker > seen, 20_000);
+    assert.deepEqual(await jobsOf(next.rec, "repair_gaps"), ["queued"], "waits for the engine");
+    assert.equal(asked.engine.length, before + 1);
+    release();
+    await until("both get transcribed", async () => (await jobsOf(long.rec, "repair_gaps"))[0] === "done" && (await jobsOf(next.rec, "repair_gaps"))[0] === "done", 60_000);
+  } finally {
+    release();
+    clearInterval(timer);
+  }
+});
+
+// N4: what "Download the audio" saves from real recorder output goes through "Upload recording".
+for (const type of ["webm", "mp4"]) {
+  test(`the downloaded ${type} of refused pieces uploads and is transcribed`, { skip, timeout: 120_000 }, async () => {
+    const { pieceFiles } = await import("../../lib/meetings/capture-rules");
+    const blob = (name: string) => new Blob([new Uint8Array(readFileSync(path.join(import.meta.dirname, "../../lib/meetings/fixtures", name)))], { type: `audio/${type}` });
+    const base = { recordingId: "abcdefgh-1", channel: "mic", durationMs: 10_000, session: 0 };
+    const [file] = pieceFiles([{ ...base, seq: 0, startMs: 0, sent: true, blob: blob(`recorder-first.${type}`) }, { ...base, seq: 6, startMs: 60_000, blob: blob(`recorder-late.${type}`) }]);
+    const data = new Uint8Array(await file.blob.arrayBuffer());
+    const [who] = await x.db.insert(x.schema.users).values({ workspaceId: ws.id, email: `up-${type}-${ws.id.slice(0, 6)}@example.com`, name: "ZZ up", role: "member" }).returning();
+    const m = await x.svc.startRecordingUpload(who, { title: `ZZ upload ${type}`, language: "en", consent: true, sourceName: file.name, sizeBytes: data.length, heldAt: new Date() });
+    await x.svc.uploadRecordingChunk(who, m.recordingId!, { channel: "upload", seq: 0, startMs: 0, durationMs: 0, mime: `audio/${type}`, sha256: sha(data), bytes: data });
+    await x.svc.completeRecordingUpload(who, m.recordingId!);
+    // The test before this one can still have a transcription running: one at a time, so this one waits its turn.
+    for (const end = Date.now() + 60_000; Date.now() < end && (await meeting(m.meetingId)).status !== "ready"; await new Promise((r) => setTimeout(r, 200))) await drainAll();
+    assert.equal((await meeting(m.meetingId)).status, "ready");
+    assert.ok((await lines(m.meetingId)).length > 0);
+  });
+}
+
+test("a recording abandoned more than a day ago is transcribed, but its notes wait for the button", { skip, timeout: 120_000 }, async () => {
+  const [who] = await x.db.insert(x.schema.users).values({ workspaceId: ws.id, email: `old-${ws.id.slice(0, 6)}@example.com`, name: "ZZ Old", role: "member" }).returning();
+  const m = await x.svc.startMeeting(who, { title: "ZZ abandoned", mode: "in_person", language: "en", attendees: [], consent: true });
+  await all(m.recordingId!, "mic", who);
+  await x.db.update(x.schema.meetings).set({ lastHeartbeatAt: new Date(Date.now() - 3 * 86_400_000) }).where(eq(x.schema.meetings.id, m.meetingId));
+  await x.jobs.staleMeetingCheck(new Date(), ws.id);
+  await drainAll();
+  assert.equal((await meeting(m.meetingId)).status, "ready");
+  assert.ok((await lines(m.meetingId)).length > 0);
+  assert.equal((await notes(m.meetingId)).length, 0, "no notes were written without asking");
+  assert.equal((await meeting(m.meetingId)).summaryStatus, "none");
+  const { requestSummary } = await import("./summary");
+  await requestSummary(who, m.meetingId, "regenerate");
+  await drainAll();
+  assert.equal((await notes(m.meetingId)).length, 1);
+});

@@ -28,7 +28,12 @@
     "formerMember": "Former member",
     "profile": "Open {name}'s profile",
     "searchPeople": "Search people",
-    "noOne": "No one matches."
+    "noOne": "No one matches.",
+    "cantOpen": "{count, plural, one {{names} can't open this table. Share this row with them?} other {{names} can't open this table. Share this row with them?}}",
+    "notNow": "Not now",
+    "shareRow": "Share this row",
+    "rowShared": "Row shared",
+    "badDuration": "Can't read that time. Type 1:30, 1h 30m, 90m or 1.5h."
   },
   "optionLibrary": {
     "createdBy": "Created by {name}{when}",
@@ -38,6 +43,9 @@
     "name": "Option name",
     "colour": "Colour",
     "editOptions": "Edit options",
+    "replaceWith": "Replace with",
+    "replaceNamed": "Replace {name} with",
+    "leaveEmpty": "Leave empty",
     "delete": "Delete",
     "color": {
       "gray": "gray",
@@ -400,6 +408,9 @@
     "none": "None"
   },
   "propLabel": {
+    "changedMeanwhile": "Things changed while you were looking. Review again.",
+    "confirmWord": "delete",
+    "typeToConfirm": "Type {word} to confirm",
     "changeIcon": "Change icon",
     "propertyIcon": "Property icon",
     "propertyName": "Property name",
@@ -532,7 +543,9 @@
     "none": "None",
     "endsOn": "Ends on",
     "cancel": "Cancel",
-    "save": "Save"
+    "save": "Save",
+    "everyRow": "Every row will be visible: {count, plural, one {# row} other {# rows}}.",
+    "saveEveryRow": "Share all rows"
   },
   "meetingStrip": {
     "title": "New from meetings today",
@@ -641,7 +654,6 @@
     "openRowsIn": "Open rows in",
     "side": "Side peek",
     "centre": "Centre",
-    "fullPage": "Full page",
     "rowTitle": "Row title",
     "titleFrom": "{title} (comes from the table's title column or template)"
   },
@@ -670,6 +682,12 @@
     "defaultValue": "Default {name}",
     "me": "Me",
     "today": "Today",
+    "dateDefault": "Date default for {name}",
+    "fixed": "Fixed value",
+    "todayPlus": "Today plus days",
+    "now": "Now",
+    "startOfMonth": "Start of this month",
+    "days": "Days after today for {name}",
     "defaultFor": "Default for {kind, select, view {the “{view}” view} other {this table}}",
     "newButtonUses": "(the New button uses it)",
     "none": "No templates yet.",
@@ -772,7 +790,7 @@
     "save": "Save form"
   },
   "import": {
-    "cellErrors": "{count, plural, one {{count} cell} other {{count} cells}} couldn’t be read and {count, plural, one {is} other {are}} left empty",
+    "cellErrors": "{count, plural, one {{count} cell} other {{count} cells}} couldn’t be read, so {count, plural, one {that line is} other {those lines are}} skipped",
     "cellError": "{sheet} row {row} · {column} · “{value}”: {error}",
     "andMore": "and {count} more",
     "failed": "The import failed. Try again.",
@@ -786,7 +804,7 @@
     "newTables": "Create new table(s)",
     "reading": "Reading file…",
     "choose": "Choose a .csv or .xlsx file",
-    "limits": "Up to 10 MB, 5,000 rows per sheet. For .xls, save as .xlsx or CSV first.",
+    "limits": "Up to 10 MB, 50,000 rows and 100 columns. For .xls, save as .xlsx or CSV first.",
     "importSheet": "Import {name}",
     "datesMean": "Dates like 01/02/2026 mean",
     "dmy": "1 February (dd/mm/yyyy)",
@@ -824,7 +842,14 @@
     "unmatched": "Left empty because no person or row matched: {list}.",
     "unmatchedItem": "{column} ({count, plural, one {{count} value} other {{count} values}})",
     "openTable": "Open table",
-    "done": "Done"
+    "done": "Done",
+    "firstLine": "First line is headers",
+    "stopped": "Stopped early: {reason} The rows already added stay.",
+    "downloadSkipped": "Download skipped rows",
+    "sheet": "Sheet",
+    "line": "Line",
+    "reason": "Reason",
+    "progress": "{done} of {total} rows"
   },
   "titleSettings": {
     "ownFormat": "Column's own",
@@ -883,7 +908,8 @@
     "firstVisible": "First visible column",
     "pin": "Pin the title column first and freeze it",
     "close": "Close",
-    "save": "Save title settings"
+    "save": "Save title settings",
+    "typedOff": "Off while the title is typed: these shape a title made from a template or another column."
   },
   "formulaEditor": {
     "fieldHelp": "{type} field",
@@ -923,6 +949,7 @@
   },
   "embedded": {
     "loadError": "Couldn't load this linked view.",
+    "updating": "Still updating this table. Some values are not final yet.",
     "loading": "Loading view…",
     "noAccess": "No access",
     "gone": "This linked view no longer exists.",
@@ -954,12 +981,21 @@
   },
   "page": {
     "addDescription": "Add description",
+    "updating": "Still updating this table. Some values are not final yet.",
+    "updateStuck": "A change to this table didn't finish, so some values are not final.",
+    "updateStuckRestore": "A change to this table didn't finish, so some values are not final. Retry it, or restore “{version}” from Page history.",
+    "updateRetry": "Retry",
     "descriptionPlaceholder": "Add a description…",
     "locked": "Locked",
     "canComment": "Can comment",
     "viewOnly": "View only",
-    "resetTitle": "Clear temporary view filters and sorts",
-    "reset": "Temporary · Reset",
+    "resetTitle": "Go back to the saved view",
+    "reset": "Reset",
+    "save": "Save",
+    "saveTitle": "Save this view for everyone",
+    "unsaved": "Unsaved changes",
+    "brokenFilters": "{count, plural, one {# broken filter} other {# broken filters}}",
+    "removeBroken": "Remove",
     "rowsAll": "{count, plural, one {{count} row} other {{count} rows}}",
     "rowsSome": "{total} of {all} rows",
     "notBuilt": "{type} views aren't built yet, so this view shows as a table.",
@@ -990,10 +1026,12 @@
     "saveAsTemplate": "Save as template…",
     "showOnCalendar": "Show on calendar",
     "history": "Page history",
+    "alerts": "Alerts",
     "unlock": "Unlock database",
     "lock": "Lock database",
     "subItems": "Enable sub-items",
     "dependencies": "Enable dependencies",
+    "recalculate": "Recalculate all",
     "trash": "Move to Trash",
     "addIcon": "Add icon",
     "changeIcon": "Change icon",
@@ -1008,6 +1046,23 @@
     "optional": "Optional",
     "descriptionExample": "One line on what it's for",
     "includeRows": "Include rows",
-    "includeRowsNote": "(titles and values, not page bodies)"
+    "includeRowsNote": "(titles and values, not page bodies)",
+    "clientsSeeNothing": {
+      "column_deleted": "Clients see no rows in this view: its filter uses a deleted column. Restore the column or change the filter.",
+      "column_changed": "Clients see no rows in this view: the column “{column}” no longer works with its filter. Change the filter.",
+      "value_gone": "Clients see no rows in this view: the filter on “{column}” has no value, or uses a deleted option, person or row.",
+      "column_type": "Clients see no rows in this view: the column “{column}” can't be used to filter what clients see.",
+      "working": "Clients see no rows in this view yet: the table is still being worked out.",
+      "too_deep": "Clients see no rows in this view: its filter reads through too many linked tables.",
+      "rows_failed": "{count, plural, one {{count} row is hidden from clients because a formula failed.} other {{count} rows are hidden from clients because a formula failed.}}",
+      "broken": "Clients see no rows in this view: its filter can't be read. Change the filter."
+    },
+    "saveMine": "Save as my view",
+    "saveMineTitle": "Keep these filters in a view only you see",
+    "myViewName": "{name} (mine)"
+  },
+  "apiTokens": {
+    "tokens": "API tokens that use this table: {names}",
+    "connectors": "{count, plural, one {# Claude connection} other {# Claude connections}} can also make changes"
   }
 }

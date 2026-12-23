@@ -15,11 +15,12 @@ import { IconSliders } from "@/components/ui/icons";
 import { formatDuration, formatNumber } from "@/lib/number-format";
 import { numberFormatOf } from "@/lib/props/registry";
 import type { CalcFn } from "@/lib/props/types";
-import { chartCalcPropId, resolveChartConfig, type ChartConfig } from "@/lib/views/charts";
-import { calcsFor } from "@/lib/views/spec";
+import { chartCalcPropId, comparisonOf, resolveChartConfig, type ChartConfig } from "@/lib/views/charts";
+import { calcsFor, PERIODS } from "@/lib/views/spec";
 import type { ViewProps } from "../DatabaseView";
 import { popClass, selectClass } from "../toolbar/styles";
 import { ViewBar } from "./cards";
+import { useSettled } from "./use-settled";
 
 const FNS: CalcFn[] = ["count_all", "sum", "average", "median", "min", "max", "count_values", "count_unique", "checked"];
 
@@ -29,8 +30,12 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
   const chart = useMemo(() => ({ ...resolveChartConfig(spec, state.props), kind: "number" as const, x: undefined }), [spec, state.props]);
 
   const calcId = chartCalcPropId(chart, state.props);
+  // While a new calculation or period is on its way, the last figure stays, dimmed.
   const yProp = chart.y.propId ? state.props.find((p) => p.id === chart.y.propId) : undefined;
-  const rawVal = chart.y.fn === "count_all" ? state.data.total : calcId ? state.data.calcs[calcId] : undefined;
+  // TB-3: with "Compare with", the figure is this period's, beside the change from the period before.
+  const compared = comparisonOf(state.data, { ...spec, chart }, state.props, new Date(), state.data.timeZone);
+  const rawVal = compared ? compared.current : chart.y.fn === "count_all" ? state.data.total : calcId ? state.data.calcs[calcId] : undefined;
+  const dateProps = state.props.filter((p) => ["date", "created_time", "edited_time"].includes(p.type));
   // M6: a calculation with no numeric result (no values, or a column it doesn't apply to) shows a dash, never the row count.
   const numVal = typeof rawVal === "number" && Number.isFinite(rawVal) ? rawVal : null;
   /** M7: the columns this calculation applies to (checkbox for Checked, any column for Count values, and so on). */
@@ -45,7 +50,8 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
     return nf ? (n: number) => formatNumber(n, nf) : (n: number | null) => fmt(n, loc);
   }, [chart.y.fn, yProp, loc]);
 
-  const caption = chart.y.fn === "count_all" ? t("number.rows", { count: state.data.total }) : t("chart.calcOf", { calc: t(`calc.${chart.y.fn}`), name: yProp?.name ?? "…" });
+  const caption = chart.y.fn === "count_all" ? t("number.rows", { count: compared ? (compared.current ?? 0) : state.data.total }) : t("chart.calcOf", { calc: t(`calc.${chart.y.fn}`), name: yProp?.name ?? "…" });
+  const { shown, applying } = useSettled(JSON.stringify([chart.y, chart.compare]), state.data, { numVal, format, caption, compared, compare: chart.compare, key: `${chart.y.fn}:${chart.y.propId ?? ""}` });
   const setChart = (patch: Partial<ChartConfig>) => setSpec({ chart: { ...chart, ...patch, kind: "number", x: undefined } });
 
   return (
@@ -89,15 +95,59 @@ export function NumberView({ spec, setSpec, state, specReadOnly }: ViewProps) {
                     </select>
                   </>
                 ) : null}
+                {dateProps.length ? (
+                  <>
+                    <label htmlFor="nv-compare">{t("number.compare")}</label>
+                    <select
+                      id="nv-compare"
+                      value={chart.compare?.period ?? ""}
+                      onChange={(e) => {
+                        const period = e.target.value as (typeof PERIODS)[number] | "";
+                        setChart({ compare: period ? { propId: chart.compare?.propId ?? dateProps[0].id, period } : undefined });
+                      }}
+                      className={selectClass}
+                    >
+                      <option value="">{t("number.noCompare")}</option>
+                      {PERIODS.map((p) => (
+                        <option key={p} value={p}>
+                          {t(`number.period.${p}`)}
+                        </option>
+                      ))}
+                    </select>
+                    {chart.compare ? (
+                      <>
+                        <label htmlFor="nv-by">{t("number.dateColumn")}</label>
+                        <select id="nv-by" value={chart.compare.propId} onChange={(e) => setChart({ compare: { ...chart.compare!, propId: e.target.value } })} className={selectClass}>
+                          {dateProps.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
               </div>
             </RP.Content>
           </RP.Portal>
         </RP.Root>
       </ViewBar>
-      <div className="py-6">
-        <BigNumber key={`${chart.y.fn}:${chart.y.propId ?? ""}`} value={numVal ?? "–"} format={format}>
-          {caption}
+      <div aria-busy={applying} className={applying ? "py-6 opacity-50 transition-opacity" : "py-6 transition-opacity"}>
+        <BigNumber key={shown.key} value={shown.numVal ?? "–"} format={shown.format}>
+          {shown.caption}
         </BigNumber>
+        {shown.compared && shown.compare ? (
+          <p className="num mt-2 text-sm text-ink-3">
+            {shown.compared.previous === null || shown.compared.current === null
+              ? t("number.noPrevious", { period: shown.compare.period })
+              : t("number.change", {
+                  period: shown.compare.period,
+                  change: `${shown.compared.current > shown.compared.previous ? "+" : shown.compared.current < shown.compared.previous ? "−" : ""}${shown.format(Math.abs(shown.compared.current - shown.compared.previous))}`,
+                  previous: shown.format(shown.compared.previous),
+                })}
+          </p>
+        ) : null}
       </div>
     </div>
   );

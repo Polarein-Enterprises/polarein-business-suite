@@ -13,9 +13,11 @@ import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
 import { appendBlocks } from "../collab-append";
 import { db, schema } from "../db";
-import { loadProps, nextRowNumbers, recompute } from "../table-engine";
+import { loadProps, nextRowNumbers, recompute, lockRows } from "../table-engine";
 import { aiConfigured, callTool } from "./ai";
-import { MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
+import { alreadyTold } from "../row-told";
+import { MeetingError, meetingAccess, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
+import { homeUnder } from "../page-tree";
 
 const { meetings, meetingActionItems, pages, users, teamspaces, teamspaceMembers, teamspaceTaskTables, pageOrigins, databaseProps, transcriptSegments } = schema;
 const uuid = z.uuid();
@@ -37,17 +39,19 @@ export type TaskTable = { tableId: string; title: string; source: "mapped" | "de
 
 /**
  * The teamspace's task table: the admin's mapping if it still points at a live table, else a database in the teamspace
- * named like "Tasks". Restricted pages (the salary tables) are never offered. Null: none (offer "Create a Tasks table").
+ * named like "Tasks". Restricted pages (the salary tables) are never offered, and a table the reader can't open (one under
+ * a restricted page too) is neither named nor replaced by another. Null: none for them (offer "Create a Tasks table").
  */
-export async function taskTableOf(teamspaceId: string): Promise<TaskTable | null> {
+export async function taskTableOf(teamspaceId: string, reader: User): Promise<TaskTable | null> {
   const dbs = await db
     .select({ id: pages.id, title: pages.title })
     .from(pages)
     .where(and(eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt), eq(pages.accessRestricted, false)));
   const [m] = await db.select().from(teamspaceTaskTables).where(eq(teamspaceTaskTables.teamspaceId, teamspaceId));
   const mapped = m ? dbs.find((d) => d.id === m.tableId) : undefined;
-  const found = mapped ?? pickTasksTable(dbs);
-  if (!found) return null;
+  const open = await openFor(reader, dbs.map((d) => d.id));
+  const found = mapped ?? pickTasksTable(dbs.filter((d) => open.has(d.id)));
+  if (!found || !open.has(found.id)) return null;
   const props = await loadProps(db as never, found.id);
   const auto = autoFieldMap(props);
   const saved = mapped ? m.fieldMap : ({} as schema.TeamspaceFieldMap);
@@ -55,6 +59,22 @@ export async function taskTableOf(teamspaceId: string): Promise<TaskTable | null
   const keep = Object.fromEntries(Object.entries(saved).filter(([k, v]) => k === "fixed" || k === "status_default" || (typeof v === "string" && live.has(v))));
   return { tableId: found.id, title: found.title || "Untitled", source: mapped ? "mapped" : "detected", fieldMap: { ...auto, ...keep, title: auto.title } };
 }
+
+const CLOSED_TABLE = "This teamspace's task table isn't open to you";
+
+/** R33-3: when taskTableOf says none, whether there is one after all that this person can't open. It isn't named. */
+async function closedToThem(teamspaceId: string, reader: User): Promise<boolean> {
+  const dbs = await db
+    .select({ id: pages.id, title: pages.title, restricted: pages.accessRestricted })
+    .from(pages)
+    .where(and(eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt)));
+  const [m] = await db.select({ tableId: teamspaceTaskTables.tableId }).from(teamspaceTaskTables).where(eq(teamspaceTaskTables.teamspaceId, teamspaceId));
+  const theirs = dbs.find((d) => d.id === m?.tableId) ?? pickTasksTable(dbs.filter((d) => !d.restricted));
+  return Boolean(theirs) && !(await openFor(reader, [theirs!.id])).has(theirs!.id);
+}
+
+/** Loaded here only: src/server/pages.ts is the web app's. */
+const openFor = async (reader: User, ids: string[]) => (await import("../pages")).openPageIds(reader as never, ids);
 
 async function teamRole(userId: string, teamspaceId: string) {
   const [r] = await db.select({ role: teamspaceMembers.role }).from(teamspaceMembers).where(and(eq(teamspaceMembers.teamspaceId, teamspaceId), eq(teamspaceMembers.userId, userId)));
@@ -75,7 +95,7 @@ export async function setTaskTable(user: User, teamspaceId: string, tableId: str
     return;
   }
   const [t] = await db.select({ id: pages.id, restricted: pages.accessRestricted }).from(pages).where(and(eq(pages.id, uuid.parse(tableId)), eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt)));
-  if (!t || t.restricted) throw new MeetingError("VALIDATION", "Pick a table that belongs to this teamspace.");
+  if (!t || t.restricted || !(await openFor(user, [t.id])).has(t.id)) throw new MeetingError("VALIDATION", "Pick a table that belongs to this teamspace.");
   const fieldMap = { ...autoFieldMap(await loadProps(db as never, t.id)) };
   await db
     .insert(teamspaceTaskTables)
@@ -86,10 +106,12 @@ export async function setTaskTable(user: User, teamspaceId: string, tableId: str
 /** "Create a Tasks table" in the teamspace (the built-in Tasks template), mapped as its task table. Members who can edit may. */
 export async function createTasksTable(user: User, teamspaceId: string) {
   uuid.parse(teamspaceId);
-  const existing = await taskTableOf(teamspaceId);
+  const existing = await taskTableOf(teamspaceId, user);
   if (existing) return existing;
   const role = await teamRole(user.id, teamspaceId);
   if (user.role === "guest" || !role || !["owner", "member"].includes(role)) throw new MeetingError("FORBIDDEN", "You can't add a table in that teamspace. Ask a member who can.");
+  // Never a second table beside one they can't open, nor another choice in its place.
+  if (await closedToThem(teamspaceId, user)) throw new MeetingError("FORBIDDEN", CLOSED_TABLE);
   const def = BUILTIN_TEMPLATES.find((t) => t.key === "tasks")!.definition;
   const t = instantiate({ ...def, props: [...def.props, { id: "meeting", name: "Meeting", type: "url" }] }); // where a task from a meeting links back
   const [last] = await db.select({ p: pages.position }).from(pages).where(and(eq(pages.teamspaceId, teamspaceId), isNull(pages.parentId), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C" desc`).limit(1);
@@ -105,7 +127,7 @@ export async function createTasksTable(user: User, teamspaceId: string) {
   await setTaskTable(user, teamspaceId, tableId).catch(async () => {
     // A member who isn't an owner can't map; the table is still found by its name.
   });
-  return (await taskTableOf(teamspaceId))!;
+  return (await taskTableOf(teamspaceId, user))!;
 }
 
 /* Review ------------------------------------------------------------------------------------------------------------ */
@@ -128,7 +150,7 @@ export async function reviewActionItems(user: User, meetingId: string, fetchImpl
   const a = await requireMeeting(user, meetingId, "edit", "action_items");
   const items = (await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`)) as ItemRow[];
   const teams = await candidateTeamspaces(user);
-  const tables = new Map<string, TaskTable | null>(await Promise.all(teams.map(async (t) => [t.id, await taskTableOf(t.id)] as const)));
+  const tables = new Map<string, TaskTable | null>(await Promise.all(teams.map(async (t) => [t.id, await taskTableOf(t.id, user)] as const)));
   const members = await db.select({ ts: teamspaceMembers.teamspaceId, userId: teamspaceMembers.userId }).from(teamspaceMembers).where(inArray(teamspaceMembers.teamspaceId, teams.map((t) => t.id)));
   const ownTs = await meetingTeamspace(a.meeting);
   const teamInfo = await Promise.all(
@@ -201,8 +223,8 @@ export type ConfirmResult = { itemId: string; ok: boolean; rowId?: string; teams
 
 type MeetingFacts = { id: string; title: string; heldAt: Date; workspaceId: string; timeZone: string };
 
-/** One row in the task table for an item, inside `tx`: the cells, the origin record, the item's new state. Caller holds the item lock. */
-async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow: { id: string; teamspaceId: string | null; ownerId: string | null }; props: Prop[]; creatorId: string; assignee: { id: string; name: string } | null; meeting: MeetingFacts}) {
+/** One row in the task table for an item (Review, an accepted suggestion, and "Send to tasks"), inside `tx`: the cells, the origin record, the item's new state. Caller holds the item lock. */
+export async function insertRow(tx: Tx, p: { item: ItemRow; table: Pick<TaskTable, "tableId" | "fieldMap">; tableRow: { id: string; teamspaceId: string | null; ownerId: string | null }; props: Prop[]; creatorId: string; assignee: { id: string; name: string } | null; meeting: MeetingFacts}) {
   const { item, table, props, meeting } = p;
   const byId = new Map(props.map((x) => [x.id, x]));
   const titleProp = byId.get(table.fieldMap.title);
@@ -235,7 +257,7 @@ async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow:
   const [rowNumber] = await nextRowNumbers(tx as never, table.tableId, 1);
   const [row] = await tx
     .insert(pages)
-    .values({ workspaceId: meeting.workspaceId, teamspaceId: p.tableRow.teamspaceId, ownerId: p.tableRow.ownerId, parentId: table.tableId, title: titleProp?.type === "title" ? text : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: p.creatorId, lastEditedBy: p.creatorId, lastEditedAt: new Date() })
+    .values({ workspaceId: meeting.workspaceId, ...(await homeUnder(tx as never, table.tableId)), parentId: table.tableId, title: titleProp?.type === "title" ? text : "", props: cells, position: generateKeyBetween(last?.p ?? null, null), rowNumber, createdBy: p.creatorId, lastEditedBy: p.creatorId, lastEditedAt: new Date() })
     .returning({ id: pages.id });
   await recompute(tx as never, { id: table.tableId, workspaceId: meeting.workspaceId }, [row.id]);
   await tx.insert(pageOrigins).values({ pageId: row.id, source: "meeting", sourceId: meeting.id, sourceItemId: item.id, createdOn: dayIn(new Date(), meeting.timeZone) });
@@ -243,16 +265,16 @@ async function insertRow(tx: Tx, p: { item: ItemRow; table: TaskTable; tableRow:
 }
 
 /** The "From meeting" line (and the quoted line) in the row page body. Best effort: the task exists either way. */
-async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts) {
+export async function writeBody(rowId: string, item: ItemRow, meeting: MeetingFacts, quoted = true) {
   const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: meeting.timeZone }).format(meeting.heldAt);
-  const quote = item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, item.sourceSegmentIds[0])))[0]?.text : null;
+  const quote = quoted && item.sourceSegmentIds.length ? (await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(eq(transcriptSegments.id, item.sourceSegmentIds[0])))[0]?.text : null;
   await appendBlocks(rowId, [
     { type: "paragraph", text: `From meeting: ${meeting.title || "Untitled meeting"}, ${date}`, href: `/meetings/${meeting.id}${item.sourceSegmentIds[0] ? `?seg=${item.sourceSegmentIds[0]}` : ""}` },
     ...(quote ? [{ type: "quote" as const, text: quote }] : []),
   ]).catch(() => undefined);
 }
 
-async function factsOf(meetingId: string): Promise<MeetingFacts> {
+export async function factsOf(meetingId: string): Promise<MeetingFacts> {
   const [m] = await db.select({ id: meetings.id, heldAt: meetings.heldAt, workspaceId: meetings.workspaceId, title: pages.title }).from(meetings).innerJoin(pages, eq(pages.id, meetings.id)).where(eq(meetings.id, meetingId));
   if (!m) throw new MeetingError("NOT_FOUND", "This meeting is gone.");
   return { ...m, timeZone: (await workspaceMeta(m.workspaceId)).timeZone };
@@ -287,7 +309,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
   const tables = new Map<string, TaskTable | null>();
   for (const id of new Set(input.items.map((i) => i.teamspaceId))) {
     if (!allowed.has(id)) continue;
-    let t = await taskTableOf(id);
+    let t = await taskTableOf(id, user);
     if (!t && input.createTables?.includes(id)) t = await createTasksTable(user, id).catch(() => null);
     tables.set(id, t);
   }
@@ -298,12 +320,14 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
     try {
       if (!team) throw new MeetingError("FORBIDDEN", "You can't add tasks to that teamspace.");
       const table = tables.get(team.id);
+      if (!table && (await closedToThem(team.id, user))) throw new MeetingError("FORBIDDEN", CLOSED_TABLE);
       if (!table) throw new MeetingError("CONFLICT", `${team.name} has no Tasks table yet. Create one or pick another team.`);
       const level = await pageLevel(user, table.tableId);
       if (!level || level.deleted || level.restricted) throw new MeetingError("FORBIDDEN", `${team.name}'s task table can't take tasks from meetings.`);
       const [tableRow] = await db.select({ id: pages.id, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId }).from(pages).where(eq(pages.id, table.tableId));
       const props = await loadProps(db as never, table.tableId);
       const out = await db.transaction(async (tx) => {
+        await lockRows(tx, user.workspaceId);
         const [item] = await tx.select().from(meetingActionItems).where(and(eq(meetingActionItems.id, req.id), eq(meetingActionItems.meetingId, meetingId))).for("update");
         if (!item) throw new MeetingError("NOT_FOUND", "This action item is gone.");
         if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, fresh: false as const, item };
@@ -325,10 +349,11 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
         }
         const made = await insertRow(tx, { item: next, table, tableRow, props, creatorId: user.id, assignee, meeting });
         await tx.update(meetingActionItems).set({ ...patch, status: "sent", reviewStatus: "confirmed", taskRowId: made.rowId, sentBy: user.id, sentAt: new Date(), sendError: null }).where(eq(meetingActionItems.id, item.id));
+        if (assignee && table.fieldMap.owner) await alreadyTold(tx, { rowId: made.rowId, propId: table.fieldMap.owner, userId: assignee.id });
         if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: (t) => t("taskTeam", { task: next.text, team: team.name }) });
         return { rowId: made.rowId, fresh: true as const, item: next };
       });
-      if ("fresh" in out && out.fresh && out.rowId) bodies.push(writeBody(out.rowId, out.item, meeting));
+      if ("fresh" in out && out.fresh && out.rowId) bodies.push(writeBody(out.rowId, out.item, meeting, a.scope.transcript)); // the line is transcript: not for a sender without it
       results.push({ itemId: req.id, ok: true, rowId: out.rowId, teamspaceId: team.id, teamName: team.name, suggestedTo: "suggestedTo" in out ? out.suggestedTo : undefined });
     } catch (e) {
       const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";
@@ -367,7 +392,7 @@ export async function mySuggestions(user: User) {
 async function suggestedItem(user: User, itemId: string) {
   const [i] = await db.select().from(meetingActionItems).where(eq(meetingActionItems.id, uuid.parse(itemId)));
   if (!i || i.status !== "suggested" || !i.teamspaceId) throw new MeetingError("NOT_FOUND", "This suggestion was already handled.");
-  const table = await taskTableOf(i.teamspaceId);
+  const table = await taskTableOf(i.teamspaceId, user);
   if (!table) throw new MeetingError("CONFLICT", "That team has no task table any more.");
   if (i.suggestedTo !== user.id && !canEdit((await pageLevel(user, table.tableId))?.level)) throw new MeetingError("FORBIDDEN", "This suggestion isn't yours to accept.");
   return { i, table };
@@ -381,16 +406,18 @@ export async function acceptSuggestion(user: User, itemId: string) {
   const props = await loadProps(db as never, table.tableId);
   const meeting = await factsOf(i.meetingId);
   const out = await db.transaction(async (tx) => {
+    await lockRows(tx, user.workspaceId);
     const [item] = await tx.select().from(meetingActionItems).where(eq(meetingActionItems.id, i.id)).for("update");
     if (item.status === "sent") return { rowId: item.taskRowId ?? undefined, fresh: false as const, item };
     if (item.status !== "suggested") throw new MeetingError("NOT_FOUND", "This suggestion was already handled.");
     const assignee = item.ownerUserId ? await assigneeFits(item.ownerUserId, i.teamspaceId!, user.workspaceId) : null;
     const made = await insertRow(tx, { item, table, tableRow, props, creatorId: user.id, assignee, meeting });
     await tx.update(meetingActionItems).set({ status: "sent", reviewStatus: "confirmed", taskRowId: made.rowId, sentBy: user.id, sentAt: new Date(), updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
+    if (assignee && table.fieldMap.owner) await alreadyTold(tx, { rowId: made.rowId, propId: table.fieldMap.owner, userId: assignee.id });
     if (assignee) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee.id], actorId: user.id, meetingId: i.meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: item.text });
     return { rowId: made.rowId, fresh: true as const, item };
   });
-  if (out.fresh && out.rowId) void writeBody(out.rowId, out.item, meeting);
+  if (out.fresh && out.rowId) void writeBody(out.rowId, out.item, meeting, (await meetingAccess(user, meeting.id))?.scope.transcript === true);
   await recount(i.meetingId);
   return { rowId: out.rowId };
 }
@@ -434,5 +461,7 @@ export async function rowOrigin(rowId: string) {
 /** Databases in a teamspace the person can see, for the admin's "use this table" choice. */
 export async function listTeamspaceTables(user: User, teamspaceId: string) {
   if (!(await mayAdminister(user, uuid.parse(teamspaceId)))) throw new MeetingError("FORBIDDEN", "Only a teamspace owner or an admin can choose its task table.");
-  return db.select({ id: pages.id, title: pages.title }).from(pages).where(and(eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt), eq(pages.accessRestricted, false))).orderBy(asc(pages.title));
+  const all = await db.select({ id: pages.id, title: pages.title }).from(pages).where(and(eq(pages.teamspaceId, teamspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt), eq(pages.accessRestricted, false))).orderBy(asc(pages.title));
+  const open = await openFor(user, all.map((t) => t.id));
+  return all.filter((t) => open.has(t.id));
 }

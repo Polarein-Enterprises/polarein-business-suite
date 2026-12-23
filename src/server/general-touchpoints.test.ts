@@ -11,11 +11,14 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
+import { isAutomations } from "./test-support/automations-paths";
 import { missingStrings } from "../../scripts/i18n-inventory";
 import { isGeneral } from "./test-support/general-paths";
 
 export const TOUCHPOINTS: Record<string, string> = {
   "src/app/api/files/route.ts": "GP-12: the organisation's upload limit, and GET answers it",
+  "src/server/db/rls-check.ts": "GP-1: the startup check reads which tables belong to an organisation",
+  "scripts/make-rls.ts": "GP-1: generates the policies from the manifest",
   "src/app/api/pages/import/route.ts": "GP-12: the upload limit",
   "src/app/api/drive/upload/route.ts": "GP-12: the upload limit",
   "src/server/google/drive-upload-dest.ts": "GP-12: the upload limit",
@@ -26,8 +29,10 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/server/api/services.ts": "GP-12: the upload limit",
   "src/server/settings-actions.ts": "GP-11/12: older saves keep the 7.8 keys and built-in date and number choices",
   "src/server/org.ts": "GP-6: inviteInto records an invitation beside each new invite",
+  "src/server/open-signin.ts": "GP-6: a name from Google is cleaned like a setup name (test server only)",
   "src/server/client-invite-actions.ts": "GP-6: the client invite records one too",
   "src/server/auth.ts": "GP-6/7: startSession accepts, or expires, the email's pending invitations",
+  "src/server/auth-actions.ts": "GP-6: switching organisation accepts that organisation's invitation, after the membership check",
   "src/app/api/auth/google/callback/route.ts": "GP-3: the first owner claim while the server is being set up",
   "src/lib/format.ts": "7.8 itself; not in general-paths because every screen imports it",
   "src/components/settings/SettingsEditor.tsx": "GP-11/12: built-in date and number choices are stored, with an example and the computer's zone",
@@ -77,7 +82,7 @@ test("only the allowlisted earlier-module files import a 7.8 module", () => {
   for (const dir of ["src", "server", "scripts"]) {
     for (const file of walk(join(root, dir))) {
       const rel = relative(root, file);
-      if (isGeneral(noExt(rel))) continue; // 7.8's own files may import each other
+      if (isGeneral(noExt(rel)) || isAutomations(noExt(rel))) continue; // 7.8's own files may import each other; 7.9 is later and may use 7.8
       const hits = generalImports(root, file, readFileSync(file, "utf8"));
       if (hits.length) found.set(rel, hits);
     }

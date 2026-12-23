@@ -4,6 +4,8 @@
  * has write. There is no tool that renames, deletes, moves, restores, shares or changes views or permissions (the allowlist test).
  * A call is logged without its arguments or result.
  */
+import { bodyFor } from "../reader-body";
+import { settleTable } from "../table-work";
 import { randomUUID } from "node:crypto";
 import { and, count, eq, isNull } from "drizzle-orm";
 import { z, ZodError } from "zod";
@@ -13,6 +15,7 @@ import { hasOptions, nextColor } from "@/lib/db-props";
 import { db, schema } from "../db";
 import { withActor } from "../api/actor";
 import { logApiCall } from "../api/call-log";
+import { pageAfter } from "../api/cursor";
 import { liveRowOf } from "../api/live";
 import { hit } from "../rate-limit";
 import { appendBlocks, type AppendBlock } from "../collab-append";
@@ -51,6 +54,8 @@ function inline(el: Y.XmlElement): string {
   for (const c of el.toArray()) {
     if (c instanceof Y.XmlText) for (const op of c.toDelta() as { insert: unknown }[]) s += typeof op.insert === "string" ? op.insert : "";
     else if (c instanceof Y.XmlElement && c.nodeName === "mention") s += `@${c.getAttribute("label") ?? ""}`;
+    else if (c instanceof Y.XmlElement && c.nodeName === "linkMention") s += [c.getAttribute("title"), c.getAttribute("url")].filter(Boolean).join(" ");
+    else if (c instanceof Y.XmlElement && c.nodeName === "reminder") s += `@reminder ${c.getAttribute("at") ?? ""}`;
   }
   return s;
 }
@@ -109,6 +114,7 @@ async function liveTable(c: McpCtx, tableId: string, need: "view" | "edit" = "vi
 const optionOut = (o: { id: string; name: string }) => ({ id: o.id, name: o.name });
 
 async function loadRows(c: McpCtx, table: { id: string; props?: Record<string, unknown> | null }) {
+  await settleTable(table.id); // no half-converted values
   const { props, rows } = await getDatabase(c.actor, table);
   const visible = new Set(props.map((p) => p.id));
   const rowOut = (r: (typeof rows)[number]) => ({
@@ -150,7 +156,7 @@ const READ: Def[] = [
       if (page.deletedAt) throw new AppError("NOT_FOUND", "That page is in Trash.");
       if (page.kind === "database") throw new AppError("VALIDATION", "That is a table. Use get_table and query_rows.");
       const [doc] = await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(eq(schema.pageDocs.pageId, page.id));
-      let md = bodyToMarkdown(doc?.state);
+      let md = bodyToMarkdown(await bodyFor(c.actor, doc?.state));
       if (a.heading) md = section(md, a.heading) ?? "(No heading with that text.)";
       const { text, cut } = cutText(md, MAX_PAGE_CHARS);
       return { text: one({ id: page.id, title: page.title, path: crumbs.map((x) => x.title), markdown: text, truncated: cut, note: cut ? "Cut at 60,000 characters. Ask for a section with `heading`." : undefined }), targets: [page.id], targetType: "page" };
@@ -185,7 +191,7 @@ const READ: Def[] = [
     name: "query_rows",
     description: "Rows of a table, oldest first, 50 at a time. Optional `title_contains` and `where` (column id to the exact value). Values are keyed by column id; see get_table." + DATA,
     write: false,
-    input: { table_id: id, title_contains: z.string().max(200).optional(), where: z.record(z.uuid(), z.union([z.string().max(500), z.number(), z.boolean()])).optional(), limit: z.number().int().min(1).max(100).optional(), cursor: z.string().regex(/^\d{1,7}$/).optional() },
+    input: { table_id: id, title_contains: z.string().max(200).optional(), where: z.record(z.uuid(), z.union([z.string().max(500), z.number(), z.boolean()])).optional(), limit: z.number().int().min(1).max(100).optional(), cursor: z.string().max(1000).optional() },
     run: async (c, a) => {
       const t = await liveTable(c, a.table_id);
       const { props, rows, rowOut } = await loadRows(c, t);
@@ -193,9 +199,16 @@ const READ: Def[] = [
       for (const k of Object.keys(a.where ?? {})) if (!known.has(k)) throw new AppError("NOT_FOUND", "That column no longer exists.");
       const needle = a.title_contains?.toLowerCase();
       const hit = rows.filter((r) => (!needle || r.title.toLowerCase().includes(needle)) && Object.entries(a.where ?? {}).every(([k, v]) => ({ ...r.props, ...r.computed })[k] === v));
-      const start = Number(a.cursor ?? 0);
-      const page = hit.slice(start, start + (a.limit ?? 50)).map(rowOut);
-      const r = fit(page, (shown, cut) => ({ rows: shown, next_cursor: cut || start + page.length < hit.length ? String(start + shown.length) : null }));
+      // The REST cursor (src/server/api/cursor.ts): the next page starts after the last row's place, whatever happens to that row.
+      // A number is the offset the tool used to hand out; an open connection may still send one.
+      const offset = /^\d{1,7}$/.test(a.cursor ?? "") ? Number(a.cursor) : 0;
+      const positions = new Map((await db.select({ id: schema.pages.id, position: schema.pages.position }).from(schema.pages).where(and(eq(schema.pages.parentId, t.id), isNull(schema.pages.deletedAt)))).map((x) => [x.id, x.position]));
+      const after = (limit: number) =>
+        pageAfter({ rows: hit.slice(offset), all: hit, keys: () => [], compare: () => 0, position: (rowId) => positions.get(rowId) ?? "", sorts: [], cursor: offset || /^0*$/.test(a.cursor ?? "") ? null : a.cursor, limit });
+      const found = after(a.limit ?? 50);
+      if (!found) throw new AppError("VALIDATION", "That cursor isn't valid.");
+      const page = found.rows.map(rowOut);
+      const r = fit(page, (shown, cut) => ({ rows: shown, next_cursor: cut ? (after(shown.length)?.nextCursor ?? null) : found.nextCursor }));
       return { text: r.text, targets: page.slice(0, 50).map((x) => x.id), targetType: "row" };
     },
   },
@@ -212,7 +225,7 @@ const READ: Def[] = [
       const row = rows.find((r) => r.id === page.id);
       if (!row) throw new AppError("NOT_FOUND", "That row doesn't exist.");
       const [doc] = await db.select({ state: schema.pageDocs.state }).from(schema.pageDocs).where(eq(schema.pageDocs.pageId, page.id));
-      const { text, cut } = cutText(bodyToMarkdown(doc?.state), MAX_PAGE_CHARS);
+      const { text, cut } = cutText(bodyToMarkdown(await bodyFor(c.actor, doc?.state)), MAX_PAGE_CHARS);
       return { text: one({ ...rowOut(row), table_id: t.id, markdown: text, truncated: cut }), targets: [page.id], targetType: "row" };
     },
   },
@@ -288,6 +301,7 @@ const WRITE: Def[] = [
       try {
         await appendBlocks(p.id, toBlocks(a.blocks));
       } catch (e) {
+        if (e instanceof AppError) throw e; // locked
         throw new AppError("CONFLICT", e instanceof Error ? e.message : "The page couldn't be saved.");
       }
       return { text: one({ page_id: p.id, added: a.blocks.length }), targets: [p.id], targetType: "page" };

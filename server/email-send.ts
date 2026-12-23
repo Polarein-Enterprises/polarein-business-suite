@@ -1,27 +1,30 @@
 /*
  * 7.7 SN-7 and SN-13: email for unread alerts and the daily digest. Two loops in the collab process (registered by phase 11a, not here):
- * - startEmailSend: every 2 minutes. Claims due `notifications.email_state = 'pending'` rows (FOR UPDATE SKIP LOCKED), re-checks
+ * - startEmailSend: every 2 minutes. Claims due `notifications.email_state = 'pending'` rows, one person per transaction (FOR
+ *   UPDATE SKIP LOCKED) and saved before the mail goes; re-checks
  *   each one (read, archived, page gone, person no longer able to open it, category turned off, email off), then sends ONE email per
  *   person listing fixed sentences (names and titles; never page, comment or cell text), at most 6 an hour.
  * - startDigests: hourly. For each person whose chosen hour it is (once per local day) it lists followed pages they can still open.
  * Mail goes out through the organisation's own Email setting (mail-transport-shared.ts); log mode only writes the outbox.
  * No "server-only" imports: this runs in tsx next to access-recheck.ts, whose page check it reuses. The Next app imports the digest
  * builder for "Preview digest".
- * ponytail: one transaction per sweep holds the claimed rows while mail is sent (500 rows max, 20 s socket timeout each).
  */
+import type { OrgRole } from "../src/lib/org";
 import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
 import { CATEGORIES, categoryOf, resolveChoices } from "../src/lib/notify/categories";
 import { buildDigestLines, digestWindow, isDigestDue, signDigestToken, type Digest, type DigestEntry } from "../src/lib/notify/digest";
 import { EMAIL_LOOP_MS, emailLines, emailSubject, planEmailRun, type EmailItem } from "../src/lib/notify/delivery";
 import { ROUTES } from "../src/lib/notify/routing";
+import { noticeLink } from "../src/lib/automations/links";
 import { clean, sentence, type NotifyEvent } from "../src/lib/notify/sentences";
 import { escapeHtml, oneLine } from "../src/lib/send";
 import { resolveUserLocale } from "../src/lib/format";
 import { translator } from "../src/i18n/translator";
 import { perLanguage } from "../src/server/recipient-words";
 import { mailReady, orgMailConfig, sendMail, type MailConfig, type OutMail } from "../src/server/mail-transport-shared";
-import { canOpenLivePage } from "../src/server/access-sql";
+import { canOpenNow } from "../src/server/notify/can-open";
+import { alertChecker } from "../src/server/automations/alert-access";
 
 type Sql = postgres.Sql;
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
@@ -39,13 +42,13 @@ export async function orgMail(sql: Sql, workspaceId: string): Promise<{ cfg: Mai
   return { cfg, enabled: (p?.email_enabled ?? true) && mailReady(cfg), tz: w?.tz || DEFAULT_TZ };
 }
 
-/** Can this person still open the page (the shared rule, src/server/access-sql.ts). No page = a notice, always theirs. */
+/** Can this person still open the page (the shared rule, src/server/notify/can-open.ts). No page = a notice, always theirs. */
 async function canOpen(sql: Sql, userId: string, pageId: string | null, cache: Map<string, boolean>): Promise<boolean> {
   if (!pageId) return true;
   const key = `${userId}:${pageId}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
-  const ok = await canOpenLivePage(sql, userId, pageId);
+  const ok = await canOpenNow(sql, userId, pageId);
   cache.set(key, ok);
   return ok;
 }
@@ -58,73 +61,126 @@ type Row = { id: string; user_id: string; workspace_id: string; page_id: string 
 export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "actor_label" | "actor_name" | "page_title">, t = translator("en", "events")): string {
   const ev = r.params?.event;
   const event = typeof ev === "string" && ev in ROUTES ? (ev as NotifyEvent) : KIND_EVENT[r.kind];
-  const outcome = r.params?.outcome === "changes_requested" ? "changes_requested" : r.params?.outcome === "approved" ? "approved" : undefined;
-  if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: r.page_title, count: r.group_count, outcome }, undefined, t);
+  const outcome = r.params?.outcome === "changes_requested" || r.params?.outcome === "approved" || r.params?.outcome === "full" ? r.params.outcome : undefined;
+  // A 7.9 alert carries the title made for this person (hidden columns left out), so the stored one is never used.
+  const shown = event?.startsWith("alert.") || event?.startsWith("workflow.") ? (r.params?.title as string | null) : r.page_title;
+  if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: shown, count: r.group_count, outcome }, undefined, t);
   const title = clean(r.page_title, 120) || t("noun.page");
   return r.kind === "reminder" ? t("reminder", { title }) : t("activity", { title });
 }
 
-export function renderAlertMail(to: string, sentences: string[], base = origin(), t = translator("en", "mail.alert")): OutMail {
+/** `links`: for each sentence, the screen it opens when it is more than the Inbox (7.9 approvals), else null. */
+export function renderAlertMail(to: string, sentences: string[], base = origin(), t = translator("en", "mail.alert"), links: (string | null)[] = []): OutMail {
   const { lines, more } = emailLines(sentences);
   const url = `${base}/inbox`;
   const subject = oneLine(emailSubject(sentences.length, t));
   const andMore = more ? t("more", { count: more }) : "";
-  const text = t("text", { lines: [...lines, ...(andMore ? [andMore] : [])].join("\n"), url });
-  const items = lines.map((l) => `<li style="margin:0 0 6px">${escapeHtml(l)}</li>`).join("") + (andMore ? `<li>${escapeHtml(andMore)}</li>` : "");
+  const text = t("text", { lines: [...lines.map((l, n) => (links[n] ? `${l} ${base}${links[n]}` : l)), ...(andMore ? [andMore] : [])].join("\n"), url });
+  const items = lines.map((l, n) => `<li style="margin:0 0 6px">${links[n] ? `<a href="${escapeHtml(base + links[n])}">${escapeHtml(l)}</a>` : escapeHtml(l)}</li>`).join("") + (andMore ? `<li>${escapeHtml(andMore)}</li>` : "");
   const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;color:#1d1d1f"><p style="margin:0 0 12px"><strong>${escapeHtml(subject)}</strong></p><ul style="margin:0 0 16px;padding-left:18px">${items}</ul><p><a href="${escapeHtml(url)}" style="display:inline-block;padding:8px 14px;border-radius:8px;background:#1d1d1f;color:#fff;text-decoration:none">${escapeHtml(t("openInbox"))}</a></p></div>`;
   return { to, subject, html, text };
 }
 
-async function writeOutbox(sql: Sql, workspaceId: string, userId: string, m: OutMail, r: { status: string; error: string | null }, itemRef: string) {
-  await sql`insert into outbox (workspace_id, sender_id, "to", subject, html, text, status, error, item_ref, sent_at)
-    values (${workspaceId}, ${userId}, ${m.to}, ${m.subject}, ${m.html}, ${m.text}, ${r.status}, ${r.error}, ${itemRef}, ${r.status === "failed" ? null : new Date().toISOString()}::timestamptz)`;
+/*
+ * A mail is written to the outbox as "sending" before it goes and given its result after. One that is still "sending" after 10
+ * minutes was cut off by a stop or a database failure: it may or may not have gone, so it reads as failed and is not sent again.
+ */
+export async function openOutbox(sql: Sql, workspaceId: string, userId: string, m: { to: string; subject: string; html: string; text: string }, itemRef: string): Promise<string> {
+  const [r] = await sql<{ id: string }[]>`insert into outbox (workspace_id, sender_id, "to", subject, html, text, status, item_ref)
+    values (${workspaceId}, ${userId}, ${m.to}, ${m.subject}, ${m.html}, ${m.text}, 'sending', ${itemRef}) returning id`;
+  return r.id;
 }
 
-/** One pass of the 2-minute loop. Returns how many emails it sent or logged. `now` is a parameter so tests can move the clock. */
+export async function closeOutbox(sql: Sql, id: string, r: { status: string; error: string | null }) {
+  await sql`update outbox set status = ${r.status}, error = ${r.error}, sent_at = ${r.status === "failed" ? null : new Date().toISOString()}::timestamptz where id = ${id}`;
+}
+
+export const MAY_HAVE_BEEN_SENT = "May have been sent: PBS stopped while sending it. It is not sent again.";
+
+export async function failStuckSends(sql: Sql) {
+  await sql`update outbox set status = 'failed', error = ${MAY_HAVE_BEEN_SENT} where status = 'sending' and created_at < now() - interval '10 minutes'`;
+}
+
+/** Minutes before the 2nd to 5th try of an alert mail that surely did not go out; after the 5th it stays failed. */
+export const MAIL_RETRY_MINUTES = [5, 15, 60, 240];
+
+/**
+ * One pass of the 2-minute loop. Returns how many emails it sent or logged. `now` is a parameter so tests can move the clock.
+ * One person at a time: their alerts are claimed (marked sent, with a "sending" outbox row) and committed, then the mail goes. A
+ * crash in between never repeats it (a possible double mail is worse than a missing one), and the row says what happened.
+ */
 export async function emailSweep(sql: Sql, now = new Date(), base = origin()): Promise<number> {
-  return sql.begin(async (tx) => {
-    const t = tx as unknown as Sql;
-    const rows = await t<Row[]>`
-      select n.id, n.user_id, n.workspace_id, n.page_id, n.kind, n.category, n.params, n.group_count, n.read_at, n.archived_at, n.email_due_at,
-        n.actor_label, a.name as actor_name, p.title as page_title
-      from notifications n left join users a on a.id = n.actor_id left join pages p on p.id = n.page_id
-      where n.email_state = 'pending' and n.email_due_at <= ${now.toISOString()}::timestamptz
-      order by n.email_due_at limit ${BATCH} for update of n skip locked`;
-    if (!rows.length) return 0;
-    const byUser = new Map<string, Row[]>();
-    for (const r of rows) (byUser.get(r.user_id) ?? byUser.set(r.user_id, []).get(r.user_id)!).push(r);
-    const orgs = new Map<string, Awaited<ReturnType<typeof orgMail>>>();
-    const access = new Map<string, boolean>();
-    const mark = async (ids: string[], state: "sent" | "skipped" | "failed") => { if (ids.length) await t`update notifications set email_state = ${state}, updated_at = now() where id = any(${ids}::uuid[])`; };
-    let sent = 0;
-    const words = perLanguage((language) => ({ event: translator(language, "events"), mail: translator(language, "mail.alert") }));
-    for (const [userId, mine] of byUser) {
-      const [u] = await t<{ email: string; active: boolean; removed_at: Date | null; workspace_id: string; settings: unknown; ws_settings: unknown }[]>`
-        select u.email, u.active, u.removed_at, u.workspace_id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id where u.id = ${userId}`;
-      const org = u ? (orgs.get(u.workspace_id) ?? orgs.set(u.workspace_id, await orgMail(t, u.workspace_id)).get(u.workspace_id)!) : null;
-      if (!u || !u.active || u.removed_at || !u.email || !org?.enabled) { await mark(mine.map((r) => r.id), "skipped"); continue; }
-      const [prefs] = await t<{ categories: unknown; email_delay_minutes: number }[]>`select categories, email_delay_minutes from notification_preferences where user_id = ${userId}`;
-      const choices = resolveChoices(prefs?.categories);
-      const items: EmailItem[] = [];
-      for (const r of mine) {
-        const wanted = choices[r.category && (CATEGORIES as readonly string[]).includes(r.category) ? (r.category as (typeof CATEGORIES)[number]) : categoryOf(r.kind)].email && (prefs?.email_delay_minutes ?? 30) > 0;
-        const ok = wanted && r.workspace_id === u.workspace_id && (await canOpen(t, userId, r.page_id, access));
-        items.push({ id: r.id, state: "pending", dueAt: new Date(r.email_due_at), readAt: date(r.read_at), archivedAt: date(r.archived_at), canOpen: ok });
-      }
-      const [{ n }] = await t<{ n: number }[]>`select count(*)::int as n from outbox where sender_id = ${userId} and item_ref like 'alert:%' and created_at > ${new Date(now.getTime() - 3_600_000).toISOString()}::timestamptz`;
-      const run = planEmailRun(items, now, n);
-      await mark(run.skip, "skipped");
-      if (!run.mail) continue;
-      const byId = new Map(mine.map((r) => [r.id, r]));
-      const say = words(resolveUserLocale(u.settings, u.ws_settings).language);
-      const mail = renderAlertMail(u.email, run.send.map((id) => alertSentence(byId.get(id)!, say.event)), base, say.mail);
-      const res = await sendMail(org.cfg, mail);
-      await writeOutbox(t, u.workspace_id, userId, mail, res, `alert:${run.send[0]}`);
-      await mark(run.send, res.status === "failed" ? "failed" : "sent");
+  await failStuckSends(sql);
+  const due = await sql<{ id: string; user_id: string }[]>`
+    select id, user_id from notifications where email_state = 'pending' and email_due_at <= ${now.toISOString()}::timestamptz order by email_due_at limit ${BATCH}`;
+  const byUser = new Map<string, string[]>();
+  for (const r of due) (byUser.get(r.user_id) ?? byUser.set(r.user_id, []).get(r.user_id)!).push(r.id);
+  const orgs = new Map<string, Awaited<ReturnType<typeof orgMail>>>();
+  const words = perLanguage((language) => ({ event: translator(language, "events"), mail: translator(language, "mail.alert") }));
+  let sent = 0;
+  for (const [userId, ids] of byUser) {
+    try {
+      const claim = await sql.begin((tx) => claimAlerts(tx as unknown as Sql, userId, ids, now, base, orgs, words));
+      if (!claim) continue;
+      const res = await sendMail(claim.cfg, claim.mail);
       if (res.status !== "failed") sent++;
+      else {
+        // Back from the claim, only where nothing newer has happened to the item since.
+        // The try number lives in the item's params; a new alert event (notify refresh) replaces params and so starts over.
+        const wait = res.retry ? MAIL_RETRY_MINUTES[claim.tries - 1] : undefined;
+        if (!wait) await sql`update notifications set email_state = 'failed', updated_at = now() where id = any(${claim.send}::uuid[]) and email_state = 'sent'`;
+        else await sql`update notifications set email_state = 'pending', email_due_at = ${new Date(now.getTime() + wait * 60_000).toISOString()}::timestamptz, params = coalesce(params, '{}'::jsonb) || jsonb_build_object('mail_tries', ${claim.tries}::int), updated_at = now() where id = any(${claim.send}::uuid[]) and email_state = 'sent'`;
+      }
+      await closeOutbox(sql, claim.outboxId, res);
+    } catch (e) {
+      // One person's failure doesn't hold up the others.
+      Sentry.captureException(e);
+      console.error("[email-send]", (e as Error).message);
     }
-    return sent;
-  });
+  }
+  return sent;
+}
+
+type Words = (language: string) => { event: ReturnType<typeof translator>; mail: ReturnType<typeof translator> };
+
+/** Inside a transaction: locks one person's due alerts, skips what mustn't be mailed and marks the rest sent. Null: nothing to send. */
+async function claimAlerts(t: Sql, userId: string, ids: string[], now: Date, base: string, orgs: Map<string, Awaited<ReturnType<typeof orgMail>>>, words: Words) {
+  const mine = await t<Row[]>`
+    select n.id, n.user_id, n.workspace_id, n.page_id, n.kind, n.category, n.params, n.group_count, n.read_at, n.archived_at, n.email_due_at,
+      n.actor_label, a.name as actor_name, p.title as page_title
+    from notifications n left join users a on a.id = n.actor_id left join pages p on p.id = n.page_id
+    where n.id = any(${ids}::uuid[]) and n.email_state = 'pending' and n.email_due_at <= ${now.toISOString()}::timestamptz
+    order by n.email_due_at for update of n skip locked`;
+  if (!mine.length) return null;
+  const mark = async (list: string[], state: "sent" | "skipped") => { if (list.length) await t`update notifications set email_state = ${state}, updated_at = now() where id = any(${list}::uuid[])`; };
+  const [u] = await t<{ email: string; active: boolean; removed_at: Date | null; workspace_id: string; settings: unknown; ws_settings: unknown; role: OrgRole }[]>`
+    select u.role, u.email, u.active, u.removed_at, u.workspace_id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id where u.id = ${userId}`;
+  const org = u ? (orgs.get(u.workspace_id) ?? orgs.set(u.workspace_id, await orgMail(t, u.workspace_id)).get(u.workspace_id)!) : null;
+  if (!u || !u.active || u.removed_at || !u.email || !org?.enabled) { await mark(mine.map((r) => r.id), "skipped"); return null; }
+  const [prefs] = await t<{ categories: unknown; email_delay_minutes: number }[]>`select categories, email_delay_minutes from notification_preferences where user_id = ${userId}`;
+  const choices = resolveChoices(prefs?.categories);
+  const items: EmailItem[] = [];
+  const access = new Map<string, boolean>();
+  // 7.9: a client's share may have ended since the alert, and a column in its title may have been hidden.
+  const check = alertChecker({ id: userId, workspaceId: u.workspace_id, role: u.role });
+  for (const r of mine) {
+    const alert = r.kind === "alert" ? await check(r.params) : null;
+    if (alert?.dropTitle) r.params = { ...r.params, title: "" };
+    const wanted = choices[r.category && (CATEGORIES as readonly string[]).includes(r.category) ? (r.category as (typeof CATEGORIES)[number]) : categoryOf(r.kind)].email && (prefs?.email_delay_minutes ?? 30) > 0;
+    const ok = wanted && r.workspace_id === u.workspace_id && (await canOpen(t, userId, r.page_id, access)) && alert?.show !== false;
+    items.push({ id: r.id, state: "pending", dueAt: new Date(r.email_due_at), readAt: date(r.read_at), archivedAt: date(r.archived_at), canOpen: ok });
+  }
+  const [{ n }] = await t<{ n: number }[]>`select count(*)::int as n from outbox where sender_id = ${userId} and item_ref like 'alert:%' and created_at > ${new Date(now.getTime() - 3_600_000).toISOString()}::timestamptz`;
+  const run = planEmailRun(items, now, n);
+  await mark(run.skip, "skipped");
+  if (!run.mail) return null;
+  const byId = new Map(mine.map((r) => [r.id, r]));
+  const say = words(resolveUserLocale(u.settings, u.ws_settings).language);
+  const mail = renderAlertMail(u.email, run.send.map((id) => alertSentence(byId.get(id)!, say.event)), base, say.mail, run.send.map((id) => noticeLink(byId.get(id)!.params?.event, byId.get(id)!.params)));
+  const tries = 1 + Math.max(...run.send.map((id) => Number(byId.get(id)!.params?.mail_tries) || 0));
+  await mark(run.send, "sent");
+  const outboxId = await openOutbox(t, u.workspace_id, userId, mail, `alert:${run.send[0]}`);
+  return { cfg: org.cfg, mail, send: run.send, tries, outboxId };
 }
 
 /* ---- digest ---- */
@@ -168,21 +224,39 @@ export async function digestSweep(sql: Sql, now = new Date(), base = origin()): 
   const words = perLanguage((language) => translator(language, "mail.digest"));
   let sent = 0;
   for (const p of people) {
-    const org = orgs.get(p.workspace_id) ?? orgs.set(p.workspace_id, await orgMail(sql, p.workspace_id)).get(p.workspace_id)!;
-    const last = date(p.last);
-    if (!isDigestDue({ now, enabled: true, hour: p.hour, weekdaysOnly: p.weekdays, timeZone: org.tz, lastDigestAt: last, emailEnabled: org.enabled })) continue;
-    const [claimed] = await sql<{ epoch: number }[]>`update notification_preferences set last_digest_at = ${now.toISOString()}::timestamptz, updated_at = now()
-      where user_id = ${p.user_id} and last_digest_at is not distinct from ${last ? last.toISOString() : null}::timestamptz and digest_enabled returning digest_unsub_epoch as epoch`;
-    if (!claimed) continue;
-    const { since, until } = digestWindow(last, now);
-    const say = words(resolveUserLocale(p.settings, p.ws_settings).language);
-    const d = await buildDigest(sql, { id: p.user_id, workspace_id: p.workspace_id }, since, until, say);
-    if (!d) continue;
-    const secret = process.env.APP_SECRET ?? "";
-    const mail = renderDigestMail(p.email, d, `${base}/unsubscribe/${signDigestToken(p.user_id, claimed.epoch, secret)}`, base, say);
-    const res = await sendMail(org.cfg, mail);
-    await writeOutbox(sql, p.workspace_id, p.user_id, mail, res, `digest:${p.user_id}:${now.toISOString().slice(0, 10)}`);
-    if (res.status !== "failed") sent++;
+    // Their day is claimed first. If nothing surely left, it is given back, so the next digest still covers these hours.
+    let claimedFrom: { last: Date | null } | null = null;
+    let handedOver = false;
+    const giveBack = async () => {
+      if (claimedFrom) await sql`update notification_preferences set last_digest_at = ${claimedFrom.last?.toISOString() ?? null}::timestamptz, updated_at = now()
+        where user_id = ${p.user_id} and last_digest_at = ${now.toISOString()}::timestamptz`;
+    };
+    try {
+      const org = orgs.get(p.workspace_id) ?? orgs.set(p.workspace_id, await orgMail(sql, p.workspace_id)).get(p.workspace_id)!;
+      const last = date(p.last);
+      if (!isDigestDue({ now, enabled: true, hour: p.hour, weekdaysOnly: p.weekdays, timeZone: org.tz, lastDigestAt: last, emailEnabled: org.enabled })) continue;
+      const [claimed] = await sql<{ epoch: number }[]>`update notification_preferences set last_digest_at = ${now.toISOString()}::timestamptz, updated_at = now()
+        where user_id = ${p.user_id} and last_digest_at is not distinct from ${last ? last.toISOString() : null}::timestamptz and digest_enabled returning digest_unsub_epoch as epoch`;
+      if (!claimed) continue;
+      claimedFrom = { last };
+      const { since, until } = digestWindow(last, now);
+      const say = words(resolveUserLocale(p.settings, p.ws_settings).language);
+      const d = await buildDigest(sql, { id: p.user_id, workspace_id: p.workspace_id }, since, until, say);
+      if (!d) continue;
+      const secret = process.env.APP_SECRET ?? "";
+      const mail = renderDigestMail(p.email, d, `${base}/unsubscribe/${signDigestToken(p.user_id, claimed.epoch, secret)}`, base, say);
+      const outboxId = await openOutbox(sql, p.workspace_id, p.user_id, mail, `digest:${p.user_id}:${now.toISOString().slice(0, 10)}`);
+      handedOver = true;
+      const res = await sendMail(org.cfg, mail);
+      if (res.status !== "failed") sent++;
+      else if (res.retry) await giveBack();
+      await closeOutbox(sql, outboxId, res);
+    } catch (e) {
+      if (!handedOver) await giveBack().catch(() => {});
+      // One person's failure doesn't end the run for the others.
+      Sentry.captureException(e);
+      console.error("[digest]", (e as Error).message);
+    }
   }
   return sent;
 }

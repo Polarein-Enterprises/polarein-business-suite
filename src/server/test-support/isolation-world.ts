@@ -274,6 +274,33 @@ export async function seedWorld(db: typeof Db, code: Code, dualEmail: string, up
   Object.assign(o, { apiToken: apiToken.id, pushSub: push1.id, client: client.id, grant: grant.id, invitation: invitation.id, export: exportJob.id });
   await db.insert(s.platformSettings).values({ workspaceId: W.id, apiEnabled: true, mcpEnabled: true, mcpAllowWrite: true });
 
+  // 7.9 AU-5, AU-9. The connection has no saved secret, so nothing here can call an outside service.
+  const slackConn = await one(db.insert(s.connections).values({ workspaceId: W.id, connectorKey: "slack", name: `${n} slack`, createdBy: owner.id, externalId: `T${code}${tag}` }).returning());
+  await db.insert(s.connectorEvents).values({ workspaceId: W.id, connectionId: slackConn.id, direction: "out", status: "ok", summary: `${n} line` });
+  const hookOut = await one(db.insert(s.webhookEndpoints).values({ workspaceId: W.id, direction: "out", name: `${n} out`, url: `https://hooks.example.com/${n}`, tableIds: [dbp.id], events: ["row.updated"], sealedSecret: seal(`whsec-${code}`), createdBy: owner.id }).returning());
+  await db.insert(s.webhookDeliveries).values({ workspaceId: W.id, endpointId: hookOut.id, eventId: randomUUID(), event: "row.updated", payload: { id: `${n} payload` }, status: "ok", error: `${n} error` });
+  o.webhookToken = `zzhook${code}${tag}`.padEnd(43, "x");
+  const hookIn = await one(db.insert(s.webhookEndpoints).values({ workspaceId: W.id, direction: "in", name: `${n} in`, targetTableId: dbp.id, fieldMap: { note: pText.id }, tokenHash: hash(o.webhookToken), sealedSecret: seal(`whsec-in-${code}`), createdBy: owner.id }).returning());
+  await db.insert(s.connectorEvents).values({ workspaceId: W.id, endpointId: hookIn.id, direction: "in", status: "ok", summary: `${n} in line` });
+  const alertRule = await one(db.insert(s.alertRules).values({ workspaceId: W.id, tableId: dbp.id, name: `${n} rule`, scope: "table", triggerKind: "field_changed_to", triggerConfig: { propId: pText.id, value: "x" }, recipients: { personProps: [], roles: [], userIds: [owner.id], rowClient: false }, channels: ["inbox"], createdBy: owner.id }).returning());
+  await db.insert(s.alertRuleFires).values({ workspaceId: W.id, ruleId: alertRule.id, rowId: row.id, rowTitle: `${n} alerted row`, fireKey: `k-${code}`, deliveredAt: new Date() });
+  o.alertRule = alertRule.id;
+  // 7.9 AU-13: a published workflow with a run waiting for the owner's approval, and a run that failed.
+  const graph = { nodes: [{ id: "t", type: "trigger", config: { kind: "field_changed_to", tableId: dbp.id, propId: pText.id, value: "x" }, position: { x: 0, y: 0 } }, { id: "a", type: "approval", config: { assignee: { kind: "user", userId: owner.id }, title: `${n} approval`, taskTableId: dbp.id }, position: { x: 0, y: 100 } }], edges: [{ from: "t", to: "a" }] };
+  const workflow = await one(db.insert(s.workflows).values({ workspaceId: W.id, name: `${n} flow`, status: "active", draft: graph, triggerKind: "field_changed_to", triggerTableId: dbp.id, triggerConfig: graph.nodes[0].config, createdBy: owner.id }).returning());
+  const flowVersion = await one(db.insert(s.workflowVersions).values({ workspaceId: W.id, workflowId: workflow.id, number: 1, graph, publishedBy: owner.id }).returning());
+  await db.update(s.workflows).set({ publishedVersionId: flowVersion.id }).where(sql`id = ${workflow.id}`);
+  const flowRun = await one(db.insert(s.workflowRuns).values({ workspaceId: W.id, workflowId: workflow.id, versionId: flowVersion.id, triggerKey: `k-${code}`, rowId: row.id, status: "waiting", context: { title: `${n} run row` } }).returning());
+  const flowStep = await one(db.insert(s.workflowSteps).values({ workspaceId: W.id, runId: flowRun.id, nodeId: "a", status: "waiting", assigneeId: owner.id }).returning());
+  const failedRun = await one(db.insert(s.workflowRuns).values({ workspaceId: W.id, workflowId: workflow.id, versionId: flowVersion.id, triggerKey: `f-${code}`, status: "failed", error: `${n} run error`, finishedAt: new Date() }).returning());
+  const failedStep = await one(db.insert(s.workflowSteps).values({ workspaceId: W.id, runId: failedRun.id, nodeId: "t", status: "failed", error: `${n} step error` }).returning());
+  const [seen] = await db.select().from(s.pages).where(sql`id = ${row.id}`);
+  Object.assign(o, { workflow: workflow.id, workflowRun: flowRun.id, workflowStep: flowStep.id, workflowFailedStep: failedStep.id, workflowSeen: createHash("sha256").update(JSON.stringify([seen.title, seen.props ?? {}, seen.computed ?? {}])).digest("hex").slice(0, 32) });
+  const githubConn = await one(db.insert(s.connections).values({ workspaceId: W.id, connectorKey: "github", name: `${n} github`, createdBy: owner.id, externalId: `gh-${code}${tag}`, config: { tables: [] } }).returning());
+  const tallyConn = await one(db.insert(s.connections).values({ workspaceId: W.id, connectorKey: "tally", name: `${n} tally`, createdBy: owner.id, tokenHash: hash(`zztally${code}${tag}`), config: { company: `${n} company`, everyMinutes: 60, tables: {} } }).returning());
+  Object.assign(o, { githubConn: githubConn.id, tallyConn: tallyConn.id });
+  Object.assign(o, { connector: slackConn.id, hookOut: hookOut.id, hookIn: hookIn.id });
+
   const sessionId = hash(`s-${tag}-${code}`);
   await db.insert(s.sessions).values({ id: sessionId, email: member.email, expiresAt: new Date(Date.now() + 86_400_000) });
   o.session = sessionId;

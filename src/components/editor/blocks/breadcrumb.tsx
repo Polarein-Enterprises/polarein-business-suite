@@ -30,13 +30,15 @@ function BreadcrumbView() {
   const sep = <span className="text-ink-3">/</span>;
   return (
     <nav aria-label={t("label")} className="pbs-breadcrumb" contentEditable={false}>
-      <Link href={path.home.href}>
-        <TeamspaceIcon emoji={path.home.iconEmoji} url={path.home.iconUrl} size={14} />
-        {path.home.name}
-      </Link>
-      {path.crumbs.map((c) => (
+      {path.home.name ? (
+        <Link href={path.home.href}>
+          <TeamspaceIcon emoji={path.home.iconEmoji} url={path.home.iconUrl} size={14} />
+          {path.home.name}
+        </Link>
+      ) : null}
+      {path.crumbs.map((c, i) => (
         <Fragment key={c.id}>
-          {sep}
+          {i || path.home.name ? sep : null}
           <Link href={`/p/${c.id}`}>
             {c.iconEmoji ? `${c.iconEmoji} ` : ""}
             {c.title || t("untitled")}

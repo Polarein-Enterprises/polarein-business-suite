@@ -12,23 +12,24 @@
  * defaults or the row's own cells, the due date moved to the occurrence, the body copied, a row number, then
  * recompute (formulas, rollups). Sub-items of the row are copied through the table's "Parent item" relation
  * (row_links, both sides), their dates moved by the same number of days.
- * ponytail: the access check repeats src/server/pages.ts pageAccess in a few lines, because that module is
- * server-only (Next) and can't load in this tsx process. Move both onto one shared module if access grows.
  * ponytail: every live schedule is checked each tick; filter by next_date if there are thousands.
  */
 import * as Sentry from "@sentry/node";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
-import { effectiveAccess, atLeast, roleLevel, type ChainNode, type Level } from "../src/lib/access";
+import { atLeast } from "../src/lib/access";
+import { accessNow } from "../src/server/access-sql";
 import { REGISTRY } from "../src/lib/props/registry";
 import type { Prop } from "../src/lib/props/types";
 import { createOn, daysBetween, dueValue, plan, resumeFrom, scheduleSchema, shiftValue, STOPPED, todayIn, type Series } from "../src/lib/recurrence";
 import { resolveDefaults } from "../src/lib/row-templates";
 import { parentItemProp } from "../src/lib/views/apply";
 import { db, schema } from "../src/server/db";
-import { loadProps, nextRowNumbers, recompute } from "../src/server/table-engine";
+import { loadProps, lockRows, nextRowNumbers, recompute } from "../src/server/table-engine";
+import { withWorkspace } from "../src/server/db/tenant";
+import { homeUnder } from "../src/server/page-tree";
 
-const { pages, pageDocs, recurrences, recurrenceRuns, rowLinks, rowTemplates, users, workspaces, teamspaces, teamspaceMembers, pageShares } = schema;
+const { pages, pageDocs, recurrences, recurrenceRuns, rowLinks, rowTemplates, users, workspaces } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
 
@@ -58,7 +59,7 @@ export async function recurrenceTick(now = new Date()) {
   const live = await db.select().from(recurrences).where(or(isNull(recurrences.pausedReason), ne(recurrences.pausedReason, STOPPED)));
   for (const r of live) {
     try {
-      made.push(...(await runOne(r, now)));
+      made.push(...(await withWorkspace(r.workspaceId, () => runOne(r, now))));
     } catch (e) {
       console.error("[recurrence]", r.id, e);
     }
@@ -77,7 +78,7 @@ async function runOne(r: Rec, now: Date): Promise<[string, string, string][]> {
   const [table] = await db.select().from(pages).where(eq(pages.id, r.databasePageId));
   if (!row || !table || row.deletedAt || table.deletedAt) return (await pause(r, "The row or its table is in Trash. It resumes when restored."), []);
   const [owner] = await db.select({ id: users.id, name: users.name, active: users.active, workspaceId: users.workspaceId }).from(users).where(eq(users.id, r.ownerId));
-  if (!owner?.active || owner.workspaceId !== table.workspaceId || !atLeast(await levelOn(owner, table), "edit"))
+  if (!owner?.active || owner.workspaceId !== table.workspaceId || !atLeast(await levelOn(owner.id, table.id), "edit"))
     return (await pause(r, `Paused: ${owner?.name ?? "The owner"} can no longer edit this table. It resumes when they can, or when someone who can saves the schedule.`), []);
   const parsed = scheduleSchema.safeParse(r.schedule);
   if (!parsed.success) return (await pause(r, "The schedule is no longer valid. Set it again."), []);
@@ -103,6 +104,7 @@ async function runOne(r: Rec, now: Date): Promise<[string, string, string][]> {
   const out: [string, string, string][] = [];
   for (const due of p.make) {
     const id = await db.transaction(async (tx) => {
+      await lockRows(tx, table.workspaceId);
       const [claim] = await tx.insert(recurrenceRuns).values({ recurrenceId: r.id, occurrence: due }).onConflictDoNothing().returning({ d: recurrenceRuns.occurrence });
       if (!claim) return null; // made by another run
       const newId = await makeCopy(tx, { row, table, ownerId: owner.id, due, datePropId: s.datePropId ?? null, templateId: s.templateId ?? null, tz: ws?.tz ?? DEFAULT_TZ, now });
@@ -119,37 +121,8 @@ async function runOne(r: Rec, now: Date): Promise<[string, string, string][]> {
   return out;
 }
 
-/** The owner's level on the table: pageAccess (src/server/pages.ts) for one person, without React cache. */
-async function levelOn(user: { id: string }, table: typeof pages.$inferSelect): Promise<Level | null> {
-  const chain = [
-    ...(await db.execute<{ id: string; parent_id: string | null; kind: string; access_restricted: boolean }>(sql`
-      with recursive up as (
-        select id, parent_id, kind, access_restricted, 0 as depth from pages where id = ${table.id}
-        union all
-        select p.id, p.parent_id, p.kind, p.access_restricted, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
-      ) select id, parent_id, kind, access_restricted from up order by depth`)),
-  ];
-  const tsIds = (
-    await db
-      .select({ id: teamspaces.id, role: teamspaceMembers.role })
-      .from(teamspaceMembers)
-      .innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId))
-      .where(and(eq(teamspaceMembers.userId, user.id), isNull(teamspaces.archivedAt)))
-  );
-  const role = tsIds.find((t) => t.id === table.teamspaceId)?.role ?? null;
-  const shares = await db
-    .select({ pageId: pageShares.pageId, userId: pageShares.userId, teamspaceId: pageShares.teamspaceId, level: pageShares.level })
-    .from(pageShares)
-    .where(and(or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), inArray(pageShares.pageId, chain.map((c) => c.id)), tsIds.length ? or(eq(pageShares.userId, user.id), inArray(pageShares.teamspaceId, tsIds.map((t) => t.id))) : eq(pageShares.userId, user.id)));
-  const nodes: ChainNode[] = chain.map((c, i) => ({
-    id: c.id,
-    restricted: c.access_restricted,
-    isRow: chain[i + 1]?.kind === "database",
-    shares: shares.filter((s) => s.pageId === c.id).map((s) => ({ principal: s.userId ? `user:${s.userId}` : `ts:${s.teamspaceId}`, level: s.level })),
-  }));
-  const own = !table.teamspaceId && table.ownerId === user.id;
-  return effectiveAccess({ chain: nodes, base: own ? "full" : roleLevel(role), keepsBase: own || role === "owner" }).level;
-}
+/** The owner's level on a page: the one SQL rule (src/server/access-sql.ts), since pages.ts can't load in this process. */
+const levelOn = async (userId: string, pageId: string) => (await accessNow(db.$client, userId, pageId)).level;
 
 type Page = typeof pages.$inferSelect;
 /** Cells a copy keeps: editable columns only (relations live in row_links; computed columns are recomputed). */
@@ -173,7 +146,7 @@ async function insertRow(tx: Tx, table: Page, ownerId: string, title: string, pr
   const now = new Date();
   const [r] = await tx
     .insert(pages)
-    .values({ workspaceId: table.workspaceId, teamspaceId: table.teamspaceId, ownerId: table.ownerId, parentId: table.id, title, props, position, rowNumber, createdBy: ownerId, lastEditedBy: ownerId, lastEditedAt: now, updatedAt: now })
+    .values({ workspaceId: table.workspaceId, ...(await homeUnder(tx, table.id)), parentId: table.id, title, props, position, rowNumber, createdBy: ownerId, lastEditedBy: ownerId, lastEditedAt: now, updatedAt: now })
     .returning({ id: pages.id });
   if (body) await tx.insert(pageDocs).values({ pageId: r.id, state: body });
   return r.id;
@@ -195,7 +168,7 @@ export async function makeCopy(tx: Tx, c: { row: Page; table: Page; ownerId: str
   const shift = typeof anchor === "string" ? daysBetween(anchor.slice(0, 10), c.due) : 0;
   // The template's content page can be any page: copy it only if the owner may open it, like addRowFrom.
   const [content] = template?.contentPageId ? await tx.select().from(pages).where(and(eq(pages.id, template.contentPageId), eq(pages.workspaceId, c.table.workspaceId))) : [];
-  const body = template ? (content && atLeast(await levelOn({ id: c.ownerId }, content), "view") ? await bodyOf(tx, content.id) : null) : await bodyOf(tx, c.row.id);
+  const body = template ? (content && atLeast(await levelOn(c.ownerId, content.id), "view") ? await bodyOf(tx, content.id) : null) : await bodyOf(tx, c.row.id);
   let pos = keyAfter(await lastRowPosition(tx, c.table.id));
   const parentId = await insertRow(tx, c.table, c.ownerId, c.row.title, cells, body, pos);
   const made = [parentId];

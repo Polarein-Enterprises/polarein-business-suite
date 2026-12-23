@@ -138,6 +138,7 @@
     "saveADeliverySetup": "Save a delivery setup first",
     "sent": "Sent",
     "logged": "Logged",
+    "sending": "Sending",
     "failed": "Failed",
     "fromSender": "From {sender}",
     "someone": "someone",
@@ -348,6 +349,9 @@
     "searchSettings": "Search settings",
     "json": "JSON",
     "resetAll": "Reset all",
+    "resetAllTitle": "Reset all workspace defaults?",
+    "resetAllBody": "Every default on this page goes back to the built-in value for everyone, including the time zone and currency also shown in General. This can't be undone.",
+    "cancel": "Cancel",
     "settingsJson": "Settings JSON",
     "likeSettingsJsonOnly": "Like settings.json: only changed settings are listed. Families are inter, switzer, system, serif, mono, or a font-family list.",
     "saveJson": "Save JSON",
@@ -413,7 +417,11 @@
     "mode": "Mode",
     "read": "Read",
     "readAndWrite": "Read and write",
-    "expiresInDays": "Expires in (days)",
+    "description": "Description",
+    "expires": "Expires",
+    "keepExpiry": "Keep: {date}",
+    "expiryIn": "{days, plural, =365 {1 year} one {# day} other {# days}}",
+    "rateLimit": "Calls a minute (10 to 600)",
     "searchTablesAndTeamspaces": "Search tables and teamspaces",
     "search": "Search",
     "nothingFound": "Nothing found.",
@@ -471,13 +479,14 @@
   "meetings": {
     "speechService": "Speech service",
     "turnsTheAudioInto": "Turns the audio into a transcript. It runs on this server; nothing is sent to an outside service.",
+    "turnsTheAudioIntoGroq": "Turns the audio into a transcript. This server is set to send the audio of recordings to Groq, an outside service (Hinglish stays here when the Hinglish model is installed); if Groq is busy or fails, the server transcribes it itself.",
     "whisper": "Whisper",
     "localWhisperSherpa": "Local Whisper + sherpa",
     "speechServiceStatus": "Speech service status",
     "defaultLanguage": "Default language",
     "whatPeopleSpeakIn": "What people speak in most meetings. Templates and the meeting page can change it.",
     "aiSummaries": "AI summaries",
-    "claudeWritesTheSummary": "Claude writes the summary, decisions, action items and enhanced notes.",
+    "claudeWritesTheSummary": "Claude tidies the transcript and writes the summary, decisions, action items and enhanced notes.",
     "model": "Model",
     "anthropicApiKey": "ANTHROPIC_API_KEY",
     "summaryLanguage": "Summary language",
@@ -694,7 +703,8 @@
     "stopAfter": "Stop (after {seconds} s)",
     "stop": "Stop",
     "saving": "Saving…",
-    "saveVoiceProfile": "Save voice profile"
+    "saveVoiceProfile": "Save voice profile",
+    "insecure": "The microphone only works over a secure address. Open PBS with https, or with localhost on the computer it runs on."
   },
   "titles": {
     "global": {
@@ -988,12 +998,15 @@
       "security": "Security",
       "defaults": "Defaults",
       "email": "Email",
+      "search": "Search and alerts",
       "keys": "Keys & connections",
       "api": "API and connections",
       "audit": "Audit log",
       "roles": "Roles",
       "data": "Data",
-      "about": "About and health"
+      "about": "About and health",
+      "connectors": "Connectors",
+      "workflows": "Workflows"
     }
   },
   "where": {
@@ -1147,6 +1160,11 @@
     "noRegisteredAddress": "No registered address yet."
   },
   "org_clients": {
+    "viewAs": "View as this client",
+    "canSee": "What this client can see",
+    "canSeeName": "What {name} can see",
+    "nothingShared": "Nothing is shared with this client.",
+    "privatePage": "A private page",
     "addGuest": "Add guest",
     "email": "Email",
     "nameClientCom": "name@client.com",
@@ -1245,6 +1263,10 @@
     "workEnds": "Work ends"
   },
   "org_members": {
+    "movePagesTo": "Move their My pages to",
+    "movePagesNone": "Nowhere (keep hidden)",
+    "removedPeople": "Removed",
+    "restore": "Restore access",
     "showDeactivated": "Show deactivated",
     "role": "Role",
     "actions": "Actions",
@@ -1322,6 +1344,13 @@
     }
   },
   "org_security": {
+    "sessions": "Sessions",
+    "memberIdleDays": "Members: sign out after days unused",
+    "memberMaxDays": "Members: longest session, days",
+    "clientIdleDays": "Guests: sign out after days unused",
+    "clientMaxDays": "Guests: longest session, days",
+    "daysRange": "{min} to {max} days.",
+    "wholeNumber": "Enter a whole number from {min} to {max}.",
     "people": "People",
     "sharingOutsideTheOrganisation": "Sharing outside the organisation",
     "canView": "Can view",
@@ -1359,6 +1388,9 @@
     "onlyOwnersAndAdminsCan2": "Only owners and admins can export pages and tables."
   },
   "org_teams": {
+    "kind": "Kind",
+    "kindMembers": "Members",
+    "kindClients": "Clients",
     "newTeam": "New team",
     "edit": "Edit…",
     "delete": "Delete…",
@@ -1511,10 +1543,13 @@
     "meetings": "Meetings",
     "people": "People",
     "roles": "Roles",
+    "search": "Search and alerts",
     "security": "Security",
     "teamspaces": "Teamspaces",
     "about": "About and health",
-    "settings": "Settings"
+    "settings": "Settings",
+    "connectors": "Connectors",
+    "workflows": "Workflows"
   },
   "account": {
     "thisOrganisation": "this organisation",

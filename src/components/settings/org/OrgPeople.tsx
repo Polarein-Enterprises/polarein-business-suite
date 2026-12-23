@@ -57,7 +57,7 @@ export function OrgPeople({
     guests: data.people.filter((p) => p.role === "guest").length,
     teams: data.teams.length,
   };
-  const list = { people: data.people, query: q, canManage: data.canManage, allowGuests: data.allowGuests, meId, meRole, orgName };
+  const list = { people: data.people, query: q, canManage: data.canManage, allowGuests: data.allowGuests, meId, meRole, orgName, removed: data.removed, teamspaces: data.liveTeamspaces };
 
   return (
     <Tabs.Root value={tab} onValueChange={choose} className="flex flex-col gap-4">
@@ -95,7 +95,7 @@ export function OrgPeople({
         </Tabs.Content>
       ) : null}
       <Tabs.Content value="teams" className="outline-none">
-        <OrgTeams teams={data.teams} people={data.people} canManage={data.canManageTeams} query={q} />
+        <OrgTeams teams={data.teams} people={data.people} canManage={data.canManageTeams} isAdmin={data.canManage} query={q} />
       </Tabs.Content>
 
       {invite.canInvite ? <InviteDialog open={inviting} onOpenChange={setInviting} options={invite} /> : null}

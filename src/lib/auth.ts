@@ -6,7 +6,6 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE = "pbs_session";
 export const WORKSPACE_COOKIE = "pbs_ws";
-export const SESSION_DAYS = 30;
 export const MAGIC_LINK_MINUTES = 15;
 
 export const newToken = () => randomBytes(32).toString("base64url");

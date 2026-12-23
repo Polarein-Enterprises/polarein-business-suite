@@ -10,6 +10,7 @@ export type NotifyCategory = (typeof CATEGORIES)[number];
 export const NOTIFICATION_KINDS = [
   "mention", "comment_mention", "sent_to_you", "show", "reminder", "meeting", "access_request", "access_granted",
   "drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect", "teamspace_request", "client_invited",
+  "alert", "connector_attention",
   "comment", "assignment", "review", "update", "system", "form", "reminder_view",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
@@ -35,6 +36,8 @@ const BY_KIND: Record<NotificationKind, NotifyCategory> = {
   drive_access_granted: "system",
   drive_move_failed: "system",
   google_reconnect: "system",
+  alert: "reminder",
+  connector_attention: "system",
   system: "system",
 };
 

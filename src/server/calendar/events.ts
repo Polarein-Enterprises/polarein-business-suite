@@ -14,6 +14,7 @@ import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { zonedToUtc } from "../../lib/reminders";
 import { mapGoogleEvent } from "../../lib/calendar/map-event";
 import { createBody, createEventSchema, meetPending, meetUrl, patchBody, patchEventSchema, wallTime, type EventPatch, type CreateEventInput, type GEvent, type Scope } from "../../lib/calendar/event-body";
+import { exLine, exValue, moveSeries } from "../../lib/calendar/series";
 import { resolveTimezone } from "../../lib/calendar/tz";
 import type { MoveInput } from "../../lib/calendar/contracts";
 import { db, schema } from "../db";
@@ -21,7 +22,7 @@ import { MeetingError, workspaceMeta } from "../meetings/core";
 import { buildInviteRaw, type Invite } from "../meetings/invite";
 import { GMAIL_SEND_SCOPE, type PlatformCtx } from "../meetings/platforms";
 import type { CalendarUser } from "./action";
-import { calendarFetch, GoogleUnavailable, type CalendarFetchDeps } from "./google";
+import { calendarFetch, GoogleUnavailable, INTERACTIVE_BACKOFF_MS, type CalendarFetchDeps } from "./google";
 import { queueCalendarSync } from "./sync";
 import { translator } from "../../i18n/translator";
 import { workspaceLanguage } from "../recipient-words";
@@ -157,8 +158,11 @@ function refused(res: Response): MeetingError {
   return new MeetingError("VALIDATION", "Google Calendar did not answer. Your event was not saved. Try again.");
 }
 
+/** A person is waiting: fail soon rather than back off for minutes. */
+const gfetch = (ctx: PlatformCtx, path: string, init: Parameters<typeof calendarFetch>[2], deps: CalendarFetchDeps | undefined) => calendarFetch(ctx, path, init, { backoffMs: INTERACTIVE_BACKOFF_MS, ...deps });
+
 async function getGoogle(ctx: PlatformCtx, cal: CalRow, id: string, deps: EventDeps): Promise<GEvent | null> {
-  const r = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}`, {}, deps.cf);
+  const r = await gfetch(ctx, `${calPath(cal)}/${eid(id)}`, {}, deps.cf);
   if (r.status === 404 || r.status === 410) return null;
   if (!r.ok) throw refused(r);
   return readJson<GEvent>(r);
@@ -173,24 +177,52 @@ async function ownConnection(u: CalendarUser) {
 export const canSendMail = async (u: CalendarUser) => Boolean((await ownConnection(u))?.scopes.includes(GMAIL_SEND_SCOPE));
 
 const defaultSend = (deps: EventDeps) => async (ctx: PlatformCtx, raw: string): Promise<string | null> => {
-  const r = await calendarFetch(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", json: { raw } }, deps.cf);
+  const r = await gfetch(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", json: { raw } }, { ...deps.cf, backoffMs: [] });
   return r.ok ? null : "Gmail couldn't send the invitations.";
 };
 
 /** One REQUEST (new or updated) or CANCEL mail to the guests, from the organiser's own Gmail. Returns a warning, never throws. */
-async function mailGuests(u: CalendarUser, e: GEvent, method: Invite["method"], timeZone: string, deps: EventDeps): Promise<string | undefined> {
-  const to = (e.attendees ?? []).filter((a) => !a.self && !a.organizer && !a.resource).map((a) => a.email);
+async function mailGuests(u: CalendarUser, e: GEvent, method: Invite["method"], timeZone: string, deps: EventDeps, to_?: string[], asked?: boolean): Promise<string | undefined> {
+  const to = [...new Set((to_ ?? (e.attendees ?? []).filter((a) => !a.self && !a.organizer && !a.resource).map((a) => a.email)).map((a) => a.toLowerCase()))];
   if (!to.length || !e.start || !e.end) return undefined;
+  // A choice made in the dialog just now (`asked`) wins. Without one, the event of a PBS meeting follows that meeting's "Email invitations" choice.
+  const ids = [e.id, e.recurringEventId].filter((x): x is string => Boolean(x));
+  const own = await db.select({ options: schema.meetings.options }).from(schema.meetings).where(and(eq(schema.meetings.workspaceId, u.workspaceId), inArray(schema.meetings.externalEventId, ids)));
+  if (!asked && own.length && !own.some((m) => m.options.emailInvites === true)) return undefined;
   const conn = await ownConnection(u);
   if (!conn?.scopes.includes(GMAIL_SEND_SCOPE)) return "Guests weren't emailed. Reconnect Google to send invitations from your email.";
   const at = (t: NonNullable<GEvent["start"]>) => (t.dateTime ? new Date(t.dateTime) : new Date(`${t.date}T00:00:00Z`));
   try {
-    const raw = buildInviteRaw({ method, uid: e.iCalUID ?? e.id, sequence: (e.sequence ?? 0) + (method === "REQUEST" ? 0 : 1), from: conn.accountEmail ?? u.email, to, title: e.summary || "(No title)", startsAt: at(e.start), endsAt: at(e.end), timeZone, meetUrl: meetUrl(e), agenda: e.description ?? null }, undefined, translator(await workspaceLanguage(db, u.workspaceId), "mail.invite"));
+    // One occurrence of a series is named by when it was first meant to start, so a guest's calendar touches only that one.
+    const recurrenceId = e.recurringEventId ? (e.originalStartTime?.dateTime ?? e.originalStartTime?.date ?? originalStart(e.id) ?? e.start.dateTime ?? e.start.date) : undefined;
+    const recurrence = e.recurringEventId ? undefined : e.recurrence;
+    // A series is written in its own zone, or its weekday and its hour after a clock change come out wrong.
+    const zone = (recurrence?.length && e.start.timeZone) || timeZone;
+    // A cancellation outranks what guests hold. For removed guests (`to_`) the guest change already raised the number.
+    const sequence = (e.sequence ?? 0) + (method === "CANCEL" && !to_ ? 1 : 0);
+    const raw = buildInviteRaw({ method, allDay: Boolean(e.start.date), recurrence, recurrenceId, uid: e.iCalUID ?? e.id, sequence, from: conn.accountEmail ?? u.email, to, title: e.summary || "(No title)", startsAt: at(e.start), endsAt: at(e.end), timeZone: zone, meetUrl: meetUrl(e), agenda: e.description ?? null }, undefined, translator(await workspaceLanguage(db, u.workspaceId), "mail.invite"));
     const warn = await (deps.sendMail ?? defaultSend(deps))(ctxOf(u), raw);
     return warn ?? undefined;
   } catch {
     return "Guests weren't emailed. Gmail couldn't be reached.";
   }
+}
+
+/** Occurrences deleted one at a time are only cancelled instances in Google: a series mail must leave them out (EXDATE). */
+async function withSkipped(ctx: PlatformCtx, cal: CalRow, e: GEvent, deps: EventDeps): Promise<GEvent> {
+  if (!e.recurrence?.length || !e.start) return e;
+  const res = await gfetch(ctx, `${calPath(cal)}/${eid(e.id)}/instances?showDeleted=true&maxResults=2500`, {}, deps.cf).catch(() => null);
+  const items = res?.ok ? ((await readJson<{ items?: GEvent[] }>(res))?.items ?? []) : [];
+  const zone = e.start.timeZone ?? cal.timeZone;
+  const gone = items.filter((i) => i.status === "cancelled").flatMap((i) => i.originalStartTime?.date ?? (i.originalStartTime?.dateTime ? wallTime(i.originalStartTime.dateTime, zone) : []));
+  if (!gone.length) return e;
+  return { ...e, recurrence: [...e.recurrence, exLine(gone.map((w) => exValue(w.slice(0, 10), w)), Boolean(e.start.date), zone)] };
+}
+
+/** Google names an occurrence "<series>_20261215T090000Z" (or "_20261215"): its original start. */
+function originalStart(id: string): string | undefined {
+  const m = /_(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)Z)?$/.exec(id);
+  return m ? `${m[1]}-${m[2]}-${m[3]}${m[4] ? `T${m[4]}:${m[5]}:${m[6]}Z` : ""}` : undefined;
 }
 
 /* Create ------------------------------------------------------------------------------------------------------------ */
@@ -200,7 +232,7 @@ export async function createEvent(u: CalendarUser, raw: CreateEventInput, deps: 
   const cal = await ownCalendar(u, input.calendarId, true);
   const zone = await zoneOf(u);
   const ctx = ctxOf(u);
-  const res = await calendarFetch(ctx, `${calPath(cal)}?conferenceDataVersion=1&sendUpdates=none`, { method: "POST", json: createBody(input, zone) }, deps.cf);
+  const res = await gfetch(ctx, `${calPath(cal)}?conferenceDataVersion=1&sendUpdates=none`, { method: "POST", json: createBody(input, zone) }, deps.cf);
   let g: GEvent | null;
   let fresh = true;
   if (res.status === 409) {
@@ -249,7 +281,7 @@ async function target(ctx: PlatformCtx, cal: CalRow, ev: EvRow, scope: Scope, de
 /** After a patch: cache the answer; a 412 re-reads the event into the cache and says CONFLICT (logic 12). */
 async function sendPatch(u: CalendarUser, cal: CalRow, ev: EvRow, id: string, body: Record<string, unknown>, etag: string | undefined, scope: Scope, deps: EventDeps) {
   const ctx = ctxOf(u);
-  const res = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}?conferenceDataVersion=1&sendUpdates=none`, { method: "PATCH", json: body, headers: etag ? { "If-Match": etag } : undefined }, deps.cf);
+  const res = await gfetch(ctx, `${calPath(cal)}/${eid(id)}?conferenceDataVersion=1&sendUpdates=none`, { method: "PATCH", json: body, headers: etag ? { "If-Match": etag } : undefined }, deps.cf);
   if (res.status === 412) {
     const fresh = await getGoogle(ctx, cal, ev.googleEventId, deps);
     if (fresh) await upsert(u, cal, fresh);
@@ -261,7 +293,7 @@ async function sendPatch(u: CalendarUser, cal: CalRow, ev: EvRow, id: string, bo
   if (scope === "all" && ev.recurringEventId) {
     // Every cached occurrence is stale now: read the calendar back at once, and this occurrence too so the answer is exact.
     const occ = await getGoogle(ctx, cal, ev.googleEventId, deps);
-    await queueCalendarSync(cal.id, { ...deps.cf, sleep: deps.sleep ?? deps.cf?.sleep });
+    await queueCalendarSync(cal.id, { backoffMs: INTERACTIVE_BACKOFF_MS, ...deps.cf, sleep: deps.sleep ?? deps.cf?.sleep });
     return { g: occ ?? g, mailed: g };
   }
   return { g, mailed: g };
@@ -278,11 +310,27 @@ export async function updateEvent(u: CalendarUser, ref: { calendarId: string; ev
   if (!Object.keys(body).length) return { event: viewOf(cal, ev) };
   const ctx = ctxOf(u);
   const t = await target(ctx, cal, ev, scope, deps);
+  // Google replaces the whole guest list: send back what it holds for those who stay (their answer, "optional").
+  let removed: string[] = [];
+  if (body.attendees) {
+    const now = t.master ?? (await getGoogle(ctx, cal, t.id, deps));
+    const held = now?.attendees ?? [];
+    const kept = (body.attendees as { email: string }[]).map((g) => held.find((a) => a.email.toLowerCase() === g.email.toLowerCase()) ?? g);
+    const wanted = new Set(kept.map((a) => a.email.toLowerCase()));
+    const fixed = held.filter((a) => (a.organizer || a.self) && !wanted.has(a.email.toLowerCase()));
+    removed = held.filter((a) => !a.organizer && !a.self && !a.resource && !wanted.has(a.email.toLowerCase())).map((a) => a.email);
+    body.attendees = [...fixed, ...kept];
+    // Google keeps the number: a guest removed and added again must get one above the cancellation they received.
+    const same = wanted.size === held.length && held.every((a) => wanted.has(a.email.toLowerCase()));
+    if (!same) body.sequence = (now?.sequence ?? 0) + 1;
+  }
   // A series patch changes the master; its own start/end are not the occurrence's, so a time change on "All events" is moved by the difference.
-  const { g, mailed } = await sendPatch(u, cal, ev, t.id, t.master && (body.start || body.end) ? seriesTime(body, ev, t.master, cal) : body, t.etag ?? etag ?? ev.etag, scope, deps);
+  const { g, mailed } = await sendPatch(u, cal, ev, t.id, t.master && (body.start || body.end) ? withRule(seriesTime(body, ev, t.master, cal), body, ev, t.master, cal) : body, t.etag ?? etag ?? ev.etag, scope, deps);
   const row = await upsert(u, cal, g);
   const timeOrText = "summary" in body || "start" in body || "location" in body || "attendees" in body;
-  const warning = timeOrText && !row.recurringEventId ? await mailGuests(u, mailed, "REQUEST", zone, deps) : undefined;
+  // `mailed` is the series for "All events" and the occurrence for "This event".
+  let warning = timeOrText ? await mailGuests(u, await withSkipped(ctx, cal, mailed, deps), "REQUEST", zone, deps) : undefined;
+  if (removed.length) warning = (await mailGuests(u, mailed, "CANCEL", zone, deps, removed)) ?? warning;
   return { event: viewOf(cal, row), ...(warning ? { warning } : {}) };
 }
 
@@ -290,17 +338,58 @@ export async function updateEvent(u: CalendarUser, ref: { calendarId: string; ev
 function seriesTime(body: Record<string, unknown>, ev: EvRow, master: GEvent, cal: CalRow): Record<string, unknown> {
   type T = { date?: string; dateTime?: string; timeZone?: string };
   const zone = master.start?.timeZone ?? cal.timeZone;
+  const s = body.start as T | undefined;
+  const e = body.end as T | undefined;
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const naive = (w: string) => Date.parse(`${w.length === 10 ? `${w}T00:00` : w}Z`);
+  // Timed to all-day or back: the series moves by as many days as the occurrence did, from the series' own first day.
+  if (s && e && master.start && Boolean(s.date) !== Boolean(master.start.date)) {
+    const was = ev.isAllDay ? ev.startDate! : wallTime(ev.startsAt, zone).slice(0, 10);
+    const first = master.start.date ?? wallTime(master.start.dateTime!, zone).slice(0, 10);
+    const startDay = day(Date.parse(first) + Date.parse((s.date ?? s.dateTime!).slice(0, 10)) - Date.parse(was));
+    if (s.date) return { ...body, start: { date: startDay }, end: { date: day(Date.parse(startDay) + Date.parse(e.date!) - Date.parse(s.date)) } };
+    const at = `${startDay}T${s.dateTime!.slice(11)}`;
+    const length = Date.parse(`${e.dateTime}Z`) - Date.parse(`${s.dateTime}Z`);
+    return { ...body, start: { ...s, dateTime: at }, end: { ...e, dateTime: new Date(Date.parse(`${at}Z`) + length).toISOString().slice(0, 19) } };
+  }
+  // Moved by wall time in the series' zone, so a clock change between the two dates never shifts the hour.
+  const wallOf = (v: string | number | Date) => wallTime(v, zone);
   const shift = (t: T | undefined, m: GEvent["start"], was: number): T | undefined => {
     if (!t || !m) return t;
-    if (t.date) return m.date ? { date: new Date(Date.parse(m.date) + Date.parse(t.date) - was).toISOString().slice(0, 10) } : t;
+    if (t.date) return m.date ? { date: day(Date.parse(m.date) + Date.parse(t.date) - was) } : t;
     if (!m.dateTime) return t;
     const now = zonedToUtc(t.dateTime!.slice(0, 16), t.timeZone ?? zone)?.getTime() ?? NaN;
-    return { dateTime: wallTime(Date.parse(m.dateTime) + now - was, zone), timeZone: zone };
+    return { dateTime: new Date(naive(wallOf(m.dateTime)) + naive(wallOf(now)) - naive(wallOf(was))).toISOString().slice(0, 19), timeZone: zone };
   };
   const out = { ...body };
   if (out.start) out.start = shift(out.start as T, master.start, ev.isAllDay ? Date.parse(ev.startDate!) : ev.startsAt.getTime());
   if (out.end) out.end = shift(out.end as T, master.end, ev.isAllDay ? Date.parse(ev.endDate!) : ev.endsAt.getTime());
   return out;
+}
+
+/** The series' days (BYDAY, BYMONTHDAY), EXDATE and UNTIL follow its new start, in the same PATCH. */
+function withRule(out: Record<string, unknown>, asked: Record<string, unknown>, ev: EvRow, master: GEvent, cal: CalRow): Record<string, unknown> {
+  type T = { date?: string; dateTime?: string; timeZone?: string };
+  const start = out.start as T | undefined;
+  const end = out.end as T | undefined;
+  if (!master.recurrence?.length || !master.start || !start || !end) return out;
+  const zone = master.start.timeZone ?? cal.timeZone;
+  const wall = (t: NonNullable<GEvent["start"]>) => t.date ?? (/[Z+]|-\d\d:\d\d$/.test(t.dateTime!) ? wallTime(t.dateTime!, zone) : t.dateTime!);
+  const was = wall(master.start);
+  const now = start.date ?? start.dateTime!;
+  if (now === was) return out;
+  const to = asked.start as T;
+  const moved = to.date ?? wallTime(zonedToUtc(to.dateTime!.slice(0, 16), to.timeZone ?? zone)!, zone);
+  const from = ev.isAllDay ? ev.startDate! : wallTime(ev.startsAt, zone);
+  const rule = moveSeries(master.recurrence, was, now, from.slice(0, 10), moved.slice(0, 10), zone);
+  if (!rule) throw new MeetingError("VALIDATION", "This series repeats on several days, so its day can't be changed here. Change it in Google Calendar.");
+  const by = Date.parse(rule.start) - Date.parse(now.slice(0, 10));
+  const on = (t: T): T => {
+    const d = new Date(Date.parse((t.date ?? t.dateTime!).slice(0, 10)) + by).toISOString().slice(0, 10);
+    return t.date ? { date: d } : { ...t, dateTime: `${d}${t.dateTime!.slice(10)}` };
+  };
+  const same = rule.lines.length === master.recurrence.length && rule.lines.every((l) => master.recurrence!.includes(l));
+  return { ...out, start: on(start), end: on(end), ...(same ? {} : { recurrence: rule.lines }) };
 }
 
 /** Drag, resize or Change date (decision Q4). `previous` must still match the cache, or CONFLICT (nothing changes). */
@@ -325,13 +414,16 @@ export async function deleteEvent(u: CalendarUser, ref: { calendarId: string; ev
   const organiser = isOrganizer(cal, ev);
   if (sendCancellation && organiser && hasGuests && !(await canSendMail(u))) throw new MeetingError("VALIDATION", "Reconnect Google to send cancellations from your email.");
   const id = scope === "all" && ev.recurringEventId ? ev.recurringEventId : ev.googleEventId;
-  const res = await calendarFetch(ctx, `${calPath(cal)}/${eid(id)}?sendUpdates=none`, { method: "DELETE" }, deps.cf);
+  // Read first: the cancellation needs Google's current sequence number, and for a series its own start, zone and rule.
+  const held = sendCancellation && organiser && hasGuests ? await getGoogle(ctx, cal, id, deps) : null;
+  const res = await gfetch(ctx, `${calPath(cal)}/${eid(id)}?sendUpdates=none`, { method: "DELETE" }, deps.cf);
   if (!res.ok && res.status !== 404 && res.status !== 410) throw refused(res);
   const now = new Date();
   await db.update(ce).set({ deletedAt: now, updatedAt: now }).where(and(eq(ce.calendarId, cal.id), isNull(ce.deletedAt), id === ev.googleEventId ? eq(ce.googleEventId, id) : or(eq(ce.googleEventId, id), eq(ce.recurringEventId, id))));
   if (!(sendCancellation && organiser && hasGuests)) return {};
-  const g: GEvent = { id: ev.googleEventId, iCalUID: ev.icalUid ?? undefined, summary: ev.title, description: ev.description ?? undefined, start: { dateTime: ev.startsAt.toISOString() }, end: { dateTime: ev.endsAt.toISOString() }, attendees: ev.attendees, hangoutLink: ev.conferenceUrl ?? undefined };
-  const warning = await mailGuests(u, g, "CANCEL", ev.timeZone, deps);
+  const when = (d: Date, date: string | null) => (ev.isAllDay ? { date: date! } : { dateTime: d.toISOString() });
+  const g: GEvent = { id: ev.googleEventId, iCalUID: ev.icalUid ?? undefined, summary: ev.title, description: ev.description ?? undefined, start: when(ev.startsAt, ev.startDate), end: when(ev.endsAt, ev.endDate), attendees: ev.attendees, hangoutLink: ev.conferenceUrl ?? undefined, recurringEventId: id === ev.googleEventId ? (ev.recurringEventId ?? undefined) : undefined };
+  const warning = await mailGuests(u, { ...g, ...held }, "CANCEL", ev.timeZone, deps, undefined, true); // "Send cancellation" was ticked
   return warning ? { warning } : {};
 }
 

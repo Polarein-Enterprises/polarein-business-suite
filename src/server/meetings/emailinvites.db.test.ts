@@ -102,7 +102,7 @@ test("email invitations: Gmail sends REQUEST, update and CANCEL as the organiser
         assert.equal(mails().length, 2);
         const up = ics(mails()[1]).ics;
         assert.match(up, /METHOD:REQUEST/);
-        assert.match(up, /SEQUENCE:2/);
+        assert.match(up, /SEQUENCE:1/); // the number Google holds after the change
         assert.match(up, new RegExp(`UID:uid-${evId}@google.com`));
       } else assert.ok(!patch.body.includes("attendees"));
       await svc.cancelMeeting(owner, id);
@@ -125,6 +125,8 @@ test("email invitations: Gmail sends REQUEST, update and CANCEL as the organiser
     const sent = g.calls.slice(from);
     assert.equal(sent.filter((c) => c.url.includes("gmail.googleapis.com")).length, 1);
     assert.match(sent.find((c) => c.method === "PATCH")!.url, /sendUpdates=none/);
+    // The guest list changes, so Google's number (1) goes up: above any cancellation a guest holds.
+    assert.equal(JSON.parse(sent.find((c) => c.method === "PATCH")!.body).sequence, 2);
     // Adding or removing an attendee later puts the new guest list on the event: sendUpdates=none, no mail at all.
     const late = await person("Late", "member");
     const peopleSvc = await import("./people");
@@ -134,6 +136,7 @@ test("email invitations: Gmail sends REQUEST, update and CANCEL as the organiser
     assert.equal(add.length > 0 && add.every((c) => !c.url.includes("gmail")), true);
     const pa = add.find((c) => c.method === "PATCH")!;
     assert.match(pa.url, /sendUpdates=none/);
+    assert.equal(JSON.parse(pa.body).sequence, 2);
     assert.ok((JSON.parse(pa.body).attendees as { email: string }[]).some((a) => a.email === late.email));
     const lateRow = (await db.select().from(schema.meetingAttendees).where(eq(schema.meetingAttendees.userId, late.id)))[0];
     const b5 = g.calls.length;

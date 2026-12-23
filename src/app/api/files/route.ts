@@ -10,6 +10,7 @@ import { saveFile } from "@/server/files";
 import { uploadLimit } from "@/server/general/upload-limit";
 import { normalizeImage } from "@/server/heic";
 import { AppError } from "@/server/pages";
+import { ParseBusy } from "@/server/parse-worker";
 import { assertSameOrigin } from "@/server/assert-origin";
 import { getCurrentUser } from "@/server/session";
 
@@ -47,11 +48,15 @@ export async function POST(request: Request) {
 
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const upload = await normalizeImage({ bytes, name: cleanName(file.name), mime: resolveMime(bytes, file.type) }).catch(() => null);
+    const upload = await normalizeImage({ bytes, name: cleanName(file.name), mime: resolveMime(bytes, file.type) }, { org: user.workspaceId }).catch((e) => {
+      if (e instanceof ParseBusy) throw e;
+      return null;
+    });
     if (!upload) return fail(400, "Couldn't read this HEIC photo. Export it as JPEG and try again.");
     const row = await saveFile(user, { ...upload, pageId: pageId.data });
     return Response.json({ id: row.id, url: `/api/files/${row.id}`, name: row.name, size: row.size, mime: row.mime }, { status: 201 });
   } catch (e) {
+    if (e instanceof ParseBusy) return fail(503, e.message);
     if (e instanceof AppError) return fail(STATUS[e.code], e.message);
     throw e;
   }

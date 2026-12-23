@@ -19,11 +19,12 @@ import { withReadValues } from "../relations";
 import type { TableRow } from "../views";
 import { workspaceMeta, MeetingError } from "../meetings/core";
 import { lastSiblingPosition, pageAccess } from "../pages";
-import { nextRowNumbers, recompute } from "../table-engine";
+import { lockRows, nextRowNumbers, recompute, sameTypes } from "../table-engine";
 import type { CalendarUser } from "./action";
 import { calendarZone } from "./page-gate";
 import { getTaskTable } from "./sources";
 import { diagnose, fieldShape, spanOfRow, syncStatus } from "./rows";
+import { homeUnder } from "../page-tree";
 
 const { pages, calendarSources, users } = schema;
 const uuid = z.uuid();
@@ -70,6 +71,8 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
   const hasEnd = shape.range || Boolean(endField);
 
   const saved = await db.transaction(async (tx) => {
+    await lockRows(tx, user.workspaceId); // before the row is locked (the rule at lockRows)
+    await sameTypes(tx, [date, ...(endField ? [endField] : [])]);
     const [row] = await tx.select({ props: pages.props, computed: pages.computed, deletedAt: pages.deletedAt, editedBy: pages.lastEditedBy }).from(pages).where(eq(pages.id, rowId)).for("update");
     if (!row || row.deletedAt) return fail("NOT_FOUND", "This row was deleted.");
     const current = spanOfRow({ props: row.props ?? {}, computed: row.computed ?? {} }, date, endField);
@@ -102,7 +105,7 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
       throw e;
     }
     const writes: [Prop, unknown][] = [[date, shape.range && next.end ? joinDate(next.start, next.end) : next.start]];
-    if (endField) writes.push([endField, next.end]);
+    if (endField) writes.push([endField, endValue(spanOfRow({ props: row.props ?? {}, computed: {} }, endField), current, next)]);
     const patch: Record<string, unknown> = {};
     for (const [prop, value] of writes) {
       try {
@@ -124,6 +127,16 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
   });
   (await import("../analytics")).recordEdit(user.id, rowId);
   return saved;
+}
+
+/** What the end column gets. One holding a range keeps its first day, moved as far as the row's start moved (R39-4). */
+function endValue(held: { start: string; end: string | null } | null, current: Span | null, next: Span): string | null {
+  if (!next.end || !current || !held?.end) return next.end;
+  const moved = Date.parse(`${next.start.slice(0, 10)}T00:00:00Z`) - Date.parse(`${current.start.slice(0, 10)}T00:00:00Z`);
+  const day = new Date(Date.parse(`${held.start.slice(0, 10)}T00:00:00Z`) + moved).toISOString().slice(0, 10);
+  if (day >= next.end.slice(0, 10)) return next.end;
+  const time = held.start.slice(10);
+  return joinDate(`${day}${time}`, time ? `${next.end.slice(0, 10)}${next.end.slice(10) || time}` : next.end.slice(0, 10));
 }
 
 /** An undated row dropped on a day gets that day (and the time, when the field holds one and the drop has one). */
@@ -151,10 +164,11 @@ export async function addTaskRow(user: CalendarUser, titleRaw: string, dateRaw: 
   const database = a.page;
   const position = generateKeyBetween(await lastSiblingPosition(database, database.id), null);
   const rowId = await db.transaction(async (tx) => {
+    await lockRows(tx, user.workspaceId);
     const [rowNumber] = await nextRowNumbers(tx, database.id, 1);
     const [row] = await tx
       .insert(pages)
-      .values({ workspaceId: user.workspaceId, teamspaceId: database.teamspaceId, ownerId: database.ownerId, parentId: database.id, title: v.title, props: { [date.id]: v.date }, position, rowNumber, createdBy: user.id, ...touch(user) })
+      .values({ workspaceId: user.workspaceId, ...(await homeUnder(tx, database.id, database)), parentId: database.id, title: v.title, props: { [date.id]: v.date }, position, rowNumber, createdBy: user.id, ...touch(user) })
       .returning({ id: pages.id });
     await recompute(tx, database, [row.id]);
     return row.id;

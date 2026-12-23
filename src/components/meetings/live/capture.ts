@@ -55,9 +55,12 @@ export async function acquireCallAudio(): Promise<MediaStream> {
   return new MediaStream(s.getAudioTracks());
 }
 
+export const INSECURE = "The microphone only works over a secure address. Open PBS with https, or with localhost on the computer it runs on.";
+
 /** Asks for the microphone (echo cancellation, noise suppression, auto gain on). Throws Error(message for the person). */
 export async function acquireCapture(mode: CaptureMode, deviceId?: string): Promise<CaptureHandle> {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't record audio. Try Chrome, Edge or Safari.");
+  // Over plain http (an address that isn't localhost) browsers hide the microphone: another browser wouldn't help.
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error(globalThis.isSecureContext === false ? INSECURE : "This browser can't record audio. Try Chrome, Edge or Safari.");
   let mic: MediaStream;
   try {
     // A permission prompt nobody answers never settles; give up after 20 s so the dialog doesn't sit on "Starting…".

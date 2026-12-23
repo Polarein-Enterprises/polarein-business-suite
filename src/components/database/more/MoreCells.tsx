@@ -6,6 +6,7 @@
  * Types stamped with the person writing them (verification, approval, signature, vote) send the whole value; the server
  * overwrites who and when and checks the rules (server/more-types.ts).
  */
+import { useUserLocale } from "@/i18n/user-locale";
 import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -23,6 +24,7 @@ import { cx } from "@/components/ui/cx";
 import { useAtMention } from "@/components/ui/AtMention";
 import { notifyTextMentions } from "@/server/mention-actions";
 import type { Person } from "../cells";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 type Props = { prop: AnyProp; value: unknown; label: string; onChange: (v: unknown) => void; row?: AnyRow; people: Person[] };
 
@@ -47,7 +49,7 @@ export function useMe() {
   return me;
 }
 const nameOf = (people: Person[], id?: string | null) => (id ? (people.find((p) => p.id === id)?.name ?? "") : "");
-const dayOf = (iso: string) => formatTimestamp(iso);
+const dayOf = (iso: string, zone?: string) => formatTimestamp(iso, {}, zone);
 
 /* ---------- small pieces ---------- */
 
@@ -321,6 +323,7 @@ function PlaceCell({ value, label, onChange }: Props) {
 /* ---------- verification and approval ---------- */
 
 function VerificationCell({ prop, value, label, onChange, people }: Props) {
+  const zone = useUserLocale().timeZone;
   const t = useTranslations("database.more");
   const cfg = verificationConfig(prop.config);
   const me = useMe();
@@ -334,9 +337,9 @@ function VerificationCell({ prop, value, label, onChange, people }: Props) {
         <>
           {v ? (
             <p className="text-sm text-ink-2">
-              {t("verifiedBy", { state, name: nameOf(people, v.by) || t("someone"), date: dayOf(v.at) })}
+              {t("verifiedBy", { state, name: nameOf(people, v.by) || t("someone"), date: dayOf(v.at, zone) })}
               {v.owner ? <><br />{t("ownerName", { name: nameOf(people, v.owner) || t("someone") })}</> : null}
-              {end !== null ? <><br />{t("expiresOn", { state, date: dayOf(new Date(end).toISOString()) })}</> : <><br />{t("noExpiry")}</>}
+              {end !== null ? <><br />{t("expiresOn", { state, date: dayOf(new Date(end).toISOString(), zone) })}</> : <><br />{t("noExpiry")}</>}
             </p>
           ) : (
             <p className="text-sm text-ink-3">{t("notVerified")}{cfg.expiryDays ? ` ${t("lasts", { days: cfg.expiryDays })}` : ""}</p>
@@ -364,6 +367,7 @@ function VerificationCell({ prop, value, label, onChange, people }: Props) {
 }
 
 function ApprovalCell({ prop, value, label, onChange, people, row }: Props) {
+  const zone = useUserLocale().timeZone;
   const t = useTranslations("database.more");
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const cfg = approvalConfig(prop.config);
@@ -387,7 +391,7 @@ function ApprovalCell({ prop, value, label, onChange, people, row }: Props) {
           <p className="text-sm text-ink-3">{t("approvers", { names: cfg.approvers.map((id) => nameOf(people, id)).filter(Boolean).join(", ") || t("noApprovers") })}</p>
           {v ? (
             <p className="text-sm text-ink-2">
-              {nameOf(people, v.by) || t("someoneCapital")} · {dayOf(v.at)}
+              {nameOf(people, v.by) || t("someoneCapital")} · {dayOf(v.at, zone)}
               {v.comment ? <><br />“{v.comment}”</> : null}
             </p>
           ) : null}
@@ -509,6 +513,7 @@ function ColorCell({ value, label, onChange }: Props) {
 
 const EMOJI = "⭐ 🔥 ✅ ❌ ⚠️ 🚀 💡 🎯 🏆 ❤️ 👍 👎 🐞 🔒 🔑 📌 📎 📅 ⏰ 💰 📦 🧪 🛠️ 📝 📣 🎉 🌱 ⚡ 🧩 🔔 🟢 🟡 🔴 🔵 🟣 ⚪ ⚫ 🏁 🚧 💬".split(" ");
 function IconCell({ value, label, onChange }: Props) {
+  const errText = useErrorText();
   const t = useTranslations("database.more");
   const v = typeof value === "string" ? value : "";
   const [draft, setDraft] = useState("");
@@ -519,7 +524,7 @@ function IconCell({ value, label, onChange }: Props) {
       setError(null);
       close();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     }
   };
   return (
@@ -648,6 +653,8 @@ function SignaturePad({ onSave, busy }: { onSave: (blob: Blob) => void; busy: bo
   );
 }
 function SignatureCell({ value, label, onChange, row, people }: Props) {
+  const errText = useErrorText();
+  const zone = useUserLocale().timeZone;
   const t = useTranslations("database.more");
   const me = useMe();
   const v = (value && typeof value === "object" ? value : null) as { url: string; by: string; at: string } | null;
@@ -662,7 +669,7 @@ function SignatureCell({ value, label, onChange, row, people }: Props) {
       setError(null);
       close();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
@@ -676,14 +683,14 @@ function SignatureCell({ value, label, onChange, row, people }: Props) {
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={v.url} alt={t("signature")} className="h-6 max-w-20 shrink-0 rounded-xs bg-white object-contain" />
-            <span className="truncate text-sm text-ink-3">{nameOf(people, v.by)} · {dayOf(v.at)}</span>
+            <span className="truncate text-sm text-ink-3">{nameOf(people, v.by)} · {dayOf(v.at, zone)}</span>
           </>
         ) : null
       }
     >
       {(close) => (
         <>
-          {v ? <p className="text-sm text-ink-3">{t("signedBy", { name: nameOf(people, v.by) || t("someone"), date: dayOf(v.at) })}</p> : null}
+          {v ? <p className="text-sm text-ink-3">{t("signedBy", { name: nameOf(people, v.by) || t("someone"), date: dayOf(v.at, zone) })}</p> : null}
           <SignaturePad busy={busy} onSave={(b) => void save(b, close)} />
           {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
           {v ? <button type="button" className={cx(btnSoft, "self-start")} onClick={() => (onChange(null), close())}>{t("removeSignature")}</button> : null}

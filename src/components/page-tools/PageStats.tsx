@@ -22,7 +22,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 const hoverReveal =
   "pointer-events-none -ml-2.5 flex items-center gap-1 opacity-0 transition-opacity group-hover/header:pointer-events-auto group-hover/header:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:[&_button]:h-11";
 /** The gap itself: 28px, 44px on touch so its buttons are full-size targets. */
-export const headerGapRow = "-mb-3 flex min-h-7 items-center pointer-coarse:min-h-11";
+export const headerGapRow = "-mb-3 flex min-h-7 flex-wrap items-center pointer-coarse:min-h-11"; // wraps only when a phone can't fit both ends
 export const headerHoverRow = `${hoverReveal} -mb-3 h-7 pointer-coarse:h-11`;
 /** The hover buttons alone, for a gap row (`headerGapRow`) that also holds always-visible controls at its right end. */
 export const headerHoverGroup = hoverReveal;

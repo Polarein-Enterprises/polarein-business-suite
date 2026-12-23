@@ -3,14 +3,15 @@
  * opens, what it says, which filter tab it belongs to and which day group it sits in.
  */
 
+import { WORKFLOW_LINK } from "@/lib/automations/links";
 import { categoryOf, inCategoryTab, type NotifyCategory } from "@/lib/notify/categories";
 import { sentence, type NotifyEvent, type Words } from "@/lib/notify/sentences";
 
 export type InboxDetail = { subject?: string; message?: string; blockId?: string; label?: string; invite?: boolean; suggestion?: string; requestId?: string; href?: string } | null;
-export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail; /** 7.7: the event and title a phase 5 writer stored, and how many alerts a folded row stands for. Old rows have neither. */ params?: { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" }; groupCount?: number };
+export type InboxNote = { kind: string; pageId: string; pageTitle: string; actorName: string | null; detail?: InboxDetail; /** 7.7: the event and title a phase 5 writer stored, and how many alerts a folded row stands for. Old rows have neither. */ params?: { event?: string; title?: string | null; outcome?: "approved" | "changes_requested" | "full" }; groupCount?: number };
 
 /** 7.5 Drive and Google notices, and the 7.6 teamspace-request and client-invited notices. Their detail carries the whole sentence (subject), so the row shows it as it is, like a meeting alert. */
-export const SUBJECT_NOTICE_KINDS = ["drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect", "teamspace_request", "client_invited"] as const;
+export const SUBJECT_NOTICE_KINDS = ["drive_access_request", "drive_access_granted", "drive_move_failed", "google_reconnect", "teamspace_request", "client_invited", "connector_attention"] as const;
 export const isGoogleNotice = (kind: string) => (SUBJECT_NOTICE_KINDS as readonly string[]).includes(kind);
 
 /** The page at the mentioned or sent block (/p/<id>#<block>), or the meeting. */
@@ -19,6 +20,7 @@ const noticeHref = (n: InboxNote) => {
   const h = n.detail?.href;
   if (!h) return null;
   if (h.startsWith("/f/")) return h;
+  if (WORKFLOW_LINK.test(h)) return h; // 7.9: an approval, or a workflow that stopped
   if (isGoogleNotice(n.kind) && h.startsWith("/settings/")) return h;
   if (n.kind === "teamspace_request" && h.startsWith("/t/")) return h;
   if (n.kind === "client_invited" && /^\/(?!\/)[\w\-./?=&#]*$/.test(h)) return h;

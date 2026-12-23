@@ -9,12 +9,16 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { clientIp } from "@/lib/forms";
 import { escapeHtml } from "@/lib/html-export";
 import { hashToken, isToken, MAGIC_LINK_MINUTES, newToken, normalizeEmail, WORKSPACE_COOKIE } from "@/lib/auth";
 import { cookieOptions, endSession, memberships, startSession } from "./auth";
+import { emergencyUsed } from "./emergency";
 import { db, schema } from "./db";
+import { asSystem } from "./db/tenant";
+import { acceptInvitationHere } from "./general/invitations";
 import { organisationCreation } from "./org-security";
 import { issueSignInLink } from "./sign-in-link";
 import { getSignedInEmail, VIEW_AS_COOKIE } from "./session";
@@ -31,7 +35,7 @@ const SLOW_DOWN = "Too many sign-in attempts. Wait a minute and try again.";
 export async function requestEmailLink(input: string): Promise<AuthReply> {
   const parsed = z.email().max(254).safeParse(normalizeEmail(String(input ?? "")));
   if (!parsed.success) return { ok: false, error: "Enter a valid email address." };
-  const r = await issueSignInLink(parsed.data);
+  const r = await issueSignInLink(parsed.data, after); // after the reply: the send must not show who has an account
   if (r.status === "slow_down") return { ok: false, error: SLOW_DOWN };
   if (r.status === "no_origin") return { ok: false, error: NO_ORIGIN };
   if (r.status === "dev_log") return { ok: true, message: DEV_LOG };
@@ -41,10 +45,11 @@ export async function requestEmailLink(input: string): Promise<AuthReply> {
 /** Uses an email link (the button on /login?t=…, never a GET, so mail scanners can't spend it). */
 export async function signInWithLink(token: string): Promise<AuthReply> {
   if (!isToken(token)) return { ok: false, error: "This sign-in link isn't valid." };
-  const [row] = await db.delete(loginTokens).where(and(eq(loginTokens.id, hashToken(token)), gt(loginTokens.expiresAt, new Date()))).returning();
+  const [row] = await asSystem(() => db.delete(loginTokens).where(and(eq(loginTokens.id, hashToken(token)), gt(loginTokens.expiresAt, new Date()))).returning());
   if (!row) return { ok: false, error: "This sign-in link has expired or was already used. Ask for a new one." };
   if (!(await memberships(row.email)).length) return { ok: false, error: NO_WORKSPACE };
-  await startSession(row.email);
+  await startSession(row.email, row.emergency);
+  if (row.emergency) await emergencyUsed(row.email).catch((e) => console.error("[emergency] alert", (e as Error).name));
   redirect("/");
 }
 
@@ -63,6 +68,7 @@ export async function switchWorkspace(workspaceId: string): Promise<AuthReply> {
   const jar = await cookies();
   jar.set(WORKSPACE_COOKIE, workspaceId, cookieOptions(365 * 86400));
   jar.delete(VIEW_AS_COOKIE);
+  await acceptInvitationHere(email, workspaceId);
   return { ok: true };
 }
 
@@ -77,10 +83,10 @@ export async function createWorkspace(input: string): Promise<AuthReply> {
   if (mine.length >= 20) return { ok: false, error: "You can be in up to 20 organisations. Leave one first." };
   const may = await organisationCreation(email); // Security ▸ Who can create new organisations, strictest wins
   if (!may.ok) return may;
-  const id = await db.transaction(async (tx) => {
+  const id = await asSystem(() => db.transaction(async (tx) => {
     const [ws] = await tx.insert(workspaces).values({ name: name.data }).returning({ id: workspaces.id });
     await tx.insert(users).values({ workspaceId: ws.id, email, name: mine[0].name, role: "owner" });
     return ws.id;
-  });
+  }));
   return switchWorkspace(id);
 }

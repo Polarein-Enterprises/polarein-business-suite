@@ -61,7 +61,8 @@
     "sendFeedback": "Send feedback",
     "templates": "Templates",
     "trash": "Trash",
-    "logOut": "Log out"
+    "logOut": "Log out",
+    "unsentAudio": "Meeting audio on this device has not reached the server yet. It stays here for 7 days; open the meeting and choose Recover recording after you sign in again. Log out now?"
   },
   "rowMenu": {
     "lastEdited": "Last edited by {name} · {when}",
@@ -80,7 +81,12 @@
     "addMembers": "Add members",
     "progressBar": "Progress bar",
     "leave": "Leave teamspace",
-    "archive": "Archive"
+    "archive": "Archive",
+    "linkCopied": "Link copied",
+    "copyFailed": "The link couldn't be copied.",
+    "moved": "Moved {title} to Trash",
+    "restored": "Restored {title}",
+    "untitled": "Untitled"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

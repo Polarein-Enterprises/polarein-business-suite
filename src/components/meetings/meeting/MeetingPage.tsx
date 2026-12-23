@@ -24,7 +24,7 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { chevTrigger, cx } from "@/components/ui/cx";
 import { AvatarStack } from "@/components/ui/AvatarStack";
-import { IconCheck, IconChevronDown, IconChevronLeft, IconClock, IconMeetings, IconMore, IconPencil, IconPin, IconVideo, IconWarning } from "@/components/ui/icons";
+import { IconCheck, IconChevronDown, IconChevronLeft, IconClock, IconMeetings, IconMore, IconPencil, IconPhone, IconPin, IconVideo, IconWarning } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import { useUserLocale } from "@/i18n/user-locale";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
@@ -49,6 +49,7 @@ import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
 import { Transcript } from "./Transcript";
 import { act, fmtDate, fmtTime, OFFLINE, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
+import { useCopy } from "@/lib/use-copy";
 
 const loading = () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup>;
 const MyNotes = dynamic(() => import("./Notes").then((m) => m.MyNotes), { ssr: false, loading }) as ComponentType<{ meetingId: string; version: number; content: Record<string, unknown>[]; sections: string[]; onSaved?: (v: number) => void; fail: (m: string) => void } & RefAttributes<NotesHandle>>;
@@ -81,6 +82,7 @@ export type HeaderRender = (o: HeaderOpts) => React.ReactNode;
 const menuItem = "flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11";
 
 function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, badge, extra, onGuests }: HeaderOpts & { view: View; me: Me; teamspaces: Teamspaces; consentText: string; notify: (m: string) => void; fail: (m: string) => void; onChanged: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("meetings.page");
   const words = useWords();
   const loc = useUserLocale();
@@ -119,9 +121,9 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
           {view.level === "full" ? <MeetingShare view={view} fail={fail} /> : null}
           {menu ? (
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label={t("more")} icon={<IconMore size={16} />} />}>
-              {view.summary && view.scope.summary ? (
+              {view.summary && view.bodyOpen ? (
                 <>
-                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => navigator.clipboard.writeText(md)).then(() => notify(t("copied")), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
+                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => copy(md)).then((ok) => (ok ? notify(t("copied")) : fail(t("copyFailed"))), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
                   <a href={`/api/meetings/${view.id}/notes?format=file`} className={menuItem}>{t("exportMarkdown")}</a>
                   <a href={`/api/meetings/${view.id}/notes?format=doc`} className={menuItem}>{t("exportWord")}</a>
                 </>
@@ -130,11 +132,10 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
               {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>{t("history")}</button> : null}
               {view.summary && view.scope.summary && canEdit && view.linkedPage?.id ? <button type="button" onClick={() => void act(copySummaryToPage(view.id), fail).then((r) => r !== undefined && notify(t("addedTo", { title: view.linkedPage?.title || t("theProjectPage") })))} className={menuItem}>{t("addToProject")}</button> : null}
               {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>{t("askMenu")}</button> : null}
-              {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText(t("recordingNotice"))} className={menuItem}>{t("copyNotice")}</button> : null}
+              {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void copy(t("recordingNotice"))} className={menuItem}>{t("copyNotice")}</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>{t("addIcs")}</a> : null}
               {planned && view.level === "full" ? (
                 <>
-                  <button type="button" onClick={() => setDialog("reschedule")} className={menuItem}>{t("rescheduleMenu")}</button>
                   {m.platform === "google_meet" && m.platformStatus === "ready" ? <button type="button" onClick={() => void act(sendInvitation(view.id), fail).then((r) => (r ? notify(t("invitationSent", { count: r.sent, who: t("person", { count: r.sent }) })) : onChanged()))} className={menuItem}>{t("sendInvitation")}</button> : null}
                 </>
               ) : null}
@@ -192,7 +193,14 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
               </button>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {/* 7.9: an unknown caller: the number stands where the client would, until the call is linked. */}
+            {m.mode === "phone_call" && m.phoneNumber && view.context.type !== "client" && view.context.type !== "page" ? (
+              <span className="num flex items-center gap-2 font-medium text-ink">
+                <IconPhone size={18} className="shrink-0 text-ink-3" />
+                <span aria-label={t("callerNumber", { number: m.phoneNumber })}>{m.phoneNumber}</span>
+              </span>
+            ) : null}
             {view.isOwner ? (
               <button type="button" onClick={() => setDialog("move")} title={t("moveTitle")} aria-label={t("whereLives", { name: view.context.name ?? view.context.type })} className="-ml-1 flex items-center gap-2 rounded-sm px-1 py-0.5 hover:bg-hover">
                 <ContextChip type={view.context.type} name={view.context.name} className="h-auto max-w-72 bg-transparent px-0 text-base text-inherit [&_svg]:size-[18px]" />
@@ -277,7 +285,7 @@ function Steps({ view, fail, onChanged }: { view: View; fail: (m: string) => voi
   const ts = view.transcript?.status;
   const steps: { label: string; state: StepState; retry?: () => void }[] = [
     ...(rec ? [{ label: t("step.audio"), state: (rec.status === "ready" ? "ready" : rec.status === "failed" ? "failed" : "running") as StepState }] : []),
-    ...(ts ? [{ label: t("step.transcript"), state: (ts === "ready" ? "ready" : ts === "failed" ? "failed" : "running") as StepState }] : []),
+    ...(ts ? [{ label: t("step.transcript", { progress: ts !== "ready" && view.transcript?.progress ? ` (${view.transcript.progress})` : "" }), state: (ts === "ready" ? "ready" : ts === "failed" ? "failed" : "running") as StepState }] : []),
     ...(view.notepad && view.aiConfigured ? [{ label: t("step.notes"), state: view.notepad.enhanceStatus as StepState, retry: () => void act(enhanceNotes(view.id), fail).then(onChanged) }] : []),
     ...(view.scope.summary && view.aiConfigured ? [{ label: t("step.summary", { progress: view.meeting.summaryProgress ? ` (${view.meeting.summaryProgress})` : "" }), state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
   ].filter((s) => s.state !== "none");
@@ -310,7 +318,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   const tabs = useMemo(() => {
     const list: { id: Tab }[] = [];
     if (view.notepad || view.ownerNotes || (!planned && !notRecorded && view.scope.summary)) list.push({ id: "notes" });
-    if (view.scope.transcript && view.transcript) list.push({ id: "transcript" });
+    if (view.scope.transcript && view.transcript && !notRecorded) list.push({ id: "transcript" });
     if (view.scope.action_items) list.push({ id: "actions" });
     list.push({ id: "details" });
     return list;
@@ -345,11 +353,23 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   }, [view.id, tx?.status, tx?.segmentCount, tx?.editedSegmentCount, hidden, view.attendees, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pending = m.status === "processing" || [m.summaryStatus, view.notepad?.enhanceStatus].some((s) => s === "queued" || s === "running") || view.recordings.some((r) => r.status === "finalizing");
+  // While something is being worked on, ask only whether anything moved; the page is rendered again when it has.
   useEffect(() => {
     if (!pending) return;
-    const i = setInterval(() => router.refresh(), 3000);
+    let asking = false;
+    const i = setInterval(() => {
+      if (asking) return;
+      asking = true;
+      fetch(`/api/meetings/${view.id}/state`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((r: { state: string } | null) => {
+          if (r?.state !== view.state) router.refresh(); // gone or closed to me: the page says so
+        })
+        .catch(() => {})
+        .finally(() => (asking = false));
+    }, 3000);
     return () => clearInterval(i);
-  }, [pending, router]);
+  }, [pending, view.id, view.state, router]);
 
   const starts = useMemo(() => new Map(segments.map((s) => [s.id, s.startMs])), [segments]);
   const startOf = (id: string) => starts.get(id);
@@ -398,7 +418,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       {view.recordings.map((r) => <Retention key={r.id} view={view} rec={r} canManage={view.isOwner || me.isAdmin} onChanged={refresh} fail={fail} />)}
     </div>
   );
-  const failedUpload = view.recordings.find((r) => r.kind === "upload" && r.status === "failed");
+  const failedRecording = view.recordings.find((r) => r.status === "failed");
   const due = view.recordings.find((r) => r.deleteStatus === "due" && r.audio.length && (view.isOwner || me.isAdmin));
 
   const side = (
@@ -414,10 +434,10 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
       <div className="flex min-w-0 flex-col gap-6">
         <div className="flex flex-col gap-3">
           {header({ onGuests: () => pickTab("details") })}
-          {m.status === "failed" ? (
+          {m.status === "failed" || (failedRecording && m.failureReason) ? (
             <p role="alert" className="flex items-center gap-2 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger-ink">
               <IconWarning size={16} /> {m.failureReason ?? t("notProcessed")}
-              {failedUpload && view.level === "full" ? <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(completeUpload(failedUpload.id), fail).then((r) => r !== undefined && refresh())}>{t("tryAgain")}</Button> : null}
+              {failedRecording && view.level === "full" ? <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(completeUpload(failedRecording.id), fail).then((r) => r !== undefined && refresh())}>{t("tryAgain")}</Button> : null}
             </p>
           ) : null}
           {showSteps ? <Steps view={view} fail={fail} onChanged={refresh} /> : null}

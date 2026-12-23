@@ -15,6 +15,8 @@ import { getPlatformSettings } from "../platform-settings";
 import type { CurrentUser } from "../session";
 import { logApiCall } from "./call-log";
 import { authFailRate, tokenRate } from "./rate";
+import { asSystem, setWorkspace } from "../db/tenant";
+import { closedByDeletion } from "../org-lifecycle";
 
 const { apiTokens, apiTokenScopes, users } = schema;
 
@@ -44,8 +46,9 @@ export async function authenticateApiRequest(request: Request): Promise<ApiAuth>
   const secret = parseBearer(request.headers.get("authorization"));
   if (!secret) return refuse();
   const hash = hashToken(secret);
-  const [row] = await db.select().from(apiTokens).where(eq(apiTokens.tokenHash, hash)).limit(1);
+  const [row] = await asSystem(() => db.select().from(apiTokens).where(eq(apiTokens.tokenHash, hash)).limit(1)); // whose token is it?
   if (!row || !safeEqual(row.tokenHash, hash)) return refuse();
+  setWorkspace(row.workspaceId);
   const ref = { id: row.id, workspaceId: row.workspaceId };
 
   if (row.status !== "active") return refuse(ref, row.status.toUpperCase());
@@ -57,6 +60,8 @@ export async function authenticateApiRequest(request: Request): Promise<ApiAuth>
     await pauseToken(row.id, row.workspaceId, row.name, "The owner is no longer an active member.");
     return refuse(ref, "OWNER_GONE");
   }
+  // Not paused: cancelling the deletion brings the token back.
+  if (await closedByDeletion(row.workspaceId, owner.role)) return refuse(ref, "ORG_DELETED");
 
   const rate = await tokenRate(row.id, row.rateLimitPerMin);
   if (rate.limited) {

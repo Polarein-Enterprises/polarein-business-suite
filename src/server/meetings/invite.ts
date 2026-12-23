@@ -5,6 +5,7 @@
  */
 import { esc as icsEsc, fold, utc } from "../../lib/meetings/ics";
 import { translator } from "../../i18n/translator";
+import { vtimezone } from "../../lib/calendar/vtimezone";
 
 export type Invite = {
   method: "REQUEST" | "CANCEL";
@@ -20,6 +21,12 @@ export type Invite = {
   meetUrl?: string | null;
   pbsUrl?: string | null;
   agenda?: string | null;
+  /** startsAt/endsAt are then midnight UTC of the first day and of the day after the last. */
+  allDay?: boolean;
+  /** The series' RRULE/EXDATE lines, for an invitation to the whole series. */
+  recurrence?: string[];
+  /** The one occurrence this mail is about: its original start (a date for all-day). */
+  recurrenceId?: string;
 };
 
 const h = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -38,7 +45,12 @@ function encodeHeader(t: string): string {
 }
 
 /** "Thu 17 Dec 2026, 14:00–14:30 (CET)" in the meeting's own time zone. */
-export function whenText(s: Date, e: Date, tz: string): string {
+export function whenText(s: Date, e: Date, tz: string, allDay = false): string {
+  if (allDay) {
+    const day = (d: Date) => whenText(d, d, "UTC").split(",")[0];
+    const last = new Date(Math.max(s.getTime(), e.getTime() - 86_400_000));
+    return last.getTime() > s.getTime() ? `${day(s)} – ${day(last)}` : day(s);
+  }
   const part = (d: Date, o: Intl.DateTimeFormatOptions, type: string) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, ...o }).formatToParts(d).find((p) => p.type === type)?.value ?? "";
   const date = `${part(s, { weekday: "short" }, "weekday")} ${part(s, { day: "numeric" }, "day")} ${part(s, { month: "short" }, "month")} ${part(s, { year: "numeric" }, "year")}`;
   const time = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
@@ -46,13 +58,25 @@ export function whenText(s: Date, e: Date, tz: string): string {
 }
 
 export function inviteSubject(i: Invite): string {
-  return `${i.method === "CANCEL" ? "Canceled" : "Invitation"}: ${i.title} @ ${whenText(i.startsAt, i.endsAt, i.timeZone)}`;
+  return `${i.method === "CANCEL" ? "Canceled" : "Invitation"}: ${i.title} @ ${whenText(i.startsAt, i.endsAt, i.timeZone, i.allDay)}`;
+}
+
+/** A date, a UTC time, or (in a series, so it keeps its hour across clock changes) a local time with its zone. */
+function icsTime(name: string, d: Date, i: Invite): string {
+  if (i.allDay) return `${name};VALUE=DATE:${utc(d).slice(0, 8)}`;
+  if (!i.recurrence?.length) return `${name}:${utc(d)}`;
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: i.timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(d).map((x) => [x.type, x.value]));
+  return `${name};TZID=${i.timeZone}:${p.year}${p.month}${p.day}T${p.hour}${p.minute}${p.second}`;
 }
 
 export function buildIcsRequest(i: Invite, now = new Date()): string {
+  const one = i.recurrenceId;
+  // Every TZID named below needs its VTIMEZONE in the same file.
+  const zones = new Set(!i.allDay && i.recurrence?.length ? [i.timeZone, ...i.recurrence.flatMap((l) => /;TZID=([^:;]+)/.exec(l)?.[1] ?? [])] : []);
   const lines = [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PBS//Meetings//EN", "CALSCALE:GREGORIAN", `METHOD:${i.method}`, "BEGIN:VEVENT",
-    `UID:${i.uid}`, `SEQUENCE:${i.sequence}`, `DTSTAMP:${utc(now)}`, `DTSTART:${utc(i.startsAt)}`, `DTEND:${utc(i.endsAt)}`,
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PBS//Meetings//EN", "CALSCALE:GREGORIAN", `METHOD:${i.method}`, ...[...zones].flatMap((z) => vtimezone(z, i.startsAt.getUTCFullYear())), "BEGIN:VEVENT",
+    `UID:${i.uid}`, `SEQUENCE:${i.sequence}`, `DTSTAMP:${utc(now)}`, icsTime("DTSTART", i.startsAt, i), icsTime("DTEND", i.endsAt, i),
+    ...(one ? [one.length === 10 ? `RECURRENCE-ID;VALUE=DATE:${one.replaceAll("-", "")}` : `RECURRENCE-ID:${utc(new Date(one))}`] : (i.recurrence ?? [])),
     `SUMMARY:${icsEsc(i.title)}`,
     ...(i.meetUrl ? [`LOCATION:${icsEsc(i.meetUrl)}`] : []),
     `DESCRIPTION:${icsEsc([i.agenda, i.meetUrl ? `Join: ${i.meetUrl}` : null, i.pbsUrl ? `Meeting page: ${i.pbsUrl}` : null].filter(Boolean).join("\n"))}`,
@@ -66,7 +90,7 @@ export function buildIcsRequest(i: Invite, now = new Date()): string {
 /** The whole RFC 822 message, base64url-encoded as Gmail's users.messages.send wants it. */
 /** `t`: the workspace's words, from `translator(language, "mail.invite")`: one mail goes to every guest. Subject, headers and .ics never change. */
 export function buildInviteRaw(i: Invite, now = new Date(), t = translator("en", "mail.invite")): string {
-  const when = whenText(i.startsAt, i.endsAt, i.timeZone);
+  const when = whenText(i.startsAt, i.endsAt, i.timeZone, i.allDay);
   const cancel = i.method === "CANCEL";
   const meet = t("meet"), pageLabel = t("page");
   const text = [cancel ? t("canceledText") : t("invitedText"), "", i.title, when, i.meetUrl ? t("meetLine", { url: i.meetUrl }) : "", i.pbsUrl ? `${pageLabel}: ${i.pbsUrl}` : "", i.agenda ? `\n${t("agendaText", { agenda: i.agenda })}` : "", `\n${t("organiserLine", { from: i.from })}`, t("guestsLine", { guests: i.to.join(", ") })].filter((l, n, a) => l !== "" || a[n - 1] !== "").join("\n");

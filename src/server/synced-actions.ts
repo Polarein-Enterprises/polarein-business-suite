@@ -12,6 +12,8 @@ import { db, schema } from "./db";
 import { AppError, pageAccess, pageLevels, requirePage } from "./pages";
 import { touch } from "./page-data";
 import { getCurrentUser } from "./session";
+import { homeUnder } from "./page-tree";
+import { lockRows } from "./table-engine";
 
 const { pages } = schema;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -35,12 +37,15 @@ export async function createSyncedBlock(hostPageId: string, label?: string) {
     const host = await requirePage(user, uuid.parse(hostPageId), "edit");
     if (host.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash first.");
     const title = z.string().trim().max(120).optional().parse(label) || "Synced block";
-    const [row] = await db
+    const [row] = await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      const home = await homeUnder(tx, host.id, host);
+      return tx
       .insert(pages)
       .values({
         workspaceId: host.workspaceId,
-        teamspaceId: host.teamspaceId,
-        ownerId: host.teamspaceId ? null : host.ownerId, // M1: a personal page's synced block belongs to the page's owner, not the clicker
+        teamspaceId: home.teamspaceId,
+        ownerId: home.teamspaceId ? null : home.ownerId, // M1: a personal page's synced block belongs to the page's owner, not the clicker
         parentId: host.id,
         kind: "synced",
         title,
@@ -49,6 +54,7 @@ export async function createSyncedBlock(hostPageId: string, label?: string) {
         ...touch(user),
       })
       .returning({ id: pages.id, title: pages.title });
+    });
     return { id: row.id, title: row.title, userName: user.name };
   });
 }
@@ -61,7 +67,7 @@ export async function getSyncedInfo(syncedPageId: string) {
     if (!a?.level || a.page.deletedAt || a.page.kind !== "synced") {
       throw new AppError("FORBIDDEN", "No access");
     }
-    return { id: a.page.id, title: a.page.title, level: a.level, userName: user.name };
+    return { id: a.page.id, title: a.page.title, level: a.level, userName: user.name, locked: !!a.page.pageOptions?.locked };
   });
 }
 

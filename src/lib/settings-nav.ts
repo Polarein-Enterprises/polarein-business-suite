@@ -31,8 +31,11 @@ export const ORG_SECTIONS = [
   ["security", "Security", "admin"],
   ["defaults", "Defaults", "admin"],
   ["email", "Email", "admin"],
+  ["search", "Search and alerts", "admin"],
   ["keys", "Keys & connections", "admin"],
   ["api", "API and connections", "admin"],
+  ["connectors", "Connectors", "admin"],
+  ["workflows", "Workflows", "admin"],
   ["audit", "Audit log", "admin"],
   ["roles", "Roles", "admin"],
   ["data", "Data", "owner"],
@@ -67,6 +70,9 @@ const KEYWORDS: Partial<Record<AccountSection | OrgSection, string>> = {
   data: "export download archive backup",
   about: "version health checks",
   api: "tokens webhooks claude connector mcp",
+  search: "rebuild index",
+  workflows: "automation approval steps runs",
+  connectors: "webhooks slack github tally whatsapp phone calls exotel knowlarity",
 };
 
 /**

@@ -15,7 +15,7 @@ import { OBJECT_KINDS } from "@/lib/object-links";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { useRouter } from "next/navigation";
-import { deleteProp } from "@/server/database-actions";
+import { deleteProp, inspectPropImpact } from "@/server/database-actions";
 import { Cell, CellDisplay, type Person } from "./cells";
 import { FilterEditor } from "./toolbar/FilterEditor";
 import { ButtonActionListEditor } from "./ButtonConfig";
@@ -221,14 +221,17 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
   }, [saved?.databaseId, savedPair]);
   const router = useRouter();
   const [delErr, setDelErr] = useState<string | null>(null);
-  const [delSure, setDelSure] = useState(false);
+  // What the warning showed (TB-13): sent with "Delete anyway", and read again when the server says things changed.
+  const [delSure, setDelSure] = useState<string | null>(null);
   const t = useTranslations("database.registry");
     const tKind = useTranslations("labels.objectKind");
-  const removeBoth = async (confirmed: boolean) => {
-    const r = await deleteProp(prop.id, confirmed);
+  const removeBoth = async (confirmed: string | null) => {
+    const r = await deleteProp(prop.id, confirmed ?? false);
     if (r.ok) return router.refresh();
     setDelErr(r.error);
-    setDelSure(/Confirm to continue/.test(r.error));
+    if (!/Confirm to continue|changed while you were looking/.test(r.error)) return setDelSure(null);
+    const now = await inspectPropImpact(prop.id);
+    setDelSure(now.ok ? (now.data.token ?? null) : null);
   };
   const twoWay = Boolean(rel?.pairedPropId);
   // 7.2.5: "Link to": one table's rows (two-way) or any kind of object (one-way).

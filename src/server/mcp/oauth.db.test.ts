@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { auditLog, mcpGrants, mcpOauthClients, oauthConsents, platformSettings, users, workspaces } from "../db/schema";
 import { purgeAuditLog } from "../test-support/purge-audit";
 
@@ -210,6 +210,18 @@ test("OAuth server: PKCE, code and refresh reuse, guests, switches, consent bind
     assert.equal(statuses[0], 400);
     assert.equal(statuses[31], 429);
     assert.notEqual((await o.exchangeToken(tokenForm({ grant_type: "refresh_token", refresh_token: "nope" }), `ZZ-other-${tag}`)).status, 429, "another address is not affected");
+
+    // However often it is refreshed, a grant ends 180 days after sign-in.
+    const vCap = verifier();
+    const tCap = (await o.exchangeToken(tokenForm({ grant_type: "authorization_code", code: await authorize(ann, vCap), code_verifier: vCap, redirect_uri: REDIRECT }), ip)).body as { refresh_token: string };
+    const live = and(eq(mcpGrants.userId, ann.id), eq(mcpGrants.status, "active"));
+    const age = (days: number) => db.update(mcpGrants).set({ createdAt: new Date(Date.now() - days * 86_400_000) }).where(live);
+    await age(170);
+    const late = (await o.exchangeToken(tokenForm({ grant_type: "refresh_token", refresh_token: tCap.refresh_token }), ip)).body as { refresh_token: string };
+    const [g180] = await db.select().from(mcpGrants).where(and(live, gt(mcpGrants.createdAt, new Date(Date.now() - 171 * 86_400_000)), isNotNull(mcpGrants.prevRefreshHash)));
+    assert.ok(g180.refreshExpiresAt!.getTime() <= g180.createdAt.getTime() + 180 * 86_400_000, "capped at 180 days");
+    await age(181);
+    assert.equal((await o.exchangeToken(tokenForm({ grant_type: "refresh_token", refresh_token: late.refresh_token }), ip)).body.error, "invalid_grant", "past 180 days");
 
     const v5 = verifier();
     const t5 = (await o.exchangeToken(tokenForm({ grant_type: "authorization_code", code: await authorize(ann, v5), code_verifier: v5, redirect_uri: REDIRECT }), ip)).body as { refresh_token: string };

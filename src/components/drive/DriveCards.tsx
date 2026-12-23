@@ -6,6 +6,7 @@
  * (Request access, Connect Google, Allow viewing Drive, Reconnect, Check again). The server decides; this only draws it.
  * `DriveApiContext` lets the sandbox and tests run without Google; it defaults to the real server actions.
  */
+import { setPreviewPictures, usePreviewPictures } from "./pictures";
 import { useTranslations } from "next-intl";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
@@ -24,6 +25,7 @@ import { attachLinkHere, linkDriveFile, requestAccess, resolveLinks } from "@/se
 import type { DriveResult } from "@/server/google/drive-action";
 import type { PreviewAnswer } from "@/server/google/drive-preview";
 import type { AccessRequestResult } from "@/server/google/drive-links";
+import { useCopy } from "@/lib/use-copy";
 
 const DrivePicker = lazy(() => import("./DrivePicker").then((m) => ({ default: m.DrivePicker }))); // the picker loads when first opened
 
@@ -112,13 +114,14 @@ export function primeDriveCard(api: DriveApi, card: DriveCard) {
   emit(s);
 }
 
-const bytes = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+export const bytes = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const here = () => (typeof window === "undefined" ? "/" : window.location.pathname + window.location.search);
 const connectHref = (set: "connect" | "drive_view") => googleConnectUrl({ set, returnTo: here() });
 const shell = "flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-canvas px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3";
 const act = "max-[767px]:h-11";
 
 export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: string; pageId: string | null; className?: string; canEdit?: boolean }) {
+  const copy = useCopy();
   const t = useTranslations("drive.card");
   const tKind = useTranslations("labels.drivePreview");
   const loc = useUserLocale();
@@ -175,7 +178,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
           ) : null}
           {o.openUrl ? (
             <Tooltip content={t("copyLink")}>
-              <button type="button" aria-label={t("copyLink")} className="btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11" onClick={() => void navigator.clipboard?.writeText(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
+              <button type="button" aria-label={t("copyLink")} className="btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11" onClick={() => void copy(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
                 <IconLink size={16} />
               </button>
             </Tooltip>
@@ -306,11 +309,44 @@ export function DriveImage({ linkId, pageId, name, thumb, className }: { linkId:
   return <img src={contentSrc(linkId, pageId, thumb)} alt={name} loading="lazy" className={cx("max-h-[70vh] max-w-full rounded-md", className)} onError={() => setFailed(true)} />;
 }
 
+/** A block's bottom edge: drag, or the arrow keys, sets its height between 200 and 1,200 px (GW-8, GW-9). */
+export function HeightHandle({ label, value, onChange, onCommit }: { label: string; value: number; onChange: (n: number) => void; onCommit?: (n: number) => void }) {
+  const drag = useRef<{ y: number; h: number; now: number } | null>(null);
+  return (
+    <div
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-orientation="vertical"
+      aria-valuemin={PREVIEW_HEIGHT.min}
+      aria-valuemax={PREVIEW_HEIGHT.max}
+      aria-valuenow={value}
+      className="-mt-1 flex h-3 cursor-ns-resize touch-none items-center justify-center max-[767px]:h-11"
+      onPointerDown={(e) => ((drag.current = { y: e.clientY, h: value, now: value }), e.currentTarget.setPointerCapture(e.pointerId))}
+      onPointerMove={(e) => drag.current && onChange((drag.current.now = clampPreviewHeight(drag.current.h + e.clientY - drag.current.y)))}
+      onPointerUp={() => {
+        if (drag.current && drag.current.now !== drag.current.h) onCommit?.(drag.current.now);
+        drag.current = null;
+      }}
+      onKeyDown={(e) => {
+        const d = e.key === "ArrowDown" ? 40 : e.key === "ArrowUp" ? -40 : 0;
+        if (!d) return;
+        e.preventDefault();
+        const n = clampPreviewHeight(value + d);
+        onChange(n);
+        onCommit?.(n);
+      }}
+    >
+      <span className="h-1 w-10 rounded-full bg-line-strong" />
+    </div>
+  );
+}
+
 /**
  * Google's own viewer for an open file, in a sandboxed frame. Only rendered for a viewer whose card is `open`, and the address
  * itself comes from the server only for them. The first 3 per page load alone; the rest wait for a click.
  */
-export function DrivePreviewView({ card, pageId, height, onHeight }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void }) {
+export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void; canEdit?: boolean }) {
   const t = useTranslations("drive.preview");
   const api = useContext(DriveApiContext);
   const o = card.open!;
@@ -318,22 +354,22 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
   const [clicked, setClicked] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [asImage, setAsImage] = useState(false);
+  const pictures = usePreviewPictures();
+  const still = asImage || pictures;
   const [h, setH] = useState(() => clampPreviewHeight(height, defaultPreviewHeight(o.previewKind)));
-  const drag = useRef<{ y: number; h: number } | null>(null);
   const on = eager || clicked;
   useEffect(() => setH(clampPreviewHeight(height, defaultPreviewHeight(o.previewKind))), [height, o.previewKind]);
   useEffect(() => {
-    if (!on || asImage) return;
+    if (!on || still) return;
     let live = true;
     if (!pageId) return;
     void api.preview(pageId, card.linkId).then((r) => live && setUrl(r.ok && r.data?.state === "open" ? r.data.url : null));
     return () => void (live = false);
-  }, [api, card.linkId, pageId, on, asImage]);
-  const set = (n: number) => setH(clampPreviewHeight(n));
+  }, [api, card.linkId, pageId, on, still]);
   return (
     <div className="flex w-full min-w-0 flex-col gap-1.5">
       <div className="relative w-full overflow-hidden rounded-lg border border-line bg-canvas" style={{ height: h }}>
-        {asImage ? (
+        {still ? (
           <DriveImage linkId={card.linkId} pageId={pageId} name={card.name} thumb className="size-full max-h-none rounded-none object-contain" />
         ) : !on ? (
           <button type="button" className="flex size-full flex-col items-center justify-center gap-2 text-sm text-ink-2 hover:bg-hover" onClick={() => setClicked(true)}>
@@ -347,27 +383,7 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
           <Skeleton className="size-full" />
         )}
       </div>
-      {(
-        <div
-          role="slider"
-          tabIndex={0}
-          aria-label={t("height")}
-          aria-orientation="vertical"
-          aria-valuemin={PREVIEW_HEIGHT.min}
-          aria-valuemax={PREVIEW_HEIGHT.max}
-          aria-valuenow={h}
-          className="-mt-1 flex h-3 cursor-ns-resize touch-none items-center justify-center max-[767px]:h-11"
-          onPointerDown={(e) => ((drag.current = { y: e.clientY, h }), e.currentTarget.setPointerCapture(e.pointerId))}
-          onPointerMove={(e) => drag.current && set(drag.current.h + e.clientY - drag.current.y)}
-          onPointerUp={() => ((drag.current = null), onHeight?.(h))}
-          onKeyDown={(e) => {
-            const d = e.key === "ArrowDown" ? 40 : e.key === "ArrowUp" ? -40 : 0;
-            if (d) (e.preventDefault(), set(h + d), onHeight?.(clampPreviewHeight(h + d)));
-          }}
-        >
-          <span className="h-1 w-10 rounded-full bg-line-strong" />
-        </div>
-      )}
+      <HeightHandle label={t("height")} value={h} onChange={setH} onCommit={onHeight} />
       <div className="flex flex-wrap items-center gap-1 text-xs text-ink-3">
         {o.openUrl ? (
           <Tooltip content={t("notLoading")}>
@@ -376,9 +392,15 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
             </a>
           </Tooltip>
         ) : null}
-        {o.previewKind !== "image" && on ? (
+        {o.previewKind !== "image" && on && !pictures ? (
           <Button size="sm" variant="ghost" className={act} onClick={() => setAsImage((v) => !v)}>
             {asImage ? t("live") : t("image")}
+          </Button>
+        ) : null}
+        {/* Someone who can edit has it in the block menu; a reader has no block menu. */}
+        {!canEdit && o.previewKind !== "image" ? (
+          <Button size="sm" variant="ghost" className={act} aria-pressed={pictures} title={t("asPicturesHint")} onClick={() => setPreviewPictures(!pictures)}>
+            {t("asPictures")}
           </Button>
         ) : null}
       </div>

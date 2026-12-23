@@ -41,6 +41,8 @@ export type SearchItem = {
 export type SearchOpts = {
   types?: SearchType[];
   teamspaceId?: string;
+  /** The /search page's multi-select: results from any of these. */
+  teamspaceIds?: string[];
   editedFrom?: Date;
   editedTo?: Date;
   editedBy?: string;
@@ -108,7 +110,8 @@ function toItem(c: Cand, words: string[], seeHidden: boolean): SearchItem {
 export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "fts" | "similar", o: SearchOpts = {}): Promise<{ items: SearchItem[]; next: string | null }> {
   if (!parsed.tsquery) return { items: [], next: null };
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if ((o.teamspaceId && !UUID.test(o.teamspaceId)) || (o.editedBy && !UUID.test(o.editedBy))) return { items: [], next: null }; // a filter that can't name anyone matches nothing
+  const spaces = teamspacesOf(o);
+  if (spaces.some((t) => !UUID.test(t)) || (o.editedBy && !UUID.test(o.editedBy))) return { items: [], next: null }; // a filter that can't name anyone matches nothing
   const limit = Math.min(Math.max(Math.floor(o.limit ?? DEFAULT_LIMIT), 1), MAX_LIMIT);
   const seeHidden = audienceOf(user.role) === null;
   const q = sql`to_tsquery('simple', ${parsed.tsquery})`;
@@ -120,7 +123,7 @@ export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "f
   ];
   const types = (o.types ?? []).filter((t): t is "page" | "row" | "file" => t === "page" || t === "row" || t === "file");
   if (o.types?.length) where.push(types.length ? sql`s.entity_type = any(string_to_array(${types.join(",")}, ','))` : sql`false`);
-  if (o.teamspaceId) where.push(sql`s.teamspace_id = ${o.teamspaceId}::uuid`);
+  if (spaces.length) where.push(sql`s.teamspace_id = any(${uuids(spaces)})`);
   if (o.editedFrom) where.push(sql`s.source_updated_at >= ${o.editedFrom.toISOString()}::timestamptz`);
   if (o.editedTo) where.push(sql`s.source_updated_at <= ${o.editedTo.toISOString()}::timestamptz`);
   if (o.editedBy) where.push(sql`s.source_editor_id = ${o.editedBy}::uuid`);
@@ -132,36 +135,44 @@ export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "f
   let offset = start;
   const out: { item: SearchItem; pos: number }[] = [];
   let exhausted = false;
-  while (out.length <= limit && offset - start < MAX_SCAN) {
-    let rows: Cand[];
+  const timed = async <T extends Record<string, unknown>>(query: SQL): Promise<T[]> => {
     try {
-      rows = await db.transaction(async (tx) => {
+      return await db.transaction(async (tx) => {
         await tx.execute(sql`set local statement_timeout = 3000`);
-        return [...(await tx.execute<Cand>(sql`
-          select s.id, s.entity_type, s.entity_id, s.page_id, s.teamspace_id, s.table_id, s.title, left(s.body_text, ${BODY_LOOKAHEAD}) as body_text,
-            ${seeHidden ? sql`left(s.body_hidden_text, ${BODY_LOOKAHEAD})` : sql`''`} as body_hidden_text, s.source_updated_at, s.source_editor_id, p.icon_emoji
-          from search_documents s left join pages p on p.id = s.page_id
-          where ${whereSql} order by ${order} limit ${BATCH} offset ${offset}`))];
+        return [...(await tx.execute<T>(query))] as T[];
       });
     } catch (e) {
       if ((e as { code?: string }).code === "57014") throw new Error("Search took too long. Try fewer words.");
       throw e;
     }
-    if (!rows.length) {
+  };
+  // Ranked once, ids only (bodies would be sorted through a temporary file); each batch then reads its own rows.
+  const ranked = (await timed<{ id: string }>(sql`select s.id from search_documents s left join pages p on p.id = s.page_id where ${whereSql} order by ${order} limit ${MAX_SCAN} offset ${start}`)).map((r) => r.id);
+  while (out.length <= limit && offset - start < MAX_SCAN) {
+    const batch = ranked.slice(offset - start, offset - start + BATCH);
+    if (!batch.length) {
       exhausted = true;
       break;
     }
-    const pageIds = [...new Set(rows.map((r) => r.page_id).filter((x): x is string => !!x))];
+    const found = await timed<Cand>(sql`
+      select s.id, s.entity_type, s.entity_id, s.page_id, s.teamspace_id, s.table_id, s.title, left(s.body_text, ${BODY_LOOKAHEAD}) as body_text,
+        ${seeHidden ? sql`left(s.body_hidden_text, ${BODY_LOOKAHEAD})` : sql`''`} as body_hidden_text, s.source_updated_at, s.source_editor_id, p.icon_emoji
+      from search_documents s left join pages p on p.id = s.page_id
+      where s.id = any(${uuids(batch)}) and (p.id is null or p.deleted_at is null)`);
+    const byId = new Map(found.map((r) => [r.id, r]));
+    const rows = batch.map((id) => byId.get(id));
+    const pageIds = [...new Set(found.map((r) => r.page_id).filter((x): x is string => !!x))];
     const levels = await pageLevels(user, await ancestors(pageIds));
     // A guest opens a file only if the real file gate says so (what their copy of the page shows), not just because they can open its page.
-    const guestFiles = isClient(user) ? new Map(await Promise.all(rows.filter((r) => r.entity_type === "file").map(async (r) => [r.id, await requireFile(user, r.entity_id).then(() => true, () => false)] as const))) : null;
+    const guestFiles = isClient(user) ? new Map(await Promise.all(found.filter((r) => r.entity_type === "file").map(async (r) => [r.id, await requireFile(user, r.entity_id).then(() => true, () => false)] as const))) : null;
     rows.forEach((r, i) => {
+      if (!r) return;
       if (r.page_id && !levels.get(r.page_id)) return;
       if (guestFiles && r.entity_type === "file" && !guestFiles.get(r.id)) return;
       out.push({ item: toItem(r, parsed.words, seeHidden), pos: offset + i + 1 });
     });
-    offset += rows.length;
-    if (rows.length < BATCH) {
+    offset += batch.length;
+    if (batch.length < BATCH) {
       exhausted = true;
       break;
     }
@@ -173,6 +184,8 @@ export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "f
   return { items, next };
 }
 
+const teamspacesOf = (o: SearchOpts) => [...(o.teamspaceIds ?? []), ...(o.teamspaceId ? [o.teamspaceId] : [])];
+
 export async function searchWorkspace(user: CurrentUser, query: string, o: SearchOpts = {}): Promise<SearchResult> {
   const parsed = parseSearchQuery(typeof query === "string" ? query : "");
   const empty: SearchResult = { items: [], similar: [], nextCursor: null, words: parsed.words, truncated: parsed.truncated };
@@ -180,8 +193,10 @@ export async function searchWorkspace(user: CurrentUser, query: string, o: Searc
   const main = await runSearch(user, parsed, "fts", o);
   const first = !o.cursor;
   let items = main.items;
-  if (first && o.meetings !== false && (!o.types?.length || o.types.includes("meeting")) && !o.teamspaceId && !o.editedBy) {
-    items = [...items, ...(await meetingItems(user, query))];
+  if (first && o.meetings !== false && (!o.types?.length || o.types.includes("meeting")) && !teamspacesOf(o).length && !o.editedBy) {
+    items = [...items, ...(await meetingItems(user, query, o))];
+    // Meetings come from their own search: put them in date order with the rest (the page re-sorts as more arrive).
+    if (o.sort === "edited") items.sort((a, b) => (b.editedAt ?? "").localeCompare(a.editedAt ?? ""));
   }
   let similar: SearchItem[] = [];
   const typo = parsed.terms.length === 1 && !parsed.terms[0].phrase && parsed.words.some((w) => /^[a-z]{4,}$/.test(w));
@@ -192,13 +207,23 @@ export async function searchWorkspace(user: CurrentUser, query: string, o: Searc
   return { items, similar, nextCursor: main.next, words: parsed.words, truncated: parsed.truncated };
 }
 
-/** Meetings are not indexed twice (Q9): the existing 7.3 search, with its own access rules. */
-async function meetingItems(user: CurrentUser, query: string): Promise<SearchItem[]> {
+/** Meetings are not indexed twice (Q9): the existing 7.3 search, with its own access rules. "Edited" is the meeting page's. */
+export async function meetingItems(user: CurrentUser, query: string, o: SearchOpts): Promise<SearchItem[]> {
   try {
     const { searchMeetings } = await import("../meetings/service");
-    const hits = await searchMeetings(user as never, query.slice(0, 200), 5);
-    return hits.map((m) => ({
-      type: "meeting" as const, id: m.id, pageId: null, title: m.title, iconEmoji: "🎙️", teamspaceId: null, tableId: null, editedAt: null, editedBy: null,
+    const dated = Boolean(o.editedFrom || o.editedTo || o.sort === "edited");
+    // A date filter or sort has to see every match before the best 5 are kept (400 is that search's own ceiling).
+    const hits = await searchMeetings(user as never, query.slice(0, 200), dated ? 400 : 5);
+    if (!hits.length) return [];
+    const rows = await db.execute<{ id: string; at: string | Date | null }>(sql`select id, coalesce(last_edited_at, updated_at) as at from pages where id = any(${uuids(hits.map((h) => h.id))}) and workspace_id = ${user.workspaceId}`);
+    const at = new Map([...rows].map((r) => [r.id, r.at ? new Date(r.at) : null]));
+    const kept = hits.filter((h) => {
+      const d = at.get(h.id);
+      return (!o.editedFrom || (d != null && d >= o.editedFrom)) && (!o.editedTo || (d != null && d <= o.editedTo));
+    });
+    if (o.sort === "edited") kept.sort((a, b) => (at.get(b.id)?.getTime() ?? 0) - (at.get(a.id)?.getTime() ?? 0));
+    return kept.slice(0, 5).map((m) => ({
+      type: "meeting" as const, id: m.id, pageId: null, title: m.title, iconEmoji: "🎙️", teamspaceId: null, tableId: null, editedAt: at.get(m.id)?.toISOString() ?? null, editedBy: null,
       snippet: { text: m.where, bold: [] }, href: m.segmentId ? `/meetings/${m.id}?seg=${m.segmentId}` : `/meetings/${m.id}`, where: m.where,
     }));
   } catch {

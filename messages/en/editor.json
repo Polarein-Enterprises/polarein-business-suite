@@ -105,7 +105,8 @@
     "openGoogle": "Open in Google",
     "showMore": "Show more",
     "add": "Add a folder from Drive",
-    "none": "No Drive folder"
+    "none": "No Drive folder",
+    "height": "Folder height"
   },
   "equation": {
     "unreadable": "Can't read this equation.",
@@ -314,7 +315,10 @@
     "headerRow": "Header row",
     "headerColumn": "Header column",
     "delete": "Delete",
-    "proof": "Open proofing"
+    "proof": "Open proofing",
+    "showToolbar": "Show toolbar",
+    "previewPictures": "Show previews as pictures",
+    "changeFolder": "Change folder"
   },
   "toolbar": {
     "label": "Editing",
@@ -470,6 +474,12 @@
     },
     "title": "Inbox",
     "markAll": "Mark all as read",
+    "showMore": "Show more",
+    "expand": "Show all",
+    "collapse": "Hide",
+    "noTargets": "Nothing here you can open.",
+    "inTrash": "In Trash",
+    "openInbox": "Open Inbox",
     "show": "Show",
     "showAll": "Show all notifications",
     "toMove": "to move",

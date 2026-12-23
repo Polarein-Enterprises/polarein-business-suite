@@ -62,13 +62,14 @@ export function formatDuration(min: number): string {
   return `${sign}${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
-/** "07:30" or "7:30" → 450, "45" → 45 minutes, "1.5h" → 90. Null when it can't be read. */
+/** "07:30" or "7:30" → 450; "45", "45m" → 45 minutes; "1.5h", "1h 30m" → 90. Null when it can't be read. */
 export function parseDuration(s: string): number | null {
-  const t = s.trim();
+  const t = s.trim().toLowerCase();
   let m = t.match(/^(-)?(\d+):([0-5]\d)$/);
   if (m) return (m[1] ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]));
-  m = t.match(/^(-?\d+(?:\.\d+)?)\s*h$/i);
-  if (m) return Math.round(Number(m[1]) * 60);
-  m = t.match(/^-?\d+$/);
-  return m ? Number(t) : null;
+  if (/^-?\d+$/.test(t)) return Number(t);
+  // Hours, then minutes; either alone. After hours, the minutes' "m" may be left out ("1h30").
+  m = t.match(/^(-)?\s*(?:(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h))?\s*(?:(\d+)\s*(minutes?|mins?|m)?)?$/);
+  if (!m || (!m[2] && !m[4])) return null;
+  return (m[1] ? -1 : 1) * Math.round(Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0));
 }

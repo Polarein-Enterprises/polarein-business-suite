@@ -28,6 +28,7 @@ import { ClientPicker } from "./ClientPicker";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { ContextPicker, contextHint, contextInput, type ContextValue } from "./ContextPicker";
 import { PlatformNote, PlatformSelect, type PlatformChoice, type PlatformState } from "./PlatformPicker";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 export type Language = keyof typeof LANGUAGE_LABEL;
 export type TemplateOption = {
@@ -99,6 +100,7 @@ export function StartDialog({ open, onOpenChange, consentText, startContext, pla
 }
 
 function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces, consentText, startContext, platform, onPlatform }: MeetingFormContext & { consentText: string; startContext: StartContext | null; platform: PlatformChoice; onPlatform: (p: PlatformChoice) => void }) {
+  const errText = useErrorText();
   const t = useTranslations("meetings.start");
   const tc = useTranslations("meetings.context");
   const captureText = useCaptureText();
@@ -140,7 +142,7 @@ function StartForm({ notetaker, people, timeZone, platforms, isAdmin, teamspaces
     } catch (err) {
       callTab?.close();
       if (skipped.current) return;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errText(err);
       if (msg === NO_MIC) setNoMic(true);
       setMicFailed(true);
       setError(msg);

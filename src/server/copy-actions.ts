@@ -13,6 +13,7 @@ import { canShareWithClients } from "@/lib/org-security";
 import { db, schema } from "./db";
 import { orgSecurity } from "./org-security";
 import { copyPageTree } from "./duplicate";
+import { followAsCreator } from "./notify/events";
 import { AppError, NOT_ALLOWED_DOWNLOAD, pageAccess, requirePage, requireTeamspace } from "./pages";
 import { getCurrentUser } from "./session";
 
@@ -103,6 +104,7 @@ export async function makeCopy(pageId: string, raw: z.input<typeof input>) {
       await tx.insert(auditLog).values({ workspaceId: user.workspaceId, actorId: user.id, pageId: root.id, action: "page.copy", detail: { copy, ...v } });
       return copy;
     });
+    await followAsCreator(user, id);
     return id;
   });
 }

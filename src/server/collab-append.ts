@@ -10,6 +10,8 @@ import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { serviceToken } from "../lib/collab-token";
 import { SILENT_MENTION } from "../lib/mentions";
+import { currentActor } from "./api/actor";
+import { AppError } from "./app-error";
 
 /** Inline content: plain text, or a person chip (`by` is the notes marker, so nobody is notified; see lib/mentions.ts). */
 export type Inline = string | { mention: { id: string; label: string } };
@@ -29,7 +31,8 @@ export type AppendBlock =
 /** One block as y-prosemirror writes it: blockContainer > content node (> blockGroup of children). */
 function containerOf(b: AppendBlock): Y.XmlElement {
   const container = new Y.XmlElement("blockContainer");
-  container.setAttribute("id", b.type === "inlineTable" || (b.type === "checkListItem" && b.id) ? b.id! : randomUUID());
+  // An id the caller gave is kept: a notes checkbox, an inline table, or a block replaced through the API.
+  container.setAttribute("id", (b as { id?: string }).id || randomUUID());
   const node = new Y.XmlElement(b.type);
   if (b.type === "inlineTable") {
     node.setAttribute("databaseId", b.databaseId);
@@ -116,4 +119,18 @@ export async function withDoc(pageId: string, edit: (doc: Y.Doc) => void) {
   }
 }
 
-export const appendBlocks = (pageId: string, blocks: AppendBlock[], replace = false) => withDoc(pageId, (doc) => appendToDoc(doc, blocks, replace));
+/**
+ * A locked page's body is read-only on screen, so a REST API or MCP request may not write it either. Every body write of theirs
+ * comes through here (appendBlocks, and page-body.ts replaceBlocks). The app's own writes (no actor) check for themselves.
+ */
+export async function refuseLocked(pageId: string) {
+  if (!currentActor()) return;
+  const [{ db, schema }, { eq }] = await Promise.all([import("./db"), import("drizzle-orm")]);
+  const [p] = await db.select({ options: schema.pages.pageOptions }).from(schema.pages).where(eq(schema.pages.id, pageId));
+  if (p?.options?.locked) throw new AppError("FORBIDDEN", "This page is locked.");
+}
+
+export async function appendBlocks(pageId: string, blocks: AppendBlock[], replace = false) {
+  await refuseLocked(pageId);
+  await withDoc(pageId, (doc) => appendToDoc(doc, blocks, replace));
+}

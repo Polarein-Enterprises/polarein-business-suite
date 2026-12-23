@@ -97,11 +97,13 @@ test("invitation guards", { skip: !process.env.DATABASE_URL, timeout: 240_000 },
 
     await t.test("a fault while settling the invitation refuses the sign-in; one fault is retried", async () => {
       await ok(owner, ["flaky", "broken"]);
-      const real = db.transaction.bind(db);
+      // Assigning puts the stub under db's own `transaction` (db/index.ts), so it calls on to drizzle's method, not back into
+      // `db.transaction`, and is removed by deleting it.
+      const real = (Object.getPrototypeOf(db) as { transaction: typeof db.transaction }).transaction;
       let fails = 0;
       db.transaction = (async (...a: Parameters<typeof real>) => {
         if (fails-- > 0) throw new Error("forced");
-        return real(...a);
+        return real.apply(db, a);
       }) as typeof db.transaction;
       try {
         jar.clear();
@@ -113,7 +115,7 @@ test("invitation guards", { skip: !process.env.DATABASE_URL, timeout: 240_000 },
         await assert.rejects(Auth.startSession(mail("broken")), (e: Error) => decodeURIComponent(e.message) === "REDIRECT /login?m=Sign-in didn't finish. Try again.");
         assert.deepEqual([await sessionsOf("broken"), jar.has("pbs_session"), (await inv("broken")).status], [0, false, "pending"]);
       } finally {
-        db.transaction = real;
+        delete (db as { transaction?: unknown }).transaction;
       }
     });
 

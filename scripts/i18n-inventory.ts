@@ -133,9 +133,29 @@ function messages(dir: string): string[] {
 
 /** Strings whose sentence was rebuilt as whole messages; a test pins the wording of each. */
 const REWORDED = new Set([
+  "src/server/meetings/jobs.ts: The speech service couldn't transcribe this file: {}", // it showed people the server's own error, with paths; now "The recording couldn't be transcribed." (r37.db.test.ts)
+  "src/server/meetings/summary.ts: Created from the meeting {}, {}", // PRD 7.3: both ways make the same task now, with "From meeting: …" (meetings/tasks.ts)
+  "src/components/share/ViewAsClient.tsx: No clients yet", // 7.6 AC-13: a client with nothing shared can be previewed too, so the list is never empty
+  "src/components/meetings/meeting/MeetingShare.tsx: Clients are guests of the organisation: at most {}; they see the summary and action items, agenda, join link and attendee names until you change it. Groups and teamspaces reach members only, never clients.", // 7.6: clients groups do reach guests
   "src/components/share/AudienceBanner.tsx: Public link on.", // share/audience.test.ts
+  "src/components/database/DatabaseView.tsx: Temporary · Reset", // 7.2 TB-3 logic 11: the "Unsaved changes" bar (Save, Reset); server/view-save.db.test.ts
+  "src/components/database/DatabaseView.tsx: Clear temporary view filters and sorts",
   "src/components/share/AudienceBanner.tsx: {} A file in Drive keeps your Drive sharing, not PBS's.", // share/audience.test.ts
+  "src/components/settings/api/ApiScreen.tsx: Expires in (days)", // PRD 7.7: an "Expires" list now (30 days, 90 days, 1 year, Never)
+  "src/server/api/openapi.ts: A table's rows", // now says how to filter and sort
+  "src/server/api/services.ts: That field doesn't exist in this table.", // same words, now in api/row-input.ts (api/api-gaps.db.test.ts)
+  "src/components/database/ImportSpreadsheetDialog.tsx: Up to 10 MB, 5,000 rows per sheet. For .xls, save as .xlsx or CSV first.", // PRD 7.2 TB-12: 50,000 rows
+  "src/components/database/ImportSpreadsheetDialog.tsx: couldn’t be read and", // TB-12 logic 6: the line is skipped now; server/table-writes.db.test.ts
+  "src/components/database/ImportSpreadsheetDialog.tsx: left empty",
+  "src/components/meetings/live/RecoverRecording.tsx: {} arrived after the recording was finished and were not kept.", // no longer true: lib/meetings/capture-rules.test.ts
+  "src/components/meetings/meeting/MeetingPage.tsx: Reschedule…", // the ••• item is gone: the pencil beside the time is the one Reschedule
+  "src/components/workspace/hub.tsx: Open Meetings", // the empty meetings widget's link is gone: its "All meetings" header link is always there
+  "src/server/actions.ts: A page can't move inside itself.", // same words, the check is now in server/page-tree.ts
+  "src/server/mailer.ts: Couldn't set up SMTP.", // the transport is built at the first send, so each mail records the real error instead
+  "src/components/settings/meetings/MeetingSettings.tsx: Claude writes the summary, decisions, action items and enhanced notes.", // Claude now tidies the transcript first, and the hint says so
 ]);
+/** Instructions to the notes model (not screen text) that changed on purpose, matched by how they start. */
+const PROMPTS = ["src/lib/meetings/prompt.ts: You write meeting notes for an Indian design"]; // meeting-notes-6 adds the "(unclear audio)" rule
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */
 export function missingStrings(root = process.cwd()): string[] {
@@ -144,7 +164,7 @@ export function missingStrings(root = process.cwd()): string[] {
   const english = new Set(messages(join(root, "messages/en")));
   return Object.entries(before).flatMap(([file, list]) => {
     const here = new Set((now[file] ?? []).map(holes));
-    return list.filter((s) => !here.has(holes(s)) && !english.has(holes(s))).map((s) => `${file}: ${s}`).filter((s) => !REWORDED.has(s));
+    return list.filter((s) => !here.has(holes(s)) && !english.has(holes(s))).map((s) => `${file}: ${s}`).filter((s) => !REWORDED.has(s) && !PROMPTS.some((p) => s.startsWith(p)));
   });
 }
 

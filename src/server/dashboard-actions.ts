@@ -3,15 +3,18 @@
 /*
  * 7.2.14 Dashboards (TB-14): create a `kind = 'dashboard'` page and update its multi-table widgets grid.
  */
+import { isClient } from "@/lib/access";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { compactWidget, dashboardWidgetSchema } from "@/lib/dashboards";
-import { db, schema } from "./db";
+import { crossOrg, db, schema } from "./db";
 import { AppError, lastSiblingPosition, requirePage, requireTeamspace } from "./pages";
 import { touch } from "./page-data";
 import { getCurrentUser } from "./session";
+import { homeUnder } from "./page-tree";
+import { lockRows } from "./table-engine";
 
 const { pages, databaseViews } = schema;
 const uuid = z.uuid();
@@ -35,6 +38,7 @@ export async function createDashboard(input: { teamspaceId?: string | null; pare
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ teamspaceId: uuid.nullish(), parentId: uuid.nullish(), title: z.string().trim().max(200).optional() }).parse(input);
+    if (isClient(user)) throw new AppError("FORBIDDEN", "Guests can't create pages."); // 7.6: they could never open it again
     let home: { teamspaceId: string | null; ownerId: string | null };
     if (v.parentId) {
       const parent = await requirePage(user, v.parentId);
@@ -48,7 +52,10 @@ export async function createDashboard(input: { teamspaceId?: string | null; pare
       home = { teamspaceId: null, ownerId: user.id };
     }
     const position = generateKeyBetween(await lastSiblingPosition(home, v.parentId ?? null), null);
-    const [row] = await db
+    return db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      if (v.parentId) home = await homeUnder(tx, v.parentId, home);
+      const [row] = await tx
       .insert(pages)
       .values({
         workspaceId: user.workspaceId,
@@ -63,7 +70,8 @@ export async function createDashboard(input: { teamspaceId?: string | null; pare
         ...touch(user),
       })
       .returning({ id: pages.id });
-    return row.id;
+      return row.id;
+    });
   });
 }
 
@@ -96,8 +104,8 @@ async function refuseForeignSources(w: { viewId?: string | null; databaseId?: st
   const tables = [w.databaseId, tableId].filter((x): x is string => uuid.safeParse(x).success);
   if (!tables.length && !w.viewId) return;
   const { workspaceId } = await getCurrentUser();
-  const table = tables.length ? await db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, tables), ne(pages.workspaceId, workspaceId))) : [];
-  const view = w.viewId ? await db.select({ id: databaseViews.id }).from(databaseViews).innerJoin(pages, eq(pages.id, databaseViews.databasePageId)).where(and(eq(databaseViews.id, w.viewId), ne(pages.workspaceId, workspaceId))) : [];
+  const table = tables.length ? await crossOrg(db, (q) => q.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, tables), ne(pages.workspaceId, workspaceId)))) : [];
+  const view = w.viewId ? await crossOrg(db, (q) => q.select({ id: databaseViews.id }).from(databaseViews).innerJoin(pages, eq(pages.id, databaseViews.databasePageId)).where(and(eq(databaseViews.id, w.viewId!), ne(pages.workspaceId, workspaceId)))) : [];
   if (table.length || view.length) throw new AppError("NOT_FOUND", "This page doesn't exist or you can't open it.");
 }
 

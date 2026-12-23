@@ -57,11 +57,14 @@ export async function diagnose(s: Pick<SourceRow, "workspaceId" | "tableId" | "v
   const props = await getProps(s.tableId);
   const date = props.find((p) => p.id === s.dateFieldId);
   if (!date) return "The date field was deleted";
-  if (!isDateField(date)) return `${date.name} is no longer a date field`;
+  // This sentence reaches anyone who sees the source, so a column hidden from someone isn't named (AC-25).
+  const named = async (p: { id: string; name: string }) =>
+    (await db.select({ from: schema.databaseProps.hiddenFrom }).from(schema.databaseProps).where(eq(schema.databaseProps.id, p.id)))[0]?.from?.length ? "The date field" : p.name;
+  if (!isDateField(date)) return `${await named(date)} is no longer a date field`;
   if (s.endDateFieldId) {
     const end = props.find((p) => p.id === s.endDateFieldId);
     if (!end) return "The end date field was deleted";
-    if (!isDateField(end)) return `${end.name} is no longer a date field`;
+    if (!isDateField(end)) return `${await named(end)} is no longer a date field`;
   }
   if (s.viewId) {
     const [v] = await db.select({ id: databaseViews.id }).from(databaseViews).where(and(eq(databaseViews.id, s.viewId), eq(databaseViews.databasePageId, s.tableId)));
@@ -82,7 +85,7 @@ export async function syncStatus(s: SourceRow, reason: string | null): Promise<v
       .values({ workspaceId: s.workspaceId, userId: s.createdBy, pageId: s.tableId, kind: "sent_to_you", sourceId: alertId, detail: { subject: t("sourceBroken", { source: s.name }), message: `${reason}.` } })
       .onConflictDoNothing();
   } else if (!reason && s.status === "broken") {
-    await db.update(calendarSources).set({ status: "ok", statusReason: null, ...(s.pushEnabled && s.pushStatus === "paused" ? { pushStatus: "active" as const, pushStatusReason: null } : {}) }).where(eq(calendarSources.id, s.id));
+    await db.update(calendarSources).set({ status: "ok", statusReason: null, ...(s.pushEnabled && s.pushStatus === "paused" ? { pushStatus: "backfilling" as const, pushStatusReason: null } : {}) }).where(eq(calendarSources.id, s.id));
     await db.delete(notifications).where(and(eq(notifications.userId, s.createdBy), eq(notifications.sourceId, alertId)));
   }
 }

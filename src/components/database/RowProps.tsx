@@ -30,7 +30,7 @@ export function RowProps({
   onHide,
 }: {
   rowId: string;
-  database: { id: string; title: string };
+  database: { id: string; title: string; closed?: boolean };
   props: Prop[];
   values: Record<string, unknown>;
   people: Person[];
@@ -63,9 +63,11 @@ export function RowProps({
     );
   return (
     <section aria-label={t("properties")} className="mx-auto mb-6 flex max-w-[720px] flex-col">
-      <Link href={`/p/${database.id}`} className="-ml-1.5 mb-2 flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-        <IconTable size={14} /> {database.title || t("untitled")}
-      </Link>
+      {database.closed ? null : (
+        <Link href={`/p/${database.id}`} className="-ml-1.5 mb-2 flex h-7 w-fit items-center gap-1.5 rounded-sm px-1.5 text-sm text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+          <IconTable size={14} /> {database.title || t("untitled")}
+        </Link>
+      )}
       <dl className="flex flex-col gap-px border-b border-line pb-4">
         {shown.map((p) => {
           return (

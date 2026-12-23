@@ -61,9 +61,10 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
 
   return (
     <section className="flex flex-col gap-4" aria-label={t("section")}>
-      {changed ? <p role="status" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{t("changed")}</p> : null}
+      {changed && canWrite ? <p role="status" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{t("changed")}</p> : null}
       {pending ? <p className="flex items-center gap-2 text-sm text-ink-3"><span className="size-2 animate-pulse rounded-full bg-accent" />{t("writing")}</p> : null}
       {tooShort ? <p className="text-sm text-ink-3">{t("tooShort")}</p> : null}
+      {s && view.transcript?.stalled ? <p className="text-sm text-warning-ink">{t("stalled")}</p> : null}
       {failed && !pending ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-sm bg-danger-soft px-3 py-2 text-sm text-danger-ink">
           <span className="min-w-0 flex-1">{latest?.error ?? t("couldNotWrite")}</span>
@@ -75,6 +76,9 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
           {t.rich("needKey", { link: (c) => <a href="/settings/organisation/keys" className="font-medium text-accent-text underline-offset-4 hover:underline">{c}</a> })}
         </p>
       ) : null}
+      {!s && !latest && canWrite && status === "none" ? (
+        <Button size="sm" variant="secondary" className="self-start" disabled={busy} onClick={() => void regenerate("regenerate")}>{t("write")}</Button>
+      ) : null}
       {s && canWrite && !pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
@@ -82,7 +86,13 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
           </Button>
         </div>
       ) : null}
-      {s ? <Editor key={s.id} pageId={view.id} userName={userName} level={level} /> : null}
+      {s && view.bodyOpen ? <Editor key={s.id} pageId={view.id} userName={userName} level={level} /> : null}
+      {s && !view.bodyOpen ? (
+        <div className="flex flex-col gap-3 text-ink">
+          {s.overview ? <p>{s.overview}</p> : null}
+          {s.keyPoints.length ? <ul className="list-disc pl-5">{s.keyPoints.map((k, i) => <li key={i}>{k.text}</li>)}</ul> : null}
+        </div>
+      ) : null}
       <Dialog
         open={confirmRegen}
         onOpenChange={setConfirmRegen}

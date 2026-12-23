@@ -137,7 +137,7 @@ Default built: on for everyone, unless an admin turns it off.
 - [ ] Change: ____________________
 
 ### D25. Phone calls (MT-22)
-Default built: a stub. `POST /api/meetings/phone` accepts the connector's payload shape and answers "Phone connector not set up" (501). Calls still come in through upload.
+Default built: a stub. `POST /api/meetings/phone` accepts the connector's payload shape and answers "Phone connector not set up" (501). Calls still come in through upload. Superseded in 7.9: the stub is removed and calls come in through the Exotel and Knowlarity connectors.
 - [ ] Confirm
 - [ ] Change: ____________________
 

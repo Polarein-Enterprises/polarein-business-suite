@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   const filter: AuditFilter = parsed.data;
   // Logged before the first byte: an aborted download still leaves its line (the table is append-only, so the row count is unknown here).
   await writeAudit(db, { workspaceId: user.workspaceId, actorId: user.id, actorLabel: user.name, action: "log.exported", targetType: "audit_log", detail: { rows: null, rowsNote: "count unknown: written before the download starts", filter: { ...filter, cursor: undefined } } });
-  const stream = auditCsvStream(user.workspaceId, filter, async () => {});
+  const stream = auditCsvStream(user, filter, async () => {});
   return new Response(stream, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

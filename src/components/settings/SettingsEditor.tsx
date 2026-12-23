@@ -37,6 +37,7 @@ import { FORMAT_KEYS } from "@/lib/general-settings";
 import { saveMyGeneralSettings, saveWorkspaceGeneralSettings } from "@/server/general/general-settings-actions";
 import { FormatExample, UnsetOption, UseComputerZone } from "./RegionSettings";
 import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
 import { Input, Textarea, fieldClass, selectClass as sharedSelect } from "@/components/ui/Input";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconCheck, IconPage } from "@/components/ui/icons";
@@ -128,6 +129,7 @@ export function SettingsEditor({
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const [query, setQuery] = useState("");
   const [json, setJson] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const [jsonErrors, setJsonErrors] = useState<string[]>([]);
   const [status, setStatus] = useState<string>("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -175,6 +177,15 @@ export function SettingsEditor({
   const groups = GROUPS.filter((g) => !only || (only === "notifications") === (g.anchor === "notifications")).map((g) => ({ ...g, defs: visible.filter((d) => GROUPS.find((x) => x.has(d)) === g).sort((a, b) => groupRank(a) - groupRank(b)) })).filter((g) => g.defs.length);
   const modifiedCount = Object.values(shown).filter((v) => v !== undefined).length;
 
+  const resetAll = () => {
+    setAsking(false);
+    setJson(json === null ? null : "{}");
+    setJsonErrors([]);
+    for (const k of Object.keys(picked) as SettingKey[]) unsaved.current[k] = null;
+    setPicked({});
+    commit({}, 0);
+  };
+
   const saveJson = () => {
     const r = parseSettingsJson(json ?? "", scope === "me" ? settingsSchema : workspaceSettingsSchema, base);
     if (!r.ok) return setJsonErrors(r.errors);
@@ -211,13 +222,8 @@ export function SettingsEditor({
             <Button
               variant="ghost"
               disabled={!modifiedCount}
-              onClick={() => {
-                setJson(json === null ? null : "{}");
-                setJsonErrors([]);
-                for (const k of Object.keys(picked) as SettingKey[]) unsaved.current[k] = null;
-                setPicked({});
-                commit({}, 0);
-              }}
+              // Workspace defaults change for everyone and can't be undone, so they are asked about; one's own are not.
+              onClick={scope === "workspace" ? () => setAsking(true) : resetAll}
             >
               {t("resetAll")}
             </Button>
@@ -303,6 +309,23 @@ export function SettingsEditor({
           )}
 
           {only === "notifications" ? null : <Preview />}
+          {asking ? (
+            <Dialog
+              open
+              onOpenChange={() => setAsking(false)}
+              title={t("resetAllTitle")}
+              footer={
+                <>
+                  <Button onClick={() => setAsking(false)}>{t("cancel")}</Button>
+                  <Button variant="danger" onClick={resetAll}>
+                    {t("resetAll")}
+                  </Button>
+                </>
+              }
+            >
+              <p className="text-sm text-ink-2">{t("resetAllBody")}</p>
+            </Dialog>
+          ) : null}
     </div>
   );
 }

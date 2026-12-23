@@ -12,7 +12,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test \"src/**/*.test.ts\" \"server/**/*.test.ts\"",
+    "test": "tsx scripts/test-parts.ts",
     "db:push": "drizzle-kit push",
     "migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
     "i18n:check": "tsx scripts/i18n-check.ts",
@@ -40,6 +40,7 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@sentry/nextjs": "^11.27.0",
     "@sentry/node": "^11.27.0",
+    "@xyflow/react": "^13.1.0",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
     "fractional-indexing": "^4.0.0",
@@ -80,7 +81,9 @@
   "type": "module",
   "pnpm": {
     "overrides": {
-      "exceljs>unzipper": ">=0.12.5"
+      "exceljs>unzipper": ">=0.12.5",
+      "exceljs>uuid": "^11.1.1",
+      "@esbuild-kit/core-utils>esbuild": "^0.25.0"
     }
   }
 }

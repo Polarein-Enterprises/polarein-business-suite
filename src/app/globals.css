@@ -1013,6 +1013,9 @@ select:not([multiple], [size]) {
  */
 .pbs-editor .bn-container[data-color-scheme],
 body > .bn-root[data-color-scheme] {
+  /* BlockNote is always told theme="dark" (the tokens below decide the look), so native controls inside it — the
+     checkboxes of an embedded table — must take the app's colour scheme, not the editor's. */
+  color-scheme: inherit;
   --bn-font-family: var(--font-editor, var(--font-global, var(--font-sans)));
   --bn-border-radius: var(--radius-md);
   --bn-shadow-medium: var(--shadow-md);
@@ -2666,6 +2669,12 @@ html:is([data-theme="dark"], [data-theme="black"])[data-contrast="high"] {
 input:is([type="checkbox"], [type="radio"], [type="range"]) {
   accent-color: var(--accent-mark);
 }
+/* Phones: a box or dot in its label is tapped through the label, so the label is 44 px high. */
+@media (pointer: coarse) and (width < 768px) {
+  label:has(> input:is([type="checkbox"], [type="radio"])) {
+    min-height: 44px;
+  }
+}
 
 /* ui.density (§4.4). */
 html[data-density="compact"] {
@@ -2705,6 +2714,12 @@ html:is([data-density="compact"], [data-density="comfortable"]) {
 /* The gap above every screen's content: the same in every density (density scales rows, not this gap). */
 #main {
   padding-top: var(--page-top);
+}
+/* Collapsed sidebar: its open and notification buttons float at the top left (8 to 40 px); every screen starts below them. */
+@media (min-width: 768px) {
+  html[data-sidebar="collapsed"] {
+    --page-top: 48px;
+  }
 }
 @media (max-width: 767px) {
   :root {
@@ -2926,8 +2941,8 @@ body {
   :is(input, textarea).text-page-title {
     font-size: var(--text-page-title);
   }
-  /* A tooltip on a touch screen only opens on focus, after the tap, and then lingers: the label is the control's name. */
-  .pbs-tooltip {
+  /* A tooltip on a touch screen only opens on focus, after the tap, and then lingers: the label is the control's name. An InfoTip is the exception: its text is nowhere else. */
+  .pbs-tooltip:not(.pbs-tip-tap) {
     display: none;
   }
 }
@@ -3318,5 +3333,18 @@ body:has(.pbs-mobile-toolbar) .pbs-editor .bn-editor {
         reckon-pop var(--duration-spring-popover) var(--ease-spring-popover) backwards,
         reckon-fade-in var(--duration-fade) ease-out backwards;
     }
+  }
+}
+
+/* ProseMirror's own `td { vertical-align: top }` outranks the utility; a table view inside the editor keeps its cells centred. */
+.pbs-editor .ProseMirror td.align-middle {
+  vertical-align: middle;
+}
+
+/* One entry point for Connect Google (Aman, 22 Dec): where the sidebar row is on screen, a page's own button for the same
+   thing is not. That is only the full sidebar (from 1180 px, not collapsed): phones have a drawer, and the rail shows an icon alone. */
+@media (min-width: 1180px) {
+  html:not([data-sidebar="collapsed"]):has(#app-sidebar [data-google-connect]) [data-google-dup] {
+    display: none;
   }
 }

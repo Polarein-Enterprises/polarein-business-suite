@@ -14,10 +14,11 @@ import { heroPosSchema, isCoverValue, type HeroPos } from "@/lib/page-options";
 import { checkCoverLink } from "@/lib/ssrf";
 import { fileIdOf, ICON_IMAGE_TYPES, isFileUrl } from "@/lib/teamspace-icon";
 import { db, schema } from "./db";
-import { saveFile } from "./files";
+import { saveFile, requireNewFile } from "./files";
 import { uploadLimit } from "./general/upload-limit";
 import { normalizeImage } from "./heic";
 import { AppError, requireTeamspace } from "./pages";
+import { ParseBusy } from "./parse-worker";
 import { getCurrentUser } from "./session";
 import { safeLookup } from "./unfurl";
 
@@ -74,12 +75,15 @@ export async function coverFromLink(link: string, pageId?: string | null): Promi
     const mime = sniffMime(bytes);
     if (!mime || !COVER_TYPES.includes(mime)) return fail("That link isn't a PNG, JPEG, WebP or GIF image.");
     const name = cleanName(decodeURIComponent(url.pathname.split("/").pop() || "") || "cover");
-    const upload = await normalizeImage({ bytes, name, mime }).catch(() => null);
+    const upload = await normalizeImage({ bytes, name, mime }, { org: user.workspaceId }).catch((e) => {
+      if (e instanceof ParseBusy) throw e;
+      return null;
+    });
     if (!upload) return fail("Couldn't read that image.");
     const row = await saveFile(user, { ...upload, pageId: v.pageId ?? null });
     return { ok: true, data: `/api/files/${row.id}` };
   } catch (e) {
-    if (e instanceof AppError) return fail(e.message);
+    if (e instanceof AppError || e instanceof ParseBusy) return fail(e.message);
     if (e instanceof z.ZodError) return fail("Paste an image link.");
     throw e;
   }
@@ -99,6 +103,8 @@ export async function setTeamspaceCover(teamspaceId: string, input: { coverUrl?:
     if (v.coverUrl && isFileUrl(v.coverUrl)) {
       const [f] = await db.select({ mime: schema.files.mime, ws: schema.files.workspaceId }).from(schema.files).where(eq(schema.files.id, fileIdOf(v.coverUrl)));
       if (!f || f.ws !== user.workspaceId || !ICON_IMAGE_TYPES.includes(f.mime)) return fail("Use a PNG, JPEG, WebP or GIF image.");
+      const [now] = await db.select({ coverUrl: schema.teamspaces.coverUrl }).from(schema.teamspaces).where(eq(schema.teamspaces.id, v.id));
+      await requireNewFile(user, v.coverUrl, now?.coverUrl);
     }
     await db
       .update(schema.teamspaces)

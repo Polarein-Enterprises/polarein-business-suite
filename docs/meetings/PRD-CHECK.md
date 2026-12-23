@@ -1,21 +1,21 @@
-# Meetings: PRD check (7.3, MT-1 to MT-22)
+# Meetings: PRD check (7.3, MT-1 to MT-23)
 
 Source: `docs/spec/7.3.md` (PRD), `docs/spec/7.3-build-plan.md` (section 12 final status), checked against the code on branch 7.3, 16 Dec 2026; updated 18 Dec 2026 (see the section at the end).
 Marks: **Present** (built as the PRD says), **Built now** (was missing, built in the UX pass), **Excluded** (needs a paid key or an outside service; kept out on purpose), **Different** (built another way; reason given).
 
-## Items MT-1 to MT-22
+## Items MT-1 to MT-23
 
 | ID | PRD item | Mark | Where / note |
 |---|---|---|---|
 | MT-1 | Meetings section, Start at top, newest first, filters, Trash, Load more | Present | `list/MeetingsHome.tsx`. View simplified (Upcoming / Past tabs, 2 visible filters, the rest under More filters). Every PRD filter is still there: Type, Person, Project or client, Status, Mine / All. Trash link sits at the bottom of the list, as the PRD says. |
-| MT-2 | Live transcript and notepad side by side | Present | `live/LiveMeeting.tsx` |
+| MT-2 | Live transcript and notepad side by side | Different | Notepad while recording; the transcript is made after Stop (live text only with `MEETINGS_LIVE_TRANSCRIPT=1`). `live/LiveMeeting.tsx` |
 | MT-3 | Enhance merges notes with transcript, AI marked | Present | `meeting/Notes.tsx`; needs the Anthropic key to run |
 | MT-4 | Summary: key points, decisions, action items (plus title, TL;DR, open questions, follow-ups) | Present | `meeting/Summary.tsx` |
 | MT-5 | Templates per meeting type | Present | Settings, Organisation, Meetings |
 | MT-6 | In-person via device mic | Present | `live/capture.ts`, `live/recorder.ts` |
 | MT-7 | Speakers: separate, name in one click, Us / Them, company from email domain | Present | `meeting/Transcript.tsx`; voices are separated at Stop on the machine (sherpa-onnx), no speech key needed |
 | MT-8 | Upload a recording | Present | `start/UploadDialog.tsx` (now in the New meeting menu) |
-| MT-9 | English, Hindi, Hinglish speech comparison | Excluded | Needs speech keys and real recordings. `scripts/stt-compare.ts` is ready. |
+| MT-9 | English, Hindi, Hinglish speech comparison | Partly | Free engines compared on public clips (`SPEECH-BENCHMARK.md`, 23 Dec): Hinglish errors, loosely scored, Apex 16.5%, turbo 36.5%. Not done: the team's own recordings, paid services. |
 | MT-10 | Date, attendees, type, link to project or client | Present | Details tab. Date of a held meeting is now editable (Built now, below). |
 | MT-11 | Action items to tasks in any table | Present | `meeting/ActionItems.tsx`, `meeting/ReviewTasks.tsx` |
 | MT-12 | Search by title, notes, transcript, speaker | Present | Search box, palette. No 7.7 index exists to feed (live search instead). |
@@ -27,10 +27,11 @@ Marks: **Present** (built as the PRD says), **Built now** (was missing, built in
 | MT-18 | Prompt to record when a planned meeting begins | Present | In-app prompt for PBS-planned meetings (7.4 synced events arrive with 7.4) |
 | MT-19 | Ask across past meetings | Present | `list/AskBox.tsx`; key-gated |
 | MT-20 | Phone app | Excluded | Separate native project (decision D8); web app works in phone browsers |
-| MT-21 | Voice profiles | Done | Enrolment and matching run locally on the sherpa speaker model; live and uploaded transcripts name matched people |
-| MT-22 | Calls on company numbers become meetings | Excluded | Stub only (`POST /api/meetings/phone` answers 501); the phone connector is 7.9 AU-10 |
+| MT-21 | Voice profiles | Present, not proven on a real meeting | Consent, about 30 s once, encrypted, delete any time, removed when the person leaves (removal: `src/server/user-removed.ts` calls `dropRemovedVoices` in `src/server/meetings/voice-removed.ts`, for a removed person only, as the PRD says). A match names an invited person directly and anyone can change it. Matching uses its own model (ERes2Net), separation another (23 Dec). On public recordings: 4 of 5 present people named, none wrongly; absent people named 3 times in 126 tries. |
+| MT-22 | Calls on company numbers become meetings | Built in 7.9 (AU-10), never run live | Exotel and Knowlarity connectors (`src/server/connectors/phone.ts`): "Phone call" meeting linked by number, two channels give Us and Them (`phone-sides.ts`). The old stub `POST /api/meetings/phone` is removed. |
+| MT-23 | Polarein Notetaker (bot in the call) | Built, partly proven | `src/server/meetings/notetaker.ts`, self-hosted Vexa; tests use a fake bot. One real Google Meet join on 17 Dec; that its words reach the transcript and notes follow is not checked. |
 
-Counts (21 Dec): Present or done 18 (MT-21 is done), Different 1 (MT-14, audio), Partly measured 1 (MT-15), Excluded 3 (MT-9, MT-20, MT-22).
+Re-read 23 Dec: MT-21 and MT-23 paths corrected; MT-22 row already says built in 7.9. Counts (23 Dec, 23 items): Present 16 (MT-21 included, not proven on a real meeting), Different 2 (MT-2, MT-14), Partly 2 (MT-9, MT-15), built and not proven live 2 (MT-22, MT-23), Excluded 1 (MT-20).
 
 ## Options on the MT-1 feature card
 
@@ -106,3 +107,11 @@ Scheduling before a meeting is held, guests and clients as invitees, context mod
 - **Restart needed:** the max-length warning and the gateway gap live in the collab process.
 - **Not browser-tested yet.**
 - **Still open (consent wording, share to groups and the dead wrappers were closed on 21 Dec, see above):** "More filters" and "Link options" folds against the keep-all-visible rule; chunking for 2-hour meetings. 
+
+## 7.9: transcriber
+
+- Speaker separation: new model, lines cut where the voice changes, no line over 30 s (from word times). Numbers in `docs/DECISIONS-LOG.md`, "Who spoke".
+- A 14-minute recording made from public clips (two Hinglish speakers, Indian English) went through the whole path with the real engine and a fake Claude: 8.7% of words wrong (loose), no passage lost, nothing invented at length, chunk join clean.
+
+- faster-whisper with word times, temperature fallback, names as hints, overlap at cuts, a filter for invented lines, a clean-up pass before the notes with guards, optional Groq (off), nothing lost when a step fails (`src/server/meetings/pipeline.db.test.ts`, `audio-kept.db.test.ts`). See `ADMIN.md`, "Speech to text".
+- Tests use a fake engine, a fake voice separator and a fake Claude. Not done against a real meeting, a real Claude key or Groq.

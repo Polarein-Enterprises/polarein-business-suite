@@ -85,7 +85,7 @@ export function MeetingSettingsPage({
 }: {
   canManage: boolean;
   settings: MeetingSettings;
-  server: { configured: SttProviderId[]; fake: boolean; ai: boolean; speech: { ok: boolean; hint: string | null; checks: { id: string; label: string; ok: boolean; detail: string }[] } };
+  server: { configured: SttProviderId[]; fake: boolean; ai: boolean; groq: boolean; speech: { ok: boolean; hint: string | null; checks: { id: string; label: string; ok: boolean; detail: string }[] } };
   templates: TemplateRow[];
   people: { id: string; name: string; email?: string }[];
   targets: TargetRow[];
@@ -136,7 +136,7 @@ export function MeetingSettingsPage({
       </p>
 
       <fieldset disabled={!canManage} className="contents">
-        <Section title={t("speechService")} hint={t("turnsTheAudioInto")}>
+        <Section title={t("speechService")} hint={server.groq ? t("turnsTheAudioIntoGroq") : t("turnsTheAudioInto")}>
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex items-center gap-2">
               <span aria-hidden className={cx("size-2 shrink-0 rounded-full", ready ? "bg-success" : "bg-danger")} />
@@ -296,7 +296,7 @@ function AudioDueList({ audio }: { audio: AudioDue }) {
       ) : null}
       {audio.due.length ? (
         <>
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[640px] border-collapse text-sm" aria-busy={pending || undefined}>
               <thead>
                 <tr className="border-b border-line">

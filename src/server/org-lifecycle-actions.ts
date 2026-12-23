@@ -16,6 +16,7 @@ import { leaveOrg, membershipRows, setOrgDeleted, transferOwnership as transfer 
 import { requireOwner, run, type OrgResult } from "./org-run";
 import { AppError } from "./pages";
 import { getCurrentUser, getSignedInEmail, getWorkspace, VIEW_AS_COOKIE } from "./session";
+import { handleUserRemoved } from "./user-removed";
 
 /** In a transaction; a refusal rolls it back and comes back as { ok: false, error }. */
 const inTx = (fn: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<string | null | void>) =>
@@ -44,6 +45,8 @@ export async function leaveOrganisation(): Promise<OrgResult> {
   const user = await getCurrentUser();
   const name = (await getWorkspace(user.workspaceId))?.name ?? "the organisation";
   const r = await run(() => inTx((tx) => leaveOrg(user, tx)));
+  // After the commit, as for someone an admin removes: voice profile, Google, connected apps, API tokens, push, open connections.
+  if (r.ok) await handleUserRemoved(user.workspaceId, user.id);
   return r.ok ? moveOn(user.workspaceId, `You've left ${name}.`) : r;
 }
 

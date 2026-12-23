@@ -23,11 +23,13 @@ import { parseClientDocName } from "../src/lib/client-doc";
 import { verifyCollabToken } from "../src/lib/collab-token";
 import { assertStrongSecret } from "../src/lib/secret-check";
 import { assertProductionConfig } from "../src/lib/startup-check";
+import { assertRowSecurity } from "../src/server/db/rls-check";
 import { STAT_SQL, statParams } from "../src/lib/page-events";
 import { isClientUser, loadClientDoc, refreshClientDocs } from "./client-docs";
 import { syncActionDone } from "./meeting-actions-sync";
 import { notifyMentions } from "./notify-mentions";
 import { notifyComments } from "./notify-comments";
+import { recordComments } from "../src/server/automations/events";
 
 const sql = postgres(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs", { max: 5 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -90,7 +92,7 @@ const server = new Server({
     const [page] = await sql`select deleted_at from pages where id = ${pageId}`;
     if (!page) throw new Error("Unknown page");
     if (page.deleted_at) throw new Error("Page is in Trash");
-    return { userId: claims.u, level: claims.l, service: claims.svc ?? null, client: claims.c === true };
+    return { userId: claims.u, level: claims.l, service: claims.svc ?? null, client: claims.c === true, session: claims.s };
   },
   async onLoadDocument({ documentName, document }) {
     if (parseClientDocName(documentName)) return void (await loadClientDoc(sql, documentName, document)); // derived copy: never stored, never snapshotted
@@ -129,6 +131,8 @@ const server = new Server({
     await notifyMentions(sql, documentName, document).catch((e) => console.error("[mentions]", e));
     // 7.7 comment alerts: new threads and replies notify the people they concern (server/notify-comments.ts).
     await notifyComments(sql, documentName, document).catch((e) => console.error("[comments]", e));
+    // 7.9 comments on rows of watched tables become events (webhooks send them).
+    await recordComments(documentName, document).catch((e) => console.error("[outbox-comments]", e));
     // 7.3 a ticked action item on a meeting's notes page is done in its Action items tab (server/meeting-actions-sync.ts).
     await syncActionDone(sql, documentName, document).catch((e) => console.error("[actions]", e));
     await refreshClientDocs(sql, server.hocuspocus as never, documentName, document); // 7.6: open client copies follow the page
@@ -149,6 +153,7 @@ const server = new Server({
   },
 });
 
+await assertRowSecurity(sql); // 7.8 GP-1: only with PBS_RLS=1
 await server.listen();
 console.log(`collab listening on ws://${process.env.COLLAB_HOST ?? "127.0.0.1"}:${server.address.port}`);
 (await import("./reminders")).startReminders(sql); // 4C: @remind and date reminders, every 60 s (server/reminders.ts)
@@ -179,4 +184,15 @@ start("heartbeat", async () => (await import("./heartbeat")).startHeartbeat(sql)
 start("invitation-expiry", async () => (await import("./invitation-expiry")).startInvitationExpiry());
 start("export-jobs", async () => (await import("./export-jobs")).startExportJobs(sql));
 start("workspace-purge", async () => (await import("./export-jobs")).startWorkspacePurge(sql));
+start("view-indexes", async () => (await import("./view-indexes")).startViewIndexes(sql)); // 7.2: indexes for large tables' filtered and sorted fields (server/view-indexes.ts)
+start("table-work", async () => (await import("./table-work")).startTableWork()); // 7.2: finishes cut-off work on big tables (server/table-work.ts)
+start("automations", async () => (await import("./automations")).startAutomations()); // 7.9: row events, alerts, webhooks, workflows
+start("removed-voices", async () => {
+  const { dropRemovedVoices } = await import("../src/server/meetings/voice-removed");
+  // 7.3 MT-21: also people removed before removal deleted the profile; then daily, for any that failed.
+  await dropRemovedVoices();
+  setInterval(() => void dropRemovedVoices().catch((e) => console.error("[voice-removed]", (e as Error).name)), 86_400_000).unref();
+});
+start("connector-inbox", async () => (await import("./connector-inbox")).startConnectorInbox()); // 7.9: incoming calls and WhatsApp messages (server/connector-inbox.ts)
+start("whatsapp-token", async () => (await import("../src/server/connectors/whatsapp")).dropStoredAccessTokens()); // 7.9: access tokens saved earlier are removed
 start("trash-retention", async () => (await import("./trash-retention")).startTrashRetention());

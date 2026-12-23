@@ -87,12 +87,14 @@ export async function attachStatusHistory<R extends Pick<Row, "id" | "props" | "
 }
 
 /** Blockers (rows a "Blocked by" column links to) that aren't done: a Status in Complete, or a ticked Checkbox. */
-export async function openBlockerIds(ids: string[]): Promise<string[]> {
+export async function openBlockerIds(ids: string[], hidden: Set<string> = new Set()): Promise<string[]> {
   if (!ids.length) return [];
   const { pages, databaseProps } = schema;
   const rows = await db.select({ id: pages.id, parentId: pages.parentId, props: pages.props }).from(pages).where(inArray(pages.id, ids));
   const dbs = [...new Set(rows.map((r) => r.parentId).filter((x): x is string => Boolean(x)))];
-  const cols = dbs.length ? await db.select().from(databaseProps).where(and(inArray(databaseProps.databasePageId, dbs), inArray(databaseProps.type, ["status", "checkbox"]))) : [];
+  let cols = dbs.length ? await db.select().from(databaseProps).where(and(inArray(databaseProps.databasePageId, dbs), inArray(databaseProps.type, ["status", "checkbox"]))) : [];
+  // AC-25: a column the reader can't see says nothing about whether a blocker is done.
+  cols = cols.filter((c) => !hidden.has(c.id));
   return rows
     .filter((r) => {
       const mine = cols.filter((c) => c.databasePageId === r.parentId);

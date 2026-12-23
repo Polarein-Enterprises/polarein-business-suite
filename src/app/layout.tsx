@@ -7,6 +7,7 @@ import { getSignedInUser, getWorkspace } from "@/server/session";
 import { BuildWatcher } from "@/components/shell/BuildWatcher";
 import { buildId } from "@/server/build-id";
 import { TooltipProvider } from "@/components/ui/Tooltip";
+import { PressGuard } from "@/components/ui/PressGuard";
 import { areaMessages } from "@/i18n/request";
 import { fontVariables } from "./fonts";
 import "./globals.css";
@@ -56,6 +57,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <NextIntlClientProvider messages={await areaMessages()}>
           <BuildWatcher id={buildId()} />
           <TooltipProvider>{children}</TooltipProvider>
+          <PressGuard />
         </NextIntlClientProvider>
       </body>
     </html>

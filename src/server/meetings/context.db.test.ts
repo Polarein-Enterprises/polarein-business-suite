@@ -85,7 +85,9 @@ test("meeting contexts: access precedence, scheduling, move, trash and delete", 
     // attendee row and explicit share survive leaving; a guest account with an explicit share gets only that
     await svc.setMeetingAttendees(creator, tsm, [{ userId: attendee.id }]);
     await agree(attendee, tsm, true);
-    await db.insert(pageShares).values({ pageId: tsm, userId: client.id, level: "view", createdBy: creator.id });
+    // A guest counts only a share made for guests (7.9): the share and its guest scope, as the Share dialog writes them.
+    const [cs] = await db.insert(pageShares).values({ pageId: tsm, userId: client.id, level: "view", createdBy: creator.id }).returning();
+    await db.insert(schema.meetingShareScopes).values({ meetingId: tsm, shareId: cs.id, isGuest: true, includeTranscript: false, createdBy: creator.id });
     await agree(client, tsm, true);
     assert.equal((await core.meetingAccess(client, tsm))!.scope.transcript, false);
     await db.delete(pageShares).where(eq(pageShares.pageId, tsm));

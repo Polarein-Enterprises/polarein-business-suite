@@ -3,6 +3,8 @@
  * pbs_iso_<n>, set up with CI's steps and dropped again. Only a database server on localhost:5432; only databases it created.
  *   pnpm exec tsx --env-file=.env scripts/isolation-parallel.ts [4]     all parts (at most 4)
  *   pnpm exec tsx scripts/isolation-parallel.ts 2/4                     one part (what each CI job runs)
+ *   pnpm exec tsx scripts/isolation-parallel.ts 2/4 lacks               one part of lacks-sweep.db.test.ts instead (its own CI job)
+ *   PBS_RLS=1 before either: the same with the database's own separation switched on.
  */
 import { spawn } from "node:child_process";
 import { createWriteStream, mkdtempSync, readFileSync } from "node:fs";
@@ -13,6 +15,10 @@ const arg = process.argv[2] ?? "4";
 const one = /^([1-4])\/([1-4])$/.exec(arg);
 if (!one && !/^[1-4]$/.test(arg)) throw new Error("Usage: isolation-parallel.ts [1-4 | i/n]");
 const shards = one ? [arg] : Array.from({ length: Number(arg) }, (_, i) => `${i + 1}/${arg}`);
+
+/** The second suite's profiles, shared out so that the parts take about as long as each other. */
+const LACKS = process.argv[3] === "lacks" ? ["closed,left", "rowshare,locked,ended", "trashed,hidden,nosession", "control,clientfields,clienttrash,orgdeleted,links"] : null;
+if (LACKS && !one?.[2]?.startsWith("4")) throw new Error("lacks runs in four parts: 1/4 to 4/4");
 
 const base = new URL(process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs");
 if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) || (base.port || "5432") !== "5432") throw new Error(`Only localhost:5432 (the live database is elsewhere), not ${base.host}.`);
@@ -25,7 +31,7 @@ const logs = mkdtempSync(path.join(tmpdir(), "pbs-iso-logs-"));
 
 /** Runs a command with only what CI sets (nothing from .env reaches it); resolves to its exit code and output. */
 function run(cmd: string, args: string[], db: string, extra: Record<string, string> = {}, log?: string) {
-  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, NODE_ENV: "test" as const, DATABASE_URL: urlOf(db), APP_SECRET: "ci-dummy-app-secret-not-real-0000000000000000", COLLAB_SECRET: "ci-dummy-collab-secret-not-real-000000000000", PBS_DEV_USER_EMAIL: "ci-dev@example.com", ...extra };
+  const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, NODE_ENV: "test" as const, DATABASE_URL: urlOf(db), APP_SECRET: "ci-dummy-app-secret-not-real-0000000000000000", COLLAB_SECRET: "ci-dummy-collab-secret-not-real-000000000000", PBS_DEV_USER_EMAIL: "ci-dev@example.com", ...(process.env.PBS_RLS ? { PBS_RLS: process.env.PBS_RLS } : {}), ...extra };
   return new Promise<{ code: number; out: string }>((done) => {
     const child = spawn(cmd, args, { env });
     const file = log ? createWriteStream(log) : null;
@@ -73,10 +79,10 @@ async function main() {
     const { ISOLATION_ONLY, ISOLATION_REPORT } = process.env;
     const results = await Promise.all(
       shards.map(async (shard, i) => {
-        const extra = { ISOLATION_SHARD: shard, ...(ISOLATION_ONLY ? { ISOLATION_ONLY } : {}), ...(ISOLATION_REPORT ? { ISOLATION_REPORT: `${ISOLATION_REPORT}.${i + 1}` } : {}) };
-        const r = await run("pnpm", ["exec", "tsx", "--test", "src/server/isolation.db.test.ts"], dbs[i], extra, path.join(logs, `part-${i + 1}.log`));
+        const extra: Record<string, string> = LACKS ? { LACKS: LACKS[Number(shard[0]) - 1]!, ...(process.env.LACKS_ONLY ? { LACKS_ONLY: process.env.LACKS_ONLY } : {}) } : { ISOLATION_SHARD: shard, ...(ISOLATION_ONLY ? { ISOLATION_ONLY } : {}), ...(ISOLATION_REPORT ? { ISOLATION_REPORT: `${ISOLATION_REPORT}.${i + 1}` } : {}) };
+        const r = await run("pnpm", ["exec", "tsx", "--test", LACKS ? "src/server/lacks-sweep.db.test.ts" : "src/server/isolation.db.test.ts"], dbs[i], extra, path.join(logs, `part-${i + 1}.log`));
         const count = (re: RegExp) => Number(re.exec(r.out)?.[1] ?? 0);
-        const summary = { calls: count(/(\d+) attacking calls/), controls: count(/(\d+) controls/), code: r.code || (/^# pass [1-9]/m.test(r.out) ? 0 : 1) };
+        const summary = { calls: count(LACKS ? /(\d+) calls/ : /(\d+) attacking calls/), controls: count(/(\d+) controls/), code: r.code || (/^# pass [1-9]/m.test(r.out) ? 0 : 1) };
         console.log(`part ${shard}: ${summary.code ? "FAILED" : "passed"}, ${summary.calls} attacking calls, ${summary.controls} controls, done after ${since()}`);
         if (summary.code) console.log(r.out.slice(-20_000));
         return summary;

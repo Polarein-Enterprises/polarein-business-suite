@@ -44,12 +44,13 @@ export function needsOf(state: Uint8Array | null | undefined): { pageRefs: Set<s
   return { pageRefs, authors };
 }
 
-/** Page ids one node points at (a page mention, a link-to-page block, a pasted internal link). */
+/** Page ids one node points at (a page mention, a link-to-page block, a link to a meeting, a pasted internal link). */
 function refsOf(n: Y.XmlElement): string[] {
   const out: string[] = [];
   const a = (k: string) => n.getAttribute(k);
   if (n.nodeName === "mention" && a("kind") === "page" && typeof a("id") === "string") out.push(a("id") as string);
   else if (n.nodeName === "linkToPage" && typeof a("pageId") === "string") out.push(a("pageId") as string);
+  else if (n.nodeName === "meetingLink" && typeof a("meetingId") === "string") out.push(a("meetingId") as string);
   else if (n.nodeName === "linkMention" && typeof a("url") === "string") {
     const m = /\/p\/([0-9a-f-]{36})/.exec(a("url") as string);
     if (m) out.push(m[1]);
@@ -106,6 +107,7 @@ export function deriveClientState(state: Uint8Array | null | undefined, o: Deriv
           if (!gone) continue;
           if (n.nodeName === "mention") (n.setAttribute("label", NOT_SHARED), n.setAttribute("id", ""), n.setAttribute("mid", ""), n.setAttribute("by", ""));
           else if (n.nodeName === "linkToPage") (n.setAttribute("title", NOT_SHARED), n.setAttribute("pageId", ""));
+          else if (n.nodeName === "meetingLink") (n.setAttribute("title", NOT_SHARED), n.setAttribute("meetingId", ""), n.setAttribute("heldAt", ""));
           else if (n.nodeName === "linkMention") (n.setAttribute("title", NOT_SHARED), n.setAttribute("url", ""), n.setAttribute("icon", ""));
         }
       }

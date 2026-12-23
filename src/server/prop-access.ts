@@ -9,7 +9,7 @@ import type { Prop } from "@/lib/db-props";
 import type { OrgRole } from "@/lib/org";
 import type { PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
-import { hiddenPropIds, readsOf } from "./hidden-props";
+import { hiddenPropIds, readsOf, titleTells } from "./hidden-props";
 import { AppError, requirePage } from "./pages";
 import type { CurrentUser } from "./session";
 
@@ -57,4 +57,12 @@ export async function refuseHiddenReads(user: { workspaceId: string; role: OrgRo
   if (!reads.length) return;
   const hidden = await hiddenPropIds(user);
   if (reads.some((r) => hidden.has(r))) throw new AppError("NOT_FOUND", "That column no longer exists.");
+}
+
+/** Runs a change to columns inside its transaction, and undoes it if a row's title would then be made from a hidden column. */
+export async function keepTitlesSafe<T>(tx: Parameters<typeof titleTells>[0], workspaceId: string, change: () => Promise<T>): Promise<T> {
+  const before = await titleTells(tx, workspaceId);
+  const out = await change();
+  for (const x of await titleTells(tx, workspaceId)) if (!before.has(x)) throw new AppError("VALIDATION", "Everyone reads a row's title, so it can't be made from a column that is hidden from some people.");
+  return out;
 }

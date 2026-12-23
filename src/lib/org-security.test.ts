@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { canCreateOrganisation, canCreateTeamspace, canExport, canInvite, readSecurity, SECURITY_DEFAULTS, securitySchema } from "./org-security";
 
 test("defaults: admins invite, everyone but guests creates teamspaces, guests, links, forms and export allowed", () => {
-  assert.deepEqual(SECURITY_DEFAULTS, { invite: "admins", createTeamspaces: "members", createOrganisations: "admins", allowGuests: true, publicLinks: true, publicForms: true, pageExport: true, clientMaxLevel: "comment", membersShareWithClients: true });
+  assert.deepEqual(SECURITY_DEFAULTS, { invite: "admins", createTeamspaces: "members", createOrganisations: "admins", allowGuests: true, publicLinks: true, publicForms: true, pageExport: true, clientMaxLevel: "comment", membersShareWithClients: true, memberIdleDays: 14, memberMaxDays: 90, clientIdleDays: 7, clientMaxDays: 30 });
   assert.deepEqual(readSecurity(null), SECURITY_DEFAULTS);
   assert.deepEqual(readSecurity({ other: 1 }), SECURITY_DEFAULTS);
 });

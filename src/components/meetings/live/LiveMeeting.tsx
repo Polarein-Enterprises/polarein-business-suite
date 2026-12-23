@@ -11,7 +11,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState, type ComponentType, type RefAttributes } from "react";
-import { getTranscript, pauseMeeting, resumeMeeting, stopMeeting, updateMeetingDetails } from "@/server/meeting-actions";
+import { getTranscript, pauseMeeting, recoverInterruptedMeeting, resumeMeeting, stopMeeting, updateMeetingDetails } from "@/server/meeting-actions";
 import { clock, recordedMs } from "@/lib/meetings/transcript";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -31,11 +31,13 @@ import { acquireCallAudio, acquireCapture, takePendingCapture, type CaptureMode 
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import type { PlatformId } from "@/lib/integrations";
 import { connectGateway, LiveRecorder, type Channel, type GatewayMessage, type SocketState } from "./recorder";
+import { useErrorText } from "@/components/ui/useErrorText";
 
 type MyNotesProps = { meetingId: string; version: number; content: Record<string, unknown>[]; sections: string[]; live?: boolean; fail: (m: string) => void };
 const MyNotes = dynamic(() => import("../meeting/Notes").then((m) => m.MyNotes), { ssr: false, loading: () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup> }) as ComponentType<MyNotesProps & RefAttributes<NotesHandle>>;
 
 export function LiveMeeting({ view, header, fail }: { view: View; header: HeaderRender; fail: (m: string) => void }) {
+  const errText = useErrorText();
   const t = useTranslations("meetings.live");
   const tl = useTranslations("meetings.language");
   const captureText = useCaptureText();
@@ -176,7 +178,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
       setLost(null);
       setCallOn(true);
     } catch (e) {
-      setCallMsg((e as Error).message);
+      setCallMsg(errText(e));
     }
   };
 
@@ -206,7 +208,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
         /* not remembered */
       }
     } catch (e) {
-      fail(captureText((e as Error).message));
+      fail(captureText(errText(e)));
     }
   };
 
@@ -215,7 +217,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     try {
       await startCapture(await acquireCapture("in_person" as CaptureMode));
     } catch (e) {
-      setResumeError((e as Error).message);
+      setResumeError(errText(e));
     }
   };
 
@@ -237,13 +239,27 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     setStopping(true);
     const out = await recorder.current?.stop();
     recorder.current = null;
-    const ok = await act(stopMeeting(view.id), fail);
+    const ok = await act(stopMeeting(view.id, Boolean(out?.unsent)), fail);
+    // Slow upload: the meeting is finalized once the last pieces are in.
+    if (out?.unsent && ok !== undefined) void out.allSent.then(() => recoverInterruptedMeeting(view.id)).catch(() => undefined);
     setStopping(false);
     setConfirmStop(false);
     if (ok === undefined) return;
     if (out?.unsent) fail(t("unsent", { count: out.unsent, saved: view.liveTranscript ? t("transcriptSaved") : "" }));
     router.refresh();
   };
+
+  // R33-2: signed out while recording. Stop at once and keep what there is: the devices are released, the pieces stay on
+  // this device and upload after the next sign-in, and the server's stale check ends the meeting if nobody comes back.
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => {
+    const r = recorder.current;
+    if (sock.state !== "signedOut" || !r) return;
+    recorder.current = null;
+    setSignedOut(true);
+    setCapturing(false);
+    void r.stop().then((out) => out?.allSent.then(() => recoverInterruptedMeeting(view.id))).catch(() => undefined);
+  }, [sock.state, view.id]);
 
   const shareAgain = async () => {
     if (!lost || !recorder.current) return;
@@ -252,7 +268,7 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
       else await recorder.current.reattach("mic", (await acquireCapture("in_person")).mic);
       setLost(null);
     } catch (e) {
-      fail(captureText((e as Error).message));
+      fail(captureText(errText(e)));
     }
   };
 
@@ -267,8 +283,11 @@ export function LiveMeeting({ view, header, fail }: { view: View; header: Header
     return () => window.removeEventListener("keydown", key);
   });
 
-  const conn =
-    sock.state === "refused"
+  const conn = signedOut
+    ? { tone: "warn", text: t("signedOutRecording") }
+    : sock.state === "signedOut"
+      ? { tone: "warn", text: t("signedOut") }
+      : sock.state === "refused"
       ? { tone: "warn", text: sock.message && sock.message !== "The live transcript isn't available." ? sock.message : t("noLive") }
       : sock.state === "reconnecting"
         ? { tone: "warn", text: capturing ? t("lostConnection", { waiting: backlog ? t("waiting", { count: backlog }) : "" }) : t("reconnecting") }

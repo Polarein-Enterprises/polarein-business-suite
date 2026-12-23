@@ -7,7 +7,10 @@ export type NotifyEvent =
   | "mention.created" | "comment.created" | "comment.resolved" | "comment.reopened" | "row.person_added"
   | "review.requested" | "review.completed" | "form.submitted" | "teamspace.member_added"
   | "meeting.added" | "meeting.started" | "summary.ready" | "summary.failed" | "notes.enhanced"
-  | "table.recompute_failed" | "user.removed";
+  | "table.recompute_failed" | "user.removed"
+  /** 7.9: a rule's alert (actor: the rule's name; title: the row's), and a rule that stopped working (actor: the rule's name). */
+  | "alert.fired" | "alert.broken"
+  | "workflow.approval" | "workflow.broken";
 
 export type SentenceInput = {
   /** Person's name, or an actor label such as "Website enquiry form". */
@@ -16,8 +19,8 @@ export type SentenceInput = {
   title?: string | null;
   /** How many alerts a folded item stands for. */
   count?: number;
-  /** review.completed only. */
-  outcome?: "approved" | "changes_requested";
+  /** review.completed, and form.submitted when the form's table is full. */
+  outcome?: "approved" | "changes_requested" | "full";
   /** Push text can hide titles ("in a page"). */
   hideTitle?: boolean;
 };
@@ -27,7 +30,7 @@ const NOUN: Record<NotifyEvent, string> = {
   "mention.created": "a page", "comment.created": "a page", "comment.resolved": "a page", "comment.reopened": "a page", "row.person_added": "a task",
   "review.requested": "a page", "review.completed": "a page", "form.submitted": "a form", "teamspace.member_added": "a teamspace",
   "meeting.added": "a meeting", "meeting.started": "a meeting", "summary.ready": "a meeting", "summary.failed": "a meeting", "notes.enhanced": "a meeting",
-  "table.recompute_failed": "a table", "user.removed": "a token",
+  "table.recompute_failed": "a table", "user.removed": "a token", "alert.fired": "a row", "alert.broken": "an alert", "workflow.approval": "a row", "workflow.broken": "a workflow",
 };
 
 /** 7.8: the recipient's words, from `translator(language, "events")` (messages/en/events.json). Without one the sentence is today's English. */
@@ -48,7 +51,7 @@ export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { acto
   const actor = clean(i.actor, max.actor) || (t ? t("someone") : NO_ACTOR);
   const title = (!i.hideTitle && clean(i.title, max.title)) || (t ? t(`noun.${NOUN[event].split(" ")[1]}`) : NOUN[event]);
   const n = Math.max(1, Math.floor(i.count ?? 1));
-  if (t) return t(event === "review.completed" && i.outcome === "changes_requested" ? "changes_requested" : event.replace(".", "_"), { actor, title, count: n });
+  if (t) return t(event === "review.completed" && i.outcome === "changes_requested" ? "changes_requested" : event === "form.submitted" && i.outcome === "full" ? "form_full" : event.replace(".", "_"), { actor, title, count: n });
   switch (event) {
     case "mention.created": return `${actor} mentioned you in ${title}`;
     case "comment.created": return n > 1 ? `${actor} commented ${n} times on ${title}` : `${actor} commented on ${title}`;
@@ -57,7 +60,7 @@ export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { acto
     case "row.person_added": return n > 1 ? `${actor} assigned you ${n} tasks` : `${actor} assigned you to ${title}`;
     case "review.requested": return n > 1 ? `${actor} asked you to review ${n} pages` : `${actor} asked you to review ${title}`;
     case "review.completed": return i.outcome === "changes_requested" ? `${actor} asked for changes on ${title}` : `${actor} approved ${title}`;
-    case "form.submitted": return n > 1 ? `${n} new answers on ${title}` : `New answer on ${title}`;
+    case "form.submitted": return i.outcome === "full" ? `${title} can't take answers: its table is full` : n > 1 ? `${n} new answers on ${title}` : `New answer on ${title}`;
     case "teamspace.member_added": return `You were added to ${title}`;
     case "meeting.added": return `${actor} added you to the meeting ${title}`;
     case "meeting.started": return `${title} has started`;
@@ -66,6 +69,10 @@ export function sentence(event: NotifyEvent, i: SentenceInput = {}, max = { acto
     case "notes.enhanced": return `Enhanced notes are ready for ${title}`;
     case "table.recompute_failed": return `A calculation in ${title} stopped. Open the table to recalculate.`;
     case "user.removed": return `API token ${title} is paused because ${actor} left`;
+    case "alert.fired": return `${actor}: ${title}`;
+    case "alert.broken": return `The alert ${actor} stopped working`;
+    case "workflow.approval": return `${actor} needs your approval for ${title}`;
+    case "workflow.broken": return `The workflow ${actor} stopped working`;
   }
 }
 

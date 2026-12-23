@@ -13,10 +13,11 @@ import { createContext, useContext, useEffect, useState, useTransition, type Com
 import { createSyncedBlock, getSyncedInfo, listSyncedBlocks } from "@/server/synced-actions";
 import type { Level } from "@/lib/access";
 import { parseSyncedRef, stripBlockIds, type GenericBlock } from "@/lib/synced-blocks";
-import { IconCheck, IconCopy, IconLink } from "@/components/ui/icons";
+import { IconCheck, IconCopy, IconLink, IconLock } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { HostPageContext } from "../components/ComponentBlock";
+import { useCopy } from "@/lib/use-copy";
 
 type InnerEditorProps = {
   pageId: string;
@@ -43,10 +44,12 @@ function SyncedBlockView({
   onSetSynced: (id: string, label?: string) => void;
   onUnsync: (blocks: GenericBlock[]) => void;
 }) {
+  const copy = useCopy();
   const t = useTranslations("editor.synced");
+  const tp = useTranslations("page.view");
   const hostPageId = useContext(HostPageContext);
   const seen = useContext(AncestorSyncedContext);
-  const [info, setInfo] = useState<{ id: string; title: string; level: Level; userName: string } | null>(null);
+  const [info, setInfo] = useState<{ id: string; title: string; level: Level; userName: string; locked: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -87,13 +90,9 @@ function SyncedBlockView({
   // "Copy & sync": the ref goes to the clipboard; pasting it into any page makes a synced block (Editor.tsx's paste handler).
   const copyRef = async () => {
     if (!syncedId) return;
-    try {
-      await navigator.clipboard.writeText(`#pbs-synced:${syncedId}`);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setError(t("copyFailed"));
-    }
+    if (!(await copy(`#pbs-synced:${syncedId}`))) return setError(t("copyFailed"));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
   };
 
   const openPicker = () => {
@@ -116,6 +115,7 @@ function SyncedBlockView({
         <span className="inline-flex items-center gap-1.5 font-medium text-ink-2">
           <IconLink size={12} />
           {t("title")}
+          {info?.locked ? <span className="ml-1 inline-flex items-center gap-1 font-normal text-ink-3"><IconLock size={12} /> {tp("locked")}</span> : null}
         </span>
         <div className="flex items-center gap-1.5">
           {syncedId ? (
@@ -204,7 +204,7 @@ function SyncedBlockView({
           <NestedEditor
             pageId={info.id}
             userName={info.userName}
-            readOnly={!editable}
+            readOnly={!editable || info.locked}
             level={info.level}
             embedded
             onEditor={(ed) => setInnerEditor(ed as { document?: GenericBlock[] } | null)}

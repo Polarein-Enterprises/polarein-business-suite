@@ -36,4 +36,10 @@ test("duration round-trips hh:mm and minutes", () => {
   assert.equal(parseDuration("45"), 45);
   assert.equal(parseDuration("7:75"), null);
   assert.equal(formatDuration(-90), "-01:30");
+  // Anything a person would write for an hour and a half is read, never dropped.
+  for (const s of ["1h 30m", "1h30m", "1h30", "1 hr 30 mins", "90m", "90 min", "90", "1.5h", "1.5 hours", "1:30"]) assert.equal(parseDuration(s), 90, s);
+  assert.equal(parseDuration("2h"), 120);
+  assert.equal(parseDuration("30m"), 30);
+  assert.equal(parseDuration("-1h 30m"), -90);
+  for (const s of ["", "h", "m", "soon", "1h 30s", "30m 1h", "1.5", "1:30h"]) assert.equal(parseDuration(s), null, s);
 });

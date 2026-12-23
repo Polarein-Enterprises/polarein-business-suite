@@ -18,8 +18,9 @@ export { CATEGORIES, type TemplateCategory };
 
 /** A formula in a template may be just its text; the rest is filled in when the table is made. */
 export type DefConfig = Omit<PropConfig, "formula"> & { formula?: Partial<NonNullable<PropConfig["formula"]>> & { text: string } };
-export type DefProp = { id: string; name: string; type: PropType; options?: PropOption[]; config?: DefConfig; description?: string | null };
-export type DefRow = { title: string; props: Record<string, unknown> };
+export type DefProp = { id: string; name: string; type: PropType; options?: PropOption[]; config?: DefConfig; description?: string | null; /** 7.6 AC-25: the new table's column is hidden from the same people. */ hiddenFrom?: ("guest" | "member")[] };
+/** `files`: ids of the uploaded files this row held when the template was saved; a new row gets its own rows for them. */
+export type DefRow = { title: string; props: Record<string, unknown>; files?: string[] };
 /** A saved view: a partial ViewSpec (missing fields take defaultSpec's values), property ids as in `props`. */
 export type DefView = { name: string; spec: Partial<ViewSpec> };
 export type Definition = { icon: string | null; props: DefProp[]; rows?: DefRow[]; views?: DefView[]; restricted?: boolean; note?: string };
@@ -136,6 +137,7 @@ export function remapViewSpec<S extends Partial<ViewSpec>>(spec: S, ids: Map<str
   if (s.calcs) s.calcs = Object.fromEntries(Object.entries(s.calcs).map(([k, v]) => [m(k), v]));
   if (s.colorRules) s.colorRules = s.colorRules.map((r) => ({ ...r, filter: filter(r.filter) as ViewSpec["filter"], target: r.target === "row" ? "row" : m(r.target) }));
   if (s.card) s.card = { ...s.card, filesPropId: mo(s.card.filesPropId) };
+  if (s.columnTotal) s.columnTotal = { ...s.columnTotal, propId: m(s.columnTotal.propId) };
   if (s.calendar) s.calendar = { ...s.calendar, datePropId: m(s.calendar.datePropId) };
   if (s.timeline) s.timeline = { ...s.timeline, startPropId: m(s.timeline.startPropId), endPropId: mo(s.timeline.endPropId), depPropId: mo(s.timeline.depPropId) };
   if (s.chart) s.chart = { ...s.chart, x: s.chart.x && { ...s.chart.x, propId: m(s.chart.x.propId) }, y: { ...s.chart.y, propId: mo(s.chart.y.propId) }, split: mo(s.chart.split) };
@@ -172,6 +174,7 @@ export function instantiate(def: Definition, newId: () => string = () => uuid())
     icon: def.icon,
     props: def.props.map((p) => ({ ...p, id: ids.get(p.id)!, options: p.options ?? [], config: remapConfig(p.config, ids), description: p.description ?? null })),
     rows: (def.rows ?? []).map((r) => ({
+      ...(r.files ? { files: r.files } : {}),
       title: r.title,
       props: Object.fromEntries(Object.entries(r.props).flatMap(([k, v]) => (ids.has(k) ? [[ids.get(k)!, v]] : []))),
     })),

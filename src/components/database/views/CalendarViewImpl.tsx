@@ -10,16 +10,19 @@ import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCalendarController } from "@fullcalendar/react";
-import { addRow, setCell } from "@/server/database-actions";
+import { setCell } from "@/server/database-actions";
 import type { Prop } from "@/lib/props/types";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
 import { addDays } from "@/lib/views/apply";
-import { dropDate, rowDateSpan, todayIn } from "@/lib/views/calendar";
+import { dropDate, resizeDate, rowDateSpan, todayIn, UNDATED } from "@/lib/views/calendar";
 import { visibleProps, type ViewSpec } from "@/lib/views/spec";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
-import { IconChevronLeft, IconChevronRight, IconPlus, IconSliders } from "@/components/ui/icons";
+import { IconCalendar, IconChevronLeft, IconChevronRight, IconPlus, IconSliders } from "@/components/ui/icons";
+import { Input } from "@/components/ui/Input";
+import { Popover } from "@/components/ui/Popover";
+import type { TableRow } from "@/server/views";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { CalendarGrid, type MovedItem } from "@/components/calendar/CalendarGrid";
 import type { CalendarItemData } from "@/components/calendar/CalendarItem";
@@ -30,7 +33,7 @@ import { allRows, CardFields, RowLink, useRowOpen, ViewBar } from "./cards";
 type CalSpec = NonNullable<ViewSpec["calendar"]>;
 
 export default function CalendarViewImpl(v: ViewProps) {
-  const { databaseId, spec, setSpec, state, act, mapRow, people, readOnly: ro, specReadOnly, setWindow } = v;
+  const { databaseId, spec, setSpec, state, act, mapRow, people, readOnly: ro, specReadOnly, setWindow, newRow } = v;
   const t = useTranslations("databaseViews");
   const loc = useUserLocale();
   const dateProps = useMemo(() => state.props.filter((p) => p.type === "date" || p.type === "created_time" || p.type === "edited_time"), [state.props]);
@@ -46,7 +49,8 @@ export default function CalendarViewImpl(v: ViewProps) {
   const dateProp = dateProps.find((p) => p.id === cal.datePropId);
   const writable = Boolean(!ro && dateProp?.type === "date");
 
-  const today = useMemo(() => todayIn(), []);
+  const tz = state.data.timeZone;
+  const today = useMemo(() => todayIn(tz), [tz]);
   const [mode, setMode] = useState<"month" | "week">("month");
   const [title, setTitle] = useState("");
   const controller = useCalendarController();
@@ -76,18 +80,21 @@ export default function CalendarViewImpl(v: ViewProps) {
   const items = useMemo<CalendarItemData[]>(() => {
     if (!dateProp) return [];
     return rows.flatMap((r) => {
-      const span = rowDateSpan(r, dateProp);
+      const span = rowDateSpan(r, dateProp, tz);
       if (!span) return [];
       return [{ id: r.id, kind: "table" as const, title: r.title || t("untitled"), start: span.start, end: span.end > span.start ? addDays(span.end, 1) : undefined, allDay: true, colour: "blue" as const, editable: writable }];
     });
-  }, [rows, dateProp, writable, t]);
+  }, [rows, dateProp, writable, t, tz]);
   // Phones: the agenda always shows today, even with no rows (the list view only lists days that have items).
   const TODAY_EMPTY = "today-empty";
   const shown = useMemo<CalendarItemData[]>(() => {
     if (!phone || items.some((i) => i.start <= today && (i.end ? today < i.end : i.start === today))) return items;
     return [...items, { id: TODAY_EMPTY, kind: "event", title: t("calendar.noRowsToday"), start: today, allDay: true, colour: "gray", editable: false }];
   }, [phone, items, today, t]);
-  const unscheduled = dateProp ? rows.filter((r) => !rowDateSpan(r, dateProp)) : rows;
+  const unscheduled = dateProp ? rows.filter((r) => !rowDateSpan(r, dateProp, tz)) : rows;
+  // Only the first undated rows are sent; the count is of all of them.
+  const undated = state.data.undated;
+  const notSent = undated ? undated.total - undated.sent : 0;
 
   // M4: the server sends the rows of the range on screen; ask for another when it moves.
   const have = state.data.window;
@@ -100,33 +107,67 @@ export default function CalendarViewImpl(v: ViewProps) {
     [setWindow, have?.start, have?.end],
   );
 
+  /** Saves a row's date, with Undo. */
+  const setDate = useCallback(
+    (row: TableRow, next: string) => {
+      if (!dateProp) return;
+      const prev = row.props[dateProp.id] ?? null;
+      const put = (value: unknown) => void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [dateProp.id]: value } })), () => setCell(row.id, dateProp.id, value, true));
+      put(next);
+      undo.show(t("calendar.movedTo", { date: formatDate(next.slice(0, 10), loc, { locale: "en-IN", timeZone: "UTC" }) }), () => {
+        put(prev);
+        undo.show(t("calendar.movedBack"));
+      });
+    },
+    [dateProp, act, mapRow, undo, t, loc],
+  );
+
+  // TB-3: an Unscheduled row is dragged onto a day (FullCalendar's own external drag, as the Calendar page's Undated list does).
+  const [tray, setTray] = useState<HTMLUListElement | null>(null);
+  useEffect(() => {
+    if (!tray || !writable || phone) return;
+    let d: { destroy: () => void } | undefined;
+    let dead = false;
+    void import("@fullcalendar/react/interaction").then(({ Draggable }) => {
+      if (!dead) d = new Draggable(tray, { itemSelector: "[data-unscheduled]", eventData: () => ({ create: false }) });
+    });
+    return () => ((dead = true), d?.destroy());
+  }, [tray, writable, phone]);
+  const onDrop = useCallback(
+    ({ el, dateStr }: { el: HTMLElement; dateStr: string }) => {
+      const row = rowById.get(el.dataset.unscheduled ?? "");
+      if (row && writable) setDate(row, dateStr.slice(0, 10));
+    },
+    [rowById, writable, setDate],
+  );
+
   const onMove = useCallback(
     (m: MovedItem) => {
       const row = rowById.get(m.id);
       if (!row || !writable || !dateProp) return m.revert();
-      const span = rowDateSpan(row, dateProp);
+      const span = rowDateSpan(row, dateProp, tz);
       const prev = row.props[dateProp.id] ?? null;
       const next = dropDate(prev, m.start.slice(0, 10), span?.start);
       if (next === prev) return;
-      void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [dateProp.id]: next } })), () => setCell(row.id, dateProp.id, next));
-      undo.show(t("calendar.movedTo", { date: formatDate(next.slice(0, 10), loc, { locale: "en-IN", timeZone: "UTC" }) }), () => {
-        void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [dateProp.id]: prev } })), () => setCell(row.id, dateProp.id, prev));
-        undo.show(t("calendar.movedBack"));
-      });
+      setDate(row, next);
     },
-    [rowById, writable, dateProp, act, mapRow, undo, t, loc],
+    [rowById, writable, dateProp, setDate, tz],
+  );
+
+  /** TB-3: the chip's right edge sets the last day (FullCalendar's end is the day after it). */
+  const onResize = useCallback(
+    (m: MovedItem) => {
+      const row = rowById.get(m.id);
+      if (!row || !writable || !dateProp) return m.revert();
+      const prev = row.props[dateProp.id] ?? null;
+      const next = resizeDate(prev, "end", m.end ? addDays(m.end.slice(0, 10), -1) : m.start.slice(0, 10));
+      if (next !== prev) setDate(row, next);
+    },
+    [rowById, writable, dateProp, setDate],
   );
 
   const newOn = (day: string) => {
-    if (!writable || !dateProp) return;
-    void act(
-      (s) => s,
-      async () => {
-        const r = await addRow(databaseId);
-        if (!r.ok) return r;
-        return setCell(r.data, dateProp.id, day);
-      },
-    );
+    if (writable && dateProp) newRow(undefined, { [dateProp.id]: day });
   };
 
   const setCal = (patch: Partial<CalSpec>) => setSpec({ calendar: { ...cal, ...patch } });
@@ -184,6 +225,8 @@ export default function CalendarViewImpl(v: ViewProps) {
                 dayAdd={writable && !phone ? newOn : undefined}
                 noItemsText={t("calendar.noRows")}
                 onItemMove={onMove}
+                onItemResize={onResize}
+                onExternalDrop={writable && !phone ? onDrop : undefined}
                 onRange={onRange}
                 renderItem={(item) => {
                   if (item.id === TODAY_EMPTY) return <span className="px-1.5 py-0.5 text-sm text-ink-3">{t("calendar.noRowsToday")}</span>;
@@ -199,18 +242,30 @@ export default function CalendarViewImpl(v: ViewProps) {
               />
             </div>
           )}
-          {unscheduled.length ? (
+          {unscheduled.length + notSent ? (
             <details className="mt-3 text-sm">
               <summary className="num w-fit cursor-pointer rounded-sm px-2 py-1 text-ink-3 hover:bg-hover hover:text-ink">
-                {t("calendar.unscheduled", { name: dateProp.name.toLowerCase(), count: unscheduled.length })}
+                {t("calendar.unscheduled", { name: dateProp.name.toLowerCase(), count: unscheduled.length + notSent })}
               </summary>
-              <ul className="mt-2 flex flex-wrap gap-2">
+              <ul ref={setTray} className="mt-2 flex flex-wrap gap-2">
                 {unscheduled.map((r) => (
-                  <li key={r.id} className="relative min-w-0 max-w-full truncate rounded-sm border border-line bg-surface-raised px-2.5 py-1 shadow-xs hover:border-line-strong">
-                    <RowLink row={r} link={link(r)} className="text-sm" />
+                  <li
+                    key={r.id}
+                    data-unscheduled={writable && !phone ? r.id : undefined}
+                    className={cx("relative flex min-w-0 max-w-full items-center gap-1 rounded-sm border border-line bg-surface-raised px-2.5 py-1 shadow-xs hover:border-line-strong max-sm:min-h-11", writable && !phone && "cursor-grab")}
+                  >
+                    <span className="min-w-0 truncate">
+                      <RowLink row={r} link={link(r)} className="text-sm" />
+                    </span>
+                    {writable ? <SetDate name={r.title || t("untitled")} onPick={(day) => setDate(r, day)} /> : null}
                   </li>
                 ))}
               </ul>
+              {notSent ? (
+                <Button size="sm" variant="ghost" onClick={() => v.loadMore(UNDATED, undated!.sent)} className="mt-2 max-sm:h-11">
+                  {t("loadMore")} <span className="num text-ink-3">{t("moreCount", { count: notSent })}</span>
+                </Button>
+              ) : null}
             </details>
           ) : null}
         </>
@@ -218,6 +273,41 @@ export default function CalendarViewImpl(v: ViewProps) {
       <UndoStatus toast status={undo.status} />
       {peek}
     </div>
+  );
+}
+
+/** The way to date an Unscheduled row without dragging: keyboard and phones. */
+function SetDate({ name, onPick }: { name: string; onPick: (day: string) => void }) {
+  const t = useTranslations("databaseViews.calendar");
+  const [open, setOpen] = useState(false);
+  const [day, setDay] = useState("");
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => (setOpen(o), setDay(""))}
+      className="w-56 p-2"
+      label={t("setDateFor", { name })}
+      trigger={
+        <button type="button" aria-label={t("setDateFor", { name })} title={t("setDate")} className="relative z-10 grid size-6 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink max-sm:-my-1 max-sm:-mr-2 max-sm:size-11">
+          <IconCalendar size={13} />
+        </button>
+      }
+    >
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!day) return;
+          setOpen(false);
+          onPick(day);
+        }}
+      >
+        <Input type="date" autoFocus aria-label={t("setDate")} value={day} onChange={(e) => setDay(e.target.value)} />
+        <Button type="submit" size="sm" disabled={!day} className="max-sm:h-11">
+          {t("set")}
+        </Button>
+      </form>
+    </Popover>
   );
 }
 

@@ -26,10 +26,23 @@ export const securitySchema = z
     clientMaxLevel: z.enum(["view", "comment", "edit"]).default("comment"),
     /** Off: only owners and admins can share with a guest (7.6 members_can_share_with_clients). */
     membersShareWithClients: z.boolean().default(true),
+    /** 7.6 AC-16: days unused before a session ends, and the longest it lasts. Clients are guests. */
+    memberIdleDays: z.number().int().min(1).max(60).default(14),
+    memberMaxDays: z.number().int().min(1).max(365).default(90),
+    clientIdleDays: z.number().int().min(1).max(30).default(7),
+    clientMaxDays: z.number().int().min(1).max(90).default(30),
   })
   .strict();
 export type Security = z.infer<typeof securitySchema>;
 export const SECURITY_DEFAULTS: Security = securitySchema.parse({});
+
+export const SESSION_FIELDS = { memberIdleDays: [1, 60], memberMaxDays: [1, 365], clientIdleDays: [1, 30], clientMaxDays: [1, 90] } as const;
+
+/** One session covers every organisation of an email, so the strictest of them applies. */
+export function sessionLimits(of: { role: string; security: Security }[]): { idleDays: number; maxDays: number } {
+  const all = (of.length ? of : [{ role: "member", security: SECURITY_DEFAULTS }]).map(({ role, security: s }) => (role === "guest" ? [s.clientIdleDays, s.clientMaxDays] : [s.memberIdleDays, s.memberMaxDays]));
+  return { idleDays: Math.min(...all.map((a) => a[0])), maxDays: Math.min(...all.map((a) => a[1])) };
+}
 
 /** Lenient read: a missing or broken value is the defaults. */
 export function readSecurity(settings: Record<string, unknown> | null | undefined): Security {

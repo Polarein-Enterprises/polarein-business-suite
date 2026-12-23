@@ -9,11 +9,12 @@
  */
 import { createFileBlockConfig, fileParse } from "@blocknote/core";
 import { createReactBlockSpec, FileBlockWrapper } from "@blocknote/react";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 import { MoveToDriveButton } from "@/components/drive/FileMoveMenu";
 import { useGoogleConnected } from "@/components/drive/google-connected";
 import { isOwnFileUrl, safeHref, safeMediaUrl } from "@/lib/safe-url";
 import { driveSaved } from "@/lib/upload-client";
+import { HostPageContext } from "../components/ComponentBlock";
 
 // The PDF frame has no sandbox attribute on purpose: any sandbox flag (checked in Chromium) disables its PDF viewer.
 // It is safe because only our own file route is framed, and that route serves inline only content-checked PDFs
@@ -27,7 +28,7 @@ const kind = (name: string, url: string) => {
   return null;
 };
 
-const ownFileId = (url: string) => (isOwnFileUrl(url) ? /^\/api\/files\/([0-9a-f-]{36})(?:\?|$)/i.exec(url.trim())?.[1] ?? null : null);
+export const ownFileId = (url: string) => (isOwnFileUrl(url) ? /^\/api\/files\/([0-9a-f-]{36})(?:\?|$)/i.exec(url.trim())?.[1] ?? null : null);
 
 /** A file just saved to Drive (GW-3) becomes the Drive card on this same block, so its comments stay. */
 function SwapToDrive({ fileId, swap }: { fileId: string | null; swap: (linkId: string, name: string) => void }) {
@@ -41,8 +42,9 @@ function SwapToDrive({ fileId, swap }: { fileId: string | null; swap: (linkId: s
 }
 
 /** "Move to Drive" only for people who connected Google; everyone else sees the file block exactly as before. */
-function MoveToDriveIfConnected(props: Parameters<typeof MoveToDriveButton>[0]) {
-  return useGoogleConnected() ? <MoveToDriveButton {...props} /> : null;
+function MoveToDriveIfConnected(props: Omit<Parameters<typeof MoveToDriveButton>[0], "pageId">) {
+  const pageId = useContext(HostPageContext); // the picker starts at this page's folder
+  return useGoogleConnected() ? <MoveToDriveButton {...props} pageId={pageId} /> : null;
 }
 
 export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
@@ -61,7 +63,6 @@ export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
           <div contentEditable={false}>
             <MoveToDriveIfConnected
               fileId={ownFileId(url ?? "")!}
-              onDone={(v) => v.driveLinkId && props.editor.updateBlock(props.block, { type: "drive_file", props: { linkId: v.driveLinkId, name } } as never)} // the block id stays, so its comments stay
             />
           </div>
         ) : null}
