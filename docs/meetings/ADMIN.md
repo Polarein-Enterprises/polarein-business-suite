@@ -127,6 +127,8 @@ A call recorded on two channels takes roughly double for speech to text. The mea
 | `WHISPER_MODEL` | Model folder. Compose sets `/models/faster-whisper/large-v3-turbo` |
 | `WHISPER_MODEL_EN`, `_HI`, `_HINGLISH` | Another model folder (a name beside `WHISPER_MODEL`) for that language |
 | `WHISPER_DECODE_EN`, `_HI`, `_HINGLISH` | JSON that overrides the decode settings in `server/stt/settings.ts` |
+| `WHISPER_PARALLEL` | How many pieces of one recording are transcribed at once. Default: the machine's cores, 4 at most; 1 when the engine runs on another machine (`WHISPER_SERVER_URL`). `1` is one piece at a time, as before. The pieces share one copy of the model |
+| `WHISPER_THREADS` | Processor threads for the engine, 4 by default. It is the total: pieces transcribed at once share it |
 | `STT_AUDIO_FILTER` | ffmpeg audio filter applied before recognition |
 | `GROQ_API_KEY` | Off by default. With a key, audio goes to Groq (`whisper-large-v3`) and our own engine takes over at its limits or errors. The audio leaves this server: tell people before switching it on |
 | `SHERPA_SEGMENTATION_MODEL`, `SHERPA_EMBEDDING_MODEL`, `SHERPA_VAD_MODEL` | Voice separation, voice profiles, pause detection |

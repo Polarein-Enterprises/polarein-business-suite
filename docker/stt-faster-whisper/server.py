@@ -1,11 +1,12 @@
-"""whisper.cpp-compatible /inference server on faster-whisper (MIT, CTranslate2). Stdlib http.server, one request at a time.
+"""whisper.cpp-compatible /inference server on faster-whisper (MIT, CTranslate2). Stdlib http.server; --workers N (env FW_WORKERS, 1)
+decodes run at once on one copy of the model, the rest wait in line.
 POST /inference multipart: file, language (en|hi|auto|...), response_format (verbose_json), and optionally any of
 model (a folder name beside -m: one model is in memory at a time), temperature ("0" or a fallback list "0,0.2,0.4"), hotwords,
 initial_prompt (both trimmed to MAX_HINT_TOKENS by whole terms) and the decode settings in OPTIONS below. GET / -> 200.
 Answers segments with avg_logprob, no_speech_prob, compression_ratio and word times.
-Env: FW_MODEL (large-v3-turbo, or a model folder), FW_COMPUTE (int8), FW_THREADS (4), FW_BEAM (5), FW_VAD (1; per request: beam_size, vad_filter fields), FW_DIR (/models), PORT (8178).
+Env: FW_MODEL (large-v3-turbo, or a model folder), FW_COMPUTE (int8), FW_THREADS (4, the total: each of N workers gets a share), FW_BEAM (5), FW_VAD (1; per request: beam_size, vad_filter fields), FW_DIR (/models), PORT (8178).
 Beam 5 + VAD is what PBS runs: beam 1 on a whole file repeated lines (benchmark, 17 Dec 2026).
-PBS starts it like whisper-server (server/stt/whisper-server.ts): -m MODEL --host H --port N -t THREADS win over the env; other whisper.cpp flags are ignored."""
+PBS starts it like whisper-server (server/stt/whisper-server.ts): -m MODEL --host H --port N -t THREADS --workers N win over the env; other whisper.cpp flags are ignored."""
 import argparse, dataclasses, difflib, gc, io, json, os, re, threading, time, unicodedata
 from email.parser import BytesParser
 from email.policy import default
@@ -21,7 +22,9 @@ ap.add_argument("-m", default=os.environ.get("FW_MODEL", "large-v3-turbo"))
 ap.add_argument("--host", default="127.0.0.1")  # PBS passes --host itself; never open the speech engine to the network by default
 ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8178")))
 ap.add_argument("-t", type=int, default=int(os.environ.get("FW_THREADS", "4")))
+ap.add_argument("--workers", type=int, default=int(os.environ.get("FW_WORKERS", "1")))
 ARGS = ap.parse_known_args()[0]
+WORKERS = max(1, ARGS.workers)
 
 MAX_HINT_TOKENS = 200  # Whisper keeps at most 223 prompt tokens; faster-whisper would cut a longer hint mid-word
 STEPPED_OVER = 4.0  # seconds of voice without one word
@@ -45,7 +48,7 @@ def load(path):
         LOADED.update(path=None, model=None)
         gc.collect()  # free the previous model first: two large models don't fit
         t0 = time.time()
-        LOADED.update(model=WhisperModel(path, device="cpu", compute_type=os.environ.get("FW_COMPUTE", "int8"), cpu_threads=ARGS.t, download_root=os.environ.get("FW_DIR", "/models")), path=path)
+        LOADED.update(model=WhisperModel(path, device="cpu", compute_type=os.environ.get("FW_COMPUTE", "int8"), num_workers=WORKERS, cpu_threads=max(1, ARGS.t // WORKERS), download_root=os.environ.get("FW_DIR", "/models")), path=path)
         print(f"model loaded in {time.time() - t0:.1f}s", flush=True)
     return LOADED["model"]
 
@@ -65,8 +68,37 @@ OPTIONS = {"beam_size": int, "patience": float, "vad_filter": truth, "multilingu
            "hallucination_silence_threshold": float, "vad_parameters": json.loads}
 
 
+class Gate:
+    """At most `n` decodes at once, in order of arrival. Another model is loaded only when no decode is running, so two
+    models are never in memory together."""
+
+    def __init__(self, n):
+        self.n, self.running, self.last, self.turn, self.cond = n, 0, 0, 1, threading.Condition()
+
+    def enter(self, path):
+        with self.cond:
+            self.last += 1
+            me = self.last
+            while me != self.turn or self.running >= self.n or (self.running and LOADED["path"] != path):
+                self.cond.wait()
+            self.turn += 1
+            self.running += 1
+            try:
+                return load(path)  # under the lock: nothing starts while a model loads
+            except BaseException:
+                self.running -= 1
+                raise
+            finally:
+                self.cond.notify_all()
+
+    def leave(self):
+        with self.cond:
+            self.running -= 1
+            self.cond.notify_all()
+
+
 load(ARGS.m)
-LOCK = threading.Lock()  # ponytail: one decode at a time, like PBS's own queue
+GATE = Gate(WORKERS)
 
 
 def unheard(start, end, words):
@@ -157,8 +189,8 @@ class H(BaseHTTPRequestHandler):
             opts = {"beam_size": int(os.environ.get("FW_BEAM", "5")), "vad_filter": truth(os.environ.get("FW_VAD", "1")),
                     "condition_on_previous_text": False, "no_speech_threshold": 0.6}
             opts.update({k: cast(get(k)) for k, cast in OPTIONS.items() if get(k) is not None})
-            with LOCK:
-                model = load(model_path(get("model")))
+            model = GATE.enter(model_path(get("model")))
+            try:
                 for k in ("hotwords", "initial_prompt"):
                     hint = trim_hint(model, get(k, ""))
                     if hint:
@@ -174,6 +206,8 @@ class H(BaseHTTPRequestHandler):
                     segs = unprompted(model, audio, segs, hint, opts)
                 out = [{"start": s.start, "end": s.end, "text": s.text, "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob,
                         "compression_ratio": s.compression_ratio, "words": [{"start": w.start, "end": w.end, "word": w.word, "probability": w.probability} for w in (s.words or [])]} for s in segs]
+            finally:
+                GATE.leave()
             self.reply(200, {"language": info.language, "duration": info.duration, "text": "".join(s["text"] for s in out), "segments": out})
         except Exception as e:  # a bad request must not kill the server
             self.reply(500, {"error": str(e)})

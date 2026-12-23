@@ -12,8 +12,10 @@ const python = spawnSync('python3', ['-c', '1']).status === 0;
 // The audio is JSON: what is voiced, what the first pass hears, and what a pass over one voiced part hears.
 const FAKE: Record<string, string> = {
   '__init__.py': `
-import json
+import json, threading, time
 from dataclasses import dataclass
+NOW = {"n": 0, "most": 0}
+LOCK = threading.Lock()
 @dataclass
 class Word:
     start: float; end: float; word: str; probability: float = 0.9
@@ -32,6 +34,14 @@ class WhisperModel:
         @staticmethod
         def encode(t, **k): return type("E", (), {"ids": t.split()})()
     def transcribe(self, audio, **opts):
+        if audio.spec.get("hold"):  # the gate's test: how many decodes ran at once, and one that fails
+            with LOCK:
+                NOW["n"] += 1; NOW["most"] = max(NOW["most"], NOW["n"])
+            time.sleep(audio.spec["hold"])
+            with LOCK:
+                NOW["n"] -= 1
+            if audio.spec.get("fail"): raise RuntimeError("zz broke")
+            return iter([seg([0, 1, "most %d" % NOW["most"]])]), Info()
         if opts.get("vad_filter"):
             return (seg(s) for s in audio.spec["first"]), Info()
         assert not opts.get("hotwords"), "the second pass sends no hint"
@@ -71,11 +81,15 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function hear(spec: unknown): Promise<[number, number, string][]> {
+async function ask(spec: unknown, at = port) {
   const form = new FormData();
   form.set('file', new Blob([JSON.stringify(spec)]), 'a.wav');
   form.set('hotwords', 'ZZ');
-  const res = (await (await fetch(`http://127.0.0.1:${port}/inference`, { method: 'POST', body: form })).json()) as { segments: { start: number; end: number; text: string }[]; error?: string };
+  return (await (await fetch(`http://127.0.0.1:${at}/inference`, { method: 'POST', body: form })).json()) as { segments: { start: number; end: number; text: string }[]; error?: string };
+}
+
+async function hear(spec: unknown): Promise<[number, number, string][]> {
+  const res = await ask(spec);
   assert.equal(res.error, undefined);
   return res.segments.map((s) => [Math.round(s.start), Math.round(s.end), s.text.trim()]);
 }
@@ -111,4 +125,23 @@ test('a hint word that was spoken stays, and other words said there are kept', {
 
 test('a line with other words beside a hint word is left as it is', { skip: !python }, async () => {
   assert.deepEqual(await hear({ voiced: [], first: [[2, 8, 'ZZ ships on Friday']], again: {} }), [[2, 8, 'ZZ ships on Friday']]);
+});
+
+// --workers: that many decodes at once and no more; a decode that fails gives its place back.
+test('the gate: one decode at a time by default, --workers 2 lets two in, a failed one frees its place', { skip: !python }, async () => {
+  const most = async (at: number) => {
+    const all = await Promise.all([1, 2, 3, 4, 5].map((i) => ask({ voiced: [], hold: 0.2, fail: i === 2 }, at)));
+    assert.equal(all.filter((r) => r.error).length, 1);
+    assert.match(all[1].error!, /zz broke/);
+    return Math.max(...all.filter((r) => !r.error).map((r) => Number(r.segments[0].text.trim().split(' ')[1])));
+  };
+  assert.equal(await most(port), 1);
+  const two = spawn('python3', ['-B', path.resolve('docker/stt-faster-whisper/server.py'), '-m', dir, '--port', String(port + 1), '-t', '4', '--workers', '2'], { env: { ...process.env, PYTHONPATH: dir }, stdio: 'ignore' });
+  try {
+    for (let i = 0; i < 100 && !(await fetch(`http://127.0.0.1:${port + 1}/`).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await most(port + 1), 2);
+    assert.equal((await ask({ voiced: [], hold: 0.01 }, port + 1)).error, undefined, 'it still answers');
+  } finally {
+    two.kill();
+  }
 });
