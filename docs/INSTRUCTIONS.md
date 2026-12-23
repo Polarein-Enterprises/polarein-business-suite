@@ -369,6 +369,9 @@ As recorded in `docs/DECISIONS-LOG.md` and `docs/HANDOFF.md`.
 - **23 Dec (browser):** Playwright with the container's Chromium is allowed on the cloud machine only, only to click through the app.
 - **23 Dec (speed):** "Fix the speed issue".
 - **23 Dec (meeting notes):** "improve the note writing and make it best note writer, define the exact template of notes, reference can be taken from whisperflow and claude's notes", and recognise how many people speak and who says what. Done: `docs/meetings/NOTES-TEMPLATE.md`.
+- **23 Dec (night work):** "this was for google workspace and note taker part, youll be working only on these two modules tonight, test everything e2e and fix if any erros once all done, push all the commits to github". What was decided on the way: `docs/DECISIONS-LOG.md`, "Notetaker and Google Workspace, overnight".
+- **24 Dec (design):** "improve the ui as far as you can, best ui for it", for the notetaker and Google Workspace screens. No existing button or option may go (rule 2 of `docs/HANDOFF.md`).
+- **24 Dec (meeting cards):** asked why every meeting starts with a blue line. It was a colour code for where a meeting belongs that nothing explained; it is gone from the meeting cards. Calendar keeps its colours.
 
 ## 14. What was not captured
 

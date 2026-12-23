@@ -329,3 +329,20 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 ## Places in a list (23 Dec 2026)
 
 - **Two items made at the same moment get their own places,** and dropping something between two items that already share one works now. The order people see stays as it was.
+
+## Notetaker and Google Workspace, overnight (23 to 24 Dec 2026)
+
+Aman asked for work on these two parts only, without questions. Each choice below can be undone.
+
+- **What to add came from a comparison** with twelve other notetakers (`docs/meetings/COMPETITORS.md`, every fact with its page). Chosen: things PBS lacked or did weakly and that need no paid service, no new package and no database change.
+- **A task that is already in a table isn't added twice.** Before notes are sent to Tasks, each item is compared with open tasks the person can see. A likely match is shown as "Already a task" and the person decides; nothing is merged without them. A task that is finished, somebody else's, or says the opposite ("do not renew") is never offered, and nothing is written into a locked one. "Send to one table" links only the very same open task of the same person.
+- **Notes are checked against the transcript before they are saved** (`src/lib/meetings/verify.ts`, plain code, no AI): deadlines are worked out again, an owner nobody named is taken off, a figure nobody spoke is marked "(check the figure)". When unsure (a range like "2-3 din mein", another script, an unknown phrase) it changes nothing.
+- **A planned meeting shows "Since last time":** what the earlier meetings of the same kind left open. Only from meetings the viewer may open. No AI call.
+- **Ask answers more kinds of question** (open tasks, decisions, by person, by date) and cites the lines it used.
+- **Notes can go to a Google Doc** from the Export menu, for people who connected Google. It always goes to the person's own My Drive, not to a shared folder, because it holds what that one person may read. Sharing is never changed, and a Doc somebody edited in Google is left alone: a new one is made.
+- **Decisions in the notes mean choices made in that meeting** (prompt `meeting-notes-11`). Older terms, facts, refused ideas and "we'll see" are out. Measured in `docs/meetings/EVAL.md`; still a little below the bar we set.
+- **With automatic sign-in, Google Calendar was read once a day instead of every 3 minutes.** Fixed. It touches only a plain-http local app with `PBS_DEV_AUTOLOGIN` on.
+- **Each try of a Google call has its own 20 second limit.** Before, one slow answer used up the time for all tries.
+- **Speech after a pause could shrink to one word.** Such stretches are now transcribed again (`docs/meetings/SPEECH-BENCHMARK.md` §11).
+- **A second review by separate agents** found 20 real faults in the new code before it was pushed; all are fixed, with tests for them.
+- **Not built, and why:** splitting one meeting's notes per project and sharing each part (needs new tables and Aman's choice of who sees what); reading Google Meet's own transcripts and attendance (needs a further Google permission that everyone would have to accept); live captions (the Mac can't keep up).

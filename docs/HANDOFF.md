@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 23 Dec 2026 (read §4, first section, and §5). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 24 Dec 2026 (read §4, first section, and §5). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -88,7 +88,17 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.00000000 23 Dec, evening: handwritten notes, sharing by email, export (read first)
+### 4.000000000 24 Dec, night: notetaker and Google Workspace tested end to end (read first)
+
+- **Same branch, `7.3-notes-focus-i18aos`, draft PR 50.** Built and tested on the cloud machine only. Nothing is live, no migration, no new package. Aman's words and Claude's choices: `docs/INSTRUCTIONS.md` §18, `docs/DECISIONS-LOG.md` ("Notetaker and Google Workspace, overnight").
+- **New in meetings:** "Already a task" when sending items (no doubles); a check of the notes against the transcript before they are saved; "Since last time" on a planned meeting; Ask over tasks and decisions, by person and date; notes to a Google Doc. The notes prompt is `meeting-notes-11`.
+- **Look:** meeting list, meeting page, dialogs, recording bar, Drive blocks, Drive picker, Connected apps and the Google parts of Calendar were tidied at 390 and 1440 px. No button or option was removed. The coloured line at the start of a meeting card is gone.
+- **Errors found and fixed:** Google Calendar was read once a day when automatic sign-in is on (`compose.yaml` passes two more settings to `collab`, so the Mac's containers must be recreated, not only restarted); one slow Google answer used up the time of all tries; speech after a pause could shrink to one word; short lead-in words went to the wrong speaker; the attendee search had no focus; the host was counted as "awaiting".
+- **Scoring the notes:** `docs/meetings/EVAL.md`, `scripts/notes-eval.ts`, ten made-up meetings. Decisions are still a little under the bar.
+- **How others do it:** `docs/meetings/COMPETITORS.md`.
+- **Not proven:** anything with a real Google account, a real Claude call or Aman's Mac. The tests used stand-ins for Google and Claude, and the real speech engine with clips.
+
+### 4.00000000 23 Dec, evening: handwritten notes, sharing by email, export
 
 - **Faster transcription, built, not live.** Up to 4 pieces of a recording are transcribed at once (`WHISPER_PARALLEL`, `docs/meetings/ADMIN.md`). In the cloud it took 28% less time with the same accuracy (`docs/meetings/SPEECH-BENCHMARK.md` §12); not timed on the Mac or with Apex. It goes live with the next rebuild of the Mac app (§8), together with the speaker names from the call (`ddbadf5`), which are also not live yet. Aman said yes to both.
 - **Branch `7.3-notes-focus-i18aos`, pushed with a draft PR** (Aman's yes, 23 Dec). It holds all of the Mac's `7.3-notes-focus` and continues it: pull this one on the Mac. Notes are in handwriting by default, with headings and subheadings never in the same font; the same drawing goes into the email. Details: `docs/meetings/NOTES-TEMPLATE.md`, "On the page" to "Exports".
@@ -457,9 +467,9 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ---
 
-## 5. Plan for the next session (from 23 Dec), in this order
+## 5. Plan for the next session (from 24 Dec), in this order
 
-1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 48 with its checks.
+1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 50 with its checks. On the Mac: pull `7.3-notes-focus-i18aos`, rebuild (§8) with the test override `~/.local/share/pbs/test/compose.test.yaml`, then time one real recording and export its notes to a Google Doc.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.
