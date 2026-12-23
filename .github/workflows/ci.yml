@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # its pg_dump is version 16, like the database: a newer one writes dumps that 16 cannot restore
     timeout-minutes: 25
     services:
       postgres:
@@ -59,7 +59,7 @@ jobs:
   # The *.db.test.ts files, one at a time on each part's own database (side by side on one they disturb each other).
   # A file still running after 5 minutes is stopped and named.
   db:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -104,7 +104,7 @@ jobs:
 
   # 7.8 GP-1: the isolation suite, in four parts at once (each on its own database).
   isolation:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -138,7 +138,7 @@ jobs:
 
   # The sweep of rights: every entry point again as someone who lacks exactly one thing (lacks-sweep.db.test.ts).
   lacks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -174,6 +174,6 @@ jobs:
   ci:
     if: always()
     needs: [checks, db, isolation, lacks]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - run: test "${{ needs.checks.result }}" = success && test "${{ needs.db.result }}" = success && test "${{ needs.isolation.result }}" = success && test "${{ needs.lacks.result }}" = success
