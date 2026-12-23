@@ -2,7 +2,7 @@
 
 Source: `docs/spec/7.6.md` (PRD), `docs/spec/7.6-build-plan.md` (plan), `docs/spec/7.6-with-decisions.md`. Marks: **Done**, **Partly**, **Excluded**. Tests use fakes; nothing is checked against real Google or Microsoft. AC-9 was removed from the PRD and has no row.
 
-Status 22 Dec 2026: phases 0 to 13 built on branch `7.6`. A later audit found gaps behind several Done marks; they are fixed on branch `7.9-nwewno` ("Audit fixes" below, uncommitted when written). `src/server/access-audit.db.test.ts` holds them.
+Status 23 Dec 2026: phases 0 to 13 built on branch `7.6`. A later audit found gaps behind several Done marks. The fixes are in the commits after `987dde7` ("Audit fixes" below); `src/server/access-audit.db.test.ts` holds them. Checked by reading the code on 23 Dec; no test was run on this pass.
 
 | ID | PRD item | Mark | Commit / evidence |
 |---|---|---|---|
@@ -13,11 +13,11 @@ Status 22 Dec 2026: phases 0 to 13 built on branch `7.6`. A later audit found ga
 | AC-5 | Rows follow table | Done | Existed; pinned by `547dba6` |
 | AC-6 | Clients see only shared items | Done | Exact shares only for clients: `336263b`, `7288336`, `4530295`, `f4c3d3c` |
 | AC-7 | Client actions | Done | Client actions per share and approve through a view scope: `3db2de9`, `138a4da`, `a528231` |
-| AC-8 | Invite clients, sign in without passwords | Done | "Add client" invite, sign-in link kept: `138a4da` |
-| AC-10 | Table views for clients | Done | Shared views with scope, company rows, field list, export: `a528231`, `a3f9c41` |
+| AC-8 | Invite clients, sign in without passwords | Done | "Add client" invite, sign-in link kept: `138a4da`. Emergency Admin sign-in (the PRD keeps it): `scripts/emergency-admin.ts` (link for 15 minutes, signs in for 2 hours, Audit log line, other admins told), `src/server/emergency.ts` (Audit log when used), red bar on every screen in `src/app/(app)/layout.tsx`. Not checked on a real dedicated install |
+| AC-10 | Table views for clients | Done | Shared views with scope, company rows, field list, export: `a528231`, `a3f9c41`. Code: `src/components/database/ClientViewDialog.tsx` (an empty filter shows "Every row will be visible" and needs a second click, "Share all rows"); `src/server/client-view-actions.ts`; `src/server/client-views.ts`. Not checked in a browser |
 | AC-11 | Internal comments by default | Done | Derived client document, client-visible threads, member comment path refuses clients: `7288336`, `248ddac`, `f4c3d3c` |
 | AC-12 | Public links | Done | 256-bit tokens, identical failure page, no-store and noindex, robots, rate limit, view count: `4287245`, `4448396`. Audit: tables and rows could get a link and the per-address limit was 120; now refused and 60 a minute |
-| AC-13 | View as client | Done | Same resolver and client views, read-only: `bd0f28a` |
+| AC-13 | View as client | Done | Same resolver and client views, read-only: `bd0f28a`. Code: `src/server/preview-as-client.ts` (`previewTargets` lists clients with the page, any client with an account, and client companies; "A client with nothing else shared" is a made-up client with no company, line 63); `src/components/share/ViewAsClient.tsx`. Not checked in a browser |
 | AC-14 | Client home | Done | Client shell, "This page isn't available" for unshared links: `7288336`, `4448396` |
 | AC-15 | Instant removal | Done | Sockets closed, Google revoked, 60 s recheck, Origin check, nightly sweep: `28f4035`, `4530295` |
 | AC-16 | Visibility banner | Done | Audience summary and banner, shown to members only, also in the 7.5 move and upload dialogs: `fba9b8f`, `d814167`, `bb48af1` |

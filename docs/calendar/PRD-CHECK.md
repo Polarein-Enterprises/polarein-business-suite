@@ -1,6 +1,6 @@
 # Calendar: PRD check (7.4, CA-1 to CA-14)
 
-Source: `docs/spec/7.4.md` (PRD), `docs/spec/7.4-build-plan.md` (plan), `docs/spec/7.4-decisions.md` (owner's answers, 21 Dec 2026). Checked against the code on branch `claude/hardening-7.3-7.4` at commit `c9bd347`, 21 Dec 2026.
+Source: `docs/spec/7.4.md` (PRD), `docs/spec/7.4-build-plan.md` (plan), `docs/spec/7.4-decisions.md` (owner's answers, 21 Dec 2026). Checked against the code on branch `claude/hardening-7.3-7.4` at commit `c9bd347`, 21 Dec 2026. Re-read 23 Dec 2026: every named source file exists; the CA-6 path was corrected. No behaviour was re-tested.
 
 Marks: **Done** (built, with tests against fakes or a browser check), **Partly** (built with a named gap), **Not built**.
 
@@ -18,7 +18,7 @@ Marks: **Done** (built, with tests against fakes or a browser check), **Partly**
 | CA-3 | Open a row, drag or resize it, Undo, CONFLICT, Change date | Done | `move-row.ts`, `RowDrawer.tsx`, `useRowDrag.ts`, `move.ts`; tests `move.test.ts`, `move-row.db.test.ts`. The Calendar page's table items drag through `useRowDrag` and share one Undo toast (`05c0f01`). The in-table view drags through the shared grid (`d869527`). |
 | CA-4 | Edit Google events: create, change, delete, guests, Meet, Find a time, repeat, working hours | Done | `events.ts`, `freebusy.ts`, `EventDialog.tsx`, `GuestsBox.tsx`, `WorkingHours.tsx`; tests `events.db.test.ts`, `slots.test.ts`, `repeat.test.ts`, `event-body.test.ts`. Always `sendUpdates=none`. Mail from the organiser's Gmail needs `gmail.send`, still open. "This and following" is not offered (PRD). |
 | CA-5 | Push table dates to a shared Google calendar (Admin only) | Done | `push.ts`, `push-calendars.ts`, `PushDialog.tsx`, `PushStatus.tsx`, `CalendarSettings.tsx`; test `push.db.test.ts`. Shared with `sendNotifications=false`. The push worker was not run in the QA pass. |
-| CA-6 | One-way push only: all-day, ranges, Google edits overwritten | Done | `push-payload.ts` with `push-payload.test.ts`; nightly check in `server/calendar-push.ts`, tested in `push.db.test.ts`. |
+| CA-6 | One-way push only: all-day, ranges, Google edits overwritten | Done | `push-payload.ts` with `push-payload.test.ts`; nightly check in `src/server/calendar/push.ts` (section "nightly check"), tested in `src/server/calendar/push.db.test.ts`. |
 | CA-7 | Sync within 5 minutes, both ways | Done against fakes | Inbound `latency.db.test.ts`; outbound `push-latency.db.test.ts`, with a fake clock, webhook off and on, and after a restart. Not timed against real Google. |
 | CA-8 | Saved view as a source | Done | `sources.ts`, `rows.ts`, "Use a saved view" tab in `AddSourceDialog.tsx`; test `sources.db.test.ts`. |
 | CA-9 | Choose which Google calendars to show | Done | `shown.ts`, `GoogleCalendarList.tsx`; test `shown.db.test.ts`. 25-calendar limit. |

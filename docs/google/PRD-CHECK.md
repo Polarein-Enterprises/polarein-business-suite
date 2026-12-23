@@ -2,7 +2,7 @@
 
 Source: `docs/spec/7.5.md` (PRD), `docs/spec/7.5-build-plan.md` (plan), `docs/spec/7.5-with-decisions.md`. Marks: **Done**, **Partly**, **Not built**, **Excluded**. Nothing is checked against real Google; tests and sandboxes use fakes.
 
-Status 22 Dec 2026: phases 1 to 11 built and reviewed; review fixes in progress; nothing checked in a browser or against real Google yet.
+Status 23 Dec 2026: phases 1 to 11 built and reviewed. Review fixes (`55155a7`, `6178cbc`), browser QA on phone and desktop (`8353527`) and the audit (`fae60de`) are done. Everything is tested with fake Google only. Live Google checks and a real phone check are still open.
 
 | ID | PRD item | Mark | Commit / evidence |
 |---|---|---|---|
@@ -13,12 +13,12 @@ Status 22 Dec 2026: phases 1 to 11 built and reviewed; review fixes in progress;
 | GW-5 | Drive folder per teamspace | Done | Phase 7: `8541bf1` |
 | GW-6 | Link Drive files on pages | Done | Phase 4 and integration A/B: `a74f946`, `b7824d6`, `1a1678d`, `2d9d72e`. Not browser-checked |
 | GW-7 | Drive files you can't open | Done | Phase 4 and integration A: per-viewer cards (name only unless Google allows), Request access with an Inbox notice, Check again; `a74f946`, `b7824d6`, `1a1678d`; `drive-links.db.test` 7/7 |
-| GW-8 | Live Drive folder on a page | Done | Phases 6 and 9 and integration B: `5f99488`, `07a3065`, `2d9d72e` |
-| GW-9 | Docs, Sheets, Slides previews | Done | Phase 5: `47e6bec` |
+| GW-8 | Live Drive folder on a page | Done | Phases 6 and 9 and integration B: `5f99488`, `07a3065`, `2d9d72e`. "Show toolbar" toggle in the block menu: `src/components/editor/menus.tsx` (DriveItems), saved as `show_toolbar` on the block, read in `src/components/editor/blocks/driveFolder.tsx`. Not checked against real Google |
+| GW-9 | Docs, Sheets, Slides previews | Done | Phase 5: `47e6bec`. "Show previews as pictures" is a per-viewer browser setting: `src/components/drive/pictures.ts`, toggle in the block menu (`menus.tsx`) and on the card (`DriveCards.tsx`). Not checked against real Google |
 | GW-10 | Picker loads in 2 seconds | Done | Phase 3: `e3862d5`, 60 s listing cache. `scripts/perf-drive.ts` (22 Dec, fake Drive, 5,000 items, 300 ms per Google call, 30 runs, cache bypassed): picker open p95 685 ms, folder block p95 376 ms, Show more p95 745 ms; target 2,000 ms, pass. No timing against real Google |
 | GW-11 | Create Google files from the app | Done | Phase 9 and integration B: `07a3065`, `2d9d72e` |
 | GW-12 | Drive media on pages | Done | Phase 5: `47e6bec` |
-| GW-13 | Move files to or from Drive | Done | Phase 10: `2a1974f`; integration A: `1a1678d`; dialogs, client confirmation on the server, large files, images: `00b6af2`; no second Drive copy, blocks switched on the server: `f8079e5`. `drive-moves.db.test` 16/16 |
+| GW-13 | Move files to or from Drive | Done | Phase 10: `2a1974f`; integration A: `1a1678d`; dialogs, client confirmation on the server, large files, images: `00b6af2`; no second Drive copy, blocks switched on the server: `f8079e5`; audit: `fae60de`. Worker in `src/server/google/drive-moves.ts`; dialog with clients tick box in `src/components/drive/FileMoveMenu.tsx`. `drive-moves.db.test` 16/16 (fake Google). Not checked against real Google |
 | GW-14 | Partial Google access still works | Done | Greyed Save to Drive and `/google` items, and the "Allow saving to Drive" links: `e3862d5`, `b2a730a`, `07a3065`, `2d9d72e` |
 | GW-15 | Gmail threads linked to pages | Excluded | Later; design only, not in v1 |
 
