@@ -93,7 +93,7 @@ why("src/server/views.ts", "brokenCounter loadRows queryView", "rows and columns
 why("src/server/form-actions.ts", "loadPublicForm", "the form's own questions, chosen by someone with full access for whoever answers; no row values");
 why("src/server/form-submit.ts", "submitForm", "takes answers to the form's own questions; no row value goes back");
 why("src/server/meetings/tasks.ts", "taskTableOf", "the table's title and column ids, for someone who can open it");
-why("src/server/meetings/tasks.ts", "setTaskTable createTasksTable confirmActionItems acceptSuggestion", "writes the task table and answers with row ids");
+why("src/server/meetings/tasks.ts", "setTaskTable createTasksTable acceptSuggestion", "writes the task table and answers with row ids");
 why("src/server/relation-actions.ts", "enableSubItems enableDependencies", "creates the relation pair, or returns the id of the one already there; no value is read");
 
 const files = (dir: string): string[] =>

@@ -13,6 +13,7 @@ import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/note
 import { enhanceRetryDelay } from "../../lib/meetings/enhance";
 import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts, markUntraced, UNCLEAR_BELOW } from "../../lib/meetings/prompt";
 import { mergeNotes, splitParts, withRetries } from "../../lib/meetings/parts";
+import { changeCounts, verifyNotes } from "../../lib/meetings/verify";
 import { notesBlocks, notesLanguage } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
 import type { Prop } from "../../lib/props/types";
@@ -24,7 +25,7 @@ import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
 import { hiddenPropIds } from "../hidden-props";
 import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
 import { cleanTranscript } from "./cleanup";
-import { factsOf, insertRow, writeBody } from "./tasks";
+import { factsOf, insertRow, sameTask, writeBody } from "./tasks";
 import { autoFieldMap } from "../../lib/meetings/routing";
 
 const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
@@ -211,7 +212,10 @@ export async function runSummary(summaryId: string, attempt: number, now: () => 
       );
     }
     const merged = mergeNotes(results.map((r) => r.parsed));
-    const parsed = ctx.segs.length && !ctx.noteTexts.some((n) => n.text?.trim()) ? markUntraced(merged) : merged;
+    // Owners, deadlines and figures the transcript and typed notes don't carry are taken out or marked (no AI; src/lib/meetings/verify.ts).
+    const checked = verifyNotes(merged, { segments: ctx.promptSegs, noteTexts: ctx.noteTexts, attendees: ctx.attendees.map((a) => a.displayName), heldAt: ctx.facts.heldAt, timeZone: ctx.facts.timeZone });
+    if (checked.changes.length) console.info("[meetings] notes check:", JSON.stringify(changeCounts(checked.changes))); // counts only, never content
+    const parsed = ctx.segs.length && !ctx.noteTexts.some((n) => n.text?.trim()) ? markUntraced(checked.notes) : checked.notes;
     const usage: ClaudeUsage = { input_tokens: results.reduce((n, r) => n + (r.usage.input_tokens ?? 0), 0), output_tokens: results.reduce((n, r) => n + (r.usage.output_tokens ?? 0), 0), cache_read_input_tokens: results.reduce((n, r) => n + (r.usage.cache_read_input_tokens ?? 0), 0) };
     await saveSummary(s, ctx, parsed, usage);
     await writeNotesPage(s.meetingId, ctx, parsed);
@@ -698,9 +702,12 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
         const [owner] = item.ownerUserId ? await tx.select().from(users).where(and(eq(users.id, item.ownerUserId), eq(users.workspaceId, user.workspaceId))) : [];
         if (item.ownerUserId && !(owner?.active && owner.role !== "guest" && (await pageLevel(owner, target.tableId))?.level))
           throw new MeetingError("VALIDATION", `${owner?.name ?? "That person"} can't open ${target.name}. Change who it is for, or pick another table.`);
-        const row = await insertRow(tx, { item, table: dest, tableRow, props, creatorId: user.id, assignee: owner ?? null, meeting });
+        // The very same task (title and assignee) is already there: the item goes to it, no second row.
+        const same = await sameTask(tx, user, dest, props, item);
+        const row = same ? { rowId: same.rowId } : await insertRow(tx, { item, table: dest, tableRow, props, creatorId: user.id, assignee: owner ?? null, meeting });
         await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.rowId, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
-        return { rowId: row.rowId, item, fresh: true };
+        // A locked row's body is read-only for the app's own actions too.
+        return { rowId: row.rowId, item, fresh: !same?.locked };
       });
       if (out.fresh && out.rowId) await writeBody(out.rowId, out.item, meeting, a.scope.transcript);
       results.push({ itemId, ok: true, rowId: out.rowId });

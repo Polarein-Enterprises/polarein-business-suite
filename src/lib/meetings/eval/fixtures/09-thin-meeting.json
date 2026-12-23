@@ -1,0 +1,66 @@
+{
+  "id": "09-thin-meeting",
+  "about": "The client never joins: small talk, no task, no decision.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Orchid Lane weekly call",
+  "heldAt": "2026-12-18T09:30:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": null,
+  "context": "Orchid Lane Hotels",
+  "attendees": [
+    "Gauri Nair",
+    "Nikhil Arora",
+    "Dhruv Saxena"
+  ],
+  "notes": [],
+  "transcript": [
+    "Gauri: Hello? Can you hear me?",
+    "Nikhil: Yeah, loud and clear.",
+    "Dhruv: Hi, hi. Is the client here yet?",
+    "Gauri: Not yet. They said three o'clock.",
+    "Nikhil: It's five past. Let's give them a few minutes.",
+    "Dhruv: Sure. Um, how was the weekend?",
+    "Gauri: Good, good. I went to my cousin's wedding in Nashik.",
+    "Nikhil: Oh nice. Long drive?",
+    "Gauri: Four hours. The food was great though.",
+    "Dhruv: Ha, that's what matters.",
+    "Nikhil: Did anyone watch the match yesterday?",
+    "Dhruv: I did, uh, what a finish. Last over.",
+    "Gauri: I slept through it, honestly.",
+    "Nikhil: Ha ha.",
+    "Dhruv: Okay, it's ten past. Still nobody.",
+    "Gauri: Let me check my mail. Um, no, nothing from them.",
+    "Nikhil: Their office had some audit this week, maybe that's why.",
+    "Dhruv: Maybe.",
+    "Gauri: I don't have anything new on the Orchid Lane side anyway, we're waiting for their content.",
+    "Nikhil: Same, nothing from me.",
+    "Dhruv: Should we, like, try calling them?",
+    "Gauri: I tried once before this, no answer.",
+    "Nikhil: Hmm. Maybe we should think about moving these calls to mornings some day.",
+    "Dhruv: Maybe, yeah. Let's see.",
+    "Gauri: Okay, it's quarter past. I think we just drop.",
+    "Nikhil: Yeah. They'll write to us I guess.",
+    "Dhruv: Okay, bye then.",
+    "Gauri: Bye."
+  ],
+  "gold": {
+    "action_items": [],
+    "decisions": [],
+    "forbidden": [
+      {
+        "text": "Move the weekly calls to mornings",
+        "refs": [
+          "t23"
+        ],
+        "why": "A passing thought."
+      },
+      {
+        "text": "Call the client",
+        "refs": [
+          "t21"
+        ],
+        "why": "Already tried, nobody took it on."
+      }
+    ]
+  }
+}

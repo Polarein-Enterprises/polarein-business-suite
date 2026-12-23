@@ -7,7 +7,7 @@ Every meeting's notes follow this, in this order (Aman, 23 Dec 2026). The instru
 | Summary | Where things stand and what happens next, as facts | 1 to 3 sentences, 50 words |
 | Key points | The result in bold (3 to 9 words), then one sentence with the why, the number or the date | 1 or 2 under 10 minutes, 2 to 4 up to half an hour, 3 to 6 beyond |
 | Action items | Every task someone took on, once: a verb and the exact thing, owner, date as said; under it, quieter, what the owner needs to know | All |
-| Decisions | What was agreed, with the reason; "Tentative:" when it isn't settled | All |
+| Decisions | What was chosen or changed in this meeting, with the reason; "Tentative:" when it is only for now. Not: terms settled earlier, facts, refused ideas, matters left for later | All; often none |
 | Open questions | Still unanswered at the end, and what each depends on | All |
 | Discussion | An outline: a heading per subject that states the outcome, points of up to 18 words, details as sub-points (at most 5) | About 0.7 points a minute when dense, fewer when thin |
 
@@ -22,6 +22,18 @@ A part with nothing in it is left out. Each point links to its moment in the tra
 | One participant felt the new vendor is risky. | Concern: the new vendor has never printed at this size. |
 
 **Who said it.** Only real names appear: from an attendee's own channel, a voice profile, "Who is this?", or when the words make it certain. "Speaker 7" never appears; the point is written without a speaker, and a task nobody named took has no owner. The code removes a label that slips through.
+
+**The check.** Before the notes are saved, a fixed check (`verifyNotes` in `src/lib/meetings/verify.ts`, no AI) compares the model's answer with the transcript and the typed notes. It only removes or marks; when it is not sure, it leaves the answer alone.
+
+| What | The check does |
+|---|---|
+| A deadline | Works the date out again from the spoken words ("Friday", "kal tak", "शुक्रवार तक", "25 December", "in 3 days", "month end") and the meeting's own day in the organisation's time zone. A different date from the model is replaced. Words with two readings ("next Friday", "Friday" said on a Friday, "next week") keep the model's date. So does every phrase the check reads only in part: a range ("in 3-4 days", "do teen din mein", "15-20 tarikh"), a part of a month ("1st week of February", "end of January", "mid Jan"), "10/1" (10 January or 1 October), and a day with a number, month or "week" left beside it. A time of day is no date: "5-6 pm" is ignored and "Friday 5pm" is Friday. |
+| A date with nothing behind it | Dropped when the task has no spoken deadline and the lines it cites, and the typed notes, hold no word of time (a month, "after two days", "Q1" and "a couple of days" are words of time). A date before the meeting's day is dropped unless the words point back ("was due on Dec 20"). |
+| A spoken deadline nobody spoke | Words and date are both dropped when the day's word is nowhere in the transcript or notes and no cited line means the same day. Kept when the words are in one script and the talk mostly in the other, or the words are only a number and the lines speak of time. |
+| An owner | Must be an attendee, a named speaker, or a name in the transcript or notes; close spellings (Kashif, Kasif) and the same name in Devanagari count (Krishna and कृष्ण, Sunny and सनी; a name of one consonant, like Isha, cannot be compared across scripts and stays). Otherwise the task has no owner. "Everyone" stays. |
+| A figure | Money, a percentage, lakh or crore, a clock time, or a number of three digits or more (no year) that is nowhere in the transcript or notes gets " (check the figure)" at the end of its line, once. "1,50,000", "1.5 lakh", "dedh lakh", "one and a half lakh" and "150k" are the same number; Hindi number words up to 99 are read in both scripts, and "98765 43210" is one number. When the talk has a word the check cannot read straight before "percent" or before "lakh", "thousand" and the like, percentages, or numbers of that size and more, are not marked. Estimates ("~", "about") and small counts are not checked, so a figure the notes worked out themselves (a difference, a total) can be marked though it is right. |
+
+It does not judge the wording, whether a task was really taken on, or which line is cited; the log holds only how many changes of each kind were made. "(unverified)" on a task or decision with no cited line is separate and unchanged. How the notes are scored against reference answers: `docs/meetings/EVAL.md`.
 
 **Left out.** Greetings, small talk, sound checks, repeats, side talk that isn't about the work, and remarks on the recording ("the audio is unclear"). A video played in the room is one topic, not a participant.
 

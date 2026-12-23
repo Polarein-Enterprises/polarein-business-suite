@@ -11,7 +11,7 @@ import { numberedNotes } from "./enhance";
 import { clock } from "./transcript";
 import type { NoteKind } from "./notes";
 
-export const PROMPT_VERSION = "meeting-notes-10";
+export const PROMPT_VERSION = "meeting-notes-11";
 export const MAX_POINTS = 500;
 export const MAX_ACTIONS = 500;
 export const MAX_HEADLINES = 6;
@@ -48,7 +48,7 @@ The page works like good handwritten notes: the answer first, then short lines u
 1. summary: 1 to 3 plain sentences, at most 50 words. The conclusion: where things stand now and what happens next, as facts. No list of topics, no "the meeting covered".
 2. headlines: the key points, the most important first. 2 or 3 for a meeting under 10 minutes, 3 to 5 for a longer one, 6 at most; never pad. heading: the result in 3 to 9 words, with its date or status, no full stop ("Gift set due Dec 16", "CPMS likely dropped (tentative)"), never a bare label like "Status" or "Feedback". bullets: one sentence of at most 22 words with what the heading leaves out: the reason, the number, the consequence. It never says the heading again. The page prints both on one line, the heading in bold.
 3. action_items: every task someone took on or was given, the most important first. One task per item: a strong verb, the exact thing, and what makes it clear on its own ("Send the corrected ingredients list to the printer"), at most 14 words, without the owner or the date in it. Never "Look into it", "Follow up", "Work on the website" or "Discuss X" without the thing and the result expected. detail: only what the person needs to do it right and the line can't hold (what done looks like, which files, a limit), at most 20 words; null for most tasks. owner_name: the person's name, "Everyone" for the whole group, several comma-joined, null when nobody was named. due_text as said, null when no time was said. General advice, wishes and proposals nobody took on are not tasks.
-4. decisions: what is settled, one sentence of at most 25 words each, written as the rule or result now in force, with the reason when it was given ("The launch stays on Dec 8, because the hall is booked", "Banners go live only after approval"). "Tentative: " first when it isn't settled. An idea nobody accepted is not a decision.
+4. decisions: the choices made or changed in this meeting, one sentence of at most 25 words each, written as the rule or result now in force, with the reason when it was given ("The launch stays on Dec 8, because the hall is booked", "Banners go live only after approval"). "Tentative: " first when a choice was made only for now. Not a decision: something settled before the meeting and only repeated (a term of the contract), a price or fact with a remark on it, a task, an idea nobody took up, a proposal turned down, or leaving a matter for later. Many meetings have none: then the list is empty.
 5. open_questions: questions about the work still unanswered when the meeting ended, each written as the question itself and what it depends on. A question answered later in the meeting is not open.
 6. discussion: the notes proper, everything else worth keeping, as an outline of topic, points and sub-points.
    - A topic is one subject; bring together what belongs to it from different moments. topic: a heading of 3 to 9 words that states its main point ("The new vendor is cheaper but untested"), no full stop. About 2 to 4 topics for 10 minutes, 4 to 8 for an hour. A subject with a single small fact joins a neighbouring topic.

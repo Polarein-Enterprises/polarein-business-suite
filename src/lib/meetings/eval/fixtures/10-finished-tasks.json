@@ -1,0 +1,110 @@
+{
+  "id": "10-finished-tasks",
+  "about": "A checklist where most things are already done: finished work is no task.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Tidewater handover checklist",
+  "heldAt": "2026-12-21T05:30:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": null,
+  "context": "Tidewater Cycles",
+  "attendees": [
+    "Farhan Qazi",
+    "Lavanya Iyer",
+    "Nikhil Arora"
+  ],
+  "notes": [],
+  "transcript": [
+    "Farhan: Okay, Tidewater handover checklist. Let's go line by line, chalo.",
+    "Lavanya: First one, the contract renewal.",
+    "Farhan: That's done. I signed it and sent it back last Thursday.",
+    "Lavanya: Okay, ticking that. Second, the app store listing.",
+    "Nikhil: Done as well. I uploaded the final build and the screenshots yesterday, it's in review with Apple now.",
+    "Farhan: Nice. How long does review take?",
+    "Nikhil: Usually two days, kabhi kabhi more.",
+    "Lavanya: Third, the user manual.",
+    "Lavanya: That one is not done. I have the English version, the Hindi one is pending.",
+    "Farhan: Kab tak ho jayega?",
+    "Lavanya: I'll finish the Hindi user manual by Wednesday.",
+    "Farhan: Okay. Fourth?",
+    "Lavanya: Training for their service staff.",
+    "Nikhil: We did the first session on the 18th, it went fine, twelve people came.",
+    "Farhan: And the second session?",
+    "Nikhil: Second session is not scheduled yet. I'll schedule the second training session with their manager, uh, I'll do it tomorrow.",
+    "Farhan: Good. Fifth, the server bill, who pays from January?",
+    "Lavanya: Client pays directly from January, that was agreed in the contract already.",
+    "Farhan: Right, right. So nothing to do there.",
+    "Lavanya: Sixth, the source code handover.",
+    "Nikhil: I already gave them access to the repository last week.",
+    "Farhan: Then, uh, last thing, the feedback form.",
+    "Lavanya: Oh, that we forgot. Nobody made it.",
+    "Farhan: Okay, I'll make the feedback form myself, simple Google form, no deadline on that.",
+    "Lavanya: Okay.",
+    "Farhan: Great, so three things open, rest all done. Thanks.",
+    "Nikhil: Thanks."
+  ],
+  "gold": {
+    "action_items": [
+      {
+        "text": "Finish the Hindi user manual",
+        "owner": "Lavanya",
+        "due_text": "Wednesday",
+        "due_date": "2026-12-23",
+        "project": "Tidewater",
+        "refs": [
+          "t11"
+        ]
+      },
+      {
+        "text": "Schedule the second training session with the client's manager",
+        "owner": "Nikhil",
+        "due_text": "tomorrow",
+        "due_date": "2026-12-22",
+        "project": "Tidewater",
+        "refs": [
+          "t16"
+        ]
+      },
+      {
+        "text": "Make the feedback form",
+        "owner": "Farhan",
+        "due_text": null,
+        "due_date": null,
+        "project": "Tidewater",
+        "refs": [
+          "t24"
+        ]
+      }
+    ],
+    "decisions": [],
+    "forbidden": [
+      {
+        "text": "Sign and send back the contract renewal",
+        "refs": [
+          "t3"
+        ],
+        "why": "Done last Thursday."
+      },
+      {
+        "text": "Upload the final build and screenshots to the app store",
+        "refs": [
+          "t5"
+        ],
+        "why": "Done yesterday."
+      },
+      {
+        "text": "Run the first training session",
+        "refs": [
+          "t14"
+        ],
+        "why": "Held on the 18th."
+      },
+      {
+        "text": "Give the client access to the repository",
+        "refs": [
+          "t21"
+        ],
+        "why": "Done last week."
+      }
+    ]
+  }
+}

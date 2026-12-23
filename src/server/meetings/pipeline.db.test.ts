@@ -23,6 +23,7 @@ process.env.PBS_STT_POLL_MS = "100";
 
 // What each part does in the running test: flipped to make one step fail.
 const down = { engine: false, voices: false, cleanup: false, notes: false };
+let invent = false; // the notes answer carries an owner and dates nobody said
 let hold: Promise<void> | null = null; // the engine answers only once this resolves
 const asked = { engine: [] as string[], cleanup: 0, notes: [] as string[] };
 
@@ -66,6 +67,13 @@ const ai = createServer((req, res) => {
     } else {
       const refs = [...String(j.system.at(-1).text).matchAll(/\[(t\d+)\]/g)].map((m) => m[1]);
       input = { title: "ZZ notes", headlines: [{ heading: "File", bullets: [{ text: "File goes on Friday", segment_ids: refs.slice(0, 1) }] }], decisions: [{ text: "Do not pay", segment_ids: refs.slice(1, 2) }, { text: "Invented", segment_ids: [] }], action_items: [], discussion: [] };
+      if (invent)
+        Object.assign(input, {
+          action_items: [
+            { text: "Send the file", owner_name: "Zubeida", due_text: "Friday", due_date: "2020-01-01", segment_ids: refs.slice(0, 1) },
+            { text: "Refuse the payment", owner_name: "Kasif", due_text: null, due_date: "2031-03-03", segment_ids: refs.slice(1, 2) },
+          ],
+        });
     }
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: tool, input }], usage: { input_tokens: 10, output_tokens: 5 } }));
   });
@@ -165,6 +173,27 @@ test("stop, transcribe, filter, speakers, clean, notes, audio deleted", { skip, 
   const [s] = await notes(m.id);
   assert.deepEqual(s.decisions.map((d) => d.text), ["Do not pay", "Invented (unverified)"]);
   assert.match(asked.engine[0], /name="hotwords"[\s\S]*ZZ Kasif/);
+});
+
+test("an owner and dates the answer invents are not saved", { skip, timeout: 120_000 }, async () => {
+  invent = true;
+  const m = await run("ZZ pipeline invented").finally(() => (invent = false));
+  assert.equal((await meeting(m.id)).summaryStatus, "ready");
+  const items = await x.db.select().from(x.schema.meetingActionItems).where(eq(x.schema.meetingActionItems.meetingId, m.id)).orderBy(sql`${x.schema.meetingActionItems.position} collate "C"`);
+  assert.deepEqual(items.map((i) => i.text), ["Send the file", "Refuse the payment"]);
+  const [send, refuse] = items;
+  // Nobody called Zubeida spoke, attends or is named: no owner. "Friday" was said, so the words stay and the day is counted again.
+  assert.equal(send.ownerName, null);
+  assert.equal(send.ownerUserId, null);
+  assert.equal(send.dueText, "Friday");
+  const { meetingDay, resolveDue } = await import("../../lib/meetings/verify");
+  const { workspaceMeta } = await import("./core");
+  const day = meetingDay((await meeting(m.id)).heldAt, (await workspaceMeta(ws.id)).timeZone);
+  // On a Friday "Friday" has two readings, so nothing is worked out; the answer's date from 2020 still goes.
+  assert.equal(send.dueDate, resolveDue("Friday", day)!.best);
+  // Kasif is named in the transcript; the date rests on no spoken word in the cited line.
+  assert.equal(refuse.ownerName, "Kasif");
+  assert.equal(refuse.dueDate, null);
 });
 
 test("the engine fails: the audio is kept and Try again finishes the job", { skip, timeout: 120_000 }, async () => {

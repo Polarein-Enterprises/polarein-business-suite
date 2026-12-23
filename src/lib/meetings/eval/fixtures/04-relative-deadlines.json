@@ -1,0 +1,121 @@
+{
+  "id": "04-relative-deadlines",
+  "about": "Every deadline is relative to the meeting's day (Wednesday 23 Dec 2026), across a holiday and the year's end.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Orchid Lane rebrand dates",
+  "heldAt": "2026-12-23T05:30:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": null,
+  "context": "Orchid Lane Hotels",
+  "attendees": [
+    "Meenal Joshi",
+    "Dhruv Saxena",
+    "Lavanya Iyer",
+    "Nikhil Arora"
+  ],
+  "notes": [],
+  "transcript": [
+    "Meenal: Okay, um, Orchid Lane rebrand, let's just lock the dates today because the holidays are coming.",
+    "Dhruv: Yeah, half the client team is off from tomorrow.",
+    "Meenal: Right. So, the logo files first. Lavanya?",
+    "Lavanya: The final logo files are ready, I just need to package them. I'll send the logo pack to the client by today evening.",
+    "Meenal: Good. And the brand guidelines document?",
+    "Lavanya: That's, uh, bigger. I can finish the brand guidelines by the day after tomorrow.",
+    "Meenal: Day after tomorrow is the 25th, it's a holiday, are you sure?",
+    "Lavanya: Yeah, I'm working that day anyway, it's fine.",
+    "Meenal: Okay. Dhruv, the website colours?",
+    "Dhruv: So I already have the draft palette. I will update the website colours in three days, uh, three days from today.",
+    "Meenal: Fine. Nikhil, signage?",
+    "Nikhil: Signage vendor needs the artwork. I'll send the signage artwork to the vendor on Monday next week.",
+    "Meenal: Not earlier?",
+    "Nikhil: They're closed till Monday anyway.",
+    "Meenal: Okay. And the invoice, um, the second milestone invoice.",
+    "Dhruv: Accounts said it has to go out before the month closes.",
+    "Meenal: Then I will raise the second milestone invoice by the end of the month.",
+    "Lavanya: And the client presentation?",
+    "Meenal: The client is back on the 4th of January. So the presentation, uh, Lavanya, you prepare the rebrand presentation by the 5th.",
+    "Lavanya: By the 5th, okay.",
+    "Dhruv: Is that the 5th of January?",
+    "Meenal: Yes, yes, January.",
+    "Nikhil: One question, do we print the stationery samples before the presentation?",
+    "Meenal: Hmm, I don't know yet, depends on the budget. Let's keep that open.",
+    "Nikhil: Okay.",
+    "Meenal: Great, that's all, happy holidays everyone.",
+    "Dhruv: Happy holidays."
+  ],
+  "gold": {
+    "action_items": [
+      {
+        "text": "Send the logo pack to the client",
+        "owner": "Lavanya",
+        "due_text": "today evening",
+        "due_date": "2026-12-23",
+        "project": "Orchid Lane",
+        "refs": [
+          "t4"
+        ]
+      },
+      {
+        "text": "Finish the brand guidelines document",
+        "owner": "Lavanya",
+        "due_text": "day after tomorrow",
+        "due_date": "2026-12-25",
+        "project": "Orchid Lane",
+        "refs": [
+          "t6"
+        ]
+      },
+      {
+        "text": "Update the website colours",
+        "owner": "Dhruv",
+        "due_text": "in three days",
+        "due_date": "2026-12-26",
+        "project": "Orchid Lane",
+        "refs": [
+          "t10"
+        ]
+      },
+      {
+        "text": "Send the signage artwork to the vendor",
+        "owner": "Nikhil",
+        "due_text": "Monday next week",
+        "due_date": "2026-12-28",
+        "project": "Orchid Lane",
+        "refs": [
+          "t12"
+        ]
+      },
+      {
+        "text": "Raise the second milestone invoice",
+        "owner": "Meenal",
+        "due_text": "end of the month",
+        "due_date": "2026-12-31",
+        "project": "Orchid Lane",
+        "refs": [
+          "t17"
+        ]
+      },
+      {
+        "text": "Prepare the rebrand presentation",
+        "owner": "Lavanya",
+        "due_text": "the 5th",
+        "due_date": "2027-01-05",
+        "project": "Orchid Lane",
+        "refs": [
+          "t19",
+          "t20"
+        ]
+      }
+    ],
+    "decisions": [],
+    "forbidden": [
+      {
+        "text": "Print the stationery samples before the presentation",
+        "refs": [
+          "t23"
+        ],
+        "why": "An open question, not a task."
+      }
+    ]
+  }
+}

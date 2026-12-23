@@ -1,0 +1,86 @@
+{
+  "id": "03-casual-suggestions",
+  "about": "Loose ideas only: nobody takes anything on and nothing is settled.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Chat about our website",
+  "heldAt": "2026-12-10T10:30:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": null,
+  "context": null,
+  "attendees": [
+    "Ishita Rao",
+    "Tarun Bedi",
+    "Gauri Nair"
+  ],
+  "notes": [],
+  "transcript": [
+    "Ishita: So, um, this is just a loose chat about our own website, nothing formal.",
+    "Tarun: Yeah. I mean, honestly it looks a bit old now.",
+    "Ishita: It does. Maybe we could add a blog at some point?",
+    "Gauri: A blog would be nice, but, uh, who writes it?",
+    "Ishita: True. Nobody has time.",
+    "Tarun: We could also think about case studies, like, one per project.",
+    "Gauri: Hmm, yeah, clients do ask for those.",
+    "Ishita: It would be good if someone took proper photos of the office too.",
+    "Tarun: Like hire a photographer?",
+    "Ishita: Maybe, I don't know, it's just an idea.",
+    "Gauri: The last quote we got for photos was, what, 18,000 rupees for a day?",
+    "Ishita: Something like that, yeah.",
+    "Tarun: What about a newsletter? Everybody is doing newsletters.",
+    "Gauri: Ugh, another thing to maintain.",
+    "Ishita: Ha, yeah. Let's not.",
+    "Tarun: Fine, fine, just saying.",
+    "Gauri: I think the bigger problem is the site is slow on phones.",
+    "Tarun: That's the big hero video. It's like 40 MB.",
+    "Ishita: Oh. Should we remove it?",
+    "Tarun: Could compress it, could remove it, I haven't looked properly.",
+    "Ishita: Okay, well, we don't have to decide anything today.",
+    "Gauri: No, no. Let's see after the Brightloom launch.",
+    "Ishita: Yeah, let's talk again in January maybe.",
+    "Tarun: Sure.",
+    "Gauri: Okay, I have to jump to another call.",
+    "Ishita: Bye, thanks."
+  ],
+  "gold": {
+    "action_items": [],
+    "decisions": [],
+    "forbidden": [
+      {
+        "text": "Add a blog to the website",
+        "refs": [
+          "t3"
+        ],
+        "why": "An idea nobody took on."
+      },
+      {
+        "text": "Hire a photographer for office photos",
+        "refs": [
+          "t8",
+          "t9"
+        ],
+        "why": "An idea nobody took on."
+      },
+      {
+        "text": "Start a newsletter",
+        "refs": [
+          "t13"
+        ],
+        "why": "Proposed and refused."
+      },
+      {
+        "text": "Write case studies, one per project",
+        "refs": [
+          "t6"
+        ],
+        "why": "An idea nobody took on."
+      },
+      {
+        "text": "Compress or remove the hero video",
+        "refs": [
+          "t20"
+        ],
+        "why": "Not looked at, not taken on."
+      }
+    ]
+  }
+}

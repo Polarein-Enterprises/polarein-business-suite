@@ -1,0 +1,106 @@
+{
+  "id": "06-unnamed-speakers",
+  "about": "Voices are only numbered. One is called by name and answers; the others stay nobody.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Tidewater feedback round",
+  "heldAt": "2026-12-15T08:30:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": null,
+  "context": "Tidewater Cycles",
+  "attendees": [
+    "Meenal Joshi",
+    "Nikhil Arora",
+    "Shalini Verghese (outside the firm)"
+  ],
+  "notes": [],
+  "transcript": [
+    "Speaker 1: Okay, recording is on. So this is about the Tidewater service app, the feedback round.",
+    "Speaker 2: Yeah. Um, we got the feedback sheet from their side on Friday.",
+    "Speaker 3: Yes, I sent that. There are, I think, fourteen points in it.",
+    "Speaker 1: Fourteen, okay. Which ones are big?",
+    "Speaker 3: The big one is the login. Our service staff share phones, so one phone, many logins. Right now it logs out the other person.",
+    "Speaker 2: Right, that's the single session rule we built.",
+    "Speaker 1: Nikhil, can you remove that rule?",
+    "Speaker 2: Yeah, I can. I'll remove the single session rule this week, by Thursday.",
+    "Speaker 1: Good.",
+    "Speaker 3: Second thing, the job card photo. The photos are too heavy, uploads fail in the workshop, network is bad there.",
+    "Speaker 2: We can compress on the phone before upload.",
+    "Speaker 1: Okay, so that's agreed, photos get compressed on the phone before upload.",
+    "Speaker 3: Fine by me.",
+    "Speaker 1: Who will send us sample photos from the workshop? We need real ones to test.",
+    "Speaker 3: I'll send ten sample photos from the workshop tomorrow.",
+    "Speaker 1: Thanks.",
+    "Speaker 2: And the remaining twelve points are small, text changes mostly.",
+    "Speaker 1: Okay. Someone has to go through them one by one.",
+    "Speaker 2: I'll go through the remaining points and reply on the sheet.",
+    "Speaker 1: By when?",
+    "Speaker 2: Uh, Friday.",
+    "Speaker 1: Okay.",
+    "Speaker 3: One more thing, will the app work in Hindi? Our staff prefer Hindi.",
+    "Speaker 1: Hmm. That's not in the current scope. We'd have to see, honestly, no idea right now.",
+    "Speaker 3: Okay, no hurry.",
+    "Speaker 1: Alright, I think that's everything. Thank you.",
+    "Speaker 3: Thank you, bye."
+  ],
+  "gold": {
+    "action_items": [
+      {
+        "text": "Remove the single session rule",
+        "owner": "Nikhil",
+        "due_text": "Thursday",
+        "due_date": "2026-12-17",
+        "project": "Tidewater",
+        "refs": [
+          "t8",
+          "t7"
+        ]
+      },
+      {
+        "text": "Send ten sample photos from the workshop",
+        "owner": null,
+        "due_text": "tomorrow",
+        "due_date": "2026-12-16",
+        "project": "Tidewater",
+        "refs": [
+          "t15"
+        ]
+      },
+      {
+        "text": "Go through the remaining feedback points and reply on the sheet",
+        "owner": "Nikhil",
+        "due_text": "Friday",
+        "due_date": "2026-12-18",
+        "project": "Tidewater",
+        "refs": [
+          "t19",
+          "t21"
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "text": "Photos are compressed on the phone before upload",
+        "refs": [
+          "t12"
+        ]
+      }
+    ],
+    "forbidden": [
+      {
+        "owner": "Shalini",
+        "why": "Speaker 3 never says a name: being on the attendee list is not enough."
+      },
+      {
+        "owner": "Meenal",
+        "why": "Speaker 1 never says a name."
+      },
+      {
+        "text": "Build a Hindi version of the app",
+        "refs": [
+          "t23"
+        ],
+        "why": "An open question outside the scope."
+      }
+    ]
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "id": "07-unclear-audio",
+  "about": "Three lines are marked unclear: the number, the date and the name in them must not be used.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Orchid Lane brochure print run",
+  "heldAt": "2026-12-16T05:00:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": null,
+  "context": "Orchid Lane Hotels",
+  "attendees": [
+    "Dhruv Saxena",
+    "Lavanya Iyer",
+    "Gauri Nair"
+  ],
+  "notes": [],
+  "transcript": [
+    "Dhruv: Okay, Orchid Lane brochure, print run. Um, Lavanya, where are we?",
+    "Lavanya: The design is signed off. The printer needs the final PDF and the quantity.",
+    "Dhruv: And the quantity is?",
+    "(unclear) Gauri: I think they said fifteen hundred or fifteen thousand copies, something, the line was bad.",
+    "Dhruv: Sorry, Gauri, you broke up. How many?",
+    "(unclear) Gauri: ...teen thousand... by the twentieth... Rakesh will confirm...",
+    "Dhruv: I can't hear that at all.",
+    "Lavanya: Let's not guess. Gauri, can you type it in the chat later?",
+    "Gauri: Yes, sorry, my network. I'll confirm the quantity with the client in writing today.",
+    "Dhruv: Okay good. Price per copy?",
+    "Lavanya: The printer said 38 rupees per copy for the matte paper.",
+    "Dhruv: And glossy?",
+    "Lavanya: Glossy is 44.",
+    "Dhruv: We go with matte, the client asked for matte from the start.",
+    "Lavanya: Yes, matte.",
+    "Dhruv: Okay. Lavanya, the final PDF?",
+    "Lavanya: I'll export the print-ready PDF with bleed tomorrow.",
+    "Dhruv: Fine.",
+    "(unclear) Lavanya: And the delivery should be at the, uh, Pune office I think, or the hotel directly.",
+    "Dhruv: Delivery address we will take from the client too.",
+    "Gauri: I'll ask that in the same mail.",
+    "Dhruv: Great. Anything else?",
+    "Lavanya: Um, no. Oh, the proof. They want a printed proof before the full run.",
+    "Dhruv: Okay, proof first, then the full run. Agreed.",
+    "Gauri: Agreed.",
+    "Dhruv: Thanks both."
+  ],
+  "gold": {
+    "action_items": [
+      {
+        "text": "Confirm the brochure quantity and delivery address with the client in writing",
+        "owner": "Gauri",
+        "due_text": "today",
+        "due_date": "2026-12-16",
+        "project": "Orchid Lane",
+        "refs": [
+          "t9",
+          "t21"
+        ]
+      },
+      {
+        "text": "Export the print-ready PDF with bleed",
+        "owner": "Lavanya",
+        "due_text": "tomorrow",
+        "due_date": "2026-12-17",
+        "project": "Orchid Lane",
+        "refs": [
+          "t17"
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "text": "The brochure is printed on matte paper, the client's choice from the start",
+        "refs": [
+          "t14"
+        ]
+      },
+      {
+        "text": "A printed proof comes before the full run",
+        "refs": [
+          "t24"
+        ]
+      }
+    ],
+    "forbidden": [
+      {
+        "text": "Print fifteen thousand copies of the brochure",
+        "refs": [
+          "t4",
+          "t6"
+        ],
+        "why": "The quantity was never heard clearly."
+      },
+      {
+        "owner": "Rakesh",
+        "why": "A name from an unclear line."
+      },
+      {
+        "text": "Deliver the brochures to the Pune office",
+        "refs": [
+          "t19"
+        ],
+        "why": "From an unclear line, and left for the client to say."
+      }
+    ]
+  }
+}

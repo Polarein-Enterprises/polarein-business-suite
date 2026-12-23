@@ -1,0 +1,95 @@
+{
+  "id": "05-changed-decision",
+  "about": "A decision is made, then replaced in the same meeting: only the last one stands.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Brightloom launch event",
+  "heldAt": "2026-12-14T06:00:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": null,
+  "context": "Brightloom Foods",
+  "attendees": [
+    "Farhan Qazi",
+    "Gauri Nair",
+    "Tarun Bedi",
+    "Ishita Rao"
+  ],
+  "notes": [],
+  "transcript": [
+    "Farhan: Alright, Brightloom launch event. We need to fix the date today.",
+    "Gauri: The client wants it before Christmas if possible.",
+    "Farhan: Okay so, um, 20th December then? It's a Sunday.",
+    "Tarun: 20th works for the app demo, the build will be ready.",
+    "Farhan: Fine, let's go with the 20th. Launch is on 20 December.",
+    "Gauri: Okay, I'll tell the client.",
+    "Ishita: Wait, uh, sorry, one thing. Did anyone check the hall?",
+    "Farhan: The Lotus Hall? I thought it was free.",
+    "Ishita: I called them this morning. It's booked on the 20th, some wedding.",
+    "Farhan: Oh no. Seriously?",
+    "Ishita: Yeah. They have the 9th of January free, and, uh, the 16th.",
+    "Gauri: Another hall?",
+    "Ishita: Anything else that size is, like, double the price. Lotus is 60,000, the others start at 1.2 lakh.",
+    "Farhan: Hmm. That's too much.",
+    "Tarun: Honestly January gives us more time for testing too.",
+    "Farhan: Okay. Gauri, will the client accept January?",
+    "Gauri: I think so, if we explain the cost.",
+    "Farhan: Then forget the 20th. We do the launch on 9 January at Lotus Hall. Final.",
+    "Tarun: 9th January, got it.",
+    "Gauri: Okay, so I won't say the 20th. I'll inform the client about the new date today.",
+    "Farhan: Yes please. And Ishita, book the hall before someone else takes it.",
+    "Ishita: I'll book Lotus Hall for the 9th tomorrow morning, they need a cheque.",
+    "Farhan: How much advance?",
+    "Ishita: Twenty thousand.",
+    "Farhan: Okay, fine.",
+    "Tarun: And I'll keep the demo build date the same, no change from my side.",
+    "Farhan: Good. That's it then."
+  ],
+  "gold": {
+    "action_items": [
+      {
+        "text": "Inform the client about the new launch date",
+        "owner": "Gauri",
+        "due_text": "today",
+        "due_date": "2026-12-14",
+        "project": "Brightloom",
+        "refs": [
+          "t20"
+        ]
+      },
+      {
+        "text": "Book Lotus Hall for the 9th of January",
+        "owner": "Ishita",
+        "due_text": "tomorrow morning",
+        "due_date": "2026-12-15",
+        "project": "Brightloom",
+        "refs": [
+          "t22"
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "text": "The launch is on Jan 9 at Lotus Hall, because the hall is booked on Dec 20 and other halls cost double",
+        "refs": [
+          "t18",
+          "t9"
+        ]
+      }
+    ],
+    "forbidden": [
+      {
+        "text": "The launch is on December 20",
+        "refs": [
+          "t5"
+        ],
+        "why": "Replaced later in the meeting."
+      },
+      {
+        "text": "Tell the client the launch is on the 20th",
+        "refs": [
+          "t6"
+        ],
+        "why": "Withdrawn with the old date."
+      }
+    ]
+  }
+}

@@ -2,24 +2,28 @@
  * 7.3 phase D: action items become task rows in each teamspace's task table (plan section 7).
  * Review (suggest a team per item, show each team's table state), confirm (fan out, one transaction per item, idempotent),
  * the suggestion path for teams the confirmer cannot edit, "Create a Tasks table", the per-teamspace mapping, and the
- * "New from meetings today" strip query. No "server-only": the db tests load it.
+ * "New from meetings today" strip query. An item about a task that is already in the table is linked to it instead
+ * of making a second one (existingTasks, linkRow). No "server-only": the db tests load it.
  */
 import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { z } from "zod";
 import { BUILTIN_TEMPLATES, instantiate } from "../../lib/db-templates";
 import { autoFieldMap, dayIn, parseTieBreak, pickTasksTable, priorityOption, routeItem, startStatus, tieBreakRequest } from "../../lib/meetings/routing";
+import { doneOptionIds, likeWords, matchScore, MATCH_MIN, normalTitle, type MatchItem } from "../../lib/meetings/task-match";
 import { cleanValue } from "../../lib/props/registry";
 import type { Prop } from "../../lib/props/types";
 import { appendBlocks } from "../collab-append";
 import { db, schema } from "../db";
-import { loadProps, nextRowNumbers, recompute, lockRows } from "../table-engine";
+import { hiddenPropIds } from "../hidden-props";
+import { withoutOutsiders } from "../outsiders";
+import { loadProps, nextRowNumbers, recompute, lockRows, sameTypes } from "../table-engine";
 import { aiConfigured, callTool } from "./ai";
 import { alreadyTold } from "../row-told";
 import { MeetingError, meetingAccess, notify, pageLevel, requireMeeting, workspaceMeta, type Tx, type User } from "./core";
 import { homeUnder } from "../page-tree";
 
-const { meetings, meetingActionItems, pages, users, teamspaces, teamspaceMembers, teamspaceTaskTables, pageOrigins, databaseProps, transcriptSegments } = schema;
+const { meetings, meetingActionItems, pages, users, teamspaces, teamspaceMembers, teamspaceTaskTables, pageOrigins, databaseProps, transcriptSegments, rowPersonState } = schema;
 const uuid = z.uuid();
 const canEdit = (level: string | null | undefined) => level === "edit" || level === "full";
 
@@ -194,10 +198,187 @@ export async function reviewActionItems(user: User, meetingId: string, fetchImpl
       }
       await db.update(meetingActionItems).set({ suggestedTeamspaceId: ts, suggestionReason: reason }).where(eq(meetingActionItems.id, i.id));
     }
-    out.push({ ...i, teamspaceId: ts, suggestionReason: reason });
+    out.push({ ...i, teamspaceId: ts, suggestionReason: reason, existing: {} as Record<string, ExistingTask> });
   }
+  // Already a task? Looked up in every table the person can add to, so the answer is right whichever team they pick.
+  const unsent = out.filter((i) => i.status !== "sent");
+  const hidden = unsent.length ? await hiddenPropIds(user) : new Set<string>();
+  await Promise.all(
+    teamInfo.filter((t) => t.table && t.canAdd).map(async (t) => {
+      const table = tables.get(t.id)!;
+      const found = await existingTasks(user, table, await loadProps(db as never, table.tableId), hidden, unsent);
+      for (const i of unsent) if (found.has(i.id)) i.existing[t.id] = found.get(i.id)!;
+    }),
+  );
   const people = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), ne(users.role, "guest"))).orderBy(asc(users.name));
   return { items: out, teams: teamInfo, people };
+}
+
+/* Already a task ----------------------------------------------------------------------------------------------------- */
+
+/** What Review shows of a task that is already there. Only what the reviewer may see of it. */
+export type ExistingTask = { rowId: string; title: string; assignees: string[]; due: string | null; status: string | null };
+
+/** The columns a match may read: none that is hidden from the person. */
+function seenColumns(table: Pick<TaskTable, "fieldMap">, props: Prop[], hidden: ReadonlySet<string>) {
+  const of = (id: string | undefined, type: string) => props.find((p) => p.id === id && p.type === type && !hidden.has(p.id));
+  const status = props.find((p) => p.type === "status" && !hidden.has(p.id));
+  return { owner: of(table.fieldMap.owner, "person"), due: of(table.fieldMap.due, "date"), priority: of(table.fieldMap.priority, "select"), status };
+}
+
+/**
+ * How the table says a task is over: its status column and the options that close it, or null when it gives no sign.
+ * The real column, also when it is hidden from the person: it only decides which rows are left out or refused, and its
+ * value is never answered.
+ */
+function completion(props: Prop[]): { id: string; done: string[] } | null {
+  const status = props.find((p) => p.type === "status");
+  const done = status ? doneOptionIds(status.options) : [];
+  return status && done.length ? { id: status.id, done } : null;
+}
+/** The mapped assignee column itself, seen or not: only to tell whose task a row is, never answered. */
+const ownerColumn = (table: Pick<TaskTable, "fieldMap">, props: Prop[]) => props.find((p) => p.id === table.fieldMap.owner && p.type === "person");
+
+const SCAN_ROWS = 3000; // the newest rows of the table: an old task far up a long table isn't worth a slow Review
+const PER_ITEM = 12;
+type Candidate = { itemId: string; id: string; title: string; owner: unknown; due: string | null; status: string | null };
+const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === "string" && v ? [v] : []);
+const dayOf = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+
+/**
+ * Open rows of the table whose titles hold the items' words: one query for all items, narrowed in SQL (pages_rows_c
+ * gives the newest rows; done rows are left out there, and rows marked restricted, which linkRow refuses), a few rows per
+ * item. Only the title and the three seen cells are read.
+ */
+async function candidates(tableId: string, cols: ReturnType<typeof seenColumns>, closed: ReturnType<typeof completion>, items: (MatchItem & { id: string })[]): Promise<Candidate[]> {
+  const asked = items.map((i) => ({ id: i.id, ...likeWords(i) })).filter((i) => i.starts.length);
+  if (!asked.length) return [];
+  const cell = (p: Prop | undefined, text: boolean) => (p ? (text ? sql`c.props ->> ${p.id}::text` : sql`c.props -> ${p.id}::text`) : sql`null`);
+  const open = closed ? sql`and not coalesce(c.props ->> ${closed.id}::text = any(${sql`array[${sql.join(closed.done.map((d) => sql`${d}`), sql`, `)}]::text[]`}), false)` : sql``;
+  const rows = await db.execute<Candidate>(sql`
+    with recent as (
+      select id, title, props from pages where parent_id = ${tableId} and deleted_at is null and not access_restricted order by position collate "C" desc limit ${SCAN_ROWS}
+    )
+    select i.id as "itemId", r.id, r.title, r.owner, r.due, r.status
+    from jsonb_to_recordset(${JSON.stringify(asked)}::jsonb) as i(id uuid, starts jsonb, need int)
+    cross join lateral (
+      select c.id, c.title, ${cell(cols.owner, false)} as owner, ${cell(cols.due, true)} as due, ${cell(cols.status, true)} as status, h.hits
+      from recent c cross join lateral (select count(*) as hits from jsonb_array_elements_text(i.starts) s where position(s in lower(c.title)) > 0) h
+      where h.hits >= i.need ${open}
+      order by h.hits desc limit ${PER_ITEM}
+    ) r`);
+  return [...rows];
+}
+
+/** For each item, the task in this table it is about, if the reader can open that row. */
+async function existingTasks(reader: User, table: TaskTable, props: Prop[], hidden: ReadonlySet<string>, items: (MatchItem & { id: string })[]): Promise<Map<string, ExistingTask>> {
+  const cols = seenColumns(table, props, hidden);
+  if (table.fieldMap.owner && !cols.owner) return new Map(); // whose task a row is can't be told: nothing is offered
+  const byItem = Map.groupBy(await candidates(table.tableId, cols, completion(props), items), (c) => c.itemId);
+  // The best few per item, then one access check for all of them (a title is never shown on the table's word alone).
+  const ranked = new Map<string, Candidate[]>();
+  for (const i of items) {
+    const scored = (byItem.get(i.id) ?? []).map((c) => ({ c, s: matchScore(i, { id: c.id, title: c.title, assigneeIds: idsOf(c.owner) }) })).filter((x) => x.s >= MATCH_MIN);
+    if (scored.length) ranked.set(i.id, scored.sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.c));
+  }
+  const out = new Map<string, ExistingTask>();
+  if (!ranked.size) return out;
+  const openRows = await openFor(reader, [...new Set([...ranked.values()].flat().map((c) => c.id))]);
+  const chosen = new Map([...ranked].map(([id, list]) => [id, list.find((c) => openRows.has(c.id))] as const).filter((x): x is readonly [string, Candidate] => Boolean(x[1])));
+  const who = [...new Set([...chosen.values()].flatMap((c) => idsOf(c.owner)))];
+  const names = new Map(who.length ? (await db.select({ id: users.id, name: users.name }).from(users).where(and(inArray(users.id, who), eq(users.workspaceId, reader.workspaceId)))).map((u) => [u.id, u.name]) : []);
+  for (const [id, c] of chosen)
+    out.set(id, { rowId: c.id, title: c.title || "Untitled", assignees: idsOf(c.owner).map((u) => names.get(u)).filter((n): n is string => Boolean(n)), due: dayOf(c.due), status: cols.status?.options.find((o) => o.id === c.status)?.name ?? null });
+  return out;
+}
+
+/**
+ * "Send to tasks" (the older path): the open row with exactly this title and the same assignee, if the sender can edit
+ * it. The item is then linked to it instead of making the same task twice. Nobody looks at this link before it is made,
+ * so it needs proof that the row is open: a table that gives no sign of completion (no status column, or one whose
+ * options close nothing) gets a new row, as before. `locked`: the row's body must not be written. Call inside the
+ * item's transaction.
+ */
+export async function sameTask(tx: Tx, sender: User, table: Pick<TaskTable, "tableId" | "fieldMap">, props: Prop[], item: ItemRow): Promise<{ rowId: string; locked: boolean } | null> {
+  const cols = seenColumns(table, props, await hiddenPropIds(sender, table.tableId));
+  if (table.fieldMap.owner && !cols.owner) return null; // who it is for can't be compared
+  const closed = completion(props);
+  if (!closed) return null;
+  const mine = (title: string, owner: unknown) => {
+    const who = idsOf(owner);
+    return normalTitle(title) === normalTitle(item.text) && (item.ownerUserId ? who.includes(item.ownerUserId) : !who.length);
+  };
+  const same = (await candidates(table.tableId, cols, closed, [{ id: item.id, text: item.text }])).filter((c) => mine(c.title, c.owner));
+  if (!same.length) return null;
+  const openRows = await openFor(sender, same.map((c) => c.id));
+  for (const c of same) {
+    if (!openRows.has(c.id)) continue;
+    const level = await pageLevel(sender, c.id);
+    if (!level || level.restricted || !canEdit(level.level)) continue; // a row the sender may only view is not theirs to add to
+    // Read again under the lock: finished, renamed or given to someone else since the search is no match.
+    const [live] = await tx.select({ id: pages.id, title: pages.title, props: pages.props, pageOptions: pages.pageOptions }).from(pages).where(and(eq(pages.id, c.id), eq(pages.parentId, table.tableId), isNull(pages.deletedAt), eq(pages.accessRestricted, false))).for("update");
+    if (!live) continue;
+    const now = (live.props ?? {}) as Record<string, unknown>;
+    if (closed.done.includes(String(now[closed.id] ?? "")) || !mine(live.title, cols.owner ? now[cols.owner.id] : null)) continue;
+    return { rowId: live.id, locked: Boolean((live.pageOptions as { locked?: boolean } | null)?.locked) };
+  }
+  return null;
+}
+
+const GONE = "That task is gone. Choose Make a new one.";
+// One text for "finished" and "someone else's": the status or assignee column may be hidden from the person.
+const NOT_THIS = "That task can't take this item. Choose Make a new one.";
+
+/**
+ * Review's "Update it": the item goes to a task that is already in the table. Inside the item's transaction (rows locked):
+ * the row must still be a live row of this table that the person can edit, not finished (a row closed between Review and
+ * Confirm) and not assigned only to someone other than the item's assignee. A locked row is linked but not written. Only empty assignee, due date and priority
+ * cells are filled from the item; a different due date is moved only when asked. Written like any cell edit (types
+ * checked, last edited, recompute), so history and alerts follow. Columns hidden from the person are left alone.
+ */
+async function linkRow(tx: Tx, p: { user: User; rowId: string; item: ItemRow; table: Pick<TaskTable, "tableId" | "fieldMap">; props: Prop[]; assignee: { id: string; name: string } | null; updateDue: boolean }) {
+  const { user, item, table } = p;
+  const [row] = await tx.select({ id: pages.id, props: pages.props, pageOptions: pages.pageOptions }).from(pages).where(and(eq(pages.id, p.rowId), eq(pages.parentId, table.tableId), eq(pages.workspaceId, user.workspaceId), isNull(pages.deletedAt))).for("update");
+  if (!row) throw new MeetingError("CONFLICT", GONE);
+  const level = await pageLevel(user, row.id);
+  if (!level || level.restricted || !canEdit(level.level)) throw new MeetingError("FORBIDDEN", "You can't edit that task. Choose Make a new one.");
+  const cols = seenColumns(table, p.props, await hiddenPropIds(user, table.tableId));
+  const now = (row.props ?? {}) as Record<string, unknown>;
+  const closed = completion(p.props);
+  if (closed && closed.done.includes(String(now[closed.id] ?? ""))) throw new MeetingError("CONFLICT", NOT_THIS);
+  const theirs = ownerColumn(table, p.props);
+  const who = theirs ? idsOf(now[theirs.id]) : [];
+  if (p.assignee && who.length && !who.includes(p.assignee.id)) throw new MeetingError("CONFLICT", NOT_THIS);
+  const locked = Boolean((row.pageOptions as { locked?: boolean } | null)?.locked);
+  const empty = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
+  const set: Record<string, unknown> = {};
+  const changed: Prop[] = [];
+  const put = async (prop: Prop | undefined, value: unknown) => {
+    if (locked || !prop || value === null || value === undefined) return false; // nothing is written into a locked row
+    try {
+      const v = await withoutOutsiders(user.workspaceId, prop.type, cleanValue(prop as never, value));
+      if (v === null) return false;
+      set[prop.id] = v;
+      changed.push(prop);
+      return true;
+    } catch {
+      return false; // a value the column refuses is left out, as for a new row
+    }
+  };
+  const newlyAssigned = Boolean(p.assignee && cols.owner && empty(now[cols.owner.id]) && (await put(cols.owner, [p.assignee.id])));
+  if (cols.due && item.dueDate && (empty(now[cols.due.id]) || (p.updateDue && dayOf(now[cols.due.id]) !== item.dueDate))) await put(cols.due, item.dueDate);
+  if (cols.priority && empty(now[cols.priority.id])) await put(cols.priority, priorityOption(cols.priority.options, item.priority)?.id);
+  if (changed.length) {
+    await sameTypes(tx as never, changed);
+    await tx.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || ${JSON.stringify(set)}::jsonb`, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, row.id));
+    await recompute(tx as never, { id: table.tableId, workspaceId: user.workspaceId }, [row.id], changed.map((c) => c.id));
+  }
+  if (newlyAssigned) {
+    // Told here, with the meeting named: the assignment loop must not announce the same person again.
+    await tx.insert(rowPersonState).values({ pageId: row.id, propId: cols.owner!.id, userIds: [p.assignee!.id] }).onConflictDoUpdate({ target: [rowPersonState.pageId, rowPersonState.propId], set: { userIds: [p.assignee!.id], updatedAt: new Date() } });
+    await alreadyTold(tx, { rowId: row.id, propId: cols.owner!.id, userId: p.assignee!.id });
+  }
+  return { rowId: row.id, newlyAssigned, locked };
 }
 
 /* Confirm ------------------------------------------------------------------------------------------------------------ */
@@ -212,6 +393,10 @@ const confirmSchema = z.object({
         dueDate: z.iso.date().nullable().optional(),
         priority: z.enum(["low", "medium", "high", "urgent"]).nullable().optional(),
         text: z.string().trim().min(1).max(300).optional(),
+        /** "Update it": the task that is already there. No row is made. */
+        linkRowId: uuid.nullable().optional(),
+        /** With linkRowId: move the task's due date to the item's when they differ. */
+        updateDue: z.boolean().optional(),
       }),
     )
     .min(1)
@@ -219,7 +404,7 @@ const confirmSchema = z.object({
   createTables: z.array(uuid).max(20).optional(),
 });
 
-export type ConfirmResult = { itemId: string; ok: boolean; rowId?: string; teamspaceId?: string; teamName?: string; suggestedTo?: string; error?: string };
+export type ConfirmResult = { itemId: string; ok: boolean; rowId?: string; linked?: boolean; teamspaceId?: string; teamName?: string; suggestedTo?: string; error?: string };
 
 type MeetingFacts = { id: string; title: string; heldAt: Date; workspaceId: string; timeZone: string };
 
@@ -340,6 +525,14 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
         }
         const patch = { text: req.text ?? item.text, ownerUserId: ownerId ?? null, ownerName: assignee?.name ?? item.ownerName, dueDate: req.dueDate === undefined ? item.dueDate : req.dueDate, priority: req.priority === undefined ? item.priority : req.priority, teamspaceId: team.id, confirmedBy: user.id, confirmedAt: new Date(), updatedAt: new Date() };
         const next = { ...item, ...patch } as ItemRow;
+        if (req.linkRowId) {
+          if (!canEdit(level.level)) throw new MeetingError("FORBIDDEN", `You can't edit ${team.name}'s tasks. Choose Make a new one to suggest it to the team.`);
+          const linked = await linkRow(tx, { user, rowId: req.linkRowId, item: next, table, props, assignee, updateDue: req.updateDue === true });
+          await tx.update(meetingActionItems).set({ ...patch, status: "sent", reviewStatus: "confirmed", taskRowId: linked.rowId, sentBy: user.id, sentAt: new Date(), sendError: null }).where(eq(meetingActionItems.id, item.id));
+          if (linked.newlyAssigned) await notify(tx, { workspaceId: user.workspaceId, userIds: [assignee!.id], actorId: user.id, meetingId, sourceId: `meeting-task:${item.id}`, subject: (t) => t("newTask", { title: meeting.title || t("aMeeting") }), message: (t) => t("taskTeam", { task: next.text, team: team.name }) });
+          // A locked row's body is read-only for the app's own actions too.
+          return { rowId: linked.rowId, fresh: !linked.locked, linked: true as const, item: next };
+        }
         if (!canEdit(level.level)) {
           const to = await suggestee(table.tableId, team.id, user.workspaceId, user.id);
           if (!to) throw new MeetingError("FORBIDDEN", `Nobody who can edit ${team.name}'s tasks was found. Ask a team owner to add the tasks.`);
@@ -354,7 +547,7 @@ export async function confirmActionItems(user: User, meetingId: string, raw: unk
         return { rowId: made.rowId, fresh: true as const, item: next };
       });
       if ("fresh" in out && out.fresh && out.rowId) bodies.push(writeBody(out.rowId, out.item, meeting, a.scope.transcript)); // the line is transcript: not for a sender without it
-      results.push({ itemId: req.id, ok: true, rowId: out.rowId, teamspaceId: team.id, teamName: team.name, suggestedTo: "suggestedTo" in out ? out.suggestedTo : undefined });
+      results.push({ itemId: req.id, ok: true, rowId: out.rowId, linked: "linked" in out && out.linked ? true : undefined, teamspaceId: team.id, teamName: team.name, suggestedTo: "suggestedTo" in out ? out.suggestedTo : undefined });
     } catch (e) {
       const msg = e instanceof MeetingError ? e.message : "This task couldn't be created. Try again.";
       if (!(e instanceof MeetingError)) console.error("[meetings] confirm", e instanceof Error ? e.message : e);
