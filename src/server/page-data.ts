@@ -27,8 +27,10 @@ export async function getBacklinks(user: CurrentUser, pageId: string) {
     select p.id, p.title, p.icon_emoji from pages p
     where p.id in (select pbs_linking_pages(${user.workspaceId}::uuid, ${pageId})) and p.id <> ${pageId} and p.deleted_at is null and p.workspace_id = ${user.workspaceId}
       and (p.teamspace_id in (select unnest(${sql.raw(`'{${tsIds.join(",")}}'::uuid[]`)})) or (p.teamspace_id is null and p.owner_id = ${user.id}))
-    order by p.title limit 100`);
-  return [...rows].map((r) => ({ id: r.id, title: r.title, iconEmoji: r.icon_emoji }));
+    order by p.title limit 200`);
+  // Titles only of the linking pages they can open.
+  const open = await openPageIds(user, [...rows].map((r) => r.id));
+  return [...rows].filter((r) => open.has(r.id)).slice(0, 100).map((r) => ({ id: r.id, title: r.title, iconEmoji: r.icon_emoji }));
 }
 
 /** Everything PageView needs beyond getPage: options, the defaults (person's over workspace's), cover, backlinks, last edit. */

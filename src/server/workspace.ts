@@ -114,7 +114,7 @@ export async function getWorkspaceHome(user: CurrentUser) {
       lastEditedAt: agg.get(t.id)?.lastEditedAt ?? null,
     }))),
     recent: await openable(user, recent),
-    myPages,
+    myPages: await openable(user, myPages),
     favorites: await openable(user, favs),
     /** Active people, for the Members list (drag people into a teamspace). */
     people,

@@ -18,7 +18,7 @@ import { signCollabToken } from "@/lib/collab-token";
 import type { TokenReply } from "@/lib/offline-cleanup";
 import { db, schema } from "./db";
 import { changeLiveDoc } from "./live-doc";
-import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes } from "./pages";
+import { AppError, chainOf, emailFor, pageAccess, requireSharer, toNodes, openPageIds } from "./pages";
 import { withoutOutsideMentions } from "./outsiders";
 import { canShareWithClients } from "@/lib/org-security";
 import { LINKS_OFF, orgSecurity } from "./org-security";
@@ -110,7 +110,9 @@ export async function getShareState(pageId: string) {
     const shares = allShares.filter(isLive); // an ended share no longer applies (and isn't listed)
     const clients = canShareWithClients(await orgSecurity(user.workspaceId), user.role);
     const { grants, cut } = principalLevels(toNodes(chain, shares));
-    const title = new Map(titles.map((p) => [p.id, p.title || t("untitled")]));
+    // A page above that they can't open is called "a parent page", never by its title.
+    const openAbove = await openPageIds(user, ids);
+    const title = new Map(titles.filter((p) => openAbove.has(p.id)).map((p) => [p.id, p.title || t("untitled")]));
     const person = new Map(people.map((p) => [p.id, p]));
     const space = new Map(spaces.map((t) => [t.id, t]));
     const teamById = new Map(orgTeams.map((t) => [t.id, t]));

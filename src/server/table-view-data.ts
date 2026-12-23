@@ -7,6 +7,7 @@ import "server-only";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db, schema } from "./db";
 import { getVisibleProps, rowCommentCounts, workspacePeople } from "./databases";
+import { openPageIds } from "./pages";
 import { listViews, runView } from "./views";
 import { tableUpdating } from "./table-work";
 import { newFromMeetingsToday, rowOrigins } from "./meetings/tasks";
@@ -42,11 +43,18 @@ export async function tableViewData(user: CurrentUser, tableId: string, sp: Reco
     updating: await tableUpdating(tableId),
     commentCounts: await rowCommentCounts(rowIds),
     meetingOrigins: await rowOrigins(rowIds),
-    meetingStrip: await newFromMeetingsToday(user.workspaceId, tableId),
+    meetingStrip: await meetingStrip(user, tableId),
     sidebarRows: await sidebarRows(user, tableId),
   };
 }
 export type TableViewData = Awaited<ReturnType<typeof tableViewData>>;
+
+/** A meeting is named only to someone who may open it. */
+async function meetingStrip(user: CurrentUser, tableId: string) {
+  const rows = await newFromMeetingsToday(user.workspaceId, tableId);
+  const open = await openPageIds(user, rows.map((r) => r.meetingId).filter((x): x is string => Boolean(x)));
+  return rows.map((r) => ({ ...r, meetingTitle: open.has(r.meetingId!) ? r.meetingTitle : null }));
+}
 
 /** The rows of this table my sidebar names (Favorites, Recent). The screen renders the sidebar again only when this changes. */
 async function sidebarRows(user: CurrentUser, tableId: string) {

@@ -14,7 +14,7 @@ import { cleanValue, type Prop, type Row } from "@/lib/db-props";
 import { myTasks, resolveToken, type TaskTable } from "@/lib/components";
 import { db, schema } from "./db";
 import { getDatabase } from "./databases";
-import { AppError, chainOf, emailFor, lastSiblingPosition, myTeamspaceIds, pageAccess, pageLevels, requirePage, requireTeamspace } from "./pages";
+import { AppError, chainOf, emailFor, lastSiblingPosition, myTeamspaceIds, openPageIds, pageAccess, pageLevels, requirePage, requireTeamspace } from "./pages";
 import { touch } from "./page-data";
 import { getReckonSync, parseReckonProject } from "./reckon";
 import { getTableProgress } from "./teamspace-progress";
@@ -65,7 +65,8 @@ export async function listComponentSources() {
       tsIds.length ? db.select({ id: teamspaces.id, name: teamspaces.name, reckonProject: teamspaces.reckonProject }).from(teamspaces).where(inArray(teamspaces.id, tsIds)).orderBy(asc(teamspaces.name)) : [],
     ]);
     // Where each table lives: the page it sits on (inline tables), else its teamspace.
-    const parentIds = [...new Set(tables.map((t) => t.parentId).filter((x): x is string => Boolean(x)))];
+    // Only the pages they can open lend their name.
+    const parentIds = [...(await openPageIds(user, [...new Set(tables.map((t) => t.parentId).filter((x): x is string => Boolean(x)))]))];
     const parents = parentIds.length ? await db.select({ id: pages.id, title: pages.title }).from(pages).where(inArray(pages.id, parentIds)) : [];
     const parentTitle = new Map(parents.map((p) => [p.id, p.title || "Untitled"]));
     const tsName = new Map(ts.map((t) => [t.id, t.name]));
