@@ -117,10 +117,14 @@ export function primeDriveCard(api: DriveApi, card: DriveCard) {
 export const bytes = (n: number | null) => (n === null ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const here = () => (typeof window === "undefined" ? "/" : window.location.pathname + window.location.search);
 const connectHref = (set: "connect" | "drive_view") => googleConnectUrl({ set, returnTo: here() });
-const shell = "flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-canvas px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3";
+// One compact card at every width: logo, name over its details, then the actions; what doesn't fit drops to a second line.
+const shell = "flex min-h-14 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line bg-canvas px-3 py-2";
+const iconAct = "btn inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11";
+/** The block's own buttons (Show preview, Copy to app, Change file) inside the card: beside the name on a wide card, a row under it on a phone. */
+const slot = "flex flex-wrap items-center gap-0.5 max-sm:order-last max-sm:-mx-2 max-sm:basis-full";
 const act = "max-[767px]:h-11";
 
-export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: string; pageId: string | null; className?: string; canEdit?: boolean }) {
+export function DriveCardView({ linkId, pageId, className, canEdit, actions }: { linkId: string; pageId: string | null; className?: string; canEdit?: boolean; /** the host's own buttons, always shown in the card */ actions?: React.ReactNode }) {
   const copy = useCopy();
   const t = useTranslations("drive.card");
   const tKind = useTranslations("labels.drivePreview");
@@ -134,12 +138,15 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
   const [error, setError] = useState<string | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
 
-  if (missing) return <div className={cx(shell, className)}><span className="text-sm text-ink-3">{t("unavailableLink")}</span></div>;
+  if (missing) return <div className={cx(shell, className)}><span className="min-w-0 flex-1 text-sm text-ink-3">{t("unavailableLink")}</span>{actions ? <span className={slot}>{actions}</span> : null}</div>;
   if (!card)
     return (
       <SkeletonGroup className={cx(shell, className)} label={t("checking")}>
-        <Skeleton className="size-6" />
-        <Skeleton className="h-3" w="40%" />
+        <Skeleton className="size-6 shrink-0" />
+        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <Skeleton className="h-3" w="40%" />
+          <Skeleton className="h-2.5" w="24%" />
+        </span>
       </SkeletonGroup>
     );
   const send = async () => {
@@ -153,43 +160,45 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
     setAsking(false);
     if (r.data.googleUrl) window.open(r.data.googleUrl, "_blank", "noopener,noreferrer"); // Google's own request page, where Google asks the file's owner too
   };
-  const Name = ({ muted }: { muted?: boolean }) => (
-    <span className="flex min-w-0 flex-1 items-center gap-2.5">
-      <ServiceLogo id="google_drive" size={20} decorative className={muted ? "opacity-45 grayscale" : undefined} />
-      <span className={cx("min-w-0 truncate text-sm font-medium", muted ? "text-ink-2" : "text-ink")}>{card.name}</span>
+  const Name = ({ muted, meta }: { muted?: boolean; meta?: string }) => (
+    <span className="flex min-w-0 flex-1 basis-40 items-center gap-3">
+      <ServiceLogo id="google_drive" size={24} decorative className={cx("shrink-0", muted && "opacity-45 grayscale")} />
+      <span className="flex min-w-0 flex-col">
+        <span className={cx("truncate text-sm font-medium", muted ? "text-ink-2" : "text-ink")} title={card.name}>{card.name}</span>
+        {meta ? <span className={cx("num text-xs text-ink-3", !muted && "truncate")}>{meta}</span> : null}
+      </span>
     </span>
   );
-  const status = (text: string) => <span className="text-sm text-ink-3">{text}</span>;
+  // Why it can't be opened stands under the name, where an open card has its kind and date.
+  const why = card.state === "trashed" ? t("trashed") : card.state === "unavailable" ? t("cannotCheck") : card.state === "no_access" && !(sent || card.request) ? t("noAccess") : "";
 
   if (card.state === "open" && card.open) {
     const o = card.open;
     const meta = [tKind(o.previewKind), bytes(o.sizeBytes), o.modifiedAt ? t("edited", { date: formatDate(o.modifiedAt, loc, browserToday()) }) : ""].filter(Boolean).join(" · ");
     return (
       <div className={cx(shell, className)}>
-        <Name />
-        <span className="text-xs text-ink-3 max-sm:pl-[30px]">{meta}</span>
-        <span className="flex items-center gap-1 max-sm:pl-[30px]">
-          {o.openUrl ? (
+        <Name meta={meta} />
+        {actions ? <span className={slot}>{actions}</span> : null}
+        {o.openUrl ? (
+          <span className="flex shrink-0 items-center gap-0.5 max-sm:-mr-1.5">
             <Tooltip content={t("openTip")}>
-              <a href={o.openUrl} target="_blank" rel="noopener noreferrer" aria-label={t("openNamed", { name: card.name })} className={cx("btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink", "max-[767px]:size-11")}>
+              <a href={o.openUrl} target="_blank" rel="noopener noreferrer" aria-label={t("openNamed", { name: card.name })} className={iconAct}>
                 <IconArrowUpRight size={16} />
               </a>
             </Tooltip>
-          ) : null}
-          {o.openUrl ? (
             <Tooltip content={t("copyLink")}>
-              <button type="button" aria-label={t("copyLink")} className="btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11" onClick={() => void copy(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
+              <button type="button" aria-label={t("copyLink")} className={iconAct} onClick={() => void copy(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
                 <IconLink size={16} />
               </button>
             </Tooltip>
-          ) : null}
-        </span>
+          </span>
+        ) : null}
       </div>
     );
   }
   return (
-    <div className={cx(shell, "sm:flex-wrap", className)} data-state={card.state}>
-      <Name muted />
+    <div className={cx(shell, className)} data-state={card.state}>
+      <Name muted meta={why} />
       {card.state === "external" ? (
         card.openUrl ? (
           <Button size="sm" variant="secondary" className={act} asChild>
@@ -198,9 +207,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
             </a>
           </Button>
         ) : null
-      ) : card.state === "trashed" ? (
-        status(t("trashed"))
-      ) : card.state === "not_connected" ? (
+      ) : card.state === "trashed" ? null : card.state === "not_connected" ? (
         <Button size="sm" variant="secondary" className={act} onClick={() => (window.location.href = connectHref("connect"))}>
           {t("connect")}
         </Button>
@@ -213,21 +220,16 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
           {t("allowViewing")}
         </Button>
       ) : card.state === "unavailable" ? (
-        <>
-          {status(t("cannotCheck"))}
-          <Button size="sm" variant="ghost" className={act} onClick={again}>
-            {t("tryAgain")}
-          </Button>
-        </>
+        <Button size="sm" variant="ghost" className={act} onClick={again}>
+          {t("tryAgain")}
+        </Button>
       ) : (
         /* no_access */ <>
           {sent || card.request ? (
             <p ref={live} role="status" className="text-sm text-ink-2">
               {t("requested", { detail: (sent?.to ?? card.request?.to) ? t("notified", { name: (sent?.to ?? card.request?.to)! }) : "." })}
             </p>
-          ) : (
-            status(t("noAccess"))
-          )}
+          ) : null}
           {!asking && !(sent || card.request) && pageId ? (
             <Button size="sm" variant="secondary" className={act} onClick={() => setAsking(true)}>
               {t("requestAccess")}
@@ -239,7 +241,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
         </>
       )}
       {asking ? (
-        <form className="flex w-full items-center gap-2" onSubmit={(e) => (e.preventDefault(), void send())}>
+        <form className="flex w-full items-center gap-2 py-1" onSubmit={(e) => (e.preventDefault(), void send())}>
           <Input aria-label={t("noteLabel")} autoFocus maxLength={300} placeholder={t("notePlaceholder")} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setAsking(false))} />
           <Button type="submit" variant="primary" size="sm" className={act} loading={busy}>
             {t("send")}
@@ -254,6 +256,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
           {error}
         </p>
       ) : null}
+      {actions ? <span className={slot}>{actions}</span> : null}
     </div>
   );
 }
@@ -346,7 +349,7 @@ export function HeightHandle({ label, value, onChange, onCommit }: { label: stri
  * Google's own viewer for an open file, in a sandboxed frame. Only rendered for a viewer whose card is `open`, and the address
  * itself comes from the server only for them. The first 3 per page load alone; the rest wait for a click.
  */
-export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void; canEdit?: boolean }) {
+export function DrivePreviewView({ card, pageId, height, onHeight, canEdit, actions }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void; canEdit?: boolean; /** the host's own buttons, at the end of the row under the preview */ actions?: React.ReactNode }) {
   const t = useTranslations("drive.preview");
   const api = useContext(DriveApiContext);
   const o = card.open!;
@@ -368,7 +371,7 @@ export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { 
   }, [api, card.linkId, pageId, on, still]);
   return (
     <div className="flex w-full min-w-0 flex-col gap-1.5">
-      <div className="relative w-full overflow-hidden rounded-lg border border-line bg-canvas" style={{ height: h }}>
+      <div className="relative w-full overflow-hidden rounded-md border border-line bg-canvas" style={{ height: h }}>
         {still ? (
           <DriveImage linkId={card.linkId} pageId={pageId} name={card.name} thumb className="size-full max-h-none rounded-none object-contain" />
         ) : !on ? (
@@ -403,6 +406,7 @@ export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { 
             {t("asPictures")}
           </Button>
         ) : null}
+        {actions ? <span className="ml-auto flex flex-wrap items-center gap-0.5 max-sm:ml-0">{actions}</span> : null}
       </div>
     </div>
   );

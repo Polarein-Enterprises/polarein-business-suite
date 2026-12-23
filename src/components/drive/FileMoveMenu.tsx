@@ -12,7 +12,10 @@ import { bytes } from "@/components/drive/DriveCards";
 import { DrivePicker } from "@/components/drive/DrivePicker";
 import { audienceLine } from "@/components/share/audience";
 import { Button } from "@/components/ui/Button";
+import { cx } from "@/components/ui/cx";
+import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Dialog } from "@/components/ui/Dialog";
+import { checkClass, selectAutoClass } from "@/components/ui/Input";
 import { getFileAudience } from "@/server/access-summary-actions";
 import { uploadDestinationOptions } from "@/server/drive-upload-actions";
 import { pollFileMove, startCopyToApp, startMoveToDrive, stopFileMove } from "@/server/file-move-actions";
@@ -139,19 +142,20 @@ function MoveDialog({ ask, onClose }: { ask: MoveAsk; onClose: () => void }) {
         </>
       }
     >
-      <div className="flex min-h-11 items-center gap-3 rounded-sm border border-line px-3 py-2 text-sm">
-        <span className="min-w-0 flex-1 truncate" title={folder?.name}>{folder ? folder.name : t("chooseFolder")}</span>
+      <div className="flex min-h-11 items-center gap-2 rounded-sm border border-line py-1 pr-1.5 pl-3 text-sm">
+        <ServiceLogo id="google_drive" size={16} decorative className="shrink-0" />
+        <span className={cx("min-w-0 flex-1 truncate", folder ? "text-ink" : "text-ink-3")} title={folder?.name}>{folder ? folder.name : t("chooseFolder")}</span>
         <Button size="sm" variant="ghost" className={touch} onClick={() => setPicking(true)}>{folder ? t("change") : t("choose")}</Button>
       </div>
       <p className="text-sm text-ink-2">{t("effect")}</p>
       {link ? <p role="note" className="rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">{link}</p> : null}
       {clients ? (
         <label className="flex min-h-11 items-start gap-3 rounded-sm bg-info-soft px-3 py-2 text-sm text-info-ink">
-          <input type="checkbox" required className="mt-0.5 size-4 shrink-0" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+          <input type="checkbox" required className={cx(checkClass, "mt-0.5")} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
           {t("clients", { count: clients })}
         </label>
       ) : null}
-      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
       <DrivePicker open={picking} onOpenChange={setPicking} mode="folder" title={t("moveToDrive")} pageId={ask.pageId} onPick={(p) => setFolder({ id: p.id, name: p.path || p.name })} />
     </Dialog>
   );
@@ -203,14 +207,14 @@ function CopyDialog({ ask, onClose }: { ask: CopyAsk; onClose: () => void }) {
       {exportKind ? (
         <label className="flex items-center justify-between gap-3 text-sm text-ink">
           {t("format")}
-          <select value={format} onChange={(e) => setFormat(e.target.value as "pdf" | "office")} className="h-9 rounded-sm border border-line bg-surface px-2 text-sm max-[767px]:h-11">
+          <select value={format} onChange={(e) => setFormat(e.target.value as "pdf" | "office")} className={selectAutoClass}>
             <option value="pdf">PDF</option>
             <option value="office">{office}</option>
           </select>
         </label>
       ) : null}
       <p className="text-sm text-ink-2">{t("googleComments")}</p>
-      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}
     </Dialog>
   );
 }

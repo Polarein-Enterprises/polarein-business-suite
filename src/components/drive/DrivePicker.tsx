@@ -17,7 +17,7 @@ import { Input, selectAutoClass } from "@/components/ui/Input";
 import { Skeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { IconChevronRight, IconPlus, IconRefresh, IconSearch } from "@/components/ui/icons";
+import { IconChevronRight, IconClock, IconPlus, IconRefresh, IconSearch, IconShare, IconStar, IconUsers } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { FileIcon, FolderIcon } from "./drive-icons";
 import { googleConnectUrl, previewKindOf, type DriveItem, type DriveListing, type DriveRoots } from "@/lib/drive";
@@ -53,19 +53,24 @@ export function DriveRow({ it, mode, onOpen, onSelect }: { it: DriveItem; mode: 
   const tKind = useTranslations("labels.drivePreview");
   const loc = useUserLocale();
   const selectable = !it.unavailable && ((mode === "folder" && it.isFolder) || (mode !== "folder" && !it.isFolder));
+  const pick = selectable && !(mode === "any" && it.isFolder);
+  const tail = "flex w-16 shrink-0 items-center justify-end max-sm:w-auto"; // one end column, so type and date line up down the list
   return (
-    <div role="listitem" className={cx("group flex min-h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 hover:bg-hover min-[768px]:min-h-10", it.unavailable && "opacity-50")}>
+    <div role="listitem" className={cx("group flex min-h-11 items-center gap-3 border-b border-line px-3 transition-colors last:border-b-0 hover:bg-hover min-[768px]:min-h-10", it.unavailable && "opacity-50")}>
       <button type="button" className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-1.5 text-left disabled:cursor-default" disabled={!it.isFolder || it.unavailable} onClick={() => onOpen(it)} title={it.unavailable ? t("unavailableShortcut") : undefined}>
         {it.isFolder ? <FolderIcon /> : <FileIcon />}
         <span className="min-w-0 flex-1 truncate text-sm text-ink">{it.name}</span>
         {it.shortcut ? <span className="text-xs text-ink-3">{t("shortcut")}</span> : null}
         <span className="w-20 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.isFolder ? "" : tKind(previewKindOf(it.mimeType))}</span>
-        <span className="w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.modifiedAt ? formatDate(it.modifiedAt, loc, browserToday()) : ""}</span>
+        <span className="num w-24 shrink-0 text-xs text-ink-3 max-sm:hidden">{it.modifiedAt ? formatDate(it.modifiedAt, loc, browserToday()) : ""}</span>
+        {pick ? null : <span className={tail}>{it.isFolder && !it.unavailable ? <IconChevronRight size={14} className="text-ink-4" aria-hidden /> : null}</span>}
       </button>
-      {selectable && !(mode === "any" && it.isFolder) ? (
-        <Button size="sm" variant="secondary" className="max-[767px]:h-11 max-[767px]:mr-1" onClick={() => onSelect(it)}>
-          {t("select")}
-        </Button>
+      {pick ? (
+        <span className={tail}>
+          <Button size="sm" variant="secondary" className="max-[767px]:h-9" onClick={() => onSelect(it)}>
+            {t("select")}
+          </Button>
+        </span>
       ) : null}
     </div>
   );
@@ -229,12 +234,13 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
         <nav aria-label={t("where")} className="flex w-44 shrink-0 flex-col gap-0.5 max-sm:hidden">
           {def ? (
             <button type="button" className={side} onClick={() => void jump(def)} title={t(def.source === "teamspace" ? "fromTeamspace" : def.source === "recent" ? "fromRecent" : "fromPage", { name: def.name })}>
-              <FolderIcon />
+              <IconStar size={16} className="shrink-0 text-ink-3" />
               <span className="min-w-0 flex-1 truncate">{t("defaultFolder")}</span>
             </button>
           ) : null}
           {(roots?.recent.length ?? 0) > 0 ? (
             <button type="button" className={side} aria-current={where.kind === "recent"} onClick={() => goLeft("recent")}>
+              <IconClock size={16} className="shrink-0 text-ink-3" />
               {t("recent")}
             </button>
           ) : null}
@@ -243,28 +249,31 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
             {t("myDrive")}
           </button>
           <button type="button" className={side} aria-current={where.kind === "drives" || leftValue.startsWith("sd:")} onClick={() => goLeft("drives")}>
+            <IconUsers size={16} className="shrink-0 text-ink-3" />
             {t("sharedDrives")}
           </button>
           <button type="button" className={side} aria-current={where.kind === "shared"} onClick={() => goLeft("shared")}>
+            <IconShare size={16} className="shrink-0 text-ink-3" />
             {t("sharedWithMe")}
           </button>
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-          <select aria-label={t("where")} className={cx(selectAutoClass, "sm:hidden")} value={leftValue} onChange={(e) => goLeft(e.target.value)}>
-            {def ? <option value="default">{t("jumpDefault")}</option> : null}
-            {(roots?.recent.length ?? 0) > 0 ? <option value="recent">{t("recent")}</option> : null}
-            <option value="my">{t("myDrive")}</option>
-            <option value="drives">{t("sharedDrives")}</option>
-            {roots?.sharedDrives.map((d) => (
-              <option key={d.id} value={`sd:${d.id}`}>
-                {d.name}
-              </option>
-            ))}
-            <option value="shared">{t("sharedWithMe")}</option>
-            {leftValue === "other" ? <option value="other">{t("thisFolder")}</option> : null}
-          </select>
-          <div className="flex items-center gap-2">
-            <div className="relative min-w-0 flex-1">
+          {/* Wide: search, sort, refresh in a row. Phone: the place and the sort first, then search and refresh. */}
+          <div className="flex items-center gap-2 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+            <select aria-label={t("where")} className={cx(selectAutoClass, "sm:hidden")} value={leftValue} onChange={(e) => goLeft(e.target.value)}>
+              {def ? <option value="default">{t("jumpDefault")}</option> : null}
+              {(roots?.recent.length ?? 0) > 0 ? <option value="recent">{t("recent")}</option> : null}
+              <option value="my">{t("myDrive")}</option>
+              <option value="drives">{t("sharedDrives")}</option>
+              {roots?.sharedDrives.map((d) => (
+                <option key={d.id} value={`sd:${d.id}`}>
+                  {d.name}
+                </option>
+              ))}
+              <option value="shared">{t("sharedWithMe")}</option>
+              {leftValue === "other" ? <option value="other">{t("thisFolder")}</option> : null}
+            </select>
+            <div className="relative min-w-0 flex-1 max-sm:order-2 max-sm:col-span-2">
               <IconSearch size={16} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
               <Input aria-label={t("searchLabel")} placeholder={t("search")} className="pl-8!" value={q} onChange={(e) => {
                 setQ(e.target.value);
@@ -273,22 +282,22 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
                 if (here) void loadFolder(here);
               }} />
             </div>
-            <select aria-label={t("sort")} className={selectAutoClass} value={sort} onChange={(e) => (localStorage.setItem(SORT_KEY, e.target.value), setSort(e.target.value as "name" | "modified"))}>
+            <select aria-label={t("sort")} className={cx(selectAutoClass, "max-sm:order-1 max-sm:col-span-2")} value={sort} onChange={(e) => (localStorage.setItem(SORT_KEY, e.target.value), setSort(e.target.value as "name" | "modified"))}>
               <option value="name">{t("byName")}</option>
               <option value="modified">{t("byModified")}</option>
             </select>
             <Tooltip content={t("refresh")}>
-              <Button size="md" variant="ghost" aria-label={t("refresh")} className="max-[767px]:size-11" onClick={() => (here ? void loadFolder(here, { fresh: true }) : void 0)}>
+              <Button size="md" variant="ghost" aria-label={t("refresh")} className="max-sm:order-3 max-[767px]:size-11" onClick={() => (here ? void loadFolder(here, { fresh: true }) : void 0)}>
                 <IconRefresh size={16} />
               </Button>
             </Tooltip>
           </div>
           {where.kind === "folder" && !searching ? (
-            <ol aria-label={t("path")} className="flex flex-wrap items-center gap-1 text-sm text-ink-3">
+            <ol aria-label={t("path")} className="flex flex-wrap items-center gap-x-0.5 text-sm text-ink-3">
               {where.trail.map((c, i) => (
-                <li key={`${c.id}-${i}`} className="flex items-center gap-1">
+                <li key={`${c.id}-${i}`} className="flex min-w-0 items-center gap-0.5">
                   {i > 0 ? <IconChevronRight size={12} aria-hidden /> : null}
-                  <button type="button" className={cx("rounded-xs px-1 hover:bg-hover hover:text-ink max-[767px]:min-h-11 max-[767px]:px-2", i === where.trail.length - 1 && "font-medium text-ink")} aria-current={i === where.trail.length - 1 ? "location" : undefined} onClick={() => i < where.trail.length - 1 && go({ kind: "folder", trail: where.trail.slice(0, i + 1) })}>
+                  <button type="button" className={cx("max-w-56 truncate rounded-xs px-1.5 py-0.5 transition-colors max-[767px]:min-h-9", i === where.trail.length - 1 ? "cursor-default font-medium text-ink" : "hover:bg-hover hover:text-ink")} aria-current={i === where.trail.length - 1 ? "location" : undefined} onClick={() => i < where.trail.length - 1 && go({ kind: "folder", trail: where.trail.slice(0, i + 1) })}>
                     {c.name}
                   </button>
                 </li>
@@ -303,7 +312,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
               ))}
             </div>
           ) : null}
-          <div className="min-h-0 flex-1 overflow-auto rounded-sm border border-line" role="list" aria-label={t("list")} aria-busy={busy}>
+          <div className="min-h-0 flex-1 overflow-auto rounded-md border border-line" role="list" aria-label={t("list")} aria-busy={busy}>
             {denied ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                 <ServiceLogo id="google_drive" size={28} />
@@ -323,7 +332,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
             ) : rows === null ? (
               <SkeletonGroup className="flex flex-col">
                 {[70, 52, 84, 60, 76, 48].map((w, i) => (
-                  <div key={i} className="flex h-10 items-center gap-3 px-3">
+                  <div key={i} className="flex h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 min-[768px]:h-10">
                     <Skeleton className="size-5" />
                     <Skeleton className="h-3" w={`${w}%`} />
                   </div>
@@ -334,7 +343,7 @@ export function DrivePicker({ open, onOpenChange, mode, title, onPick, api = REA
                 {problem ? (
                   <div role="alert" className="flex items-center justify-between gap-3 border-b border-line bg-danger-soft px-3 py-2 text-sm text-danger-ink">
                     {problem.code === "GOOGLE_UNAVAILABLE" ? t("busy") : problem.error}
-                    <Button size="sm" variant="ghost" onClick={() => (here ? void loadFolder(here, { fresh: true }) : void 0)}>
+                    <Button size="sm" variant="ghost" className="max-[767px]:h-11" onClick={() => (here ? void loadFolder(here, { fresh: true }) : void 0)}>
                       {t("retry")}
                     </Button>
                   </div>

@@ -101,7 +101,7 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
       footer={
         <>
           <Button variant="ghost" className="max-[767px]:h-11" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
-          <Button className="max-[767px]:h-11" disabled={!ready} loading={busy} onClick={() => void create()}>{busy ? t("creating") : t("create")}</Button>
+          <Button variant="primary" className="max-[767px]:h-11" disabled={!ready} loading={busy} onClick={() => void create()}>{busy ? t("creating") : t("create")}</Button>
         </>
       }
     >
@@ -109,7 +109,7 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
         <div role="radiogroup" aria-label={t("type")} className="grid grid-cols-3 gap-2">
           {(Object.keys(KIND_LABEL) as NewKind[]).map((k) => {
             const tile = (
-              <button key={k} type="button" role="radio" aria-checked={kind === k} disabled={off} onClick={() => setKind(k)} className={cx("btn flex min-h-11 flex-col items-center justify-center gap-1 rounded-md border px-2 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-50", kind === k ? "border-accent bg-hover text-ink" : "border-line text-ink-2 hover:bg-hover")}>
+              <button key={k} type="button" role="radio" aria-checked={kind === k} disabled={off} onClick={() => setKind(k)} className={cx("btn flex min-h-11 flex-col items-center justify-center gap-1 rounded-md border px-2 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-50", kind === k ? "border-accent bg-active text-ink" : "border-line text-ink-2 hover:bg-hover")}>
                 <ServiceLogo id="google_drive" size={20} decorative />
                 {tKind(k)}
               </button>
@@ -120,7 +120,8 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
         <Field label={t("name")}>{(p) => <Input {...p} value={name} maxLength={255} onChange={(e) => (setEdited(true), setName(e.target.value))} />}</Field>
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-medium text-ink-2">{t("folder")}</span>
-          <div className="flex min-h-11 items-center gap-2 rounded-sm border border-line px-2.5 min-[768px]:min-h-9">
+          <div className="flex min-h-11 items-center gap-2 rounded-sm border border-line py-1 pr-1.5 pl-3 min-[768px]:min-h-9">
+            <ServiceLogo id="google_drive" size={16} decorative className="shrink-0" />
             <Tooltip content={t("sharingTip")}><span className="min-w-0 flex-1 truncate text-sm text-ink">{folder?.name ?? t("noFolder")}</span></Tooltip>
             {fixedFolder ? null : <Button size="sm" variant="ghost" className="max-[767px]:h-11" disabled={off} onClick={() => setPicking(true)}>{folder ? t("change") : t("choose")}</Button>}
           </div>
@@ -132,9 +133,9 @@ export function NewGoogleFileDialog({ open, onOpenChange, pageId, initialKind = 
             </Tooltip>
           ) : null}
         </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-sm text-ink-2">{t("showAs")}</span>
-          <Segmented className="max-[767px]:*:h-11" label={t("showAs")} value={display} onChange={setDisplay} options={[{ value: "card", label: t("card") }, { value: "preview", label: t("preview") }]} />
+        <div className="flex min-h-11 items-center justify-between gap-3 min-[768px]:min-h-8">
+          <span className="text-sm font-medium text-ink-2">{t("showAs")}</span>
+          <Segmented className="max-[767px]:*:h-9" label={t("showAs")} value={display} onChange={setDisplay} options={[{ value: "card", label: t("card") }, { value: "preview", label: t("preview") }]} />
         </div>
         <label className="flex min-h-11 items-center gap-2 text-sm text-ink min-[768px]:min-h-6">
           <input type="checkbox" className={checkClass} checked={openAfter} onChange={(e) => setOpenAfter(e.target.checked)} /> {t("openAfter")}

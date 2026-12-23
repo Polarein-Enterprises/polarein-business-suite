@@ -95,90 +95,97 @@ export function ConnectedApps({ google, googleReady, others, connect }: Connecte
   const live = google.state === "connected";
 
   return (
-    <section aria-labelledby="apps-h" className="flex max-w-3xl flex-col gap-4">
+    <section aria-labelledby="apps-h" className="flex max-w-3xl flex-col gap-6">
       <h2 id="apps-h" className="sr-only">
         {t("connectedApps")}
       </h2>
-      <p role="status" aria-live="polite" className="min-h-5 text-sm text-ink-2">
+      {/* Always in the page so a screen reader hears the note; it takes no room while it is empty. */}
+      <p role="status" aria-live="polite" className={note ? "text-sm text-ink-2" : "sr-only"}>
         {note}
       </p>
-      <div className="divide-y divide-line border-y border-line">
-        {/* Google */}
-        <div className="flex flex-col gap-3 py-4">
-          <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2">
-            <ServiceLogo id="google" size={24} />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-medium text-ink">{google.email ?? "Google"}</span>
-            </div>
-            <Chip state={google.state} />
-          </div>
-          <ul className="flex flex-col" aria-label={t("whatGoogleIsUsed")}>
-            {google.features.map((f) => {
-              const d = FEATURE[f.id];
-              return (
-                <li key={f.id} className="flex min-h-9 items-center gap-3">
-                  <Tooltip content={t(`tip.${f.id}`)}>
-                    <span className="inline-flex size-6 items-center justify-center">
-                      <ServiceLogo id={d.logo} size={20} />
-                    </span>
-                  </Tooltip>
-                  <span className={cx("text-sm", f.on ? "text-ink-2" : "text-ink-3")}>{f.on ? t("on") : t("off", { detail: f.reason ? ` · ${f.reason}` : "" })}</span>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="flex min-h-9 flex-wrap items-center gap-2">
-            {google.state === "disconnected" ? (
-              googleReady ? (
-                <Button className="max-[767px]:h-11" size="md" variant="primary" onClick={() => go("connect")}>
-                  {t("connectGoogle")}
-                </Button>
-              ) : (
-                <span className="text-sm text-ink-3">{t("askAnAdminTo")}</span>
-              )
-            ) : null}
-            {google.state === "needs_reconnect" ? (
-              <>
-                <Button className="max-[767px]:h-11" size="md" variant="primary" onClick={() => go("connect")}>
-                  {t("reconnectGoogle")}
-                </Button>
-                <Button className="max-[767px]:h-11" size="md" variant="ghost" onClick={() => router.refresh()}>
-                  {t("checkAgain")}
-                </Button>
-              </>
-            ) : null}
-            {live && !caps?.driveRead ? (
-              <Button className="max-[767px]:h-11" size="md" variant="secondary" onClick={() => go("drive_view")}>
-                {t("allowViewingDrive")}
-              </Button>
-            ) : null}
-            {live && !caps?.driveWrite ? (
-              <Button className="max-[767px]:h-11" size="md" variant="secondary" onClick={() => go("drive_save")}>
-                {t("allowSavingToDrive")}
-              </Button>
-            ) : null}
-            {google.state !== "disconnected" ? <Confirm what="Google" busy={pending} onYes={() => run(disconnectGoogle, t("googleDisconnected"))} /> : null}
-          </div>
+      {/* Google: one card. Who is connected, the four services in one even row (2 x 2 on phones), then what can be done. */}
+      <div className="overflow-hidden rounded-md border border-line">
+        <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+          <ServiceLogo id="google" size={28} />
+          <span className="min-w-0 flex-1 truncate text-md font-medium text-ink">{google.email ?? "Google"}</span>
+          <Chip state={google.state} />
         </div>
-        {/* Other per-person connections PBS already has */}
-        {others.map((o) => (
-          <div key={o.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 py-4">
-            <ServiceLogo id={o.id} size={24} />
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{o.email ?? o.label}</span>
-            <Chip state={o.state} />
-            {o.state === "disconnected" || o.state === "needs_reconnect" ? (
-              o.ready ? (
-                <Button className="max-[767px]:h-11" size="md" variant={o.state === "needs_reconnect" ? "primary" : "secondary"} onClick={() => (window.location.href = `/api/connections/${o.id}?return=${BACK}`)}>
-                  {o.state === "needs_reconnect" ? t("reconnectLabel", { label: o.label }) : t("connectLabel", { label: o.label })}
-                </Button>
-              ) : (
-                <span className="text-sm text-ink-3">{t("notSetUp")}</span>
-              )
-            ) : null}
-            {o.state !== "disconnected" ? <Confirm what={o.label} busy={pending} onYes={() => run(o.id === "microsoft" ? disconnectMicrosoft : disconnectWebex, t("disconnectedNotice", { label: o.label }))} /> : null}
-          </div>
-        ))}
+        <ul className="grid grid-cols-2 gap-px border-y border-line bg-line sm:grid-cols-4" aria-label={t("whatGoogleIsUsed")}>
+          {google.features.map((f) => {
+            const d = FEATURE[f.id];
+            return (
+              <li key={f.id} className="flex min-h-14 min-w-0 items-center gap-3 bg-canvas px-4 py-3">
+                <Tooltip content={t(`tip.${f.id}`)}>
+                  <span tabIndex={0} className={cx("inline-flex size-7 shrink-0 items-center justify-center rounded-sm", !f.on && "opacity-45 grayscale")}>
+                    <ServiceLogo id={d.logo} size={24} />
+                  </span>
+                </Tooltip>
+                <span className="flex min-w-0 flex-col">
+                  <span className={cx("inline-flex items-center gap-1.5 text-sm font-medium", f.on ? "text-ink" : "text-ink-3")}>
+                    <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", f.on ? "bg-success" : "border border-ink-4")} />
+                    {f.on ? t("on") : t("off", { detail: "" })}
+                  </span>
+                  {!f.on && f.reason ? <span className="text-xs text-ink-3">{f.reason}</span> : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="flex min-h-14 flex-wrap items-center gap-2 px-4 py-3">
+          {google.state === "disconnected" ? (
+            googleReady ? (
+              <Button className="max-[767px]:h-11" size="md" variant="primary" onClick={() => go("connect")}>
+                {t("connectGoogle")}
+              </Button>
+            ) : (
+              <span className="text-sm text-ink-3">{t("askAnAdminTo")}</span>
+            )
+          ) : null}
+          {google.state === "needs_reconnect" ? (
+            <>
+              <Button className="max-[767px]:h-11" size="md" variant="primary" onClick={() => go("connect")}>
+                {t("reconnectGoogle")}
+              </Button>
+              <Button className="max-[767px]:h-11" size="md" variant="ghost" onClick={() => router.refresh()}>
+                {t("checkAgain")}
+              </Button>
+            </>
+          ) : null}
+          {live && !caps?.driveRead ? (
+            <Button className="max-[767px]:h-11" size="md" variant="secondary" onClick={() => go("drive_view")}>
+              {t("allowViewingDrive")}
+            </Button>
+          ) : null}
+          {live && !caps?.driveWrite ? (
+            <Button className="max-[767px]:h-11" size="md" variant="secondary" onClick={() => go("drive_save")}>
+              {t("allowSavingToDrive")}
+            </Button>
+          ) : null}
+          {google.state !== "disconnected" ? (
+            <span className="ml-auto inline-flex">
+              <Confirm what="Google" busy={pending} onYes={() => run(disconnectGoogle, t("googleDisconnected"))} />
+            </span>
+          ) : null}
+        </div>
       </div>
+      {/* Other per-person connections PBS already has */}
+      {others.map((o) => (
+        <div key={o.id} className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-line px-4 py-3">
+          <ServiceLogo id={o.id} size={28} />
+          <span className="min-w-0 flex-1 truncate text-md font-medium text-ink">{o.email ?? o.label}</span>
+          <Chip state={o.state} />
+          {o.state === "disconnected" || o.state === "needs_reconnect" ? (
+            o.ready ? (
+              <Button className="max-[767px]:h-11" size="md" variant={o.state === "needs_reconnect" ? "primary" : "secondary"} onClick={() => (window.location.href = `/api/connections/${o.id}?return=${BACK}`)}>
+                {o.state === "needs_reconnect" ? t("reconnectLabel", { label: o.label }) : t("connectLabel", { label: o.label })}
+              </Button>
+            ) : (
+              <span className="text-sm text-ink-3">{t("notSetUp")}</span>
+            )
+          ) : null}
+          {o.state !== "disconnected" ? <Confirm what={o.label} busy={pending} onYes={() => run(o.id === "microsoft" ? disconnectMicrosoft : disconnectWebex, t("disconnectedNotice", { label: o.label }))} /> : null}
+        </div>
+      ))}
       <Connector />
     </section>
   );

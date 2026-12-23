@@ -11,21 +11,27 @@ import { useContext, useState } from "react";
 import { DriveAddPicker, DriveCardView, DriveImage, DrivePreviewView, useDriveCard } from "@/components/drive/DriveCards";
 import { CopyToAppButton } from "@/components/drive/FileMoveMenu";
 import { Button } from "@/components/ui/Button";
-import { ServiceLogo } from "@/components/ui/ServiceLogo";
+import { EmptyDriveBlock } from "@/components/drive/EmptyDriveBlock";
 import type { DriveDisplay } from "@/lib/drive";
 import { HostPageContext } from "../components/ComponentBlock";
 
 type Props = { linkId: string; editable: boolean; display: DriveDisplay; height: number; blockId: string; onLink: (l: { linkId: string; card: { name: string } }) => void; onDisplay: (d: DriveDisplay) => void; onHeight: (h: number) => void };
 
 /** The card, or (when asked, and only for a viewer whose card is open) a live preview or the image itself. */
-function Shown({ linkId, pageId, editable, display, height, onHeight }: Pick<Props, "linkId" | "editable" | "display" | "height" | "onHeight"> & { pageId: string | null }) {
+function Shown({ linkId, pageId, editable, display, height, onHeight, actions }: Pick<Props, "linkId" | "editable" | "display" | "height" | "onHeight"> & { pageId: string | null; actions: React.ReactNode }) {
   const { card } = useDriveCard(linkId, pageId, editable);
   const o = card?.state === "open" ? card.open : undefined;
   if (card && o && display !== "card") {
-    if (o.previewKind === "image") return <DriveImage linkId={linkId} pageId={pageId} name={card.name} />;
-    if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} canEdit={editable} />;
+    if (o.previewKind === "image")
+      return (
+        <div className="flex min-w-0 flex-col items-start gap-1">
+          <DriveImage linkId={linkId} pageId={pageId} name={card.name} />
+          {actions ? <div className="flex flex-wrap items-center gap-0.5">{actions}</div> : null}
+        </div>
+      );
+    if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} canEdit={editable} actions={actions} />;
   }
-  return <DriveCardView linkId={linkId} pageId={pageId} canEdit={editable} className="flex-1" />;
+  return <DriveCardView linkId={linkId} pageId={pageId} canEdit={editable} actions={actions} />;
 }
 
 function DriveFileView({ linkId, editable, display, height, blockId, onLink, onDisplay, onHeight }: Props) {
@@ -39,27 +45,29 @@ function DriveFileView({ linkId, editable, display, height, blockId, onLink, onD
   const exportKind = pk === "doc" || pk === "sheet" || pk === "slides" ? pk : undefined;
   const [picking, setPicking] = useState(false);
   const picker = pageId && editable ? <DriveAddPicker pageId={pageId} open={picking} onOpenChange={setPicking} onLinked={onLink} /> : null;
-  return (
-    <div className="group/drive w-full" contentEditable={false}>
-      {linkId ? (
-        <div className="flex items-center gap-1.5 max-sm:flex-col max-sm:items-stretch">
-          <Shown linkId={linkId} pageId={pageId} editable={editable} display={display} height={height} onHeight={onHeight} />
-          {editable && canShow ? (
-            <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => onDisplay(display === "card" ? (isImage ? "inline" : "preview") : "card")}>
-              {display === "card" ? (isImage ? t("showImage") : t("showPreview")) : t("card")}
-            </Button>
-          ) : null}
-          {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} size={card?.open?.sizeBytes} exportKind={exportKind} blockId={blockId} className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" /> : null}
-          {picker ? (
-            <Button size="sm" variant="ghost" className="max-[767px]:h-11 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/drive:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-focus-within/drive:opacity-100" onClick={() => setPicking(true)}>
-              {t("change")}
-            </Button>
-          ) : null}
-        </div>
-      ) : picker ? (
-        <Button variant="secondary" className="max-[767px]:h-11" onClick={() => setPicking(true)}>
-          <ServiceLogo id="google_drive" size={16} decorative /> {t("add")}
+  // The block's own buttons sit in the card (or under the preview), always visible: no hover needed, so touch and keyboard reach them.
+  const act = "text-ink-2 max-[767px]:h-11";
+  const actions = editable ? (
+    <>
+      {canShow ? (
+        <Button size="sm" variant="ghost" className={act} onClick={() => onDisplay(display === "card" ? (isImage ? "inline" : "preview") : "card")}>
+          {display === "card" ? (isImage ? t("showImage") : t("showPreview")) : t("card")}
         </Button>
+      ) : null}
+      {copyable ? <CopyToAppButton linkId={linkId} pageId={pageId!} size={card?.open?.sizeBytes} exportKind={exportKind} blockId={blockId} className={act} /> : null}
+      {picker ? (
+        <Button size="sm" variant="ghost" className={act} onClick={() => setPicking(true)}>
+          {t("change")}
+        </Button>
+      ) : null}
+    </>
+  ) : null;
+  return (
+    <div className="pbs-drive w-full" contentEditable={false}>
+      {linkId ? (
+        <Shown linkId={linkId} pageId={pageId} editable={editable} display={display} height={height} onHeight={onHeight} actions={actions} />
+      ) : picker ? (
+        <EmptyDriveBlock label={t("add")} onClick={() => setPicking(true)} />
       ) : (
         <span className="text-sm text-ink-3">{t("none")}</span>
       )}
