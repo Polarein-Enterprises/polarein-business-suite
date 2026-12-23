@@ -31,5 +31,5 @@ export async function fakeHttp(answer: (got: Got) => Answer | Promise<Answer>) {
       return { ok: true, url, hostname: url.hostname } as ReturnType<NonNullable<PinnedDeps["checkUrl"]>>;
     },
   };
-  return { calls, deps, close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))) };
+  return { calls, deps, port, close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))) };
 }

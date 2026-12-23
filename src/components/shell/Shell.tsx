@@ -64,6 +64,7 @@ import { PageMenuItems, type Prim } from "./RowMenus";
 import { ContextMenu as CM } from "radix-ui";
 import { menuClass } from "@/components/database/AddMenu";
 import { TrashDrop } from "./TrashDrop";
+import { ShareRowPrompt } from "@/components/database/ShareRowPrompt";
 import { AccountMenu } from "./AccountMenu";
 import { UnreadTitle } from "./UnreadTitle";
 import { InboxButton, MENU_ID, SIDEBAR_ID, SidebarControls, SidebarResizer, SidebarToggle, setDrawer, useSidebarState } from "./SidebarCollapse";
@@ -823,6 +824,7 @@ export function Shell({
       <CustomizeSidebar sections={sections} onChange={changeSections} />
       <CommandPalette />
       <UnreadTitle />
+      {sidebar.client ? null : <ShareRowPrompt />}
       </DndProvider>
     </TreeProvider>
     </ClientShellContext.Provider>

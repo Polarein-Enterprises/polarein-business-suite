@@ -28,9 +28,20 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
   const { outbound } = load<typeof import("./connectors/inbound")>("connectors/inbound");
   const { disconnect } = load<typeof import("./connectors/connections")>("connectors/connections");
 
+  let membership: { status?: number; body: unknown } = { body: { state: "active", role: "admin" } };
+  let access: { status?: number; body: unknown } = { body: { permission: "write" } };
   const hub = await fakeHttp((got) => {
     if (got.path === "/login/oauth/access_token") return { body: { access_token: "ghu_zz_user_token" } };
-    if (got.path.startsWith("/user/installations")) return { body: { total_count: 1, installations: [{ id: 7001, account: { login: "zz-firm" } }] } };
+    if (got.path.startsWith("/user/installations"))
+      return { body: { total_count: 3, installations: [
+        { id: 7001, account: { id: 500, login: "zz-firm", type: "Organization" } },
+        { id: 7002, account: { id: 600, login: "zz-someone", type: "User" } },
+        { id: 7003, account: { id: 42, login: "zz-me", type: "User" } },
+      ] } };
+    if (got.path === "/user/memberships/orgs/zz-firm") return membership;
+    if (got.path === "/user") return { body: { id: 42, login: "zz-me" } };
+    if (got.path === "/app/installations/7001/access_tokens") return { status: 201, body: { token: "ghs_zz_short_lived" } };
+    if (got.path === "/repos/zz-firm/app/collaborators/zz-dev/permission") return access;
     if (got.method === "DELETE") return { status: 204, body: "" };
     return { status: 404 };
   });
@@ -58,7 +69,7 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
 
   const pr = (over: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => ({
     action: "closed", installation: { id: 7001 }, repository: { id: 99, full_name: "zz-firm/app" },
-    pull_request: { number: 5, merged: true, title: "Fix pay-3, not PAY-30 or XPAY-12", html_url: "https://github.com/zz-firm/app/pull/5", head: { ref: "feature/PAY-1-rounding" }, ...over },
+    pull_request: { user: { login: "zz-dev" }, number: 5, merged: true, title: "Fix pay-3, not PAY-30 or XPAY-12", html_url: "https://github.com/zz-firm/app/pull/5", head: { ref: "feature/PAY-1-rounding" }, ...over },
     ...more,
   });
   const hook = (payload: unknown, o: { event?: string; signature?: string | null; body?: string } = {}) => {
@@ -72,6 +83,21 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
   const logged = async () => db.select().from(connectorEvents).where(eq(connectorEvents.workspaceId, w.A.id));
 
   try {
+    await t.test("only someone who administers the GitHub account can claim it", async () => {
+      as(w.bOwner);
+      // A member of the company, an invited one, and an app without the Members permission: none may claim the company.
+      for (const reply of [{ body: { state: "active", role: "member" } }, { body: { state: "pending", role: "admin" } }, { status: 403, body: {} }, { status: 404, body: {} }]) {
+        membership = reply;
+        assert.equal(await G.saveGithubInstall(w.bOwner, grant("x", "7001")), "not_admin");
+      }
+      // Somebody else's personal account, reachable only as a collaborator.
+      assert.equal(await G.saveGithubInstall(w.bOwner, grant("x", "7002")), "not_admin");
+      assert.equal(await conn(w.B.id), undefined);
+      assert.equal(await G.saveGithubInstall(w.bOwner, grant("x", "7003")), "ok", "one's own account");
+      await disconnect({ id: w.bOwner.id, workspaceId: w.B.id }, (await conn(w.B.id)).id);
+      membership = { body: { state: "active", role: "admin" } };
+    });
+
     await t.test("an installation is claimed only after the person's own token lists it, and by one organisation", async () => {
       as(w.owner);
       assert.equal(await G.saveGithubInstall(w.owner, grant("c1", "999")), "not_yours");
@@ -80,7 +106,7 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
       assert.deepEqual([mine.externalId, mine.name, mine.status], ["7001", "zz-firm", "active"]);
       assert.equal((await db.select().from(connectionSecrets).where(eq(connectionSecrets.connectionId, mine.id))).length, 0, "no token is kept");
       assert.equal(await G.saveGithubInstall(w.bOwner, grant("c3", "7001")), "taken");
-      assert.equal(await conn(w.B.id), undefined);
+      assert.notEqual((await conn(w.B.id)).status, "active");
       assert.equal(await G.saveGithubInstall(w.owner, grant("c4", "7001")), "ok");
       assert.equal((await db.select().from(connections).where(eq(connections.workspaceId, w.A.id))).length, 1, "still one connection");
       assert.equal(hub.calls.find((c) => c.path.startsWith("/user/installations"))!.headers.authorization, "Bearer ghu_zz_user_token");
@@ -145,6 +171,49 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
       assert.equal(await statusOf(row), "todo");
     });
 
+    await t.test("a branch or title counts only from someone who can write; a pasted address always; five rows at most", async () => {
+      const reset = async () => {
+        for (const r of await db.select().from(pages).where(eq(pages.parentId, table.id))) await db.update(pages).set({ props: { ...(r.props as object), [status.id]: "todo" } }).where(eq(pages.id, r.id));
+      };
+      const many: string[] = [];
+      for (const n of [121, 122, 123, 124, 125, 126, 127]) many.push(await task(n));
+      const linked = await task(130, { [link.id]: "https://github.com/zz-firm/app/pull/8" });
+      const merge = () => hook(pr({ number: 8, title: "PAY-121 PAY-122 PAY-123 PAY-124 PAY-125 PAY-126 PAY-127", head: { ref: "x" }, html_url: "https://github.com/zz-firm/app/pull/8" }));
+      const moved = async () => (await Promise.all(many.map(statusOf))).filter((s) => s === "done").length;
+      for (const reply of [{ body: { permission: "read" } }, { body: { permission: "none" } }, { status: 500, body: {} }]) {
+        access = reply;
+        await reset();
+        await db.delete(connectorEvents).where(eq(connectorEvents.workspaceId, w.A.id));
+        assert.equal((await merge()).status, 200);
+        assert.equal(await moved(), 0);
+        assert.equal(await statusOf(linked), "done", "its own link in PBS names it");
+        assert.ok((await logged()).some((l) => l.status === "refused"));
+      }
+      access = { body: { permission: "write" } };
+      await reset();
+      await db.delete(connectorEvents).where(eq(connectorEvents.workspaceId, w.A.id));
+      await merge();
+      assert.equal((await moved()) + Number((await statusOf(linked)) === "done"), 5);
+      assert.ok(!JSON.stringify(await logged()).includes("ghs_zz"));
+    });
+
+    await t.test("ignored events don't use up the minute's allowance, and one good table doesn't hide a stuck one", async () => {
+      for (let i = 0; i < 305; i++) await hook(pr({}, { action: "opened" }));
+      const fresh = await task(140);
+      // A second table that is stuck: a good merge elsewhere must not say all is well.
+      const second = await w.mk({ kind: "database", title: "ZZ other tasks" });
+      const state = await w.prop(second.id, "State", "status", { options: [{ id: "d", name: "Done", color: "green", group: "complete" }] } as never);
+      as(w.owner);
+      const id = (await conn()).id;
+      await A.saveGithubTables({ connectionId: id, tables: [{ tableId: table.id, statusPropId: status.id, mergedValue: "done" }, { tableId: second.id, statusPropId: state.id, mergedValue: "d" }] });
+      await db.update(databaseProps).set({ type: "text" }).where(eq(databaseProps.id, state.id));
+      await db.update(connections).set({ status: "needs_attention" }).where(eq(connections.id, id));
+      assert.equal((await hook(pr({ number: 9, title: "PAY-140", head: { ref: "x" } }))).status, 200);
+      assert.equal(await statusOf(fresh), "done");
+      assert.equal((await conn()).status, "needs_attention");
+      await db.update(connections).set({ status: "active" }).where(eq(connections.id, id));
+    });
+
     await t.test("removal at GitHub is shown; disconnect removes the installation, signed as the app", async () => {
       const notices = async () => (await db.select().from(notifications).where(and(eq(notifications.workspaceId, w.A.id), eq(notifications.kind, "connector_attention")))).filter((n) => JSON.stringify(n.detail).includes("suspended"));
       await hook({ action: "unsuspend", installation: { id: 7001 } }, { event: "installation" });
@@ -158,7 +227,7 @@ test("7.9 GitHub", { skip, timeout: 120_000 }, async (t) => {
       assert.equal((await conn()).status, "active");
       as(w.owner);
       await disconnect({ id: w.owner.id, workspaceId: w.A.id }, (await conn()).id);
-      const del = hub.calls.find((c) => c.method === "DELETE")!;
+      const del = hub.calls.findLast((c) => c.method === "DELETE")!;
       assert.equal(del.path, "/app/installations/7001");
       const [head, claims, sig] = del.headers.authorization!.replace("Bearer ", "").split(".");
       assert.ok(createVerify("RSA-SHA256").update(`${head}.${claims}`).verify(keys.publicKey, sig!, "base64url"));
@@ -196,7 +265,7 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
   const ledgers = await mk("ZZ ledgers", [["key", "text"], ["group", "text"], ["balance", "number"]]);
   const elsewhere = await mk("ZZ elsewhere", [["key", "text"]]);
   const input = {
-    company: "ZZ Traders", everyMinutes: 60,
+    company: "ZZ Traders", everyMinutes: 60, groups: ["Sundry Debtors", "Sundry Creditors", "North"],
     tables: {
       bills: { tableId: bills.id, keyPropId: bills.p.key!, fields: { party: bills.p.party!, ref: bills.p.ref!, date: bills.p.date!, dueDate: bills.p.due!, amount: bills.p.amount! } },
       ledgers: { tableId: ledgers.id, keyPropId: ledgers.p.key!, fields: { group: ledgers.p.group!, balance: ledgers.p.balance! } },
@@ -234,7 +303,7 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
     await t.test("the token reaches the ingest route only, and a wrong one learns nothing", async () => {
       assert.equal((await call({}, { token: "a".repeat(43) })).status, 401);
       assert.equal((await call({}, { token: "" })).status, 401);
-      assert.deepEqual((await call(undefined, { method: "GET" })).json, { ok: true, company: "ZZ Traders", kinds: ["ledgers", "bills"], everyMinutes: 60, agentVersion: 1 });
+      assert.deepEqual((await call(undefined, { method: "GET" })).json, { ok: true, company: "ZZ Traders", kinds: ["ledgers", "bills"], everyMinutes: 60, agentVersion: 1, groups: ["Sundry Debtors", "Sundry Creditors", "North"] });
       assert.equal((await call("x".repeat(1_100_000))).status, 413);
       assert.equal((await call("not json")).status, 400);
       assert.equal((await call({ company: "ZZ Other", kind: "bills", records: [bill("B1", 1)] })).status, 409);
@@ -259,16 +328,36 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
       assert.deepEqual([now.length, now[0]!.props[bills.p.amount!], now[0]!.props[bills.p.mine!]], [2, 50, "chased"], "unmapped columns are left alone");
     });
 
-    await t.test("a bill no longer outstanding goes to 0, but an empty list never clears the table", async () => {
+    await t.test("a bill no longer outstanding goes to 0, only for the parties the answer covers", async () => {
+      await send([], { open: [], parties: [] });
       await send([], { open: [] });
+      await send([], { open: [], parties: ["ZZ Other party"] });
       assert.equal((await rows(bills.id))[1]!.props[bills.p.amount!], 200);
-      const res = await send([], { open: ["ZZ Buyer|B1"] });
+      const res = await send([], { open: ["ZZ Buyer|B1"], parties: ["ZZ Buyer"] });
       assert.equal(res.json.settled, 1);
       assert.deepEqual((await rows(bills.id)).map((r) => r.props[bills.p.amount!]), [50, 0]);
     });
 
-    await t.test("salary and staff ledgers are refused; only debtors and creditors are taken", async () => {
-      const res = await call({ company: "ZZ Traders", kind: "ledgers", records: [
+    await t.test("more than half the open bills paid at once is held back until an admin saves the setup", async () => {
+      await send(Array.from({ length: 12 }, (_, i) => bill(`H${i}`, 10)));
+      const open = async () => (await rows(bills.id)).filter((r) => r.props[bills.p.amount!] !== 0).length;
+      const before = await open();
+      const settle = () => send([], { open: [], parties: ["ZZ Buyer"] });
+      const held = await settle();
+      assert.deepEqual([held.status, await open()], [409, before]);
+      await send([bill("H0", 11)]);
+      assert.equal((await db.select().from(connections).where(and(eq(connections.workspaceId, w.A.id), eq(connections.connectorKey, "tally"))))[0]!.status, "needs_attention", "a later good batch does not hide it");
+      // In parts it adds up over the day, too.
+      assert.equal((await send([], { open: Array.from({ length: 8 }, (_, i) => `ZZ Buyer|H${i}`), parties: ["ZZ Buyer"] })).status, 200);
+      assert.equal((await settle()).status, 409);
+      as(w.owner);
+      await A.updateTally((await A.tallySettings()).connection!.id, input);
+      assert.equal((await settle()).status, 200);
+      assert.equal(await open(), 0);
+    });
+
+    await t.test("salary and staff ledgers are refused; only the ticked groups are taken", async () => {
+      const res = await call({ company: "ZZ Traders", kind: "ledgers", unreadable: 3, records: [
         { id: "g1", name: "ZZ Buyer", group: "North", primaryGroup: "Sundry Debtors", balance: 10 },
         { id: "g2", name: "ZZ Salary Payable", group: "Sundry Creditors", primaryGroup: "Sundry Creditors", balance: 90000 },
         { id: "g3", name: "ZZ Person", group: "Wages", primaryGroup: "Sundry Creditors", balance: 90000 },
@@ -279,17 +368,19 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
       assert.equal((await send([bill("S1", 5, "ZZ Salary Payable")])).json.skipped, 1);
       const log = JSON.stringify(await db.select().from(connectorEvents).where(eq(connectorEvents.workspaceId, w.A.id)));
       assert.ok(!/ZZ Salary|ZZ Person|90000|ZZ Buyer/.test(log), "no names or amounts in the log");
+      assert.match(log, /3 amounts could not be read/);
     });
 
     await t.test("access is read at every run; rotating the token stops the old one", async () => {
       await db.update(users).set({ role: "member" }).where(eq(users.id, w.owner.id));
       assert.equal((await send([bill("B9", 1)])).status, 409);
+      const count = (await rows(bills.id)).length;
       await db.update(users).set({ role: "owner" }).where(eq(users.id, w.owner.id));
       await db.update(databaseProps).set({ type: "date" }).where(eq(databaseProps.id, bills.p.amount!));
       const bad = await send([bill("B9", 1)]);
       assert.deepEqual([bad.status, bad.json.failed], [200, 1]);
       await db.update(databaseProps).set({ type: "number" }).where(eq(databaseProps.id, bills.p.amount!));
-      assert.equal((await rows(bills.id)).length, 2);
+      assert.equal((await rows(bills.id)).length, count);
       as(w.owner);
       const id = (await A.tallySettings()).connection!.id;
       const old = token;

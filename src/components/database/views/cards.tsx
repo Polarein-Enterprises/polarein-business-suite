@@ -66,7 +66,7 @@ export function useRowOpen(v: Pick<ViewProps, "spec" | "state" | "act" | "mapRow
         people={v.people}
         mode={open.mode}
         readOnly={v.readOnly}
-        onTitle={(title) => v.act(v.mapRow(live.id, (x) => ({ ...x, title })), () => updatePageMeta(live.id, { title }))}
+        onTitle={(title) => v.act(v.mapRow(live.id, (x) => ({ ...x, title })), () => updatePageMeta(live.id, { title }, true))}
         onClose={() => setOpen(null)}
         onHideProp={v.setSpec && !v.specReadOnly ? (id) => v.setSpec!({ props: hideProp(v.spec.props, id) }) : undefined}
         rows={allRows(v.state)}

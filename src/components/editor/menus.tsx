@@ -40,6 +40,7 @@ import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { driveSaveOn, KIND_LABEL, openNewGoogleFile, warmDriveSave, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { openSend } from "@/components/share/SendDialog";
 import { openCopyToApp, openMoveToDrive } from "@/components/drive/FileMoveMenu";
+import { setPreviewPictures, usePreviewPictures } from "@/components/drive/pictures";
 import { useGoogleConnected } from "@/components/drive/google-connected";
 import { ownFileId } from "./blocks/fileBlock";
 import { CATALOGUE } from "@/lib/components";
@@ -741,6 +742,30 @@ const WithKbd = ({ label, keys }: { label: string; keys: string }) => (
   </span>
 );
 
+/** The Drive blocks' own toggles: a folder's toolbar (GW-8, saved on the block) and my previews as pictures (GW-9). */
+function DriveItems() {
+  const t = useTranslations("editor.blockMenu");
+  const Components = useComponentsContext()!;
+  const editor = useBlockNoteEditor<any, any, any>();
+  const block = useExtensionState(SideMenuExtension, { editor, selector: (s) => s?.block });
+  const pictures = usePreviewPictures();
+  if (!block || !editor.isEditable || !(block.props as { linkId?: string }).linkId) return null;
+  if (block.type === "drive_folder") {
+    const shown = (block.props as { show_toolbar?: boolean }).show_toolbar !== false;
+    return (
+      <Components.Generic.Menu.Item className="bn-menu-item" checked={shown} onClick={() => editor.updateBlock(block, { props: { show_toolbar: !shown } })}>
+        {t("showToolbar")}
+      </Components.Generic.Menu.Item>
+    );
+  }
+  if (block.type !== "drive_file" || (block.props as { display?: string }).display !== "preview") return null;
+  return (
+    <Components.Generic.Menu.Item className="bn-menu-item" checked={pictures} onClick={() => setPreviewPictures(!pictures)}>
+      {t("previewPictures")}
+    </Components.Generic.Menu.Item>
+  );
+}
+
 function DuplicateItem() {
   const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
@@ -806,6 +831,7 @@ export function PbsDragHandleMenu() {
       <TableToDatabaseItem />
       <TablePageItem />
       <CommentItem />
+      <DriveItems />
       <DuplicateItem />
       <MoveItems />
       <SendBlockItems />

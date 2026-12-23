@@ -51,7 +51,7 @@
     "cancel": "Cancel",
     "step": {
       "audio": "Finishing audio",
-      "transcript": "Finishing transcript",
+      "transcript": "Finishing transcript{progress}",
       "notes": "Writing your notes",
       "summary": "Writing the summary{progress}"
     },
@@ -91,7 +91,8 @@
     "enhanceAgain": "Enhance again",
     "enhanceAgainTitle": "Enhance your notes again?",
     "enhanceAgainBody": "The Enhanced tab is replaced, including AI text you kept and anything you typed there.",
-    "person": "{count, plural, one {person} other {people}}"
+    "person": "{count, plural, one {person} other {people}}",
+    "callerNumber": "Caller: {number}"
   },
   "calendar": {
     "metaTitle": "Meetings calendar",

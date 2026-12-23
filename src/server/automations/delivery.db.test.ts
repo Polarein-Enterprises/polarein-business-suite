@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { and, asc, eq, sql } from "drizzle-orm";
 import postgres from "postgres";
-import { alertRuleFires, alertRules, databaseProps, databaseViews, notificationPreferences, notifications, pages, pushSubscriptions, teamspaceMembers, teamspaces, users, workspaces } from "../db/schema";
+import { alertRuleFires, alertRules, databaseProps, databaseViews, notificationPreferences, notifications, pageShares, pages, pushSubscriptions, teamspaceMembers, teamspaces, users, workspaces } from "../db/schema";
 import { fakeHttp, type Got } from "../test-support/fake-http";
 
 process.env.APP_URL = "https://pbs.example.com";
@@ -89,6 +89,7 @@ test("7.9 alert delivery", { skip, timeout: 280_000 }, async (t) => {
     const fire = async (ruleId: string, count = 1, props: Record<string, unknown> = {}) => {
       for (let i = 0; i < count; i++) {
         const r = await mk({ parentId: table.id, title: `Row ${++row}`, props: { [note.id]: "go", ...props } });
+        await db.execute(sql`delete from outbox_events where row_id = ${r.id}`);
         await db.insert(alertRuleFires).values({ workspaceId: ws.id, ruleId, rowId: r.id, rowTitle: r.title, fireKey: "k", subject: { before: null, after: null, actorId: null } });
       }
     };
@@ -197,10 +198,11 @@ test("7.9 alert delivery", { skip, timeout: 280_000 }, async (t) => {
       ec.generateKeys();
       const seal = load<typeof import("../secret-box")>("secret-box").seal;
       await db.insert(pushSubscriptions).values({ workspaceId: ws.id, userId: ann.id, endpoint: `https://fcm.googleapis.com/fcm/send/zz-${tag}`, p256dh: ec.getPublicKey().toString("base64url"), authSealed: seal(Buffer.from("0123456789abcdef").toString("base64url")), deviceLabel: "ZZ phone" });
-      await db.insert(notificationPreferences).values({ userId: ann.id, workspaceId: ws.id, categories: { reminder: { push: true, email: true } } }).onConflictDoNothing();
+      await db.insert(notificationPreferences).values({ userId: ann.id, categories: { reminder: { push: true, email: true } } }).onConflictDoNothing();
       const r = await rule({ channels: ["push", "email"], recipients: { personProps: [], roles: [], userIds: [ann.id], rowClient: false }, messageTemplate: `Note {field:Note} {field:Secret}` });
       await db.update(databaseProps).set({ config: { title: { template: `{${note.id}} {${secret.id}}` } } }).where(and(eq(databaseProps.databasePageId, table.id), eq(databaseProps.name, "Name")));
       const hit = await mk({ parentId: table.id, title: "go TOPSECRET", props: { [note.id]: "go", [secret.id]: "TOPSECRET" } });
+      await db.execute(sql`delete from outbox_events where row_id = ${hit.id}`);
       await db.insert(alertRuleFires).values({ workspaceId: ws.id, ruleId: r.id, rowId: hit.id, rowTitle: hit.title, fireKey: "k", subject: { before: null, after: null, actorId: null } });
       await R.deliverFiringsTick();
       const [item] = await items(ann.id);
@@ -243,7 +245,7 @@ test("7.9 alert delivery", { skip, timeout: 280_000 }, async (t) => {
       await R.dateRulesTick(new Date("2026-12-08T09:59:00Z")); // 15:29 IST: not the rule's 09:00
       assert.equal((await fires(r.id)).length, 0);
       await R.dateRulesTick(new Date("2026-12-08T10:00:00Z"));
-      assert.deepEqual((await fires(r.id)).map((f) => f.fireKey), ["due:2026-12-09"]);
+      assert.deepEqual((await fires(r.id)).map((f) => f.fireKey), [`due:${due.id}:-1:2026-12-09T15:30`]);
       await db.delete(pages).where(eq(pages.id, timed.id));
       await clear();
     });
@@ -271,6 +273,102 @@ test("7.9 alert delivery", { skip, timeout: 280_000 }, async (t) => {
       assert.equal(after.status, "broken");
       assert.equal((await items(owner.id)).length, 1);
       assert.equal((await A.listAlertRules(table.id)).ok, true);
+      await clear();
+    });
+
+    const E = load<typeof import("./events")>("automations/events");
+    const J = load<typeof import("./judge")>("automations/judge");
+    const pending = async () => Number((await admin!`select count(*) n from outbox_events where workspace_id = ${ws.id} and done_at is null`)[0].n);
+    /** The collab loop, until the outbox is empty. */
+    const run = async () => {
+      for (let i = 0; i < 20; i++) {
+        await E.outboxTick(new Date(Date.now() + 60_000), [R.rulesConsumer()]);
+        await R.deliverFiringsTick();
+        if (!(await pending())) break;
+      }
+      await R.deliverFiringsTick();
+    };
+
+    await t.test("a bulk change bigger than one outbox tick is one message", async () => {
+      await admin!`delete from outbox_events where workspace_id = ${ws.id}`;
+      await rule();
+      for (let i = 0; i < 130; i++) await mk({ parentId: table.id, title: `Bulk ${i}`, props: { [note.id]: "go" } });
+      await run();
+      assert.deepEqual(await titles(ann.id), ["130 rows"]);
+      await clear();
+      await admin!`delete from outbox_events where workspace_id = ${ws.id}`;
+    });
+
+    await t.test("each rule is judged once for a tick, and not at all when its column didn't change", async () => {
+      const other = await column("Other", "text");
+      for (let i = 0; i < 10; i++) await rule({ name: `ZZ ${i}` });
+      const rows = [];
+      for (let i = 0; i < 20; i++) rows.push(await mk({ parentId: table.id, title: `Judge ${i}`, props: {} }));
+      await run();
+      const tick = async (propId: string, value: string) => {
+        for (const r of rows) await db.execute(sql`update pages set props = props || jsonb_build_object(${propId}::text, ${value}::text) where id = ${r.id}`);
+        J.judged.rules = 0;
+        await E.outboxTick(new Date(Date.now() + 60_000), [R.rulesConsumer()]);
+        assert.equal(await pending(), 0);
+        return J.judged.rules;
+      };
+      assert.equal(await tick(other.id, "x"), 0);
+      assert.equal(await tick(note.id, "nope"), 10);
+      await clear();
+      await admin!`delete from outbox_events where workspace_id = ${ws.id}`;
+    });
+
+    await t.test("\"me\" on a person column asks only the people in the cell", async () => {
+      const lead = await column("Lead", "person");
+      await rule({ recipients: { personProps: [lead.id], roles: [], userIds: [], rowClient: false }, filter: { op: "and", children: [{ propId: lead.id, op: "contains", value: { token: "me" } }] } });
+      for (let i = 0; i < 30; i++) await person(`extra${i}`);
+      const r = await mk({ parentId: table.id, title: "Mine", props: { [lead.id]: [ann.id] } });
+      await run();
+      await db.execute(sql`update pages set props = props || jsonb_build_object(${note.id}::text, 'go'::text) where id = ${r.id}`);
+      J.judged.matches = 0;
+      await run();
+      assert.equal((await items(ann.id)).length, 1);
+      assert.ok(J.judged.matches <= 3, `asked ${J.judged.matches} times`);
+      await clear();
+      await admin!`delete from outbox_events where workspace_id = ${ws.id}`;
+    });
+
+    await t.test("a date alert comes again when the rule's offset or the cell's time changes", async () => {
+      const r = await rule({ triggerKind: "date_reached", triggerConfig: { propId: due.id, offsetDays: -1, at: "09:00" }, checkedAt: new Date("2027-03-11T03:00:00Z") });
+      const row = await mk({ parentId: table.id, title: "Dated", props: { [due.id]: "2027-03-12" } });
+      await R.dateRulesTick(new Date("2027-03-11T04:00:00Z"));
+      assert.equal((await fires(r.id)).length, 1);
+      await db.update(alertRules).set({ triggerConfig: { propId: due.id, offsetDays: 0, at: "09:00" }, checkedAt: new Date("2027-03-12T03:00:00Z") }).where(eq(alertRules.id, r.id));
+      await R.dateRulesTick(new Date("2027-03-12T04:00:00Z"));
+      assert.equal((await fires(r.id)).length, 2);
+      // The same day at a later time.
+      await db.execute(sql`update pages set props = jsonb_build_object(${due.id}::text, '2027-03-13T10:00'::text) where id = ${row.id}`);
+      await db.update(alertRules).set({ checkedAt: new Date("2027-03-13T04:00:00Z") }).where(eq(alertRules.id, r.id));
+      await R.dateRulesTick(new Date("2027-03-13T05:00:00Z"));
+      await db.execute(sql`update pages set props = jsonb_build_object(${due.id}::text, '2027-03-13T17:00'::text) where id = ${row.id}`);
+      await R.dateRulesTick(new Date("2027-03-13T12:00:00Z"));
+      assert.equal((await fires(r.id)).length, 4);
+      await clear();
+    });
+
+    await t.test("full access to a table is not a way to read a column hidden from you; a table rule stops when its maker loses one", async () => {
+      await db.insert(pageShares).values({ pageId: table.id, userId: ann.id, level: "full", createdBy: owner.id });
+      await rule({ filter: { op: "and", children: [{ propId: secret.id, op: "contains", value: "PAYCUT", type: "text" }] } });
+      me = ann;
+      const got = await A.listAlertRules(table.id);
+      me = owner;
+      assert.ok(got.ok && got.data.canManage);
+      assert.equal(got.data.rules[0].config, null);
+      assert.equal(got.data.rules[0].editable, false);
+      assert.ok(!JSON.stringify(got).includes("PAYCUT"));
+      const later = await column("Later", "text");
+      const theirs = await rule({ name: "ZZ later", createdBy: ann.id, filter: { op: "and", children: [{ propId: later.id, op: "contains", value: "x", type: "text" }] } });
+      await R.checkRules(ws.id, table.id);
+      assert.equal((await db.select().from(alertRules).where(eq(alertRules.id, theirs.id)))[0].status, "active");
+      await db.update(databaseProps).set({ hiddenFrom: ["member"] }).where(eq(databaseProps.id, later.id));
+      await R.checkRules(ws.id, table.id);
+      assert.equal((await db.select().from(alertRules).where(eq(alertRules.id, theirs.id)))[0].status, "broken");
+      await db.delete(pageShares).where(eq(pageShares.userId, ann.id));
       await clear();
     });
   } finally {

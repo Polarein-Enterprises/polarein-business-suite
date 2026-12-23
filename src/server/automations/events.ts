@@ -8,6 +8,7 @@ import type * as Y from "yjs";
 import type { RowMeta } from "../../lib/props/types";
 import { db, schema } from "../db";
 import { asSystem, withWorkspace } from "../db/tenant";
+import { unsettledColumns } from "../table-work";
 
 const { outboxEvents } = schema;
 type Stored = typeof outboxEvents.$inferSelect;
@@ -20,6 +21,8 @@ const MAX_ATTEMPTS = 5;
 const RETRY_MS = 30_000;
 const PER_ORG = 100;
 const KEEP_MS = 24 * 3600_000;
+/** How long a table's events wait for work that was set aside, before they go out without its columns. */
+const STUCK_WAIT_MS = 24 * 3600_000;
 /**
  * `lanes` events are delivered side by side; a tick starts no more after `tickMs`; one that hasn't finished in `deliverMs`
  * counts as failed and its lane goes on. A test changes these.
@@ -99,6 +102,14 @@ function toEvent(id: string, batch: Stored[]): RowEvent {
   return { id, workspaceId: first.workspaceId, tableId: first.tableId, rowId: first.rowId, kind, before, after, changed: [...changed], steps, restored: first.restored, actorId: first.actorId, source: first.source, commentId: first.commentId, at: first.at };
 }
 
+/** A stored row state with nothing of these columns. */
+function without(state: unknown, columns: Set<string>) {
+  if (!state) return null;
+  const s = state as RowSnapshot;
+  const keep = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !columns.has(k)));
+  return { ...s, props: keep(s.props), computed: keep(s.computed) };
+}
+
 /** Stamps the row's next batch and leases it, in one short transaction. Null: nothing to do for this row now. */
 function claim(rowId: string, now: Date): Promise<{ id: string; event: RowEvent; attempts: number } | null> {
   return db.transaction(async (tx) => {
@@ -117,7 +128,8 @@ function claim(rowId: string, now: Date): Promise<{ id: string; event: RowEvent;
     }
     const id = head.batchId ?? randomUUID();
     await tx.update(outboxEvents).set({ batchId: id, attempts: head.attempts + 1, nextAt: new Date(now.getTime() + LEASE_MS) }).where(inArray(outboxEvents.id, ids));
-    return { id, event: toEvent(id, batch), attempts: head.attempts + 1 };
+    const unsettled = await unsettledColumns(head.tableId, tx);
+    return { id, event: toEvent(id, unsettled.size ? batch.map((e) => ({ ...e, before: without(e.before, unsettled), after: without(e.after, unsettled) })) : batch), attempts: head.attempts + 1 };
   });
 }
 
@@ -155,7 +167,8 @@ async function deliver(rowId: string, now: Date, consumers: RowEventConsumer[]) 
 
 async function defaultConsumers(): Promise<RowEventConsumer[]> {
   const [rules, hooks, flows] = await Promise.all([import("./rules"), import("../connectors/webhooks-out"), import("../workflows/engine")]);
-  return [rules.evaluateRulesForEvent, hooks.enqueueWebhooks, flows.triggerWorkflows];
+  // A new one for each tick: its rules are judged once for all the tick's events.
+  return [rules.rulesConsumer(), hooks.enqueueWebhooks, flows.triggerWorkflows];
 }
 
 /**
@@ -175,6 +188,7 @@ async function defaultConsumers(): Promise<RowEventConsumer[]> {
 export async function outboxTick(now: Date = new Date(), consumers?: RowEventConsumer[]): Promise<void> {
   const at = now.toISOString();
   const held = new Date(now.getTime() - HOLD_MS).toISOString();
+  const stuckSince = new Date(now.getTime() - STUCK_WAIT_MS).toISOString();
   const due = await asSystem(async () => {
     await db.execute(sql`delete from outbox_events where done_at < ${new Date(now.getTime() - KEEP_MS).toISOString()}::timestamptz`);
     // The head of each row's queue, at most PER_ORG of an organisation. A table still being converted or recalculated waits.
@@ -185,7 +199,7 @@ export async function outboxTick(now: Date = new Date(), consumers?: RowEventCon
         join workspaces w on w.id = h.workspace_id and w.deleted_at is null
         left join pages t on t.id = h.table_id
         where (h.next_at is null or h.next_at <= ${at}::timestamptz) and (h.batch_id is not null or h.at <= ${held}::timestamptz)
-          and not exists (select 1 from jsonb_array_elements(coalesce(t.page_options -> 'pending', '[]'::jsonb)) w where w ->> 'failed' is distinct from 'true')
+          and not exists (select 1 from jsonb_array_elements(coalesce(t.page_options -> 'pending', '[]'::jsonb)) w where w ->> 'failed' is distinct from 'true' or h.at > ${stuckSince}::timestamptz)
       ) x where turn <= ${PER_ORG} order by id`);
   });
   if (!due.length) return;

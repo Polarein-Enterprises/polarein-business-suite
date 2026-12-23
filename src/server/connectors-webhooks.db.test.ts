@@ -82,6 +82,7 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
       await assert.rejects(A.createOutgoingWebhook({ name: "n", url: "https://127.0.0.1/", tableIds: [table.id], events: ["row.updated"] }), /public https/);
       await assert.rejects(A.createOutgoingWebhook({ name: "n", url: "http://hooks.example.com/", tableIds: [table.id], events: ["row.updated"] }), /public https/);
       await assert.rejects(A.createOutgoingWebhook({ name: "n", url: "https://hooks.example.com/", tableIds: [bTable.id], events: ["row.updated"] }), /full access/);
+      await assert.rejects(A.createOutgoingWebhook({ name: "n", url: "https://pbs.example.com/api/connectors/webhook/zz", tableIds: [table.id], events: ["row.updated"] }), /leads back/);
       await assert.rejects(A.createIncomingWebhook({ name: "n", tableId: bTable.id, fieldMap: { a: "title" } }), /full access/);
       await assert.rejects(A.createIncomingWebhook({ name: "n", tableId: table.id, fieldMap: { a: formula.id } }), /can't be written/);
       await assert.rejects(A.createIncomingWebhook({ name: "n", tableId: table.id, keyPropId: key.id, fieldMap: { a: "title" } }), /identifying column/);
@@ -445,8 +446,7 @@ test("7.9 webhooks", { skip, timeout: 120_000 }, async (t) => {
       assert.equal((await call({ ref: "S4", note: "back\\u0000slash" })).status, 200);
     });
 
-    // H3 is rows.ts's (the tables agent): option names in values, not only in the key.
-    await t.test("round 17 H3: an option is accepted by its name", { todo: "waits for rows.ts" }, async () => {
+    await t.test("round 17 H3: an option is accepted by its name", async () => {
       const stage = await w.prop(table.id, "Phase", "select", { options: [{ id: "p1", name: "Done", color: "gray" }] } as never);
       as(w.owner);
       const made = await A.createIncomingWebhook({ name: "ZZ in3", tableId: table.id, keyPropId: key.id, fieldMap: { ref: key.id, stage: stage.id } });

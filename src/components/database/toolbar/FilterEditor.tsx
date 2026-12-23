@@ -86,7 +86,8 @@ function newCondition(props: Prop[]): Condition {
   return { propId: p?.id ?? "", op: p ? OPS[kindOf(p)][0] : "contains" };
 }
 
-function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: FilterGroup; depth: number; props: Prop[]; people: Person[]; onChange: (g: FilterGroup) => void; onRemove?: () => void }) {
+/** Also the alert rule form's conditions (components/automations/alerts). */
+export function GroupBox({ group, depth, props, people, onChange, onRemove }: { group: FilterGroup; depth: number; props: Prop[]; people: Person[]; onChange: (g: FilterGroup) => void; onRemove?: () => void }) {
   const t = useTranslations("databaseViews");
   const set = (i: number, c: Condition | FilterGroup) => onChange({ ...group, children: group.children.map((x, j) => (j === i ? c : x)) });
   const remove = (i: number) => onChange({ ...group, children: group.children.filter((_, j) => j !== i) });
@@ -166,7 +167,7 @@ function ConditionRow({ c, props, people, onChange, onRemove }: { c: Condition; 
         ))}
       </select>
       {prop && !NO_VALUE.includes(c.op) ? <ValueInput prop={prop} op={c.op} value={c.value} people={people} onChange={(value) => onChange({ ...c, value })} /> : null}
-      <button type="button" aria-label={t("filter.removeRule")} onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+      <button type="button" aria-label={t("filter.removeRule")} onClick={onRemove} className="ml-auto inline-flex size-8 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11">
         <IconClose size={14} />
       </button>
     </div>

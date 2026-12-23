@@ -36,7 +36,9 @@
     "notLoading": "Preview not loading? Open in Google",
     "openGoogle": "Open in Google",
     "live": "Show live preview",
-    "image": "Show as image"
+    "image": "Show as image",
+    "asPictures": "Show previews as pictures",
+    "asPicturesHint": "Still pictures instead of live previews, for you only"
   },
   "picker": {
     "unavailableShortcut": "Shortcut to an unavailable item",

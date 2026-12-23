@@ -254,11 +254,11 @@ export async function sameTypes(tx: Tx, props: { id: string; name: string; type:
 
 /**
  * A column change, a recalculation it causes, or a version restore rewrites rows without anybody editing them: no alerts,
- * webhooks or workflows for that (7.9). Call at the end of such a transaction: it takes back the "row updated" events the
- * outbox trigger made in it (`at` is the transaction's own time). Rows that leave or come back still have their events.
+ * webhooks or workflows for that (7.9). Call before the writes of such a transaction: the outbox trigger then makes no
+ * "row updated" events until it ends. Rows that leave or come back still have theirs.
  */
-export async function quietRows(tx: Tx, workspaceId: string) {
-  await tx.execute(sql`delete from outbox_events where done_at is null and at = now() and batch_id is null and kind = 'row.updated' and workspace_id = ${workspaceId}`);
+export async function quietRows(tx: Tx) {
+  await tx.execute(sql`select set_config('pbs.quiet', 'on', true)`);
 }
 
 /** Events held back while a table was being worked on were read with these columns half done: they are not judged on them. */
@@ -463,13 +463,19 @@ async function loadRelCtx(tx: Tx, props: (Prop & { related?: Prop[] })[], relIds
     }
   const ok = allowed ? await allowed(metas) : null;
   const byKey = new Map<string, Row[]>();
+  // Appended in place: copying the list per link took seconds for a cell with thousands.
+  const add = (k: string, r: Row) => {
+    const list = byKey.get(k);
+    if (list) list.push(r);
+    else byKey.set(k, [r]);
+  };
   const hidden = new Map<string, number>();
   for (const l of links) {
     const t = targets.get(l.to);
     if (!t) continue;
     const k = `${l.prop}:${l.from}`;
     if (ok && !ok.has(t.id)) hidden.set(k, (hidden.get(k) ?? 0) + 1);
-    else byKey.set(k, [...(byKey.get(k) ?? []), t]);
+    else add(k, t);
   }
   // 7.2.5: teamspaces and people linked by a relation count as linked items (formulas can count them; rollups never read them).
   const objs = rowIds.length ? await tx.select().from(objectLinks).where(and(inArray(objectLinks.propId, relIds), inArray(objectLinks.fromRowId, rowIds))).orderBy(sql`${objectLinks.position} collate "C"`) : [];
@@ -481,7 +487,7 @@ async function loadRelCtx(tx: Tx, props: (Prop & { related?: Prop[] })[], relIds
       const title = o.teamspaceId ? tsNames.get(id) : uNames.get(id);
       if (title === undefined) continue;
       const k = `${o.propId}:${o.fromRowId}`;
-      byKey.set(k, [...(byKey.get(k) ?? []), { id, title, props: {}, computed: {}, meta: { createdAt: o.createdAt.toISOString(), createdBy: o.createdBy, editedAt: null, editedBy: null, number: null } }]);
+      add(k, { id, title, props: {}, computed: {}, meta: { createdAt: o.createdAt.toISOString(), createdBy: o.createdBy, editedAt: null, editedBy: null, number: null } });
     }
   }
   const relProps = new Map(props.filter((p) => p.type === "relation").map((p) => [p.id, p.related ?? []]));

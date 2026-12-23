@@ -8,6 +8,7 @@
  */
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { isOwnIncoming } from "../../lib/automations/links";
 import { canManageOrg } from "../../lib/org";
 import { renderTemplate, templateFields, type NodeConfig, type WorkflowGraph, type WorkflowNode } from "../../lib/automations/types";
 import { REGISTRY, textOf } from "../../lib/props/registry";
@@ -183,7 +184,7 @@ export async function holdsCondition(c: Ctx, actorId: string, filter: unknown): 
 
 /* ---------------------------------------------------------------- waiting */
 
-const RECHECK_MS = 15 * 60_000;
+const RECHECK_MS = 24 * 3600_000;
 
 async function until(c: Ctx, cfg: NodeConfig<"wait">, actorId: string): Promise<Date> {
   if (cfg.kind === "duration") return c.step.resumeAt ?? new Date(c.now.getTime() + cfg.amount * { minutes: 60_000, hours: 3600_000, days: 86_400_000 }[cfg.unit]);
@@ -198,7 +199,7 @@ async function wait(c: Ctx, actorId: string) {
   const cfg = c.node.config as NodeConfig<"wait">;
   const at = await until(c, cfg, actorId);
   if (at.getTime() <= c.now.getTime()) return done(c, { resumedAt: c.now.toISOString() });
-  // A date may be moved while we wait: look again now and then.
+  // A date may be moved while we wait: a change to the row wakes it (engine.ts), and once a day it is read anyway.
   const next = cfg.kind === "until" ? new Date(Math.min(at.getTime(), c.now.getTime() + RECHECK_MS)) : at;
   await db.transaction(async (tx) => {
     await lockRun(tx, c.run.id);
@@ -261,7 +262,8 @@ export async function approver(workspaceId: string, userId: unknown) {
 async function approval(c: Ctx, actorId: string) {
   const cfg = c.node.config as NodeConfig<"approval">;
   const { table, row } = await maybeRow(c, actorId);
-  const cell = cfg.assignee.kind === "user" ? cfg.assignee.userId : [row?.props[cfg.assignee.propId]].flat()[0];
+  // A task already made names the person: ask them, even if the person column has changed since.
+  const cell = c.step.taskRowId && c.step.assigneeId ? c.step.assigneeId : cfg.assignee.kind === "user" ? cfg.assignee.userId : [row?.props[cfg.assignee.propId]].flat()[0];
   const person = await approver(c.run.workspaceId, cell);
   if (!person) throw new StepFail("There is nobody to approve this.");
   if (row && !(await canOpen(person.id, row.id))) throw new StepFail(`${person.name} can't open the row, so they can't approve it.`);
@@ -362,6 +364,7 @@ async function slack(c: Ctx, actorId: string, cfg: { channelId: string; message:
 async function webhook(c: Ctx, actorId: string, endpointId: string) {
   const [to] = await db.select().from(webhookEndpoints).where(and(eq(webhookEndpoints.id, endpointId), eq(webhookEndpoints.workspaceId, c.run.workspaceId), eq(webhookEndpoints.direction, "out")));
   if (!to || to.status !== "active") throw new StepFail("The webhook address is paused or gone.", !to);
+  if (isOwnIncoming(to.url ?? "")) throw new StepFail("This webhook address leads back into this app.", true);
   const { table, row } = await maybeRow(c, actorId);
   if (table && !to.tableIds.includes(table.id)) throw new StepFail("This webhook address no longer covers the table.", true);
   // The same columns a row webhook sends: none hidden from Members.

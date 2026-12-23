@@ -10,12 +10,15 @@ import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
 import { categoryOf, resolveChoices, type NotifyCategory } from "../src/lib/notify/categories";
 import { pushAction, pushOptions, pushOutcome, PUSH_LOOP_MS } from "../src/lib/notify/delivery";
+import { noticeLink } from "../src/lib/automations/links";
 import { buildPushPayload, type NotifyEvent, type PushPayload } from "../src/lib/notify/sentences";
 import type { PinnedDeps } from "../src/server/net/pinned-request";
 import { sendWebPush, vapidFromEnv, type Vapid } from "../src/server/push/webpush";
 import { open } from "../src/server/secret-box";
 import { accessNow } from "../src/server/access-sql";
 import { canOpenNow } from "../src/server/notify/can-open";
+import { alertChecker } from "../src/server/automations/alert-access";
+import type { OrgRole } from "../src/lib/org";
 import { failStuckSends, openOutbox } from "./email-send";
 import { resolveUserLocale } from "../src/lib/format";
 import { translator } from "../src/i18n/translator";
@@ -32,14 +35,18 @@ const KIND_EVENT: Record<string, NotifyEvent> = {
   mention: "mention.created", comment_mention: "mention.created", comment: "comment.created", assignment: "row.person_added", review: "review.requested",
   form: "form.submitted", meeting: "meeting.added",
 };
-const EVENTS = new Set<string>(["mention.created", "comment.created", "comment.resolved", "comment.reopened", "row.person_added", "review.requested", "review.completed", "form.submitted", "teamspace.member_added", "meeting.added", "meeting.started", "summary.ready", "summary.failed", "notes.enhanced", "table.recompute_failed", "user.removed", "alert.fired", "alert.broken"]);
+const EVENTS = new Set<string>(["mention.created", "comment.created", "comment.resolved", "comment.reopened", "row.person_added", "review.requested", "review.completed", "form.submitted", "teamspace.member_added", "meeting.added", "meeting.started", "summary.ready", "summary.failed", "notes.enhanced", "table.recompute_failed", "user.removed", "alert.fired", "alert.broken", "workflow.approval", "workflow.broken"]);
 
 /** Exported for tests. */
 export function payloadFor(r: Row, hideTitles: boolean, t: ReturnType<typeof translator>): PushPayload {
   const ev = typeof r.params?.event === "string" && EVENTS.has(r.params.event) ? (r.params.event as NotifyEvent) : KIND_EVENT[r.kind];
   if (!ev) return { n: r.id, url: `/inbox?n=${r.id}`, title: "Polarein", body: t("generic") }; // kinds with no fixed sentence: nothing of their content
   const outcome = r.params?.outcome === "approved" || r.params?.outcome === "changes_requested" ? r.params.outcome : undefined;
-  return buildPushPayload({ id: r.id, event: ev, actor: r.actor_label ?? r.actor_name, title: ev.startsWith("alert.") ? (r.params.title as string | null) : r.page_title, count: r.group_count, outcome }, { hideTitles }, t);
+  // 7.9 alerts and workflows carry the title made for this person; a workflow notice opens its own screen.
+  const made = ev.startsWith("alert.") || ev.startsWith("workflow.");
+  const payload = buildPushPayload({ id: r.id, event: ev, actor: r.actor_label ?? r.actor_name, title: made ? (r.params.title as string | null) : r.page_title, count: r.group_count, outcome }, { hideTitles }, t);
+  const link = noticeLink(ev, r.params);
+  return link ? { ...payload, url: link } : payload;
 }
 
 type Device = { id: string; endpoint: string; p256dh: string; auth_sealed: string };
@@ -68,7 +75,7 @@ export async function sendDuePush(sql: Sql, deps: SendDeps = {}) {
       // One person per transaction: the claim (marked sent) is committed before anything goes out, so a crash never repeats a push.
       const { claimed, skipped } = await sql.begin(async (tx) => {
         const rows = await tx<Row[]>`
-          select n.id, n.user_id, n.workspace_id, u.email, n.kind, n.category, n.params, n.group_count, n.read_at, n.archived_at, n.push_after, n.page_id, n.actor_label,
+          select n.id, n.user_id, n.workspace_id, u.role, u.email, n.kind, n.category, n.params, n.group_count, n.read_at, n.archived_at, n.push_after, n.page_id, n.actor_label,
                  a.name as actor_name, p.title as page_title, p.deleted_at as page_deleted_at, u.settings as user_settings, w.settings as ws_settings
           from notifications n
           join users u on u.id = n.user_id
@@ -85,6 +92,12 @@ export async function sendDuePush(sql: Sql, deps: SendDeps = {}) {
           let canOpen = false;
           if (!r.page_id) canOpen = (await accessNow(tx as never, r.user_id, r.user_id)).personOk;
           else if (!r.page_deleted_at) canOpen = await canOpenNow(tx as never, r.user_id, r.page_id);
+          // 7.9: a client's share may have ended since the alert, and a column in its title may have been hidden.
+          if (r.kind === "alert") {
+            const alert = await alertChecker({ id: r.user_id, workspaceId: r.workspace_id, role: (r as Row & { role: OrgRole }).role })(r.params);
+            canOpen &&= alert.show;
+            if (alert.dropTitle) r.params = { ...r.params, title: "" };
+          }
           const act = pushAction({ state: "pending", readAt: r.read_at, archivedAt: r.archived_at, canOpen, pushAfter: r.push_after, now });
           if (act === "wait") continue;
           const [prefs] = await tx<{ categories: unknown; push_hide_titles: boolean }[]>`select categories, push_hide_titles from notification_preferences where user_id = ${r.user_id}`;

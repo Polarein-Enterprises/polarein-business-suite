@@ -11,7 +11,8 @@ import { appendToDoc, withDoc, type AppendBlock } from "../collab-append";
 import { workspaceMeta } from "../meetings/core";
 import { hit } from "../rate-count";
 import { logEvent, markFailed, markOk, readSecrets, type Connection } from "./connections";
-import { answer, atAddress, claim, clientByPhone, finishClaim, releaseClaim, runsAs } from "./inbound";
+import { answer, atAddress, clientByPhone, runsAs } from "./inbound";
+import { enqueue, failTry, finish, Stop, type Line } from "./inbox";
 
 const say = translator(undefined, "connectors");
 
@@ -70,10 +71,14 @@ const headingText = (block: Y.XmlElement) => {
 };
 
 /** Adds the lines at the end of the page's "WhatsApp" section, making the section at the end of the page if there is none. */
-export function addToSection(doc: Y.Doc, lines: string[]) {
+export function addToSection(doc: Y.Doc, lines: { id: string; text: string }[]) {
   const title = say("whatsapp.section");
-  const blocks: AppendBlock[] = lines.map((text) => ({ type: "paragraph", text }));
   const group = doc.getXmlFragment("document-store").get(0);
+  // A block's id comes from its message: one already on the page (the answer to an earlier write was lost) is left out.
+  const there = new Set<string>();
+  if (group instanceof Y.XmlElement) for (const node of group.createTreeWalker((n) => n instanceof Y.XmlElement && n.nodeName === "blockContainer")) there.add((node as Y.XmlElement).getAttribute("id") ?? "");
+  const blocks = lines.filter((l) => !there.has(l.id)).map((l) => ({ type: "paragraph", id: l.id, text: l.text }) as AppendBlock);
+  if (!blocks.length) return;
   const all = group instanceof Y.XmlElement ? (group.toArray() as Y.XmlElement[]) : [];
   const start = all.findIndex((b) => headingText(b) === title);
   if (start < 0) return appendToDoc(doc, [{ type: "heading", text: title, level: 2 }, ...blocks]);
@@ -85,55 +90,63 @@ export function addToSection(doc: Y.Doc, lines: string[]) {
   made.destroy();
 }
 
+type Stored = { rowId: string; from: string; at: string; text: string };
+
+/**
+ * Keeps only what may be kept: a message from a number no single opted-in row has is not stored at all, not even to wait.
+ * The rest waits in the inbox for the collab loop.
+ */
 async function store(connection: Connection, messages: Message[]): Promise<Response> {
   const config = connection.config as WhatsappConfig;
-  const user = await runsAs(connection, config.tableId);
-  if (!user) {
-    await markFailed(connection.id, say("log.noAccess"), { revoked: true });
-    await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: say("log.noAccess") });
-    return answer(409, { ok: false, error: say("log.noAccess") });
-  }
   const dropped = async (summary: string) => {
     if ((await hit(`whatsapp-dropped:${connection.id}`, minute())) <= DROPPED_PER_MINUTE) await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary });
   };
-
-  // Grouped by client, so a batch opens each page once.
-  const byRow = new Map<string, Message[]>();
   const senders = new Map<string, Awaited<ReturnType<typeof clientByPhone>>>();
   for (const m of messages) {
     if (Date.now() - m.at.getTime() > MAX_AGE_MS) continue;
     if (!senders.has(m.from)) senders.set(m.from, await clientByPhone(connection.workspaceId, config.tableId, config.phonePropId, m.from, config.optInPropId));
     const client = senders.get(m.from);
-    if (!client) await dropped(say("log.noOptIn"));
+    if (client === "several") await dropped(say("log.messageManyRows"));
+    else if (!client) await dropped(say("log.noOptIn"));
     else if (client.locked) await dropped(say("log.pageLocked"));
-    else byRow.set(client.id, [...(byRow.get(client.id) ?? []), m]);
+    else await enqueue(connection, `msg:${m.id}`, say("log.receivingMessage"), { rowId: client.id, from: m.from, at: m.at.toISOString(), text: m.text } satisfies Stored, m.at);
+  }
+  return answer(200, { ok: true });
+}
+
+/** Stored messages of one connection, run by the inbox loop: access and opt-in are asked again, one page write a client. */
+export async function processMessages(connection: Connection, lines: Line[]): Promise<void> {
+  const config = connection.config as WhatsappConfig;
+  const fail = async (line: Line, message: string) => failTry(connection, line, new Stop(message));
+  const user = await runsAs(connection, config.tableId);
+  if (!user) {
+    await markFailed(connection.id, say("log.noAccess"), { revoked: true });
+    for (const l of lines) await fail(l, say("log.noAccess"));
+    return;
+  }
+  const byRow = new Map<string, { line: Line; message: Stored }[]>();
+  for (const line of lines) {
+    const message = line.work as Stored;
+    const client = await clientByPhone(connection.workspaceId, config.tableId, config.phonePropId, message.from, config.optInPropId);
+    if (!client || client === "several" || client.id !== message.rowId) await finish(line.id, say(client === "several" ? "log.messageManyRows" : "log.noOptIn"), undefined, "refused");
+    else if (client.locked) await finish(line.id, say("log.pageLocked"), undefined, "refused");
+    else byRow.set(client.id, [...(byRow.get(client.id) ?? []), { line, message }]);
   }
 
   const { timeZone } = await workspaceMeta(connection.workspaceId);
   const when = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone });
-  let failed = false;
-  for (const [rowId, all] of byRow) {
-    const mine: Message[] = [];
-    for (const m of all) {
-      const state = await claim(connection.id, `msg:${m.id}`, say("log.receivingMessage"));
-      if (state === "mine") mine.push(m);
-      else if (state === "busy") failed = true;
-    }
-    if (!mine.length) continue;
+  for (const [rowId, mine] of byRow) {
+    mine.sort((a, b) => a.message.at.localeCompare(b.message.at));
     try {
-      await withDoc(rowId, (doc) => addToSection(doc, mine.map((m) => say("whatsapp.line", { time: when.format(m.at), text: m.text }))));
-      for (const m of mine) await finishClaim(connection.id, `msg:${m.id}`, say("log.messageAdded"), [rowId]);
+      await withDoc(rowId, (doc) => addToSection(doc, mine.map(({ line, message: m }) => ({ id: `wa-${createHash("sha256").update(line.key).digest("hex").slice(0, 32)}`, text: say("whatsapp.line", { time: when.format(new Date(m.at)), text: m.text }) }))));
+      for (const { line } of mine) await finish(line.id, say("log.messageAdded"), [rowId]);
       await markOk(connection.id);
     } catch (e) {
-      failed = true;
       console.error("[whatsapp] page", (e as Error).name);
-      for (const m of mine) await releaseClaim(connection.id, `msg:${m.id}`);
       await markFailed(connection.id, say("log.pageFailed"));
-      await logEvent({ connectionId: connection.id, direction: "in", status: "failed", summary: say("log.pageFailed"), rowIds: [rowId] });
+      for (const { line } of mine) await fail(line, say("log.pageFailed"));
     }
   }
-  // Meta sends the batch again; what was stored is claimed and not stored twice.
-  return failed ? answer(500, { ok: false, error: say("log.failed") }) : answer(200, { ok: true });
 }
 
 /** GET /api/connectors/whatsapp/[token]: Meta's check of the address. */

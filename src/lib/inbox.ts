@@ -3,6 +3,7 @@
  * opens, what it says, which filter tab it belongs to and which day group it sits in.
  */
 
+import { WORKFLOW_LINK } from "@/lib/automations/links";
 import { categoryOf, inCategoryTab, type NotifyCategory } from "@/lib/notify/categories";
 import { sentence, type NotifyEvent, type Words } from "@/lib/notify/sentences";
 
@@ -19,6 +20,7 @@ const noticeHref = (n: InboxNote) => {
   const h = n.detail?.href;
   if (!h) return null;
   if (h.startsWith("/f/")) return h;
+  if (WORKFLOW_LINK.test(h)) return h; // 7.9: an approval, or a workflow that stopped
   if (isGoogleNotice(n.kind) && h.startsWith("/settings/")) return h;
   if (n.kind === "teamspace_request" && h.startsWith("/t/")) return h;
   if (n.kind === "client_invited" && /^\/(?!\/)[\w\-./?=&#]*$/.test(h)) return h;

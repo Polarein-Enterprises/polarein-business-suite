@@ -7,9 +7,10 @@
  * form_submitted: a row.created whose row has an accepted form_submissions line for formId (written in the row's transaction).
  * A workflow that can't go on (access lost, a column or view gone) is paused and its publisher told (steps.ts stopWorkflow).
  */
-import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
 import type { WorkflowGraph, WorkflowTrigger } from "../../lib/automations/types";
 import { addDays, dateIn } from "../../lib/views/apply";
+import { parseDate } from "../../lib/props/registry";
 import { zonedToUtc } from "../../lib/reminders";
 import { DEFAULTS, readWorkspaceSettings } from "../../lib/appearance";
 import type { RowEvent, RowSnapshot } from "../automations/events";
@@ -29,7 +30,15 @@ const RETRY_MS = 30_000;
 const PER_ORG = 100;
 const PER_TICK = 500;
 export const STARTS_PER_MINUTE = 60;
+/** Held at that limit this many minutes in a row, with new runs still arriving: it is feeding itself. */
+const FLOOD_MINUTES = 5;
 const KEEP_DAYS = 90;
+/**
+ * `lanes` steps run side by side, at most `perOrg` of one organisation, one at a time per run, so one slow service holds
+ * nobody else; a tick waits `waitMs` for them and leaves what is slower to finish. `orphans`: approvals announced a tick.
+ * A test changes these.
+ */
+export const pace = { lanes: 6, perOrg: 2, waitMs: 4_000, orphans: PER_TICK };
 
 const graphOf = (v: Version) => v.graph as unknown as WorkflowGraph;
 const triggerOf = (graph: WorkflowGraph) => graph.nodes.find((n) => n.type === "trigger")!;
@@ -95,9 +104,20 @@ async function matches(wf: Workflow, trigger: WorkflowTrigger, judge: Judge, e: 
   return false;
 }
 
+/** Waits for a date (resume_at set) of the runs `which` picks are looked at again now. */
+export async function wakeWaits(workspaceId: string, which: SQL) {
+  const now = new Date().toISOString();
+  await db.execute(sql`
+    update workflow_steps s set next_at = ${now}::timestamptz from workflow_runs r
+    where r.id = s.run_id and r.status = 'waiting' and s.status = 'waiting' and s.resume_at is not null and s.next_at > ${now}::timestamptz
+      and r.workspace_id = ${workspaceId} and ${which}`);
+}
+
 /** Consumer of the outbox: starts a run for each active workflow whose trigger this event matches (the four rule triggers and form_submitted). */
 export async function triggerWorkflows(e: RowEvent): Promise<void> {
   if ((e.kind !== "row.created" && e.kind !== "row.updated") || !e.after || (e.kind === "row.created" && e.restored)) return;
+  // A wait for a date on this row reads it again now (a workflow's own write may move the date too).
+  if (e.kind === "row.updated") await wakeWaits(e.workspaceId, sql`r.row_id = ${e.rowId}`);
   // The loop rule: what a workflow writes starts no workflow.
   if (e.source?.kind === "workflow") return;
   const list = await db
@@ -129,7 +149,7 @@ export async function triggerWorkflows(e: RowEvent): Promise<void> {
       await stopWorkflow(wf, "The person who published this workflow can't open the row.");
       continue;
     }
-    await start(wf, version, `${trigger.kind}:${e.id}`, e.rowId, { title: e.after.title }, new Date());
+    await start(wf, version, `${trigger.kind}:${e.id}`, e.rowId, { title: e.after.title, at: new Date(e.at).toISOString() }, new Date());
   }
   if (waiting) throw new Error("The table is still working out its values.");
 }
@@ -157,8 +177,40 @@ export async function triggerWorkflowsForWebhook(endpointId: string, event: { wo
 
 /* ----------------------------------------------------------------- running */
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * At the limit for FLOOD_MINUTES (since it was last turned on or changed) while rows keep changing: a row that a webhook
+ * brings back, or two systems answering each other. Counted by when each run's row changed, not by the queue being worked
+ * off, and at most a minute's worth a minute, so an import, however large, and an edit after it don't look like this.
+ */
+async function flooding(tx: Tx, wf: Workflow, now: Date) {
+  const since = now.getTime() - FLOOD_MINUTES * 60_000;
+  if (wf.updatedAt.getTime() > since) return false;
+  const [{ n }] = [...(await tx.execute<{ n: number }>(sql`
+    select coalesce(sum(least(n, ${STARTS_PER_MINUTE})), 0)::int as n from (
+      select count(*) as n from workflow_runs
+      where workflow_id = ${wf.id} and started_at > ${new Date(since).toISOString()}::timestamptz
+        and coalesce((context ->> 'at')::timestamptz, started_at) > ${new Date(since).toISOString()}::timestamptz
+      group by floor(extract(epoch from (${now.toISOString()}::timestamptz - coalesce((context ->> 'at')::timestamptz, started_at))) / 60)) m`))];
+  // All but one of the minutes' worth: starts come in bursts that don't line up with the minutes.
+  return n >= (FLOOD_MINUTES - 1) * STARTS_PER_MINUTE;
+}
+
+/** All of a workflow's starts still in the queue, moved to when there will be room for them, 60 a minute. */
+async function postpone(tx: Tx, wf: Workflow, nodeId: string, free: Date) {
+  // Rows another lane holds are skipped: it moves them itself once it has the lock.
+  await tx.execute(sql`
+    with l as materialized (
+      select s.id, coalesce(s.next_at, s.created_at) as due, s.created_at from workflow_steps s join workflow_runs r on r.id = s.run_id
+      where r.workflow_id = ${wf.id} and s.workspace_id = ${wf.workspaceId} and s.node_id = ${nodeId} and s.status = 'queued' and s.attempts = 0
+      for update of s skip locked),
+    q as (select id, ${free.toISOString()}::timestamptz + ((row_number() over (order by due, created_at, id) - 1) / ${sql.raw(String(STARTS_PER_MINUTE))}) * interval '1 minute' as at from l)
+    update workflow_steps s set next_at = q.at from q where s.id = q.id and coalesce(s.next_at, s.created_at) < q.at`);
+}
+
 /** Takes a due step for this process, or leaves it. */
-async function claim(stepId: string, now: Date): Promise<Ctx | null> {
+async function claim(stepId: string, now: Date, began: number): Promise<Ctx | { flood: Workflow } | null> {
   return db.transaction(async (tx) => {
     const [step] = await tx.select().from(workflowSteps).where(eq(workflowSteps.id, stepId)).for("update", { skipLocked: true });
     if (!step) return null;
@@ -174,18 +226,19 @@ async function claim(stepId: string, now: Date): Promise<Ctx | null> {
     if (!node) return null;
     if (node.type === "trigger" && step.status === "queued" && !step.attempts) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workflow-starts:${wf.id}`}, 0))`);
-      const [{ n }] = [...(await tx.execute<{ n: number }>(sql`
-        select count(*)::int as n from workflow_steps s join workflow_runs r on r.id = s.run_id
-        where r.workflow_id = ${wf.id} and s.node_id = ${node.id} and s.attempts > 0 and s.updated_at > ${new Date(now.getTime() - 60_000).toISOString()}::timestamptz`))];
+      const [{ n, first }] = [...(await tx.execute<{ n: number; first: string | null }>(sql`
+        select count(*)::int as n, min(s.updated_at) as first from workflow_steps s join workflow_runs r on r.id = s.run_id
+        where s.workspace_id = ${wf.workspaceId} and s.attempts > 0 and s.updated_at > ${new Date(now.getTime() - 60_000).toISOString()}::timestamptz
+          and s.node_id = ${node.id} and r.workflow_id = ${wf.id}`))];
       if (n >= STARTS_PER_MINUTE) {
-        // Behind the others, so a flood of one workflow doesn't hold up the organisation's other steps.
-        await tx.update(workflowSteps).set({ nextAt: new Date(now.getTime() + 15_000) }).where(eq(workflowSteps.id, step.id));
-        return null;
+        await postpone(tx, wf, node.id, new Date(new Date(first!).getTime() + 60_000));
+        return (await flooding(tx, wf, now)) ? { flood: wf } : null;
       }
     }
     const [claimed] = await tx
       .update(workflowSteps)
-      .set({ status: "running", attempts: step.attempts + 1, nextAt: new Date(now.getTime() + LEASE_MS), updatedAt: now })
+      // The lease runs from the claim, not from the tick's start: the step may have waited its turn.
+      .set({ status: "running", attempts: step.attempts + 1, nextAt: new Date(now.getTime() + Date.now() - began + LEASE_MS), updatedAt: now })
       .where(eq(workflowSteps.id, step.id))
       .returning();
     return { step: claimed, run, wf, version, node, graph, now };
@@ -217,9 +270,10 @@ async function release(c: Ctx, set: Partial<Step>) {
   }
 }
 
-async function runStep(stepId: string, now: Date) {
-  const c = await claim(stepId, now);
+async function runStep(stepId: string, now: Date, began: number) {
+  const c = await claim(stepId, now, began);
   if (!c) return;
+  if ("flood" in c) return stopWorkflow(c.flood, `It started ${STARTS_PER_MINUTE} runs a minute for ${FLOOD_MINUTES} minutes, which usually means it is feeding itself through an outside service. Check its webhooks, then turn it on again.`);
   try {
     if (c.step.attempts > MAX_ATTEMPTS) throw new StepFail(c.step.error ?? "The step could not be finished.");
     await execute(c);
@@ -237,24 +291,64 @@ async function runStep(stepId: string, now: Date) {
   }
 }
 
+/** Steps this process is running, and how many of each organisation. */
+const running = new Set<string>();
+const inOrg = new Map<string, number>();
+
 /** Every 5 s: runs due steps, saving each result before queueing the next, and resumes waits. Safe with two processes. */
 export async function workflowsTick(now: Date = new Date()): Promise<void> {
   const at = now.toISOString();
-  // Organisations take turns, each with a cap, so one can't hold the others up.
+  const began = Date.now();
+  // Organisations take turns, and workflows within one, each with a cap, so neither can hold the others up.
   const due = await asSystem(async () =>
     db.execute<{ id: string; workspace_id: string }>(sql`
+      with d as materialized (
+        select id, workspace_id, run_id, coalesce(next_at, created_at) as due from workflow_steps
+        where (status in ('queued', 'running', 'waiting') and next_at <= ${at}::timestamptz)
+          or (status in ('queued', 'running') and next_at is null and created_at <= ${at}::timestamptz))
       select id, workspace_id from (
-        select s.id, s.workspace_id, coalesce(s.next_at, s.created_at) as due,
-          row_number() over (partition by s.workspace_id order by coalesce(s.next_at, s.created_at), s.id) as turn
-        from workflow_steps s
-        join workflow_runs r on r.id = s.run_id and r.status in ('running', 'waiting')
-        join workflows f on f.id = r.workflow_id and f.status = 'active'
-        join workspaces w on w.id = s.workspace_id and w.deleted_at is null
-        where (s.status in ('queued', 'running') and coalesce(s.next_at, s.created_at) <= ${at}::timestamptz)
-          or (s.status = 'waiting' and (s.next_at <= ${at}::timestamptz or s.resume_at <= ${at}::timestamptz))
+        select id, workspace_id, due, row_number() over (partition by workspace_id order by mine, due, id) as turn from (
+          select d.id, d.workspace_id, d.due, row_number() over (partition by d.workspace_id, r.workflow_id order by d.due, d.id) as mine
+          from d
+          join workflow_runs r on r.id = d.run_id and r.status in ('running', 'waiting')
+          join workflows f on f.id = r.workflow_id and f.status = 'active'
+          join workspaces w on w.id = d.workspace_id and w.deleted_at is null
+        ) y
       ) x where turn <= ${PER_ORG} order by turn, due limit ${PER_TICK}`),
   );
-  for (const s of due) await withWorkspace(s.workspace_id, () => runStep(s.id, now)).catch((e) => console.error("[workflows]", s.id, reason(e)));
+  const queue = due.filter((s) => !running.has(s.id));
+  await new Promise<void>((resolve) => {
+    let mine = 0;
+    let over = false;
+    const end = () => {
+      over = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    // What isn't started by then is found again by the next tick.
+    const timer = setTimeout(end, pace.waitMs);
+    const pump = () => {
+      while (!over && running.size < pace.lanes) {
+        const i = queue.findIndex((s) => (inOrg.get(s.workspace_id) ?? 0) < pace.perOrg);
+        if (i < 0) break;
+        const [s] = queue.splice(i, 1);
+        running.add(s.id);
+        inOrg.set(s.workspace_id, (inOrg.get(s.workspace_id) ?? 0) + 1);
+        mine++;
+        void withWorkspace(s.workspace_id, () => runStep(s.id, now, began))
+          .catch((e) => console.error("[workflows]", s.id, reason(e)))
+          .finally(() => {
+            running.delete(s.id);
+            inOrg.set(s.workspace_id, inOrg.get(s.workspace_id)! - 1);
+            mine--;
+            pump();
+          });
+      }
+      // Nothing of ours left running and nothing we may start (other ticks' slow steps hold the lanes).
+      if (!over && !mine) end();
+    };
+    pump();
+  });
 }
 
 /* ---------------------------------------------------------------- schedules */
@@ -307,7 +401,9 @@ async function dated(wf: Workflow, now: Date) {
     const row: Snapshot = { id: r.id, title: r.title, props: r.props ?? {}, computed: r.computed ?? {}, meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.lastEditedAt?.toISOString() ?? null, editedBy: r.lastEditedBy, number: r.rowNumber } };
     if (!(await judge.matches(row, { id: got.actor.id }))) continue;
     if (!(await canOpen(got.actor.id, r.id))) return stopWorkflow(wf, "The person who published this workflow can't open the row.");
-    await start(wf, got.version, `date:${r.id}:${due.day}`, r.id, { title: r.title }, now);
+    // The column, the offset and a time of day are part of it: any of them moved is a new moment.
+    const cell = parseDate((r.props as Record<string, unknown>)[t.propId]);
+    await start(wf, got.version, `date:${r.id}:${t.propId}:${t.offsetDays}:${due.day}${cell?.time ? cell.start.slice(10) : ""}`, r.id, { title: r.title }, now);
   }
   // Only once the whole window has its runs.
   await db.update(workflows).set({ nextRunAt: now }).where(unmoved(wf));
@@ -322,12 +418,13 @@ async function orphaned() {
       join workflows f on f.id = r.workflow_id
       join workspaces w on w.id = s.workspace_id and w.deleted_at is null
       left join users u on u.id = s.assignee_id and u.active and u.removed_at is null and u.role <> 'guest'
-      where s.status = 'waiting' and s.resume_at is null and u.id is null limit ${PER_TICK}`),
+      where s.status = 'waiting' and s.resume_at is null and u.id is null and not coalesce(s.output ? 'orphanTold', false) limit ${pace.orphans}`),
   );
   for (const s of list)
     await withWorkspace(s.workspace_id, async () => {
       const admins = await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, s.workspace_id), inArray(users.role, ["owner", "admin"]), eq(users.active, true), isNull(users.removedAt)));
       for (const u of admins) await notify(db.$client, { workspaceId: s.workspace_id, userId: u.id, event: "workflow.approval", sourceId: `approval-orphan:${s.id}`, actorLabel: s.name, title: s.name, params: { step_id: s.id } });
+      await db.update(workflowSteps).set({ output: { orphanTold: true } }).where(and(eq(workflowSteps.id, s.id), eq(workflowSteps.status, "waiting")));
     }).catch((e) => console.error("[schedules]", s.id, reason(e)));
 }
 
@@ -338,6 +435,24 @@ export async function scheduleTick(now: Date = new Date()): Promise<void> {
   );
   for (const wf of list) await withWorkspace(wf.workspaceId, () => (wf.triggerKind === "schedule" ? scheduled(wf, now) : dated(wf, now))).catch((e) => console.error("[schedules]", wf.id, reason(e)));
   await orphaned();
-  // Finished runs and their steps: 90 days.
-  await asSystem(async () => db.delete(workflowRuns).where(and(inArray(workflowRuns.status, ["done", "failed", "cancelled"]), lt(workflowRuns.finishedAt, new Date(now.getTime() - KEEP_DAYS * 86_400_000)))));
+  await purge(now);
+}
+
+/** Kept 90 days: finished runs and their steps, waiting runs of a paused workflow, and versions no run uses any more. */
+async function purge(now: Date) {
+  const cut = new Date(now.getTime() - KEEP_DAYS * 86_400_000);
+  await asSystem(async () => {
+    await db.execute(sql`
+      with ended as (
+        update workflow_runs r set status = 'cancelled', error = 'Its workflow stayed paused for 90 days.', finished_at = ${now.toISOString()}::timestamptz
+        from workflows f where f.id = r.workflow_id and f.status = 'paused' and f.updated_at < ${cut.toISOString()}::timestamptz
+          and r.status in ('running', 'waiting') and r.started_at < ${cut.toISOString()}::timestamptz
+        returning r.id)
+      update workflow_steps s set status = 'skipped', next_at = null, resume_at = null from ended e where s.run_id = e.id and s.status in ('queued', 'running', 'waiting')`);
+    await db.delete(workflowRuns).where(and(inArray(workflowRuns.status, ["done", "failed", "cancelled"]), lt(workflowRuns.finishedAt, cut)));
+    await db.execute(sql`
+      delete from workflow_versions v where v.created_at < ${cut.toISOString()}::timestamptz
+        and not exists (select 1 from workflows f where f.published_version_id = v.id)
+        and not exists (select 1 from workflow_runs r where r.version_id = v.id)`);
+  });
 }

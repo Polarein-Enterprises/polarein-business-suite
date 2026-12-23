@@ -9,12 +9,14 @@
  * No "server-only" imports: this runs in tsx next to access-recheck.ts, whose page check it reuses. The Next app imports the digest
  * builder for "Preview digest".
  */
+import type { OrgRole } from "../src/lib/org";
 import * as Sentry from "@sentry/node";
 import type postgres from "postgres";
 import { CATEGORIES, categoryOf, resolveChoices } from "../src/lib/notify/categories";
 import { buildDigestLines, digestWindow, isDigestDue, signDigestToken, type Digest, type DigestEntry } from "../src/lib/notify/digest";
 import { EMAIL_LOOP_MS, emailLines, emailSubject, planEmailRun, type EmailItem } from "../src/lib/notify/delivery";
 import { ROUTES } from "../src/lib/notify/routing";
+import { noticeLink } from "../src/lib/automations/links";
 import { clean, sentence, type NotifyEvent } from "../src/lib/notify/sentences";
 import { escapeHtml, oneLine } from "../src/lib/send";
 import { resolveUserLocale } from "../src/lib/format";
@@ -22,6 +24,7 @@ import { translator } from "../src/i18n/translator";
 import { perLanguage } from "../src/server/recipient-words";
 import { mailReady, orgMailConfig, sendMail, type MailConfig, type OutMail } from "../src/server/mail-transport-shared";
 import { canOpenNow } from "../src/server/notify/can-open";
+import { alertChecker } from "../src/server/automations/alert-access";
 
 type Sql = postgres.Sql;
 const DEFAULT_TZ = "Asia/Kolkata"; // appearance.ts DEFAULTS["workspace.timezone"]
@@ -60,19 +63,20 @@ export function alertSentence(r: Pick<Row, "kind" | "params" | "group_count" | "
   const event = typeof ev === "string" && ev in ROUTES ? (ev as NotifyEvent) : KIND_EVENT[r.kind];
   const outcome = r.params?.outcome === "changes_requested" ? "changes_requested" : r.params?.outcome === "approved" ? "approved" : undefined;
   // A 7.9 alert carries the title made for this person (hidden columns left out), so the stored one is never used.
-  const shown = event?.startsWith("alert.") ? (r.params?.title as string | null) : r.page_title;
+  const shown = event?.startsWith("alert.") || event?.startsWith("workflow.") ? (r.params?.title as string | null) : r.page_title;
   if (event) return sentence(event, { actor: r.actor_label ?? r.actor_name, title: shown, count: r.group_count, outcome }, undefined, t);
   const title = clean(r.page_title, 120) || t("noun.page");
   return r.kind === "reminder" ? t("reminder", { title }) : t("activity", { title });
 }
 
-export function renderAlertMail(to: string, sentences: string[], base = origin(), t = translator("en", "mail.alert")): OutMail {
+/** `links`: for each sentence, the screen it opens when it is more than the Inbox (7.9 approvals), else null. */
+export function renderAlertMail(to: string, sentences: string[], base = origin(), t = translator("en", "mail.alert"), links: (string | null)[] = []): OutMail {
   const { lines, more } = emailLines(sentences);
   const url = `${base}/inbox`;
   const subject = oneLine(emailSubject(sentences.length, t));
   const andMore = more ? t("more", { count: more }) : "";
-  const text = t("text", { lines: [...lines, ...(andMore ? [andMore] : [])].join("\n"), url });
-  const items = lines.map((l) => `<li style="margin:0 0 6px">${escapeHtml(l)}</li>`).join("") + (andMore ? `<li>${escapeHtml(andMore)}</li>` : "");
+  const text = t("text", { lines: [...lines.map((l, n) => (links[n] ? `${l} ${base}${links[n]}` : l)), ...(andMore ? [andMore] : [])].join("\n"), url });
+  const items = lines.map((l, n) => `<li style="margin:0 0 6px">${links[n] ? `<a href="${escapeHtml(base + links[n])}">${escapeHtml(l)}</a>` : escapeHtml(l)}</li>`).join("") + (andMore ? `<li>${escapeHtml(andMore)}</li>` : "");
   const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;color:#1d1d1f"><p style="margin:0 0 12px"><strong>${escapeHtml(subject)}</strong></p><ul style="margin:0 0 16px;padding-left:18px">${items}</ul><p><a href="${escapeHtml(url)}" style="display:inline-block;padding:8px 14px;border-radius:8px;background:#1d1d1f;color:#fff;text-decoration:none">${escapeHtml(t("openInbox"))}</a></p></div>`;
   return { to, subject, html, text };
 }
@@ -149,17 +153,21 @@ async function claimAlerts(t: Sql, userId: string, ids: string[], now: Date, bas
     order by n.email_due_at for update of n skip locked`;
   if (!mine.length) return null;
   const mark = async (list: string[], state: "sent" | "skipped") => { if (list.length) await t`update notifications set email_state = ${state}, updated_at = now() where id = any(${list}::uuid[])`; };
-  const [u] = await t<{ email: string; active: boolean; removed_at: Date | null; workspace_id: string; settings: unknown; ws_settings: unknown }[]>`
-    select u.email, u.active, u.removed_at, u.workspace_id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id where u.id = ${userId}`;
+  const [u] = await t<{ email: string; active: boolean; removed_at: Date | null; workspace_id: string; settings: unknown; ws_settings: unknown; role: OrgRole }[]>`
+    select u.role, u.email, u.active, u.removed_at, u.workspace_id, u.settings, w.settings as ws_settings from users u join workspaces w on w.id = u.workspace_id where u.id = ${userId}`;
   const org = u ? (orgs.get(u.workspace_id) ?? orgs.set(u.workspace_id, await orgMail(t, u.workspace_id)).get(u.workspace_id)!) : null;
   if (!u || !u.active || u.removed_at || !u.email || !org?.enabled) { await mark(mine.map((r) => r.id), "skipped"); return null; }
   const [prefs] = await t<{ categories: unknown; email_delay_minutes: number }[]>`select categories, email_delay_minutes from notification_preferences where user_id = ${userId}`;
   const choices = resolveChoices(prefs?.categories);
   const items: EmailItem[] = [];
   const access = new Map<string, boolean>();
+  // 7.9: a client's share may have ended since the alert, and a column in its title may have been hidden.
+  const check = alertChecker({ id: userId, workspaceId: u.workspace_id, role: u.role });
   for (const r of mine) {
+    const alert = r.kind === "alert" ? await check(r.params) : null;
+    if (alert?.dropTitle) r.params = { ...r.params, title: "" };
     const wanted = choices[r.category && (CATEGORIES as readonly string[]).includes(r.category) ? (r.category as (typeof CATEGORIES)[number]) : categoryOf(r.kind)].email && (prefs?.email_delay_minutes ?? 30) > 0;
-    const ok = wanted && r.workspace_id === u.workspace_id && (await canOpen(t, userId, r.page_id, access));
+    const ok = wanted && r.workspace_id === u.workspace_id && (await canOpen(t, userId, r.page_id, access)) && alert?.show !== false;
     items.push({ id: r.id, state: "pending", dueAt: new Date(r.email_due_at), readAt: date(r.read_at), archivedAt: date(r.archived_at), canOpen: ok });
   }
   const [{ n }] = await t<{ n: number }[]>`select count(*)::int as n from outbox where sender_id = ${userId} and item_ref like 'alert:%' and created_at > ${new Date(now.getTime() - 3_600_000).toISOString()}::timestamptz`;
@@ -168,7 +176,7 @@ async function claimAlerts(t: Sql, userId: string, ids: string[], now: Date, bas
   if (!run.mail) return null;
   const byId = new Map(mine.map((r) => [r.id, r]));
   const say = words(resolveUserLocale(u.settings, u.ws_settings).language);
-  const mail = renderAlertMail(u.email, run.send.map((id) => alertSentence(byId.get(id)!, say.event)), base, say.mail);
+  const mail = renderAlertMail(u.email, run.send.map((id) => alertSentence(byId.get(id)!, say.event)), base, say.mail, run.send.map((id) => noticeLink(byId.get(id)!.params?.event, byId.get(id)!.params)));
   const tries = 1 + Math.max(...run.send.map((id) => Number(byId.get(id)!.params?.mail_tries) || 0));
   await mark(run.send, "sent");
   const outboxId = await openOutbox(t, u.workspace_id, userId, mail, `alert:${run.send[0]}`);

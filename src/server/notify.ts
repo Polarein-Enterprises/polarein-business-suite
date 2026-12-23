@@ -5,6 +5,7 @@
  * out here in SQL by the one shared rule (src/server/access-sql.ts, the same as pageAccess). Every query is scoped to the workspace.
  */
 import type postgres from "postgres";
+import { noticeLink } from "../lib/automations/links";
 import { categoryOf, resolveChoices, type NotifyCategory } from "../lib/notify/categories";
 import { DEFAULT_EMAIL_DELAY_MINUTES, planEmail, planPush } from "../lib/notify/delivery";
 import { canFold, foldInto, shouldFold } from "../lib/notify/folding";
@@ -82,6 +83,8 @@ export type NotifyInput = {
   detail?: { message?: string } | null;
   /** 7.9: this item only goes out on these, as far as the person's own choices allow. Left out: their choices alone. */
   channels?: ("push" | "email")[];
+  /** An item counting rows (7.9 "N rows"): folding adds `params.rows` and this writes the title for the sum. */
+  foldRows?: (rows: number) => string;
   /** Extra ids for the Inbox to open at (thread_id, comment_id, ...). Merged into `params`. */
   params?: Record<string, string | number | boolean | null>;
   /** The same sourceId again: skip (default) or refresh the item (read and archived cleared, delivery re-planned: a repeated review request). */
@@ -118,6 +121,9 @@ export async function notify(sql: Sql, i: NotifyInput): Promise<NotifyResult> {
   }
   const params = { ...(i.params ?? {}), event: i.event, title, ...(i.targetId ? { target_ids: [i.targetId] } : {}), ...(i.outcome ? { outcome: i.outcome } : {}), ...(i.channels ? { channels: i.channels.join(",") } : {}) };
   const directed = route.directed || Boolean(i.aimed);
+  // 7.9: a notice about a workflow opens its own screen.
+  const href = noticeLink(i.event, i.params);
+  const detail = href ? { ...i.detail, href } : i.detail;
 
   const result = await sql.begin(async (tx: Tx): Promise<NotifyResult> => {
     const [dup] = await tx<{ id: string }[]>`select id from notifications where user_id = ${i.userId} and source_id = ${i.sourceId} for update`;
@@ -137,6 +143,10 @@ export async function notify(sql: Sql, i: NotifyInput): Promise<NotifyResult> {
       if (open && shouldFold({ groupKey: open.group_key, readAt: open.read_at, archivedAt: open.archived_at, createdAt: at(open.created_at), updatedAt: at(open.updated_at) }, i.groupKey, now)) {
         if (i.targetId && open.params.target_ids?.includes(i.targetId)) return { ok: false, skipped: "duplicate" }; // the same target again is a replay
         const next = foldInto({ groupCount: open.group_count, params: open.params as { target_ids?: string[] } }, i.targetId);
+        if (i.foldRows) {
+          const rows = Number(open.params.rows ?? 0) + Number(i.params?.rows ?? 0);
+          Object.assign(next.params, { rows, title: i.foldRows(rows) });
+        }
         await tx`update notifications set group_count = ${next.groupCount}, params = ${JSON.stringify(next.params)}::text::jsonb, updated_at = ${iso(now)} where id = ${open.id}`;
         return { ok: true, id: open.id, folded: true };
       }
@@ -144,7 +154,7 @@ export async function notify(sql: Sql, i: NotifyInput): Promise<NotifyResult> {
     const [row] = await tx<{ id: string }[]>`
       insert into notifications (workspace_id, user_id, actor_id, actor_label, page_id, kind, source_id, category, params, group_key, is_directed, review_state, detail, created_at, updated_at)
       values (${i.workspaceId}, ${i.userId}, ${i.actorId ?? null}, ${i.actorLabel ?? null}, ${i.pageId ?? null}, ${KIND[i.event]}, ${i.sourceId}, ${route.category},
-        ${JSON.stringify(params)}::text::jsonb, ${i.groupKey ?? null}, ${directed}, ${i.reviewState ?? null}, ${i.detail ? JSON.stringify(i.detail) : null}::text::jsonb, ${iso(now)}, ${iso(now)})
+        ${JSON.stringify(params)}::text::jsonb, ${i.groupKey ?? null}, ${directed}, ${i.reviewState ?? null}, ${detail ? JSON.stringify(detail) : null}::text::jsonb, ${iso(now)}, ${iso(now)})
       on conflict (user_id, source_id) do nothing returning id`;
     return row ? { ok: true, id: row.id, folded: false } : { ok: false, skipped: "duplicate" };
   });

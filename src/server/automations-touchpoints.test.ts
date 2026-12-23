@@ -12,19 +12,24 @@ import { closure, isAutomations, isUseServer, noExt, resolveFile, runtimeImports
 
 export const TOUCHPOINTS: Record<string, string> = {
   "server/collab.ts": "AU: starts the 7.9 loops; recordComments beside notifyComments",
+  "server/connector-inbox.ts": "AU-10, AU-11: the loop that works stored calls and messages",
   "src/server/relations.ts": "AU: Created by shows the label of the connector, webhook or workflow that made a row",
   "src/components/page-tools/HistoryPanel.tsx": "AU: the row's history names the connector, webhook or workflow",
   "src/server/database-actions.ts": "AU-1: deleting a column breaks the rules that use it",
   "src/server/view-actions.ts": "AU-1: deleting a view breaks the rules that use it",
   "src/components/database/DatabaseView.tsx": "AU-1: Alerts in the table's menu",
   "src/components/editor/InboxList.tsx": "AU-4: Mute this rule for me",
+  "src/lib/inbox.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
+  "src/server/notify.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
+  "server/email-send.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
+  "server/push-send.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
 };
 
 /**
  * PENDING (the lead empties this before 7.9 is finished): touchpoints that need not import a 7.9 module yet. Once it is empty, an
  * entry of TOUCHPOINTS that imports none fails the test.
  */
-const MINE = ["server/collab.ts", "src/server/relations.ts", "src/components/page-tools/HistoryPanel.tsx", "src/server/database-actions.ts", "src/server/view-actions.ts"]; // built
+const MINE = ["server/collab.ts", "server/connector-inbox.ts", "src/server/relations.ts", "src/components/page-tools/HistoryPanel.tsx", "src/server/database-actions.ts", "src/server/view-actions.ts", "src/lib/inbox.ts", "src/server/notify.ts", "server/email-send.ts", "server/push-send.ts"]; // built
 const PENDING = new Set<string>(Object.keys(TOUCHPOINTS).filter((f) => !MINE.includes(f)));
 
 test("only the allowlisted earlier-module files import a 7.9 module", () => {

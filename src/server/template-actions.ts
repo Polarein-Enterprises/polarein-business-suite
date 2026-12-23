@@ -70,7 +70,8 @@ async function checkDefaults(workspaceId: string, databaseId: string, raw: Recor
     const p = props.find((x) => x.id === id);
     if (!p || p.type === "title" || !REGISTRY[p.type].editable || v === null || v === undefined) continue;
     if (isToken(v)) {
-      if ((v.token === "me" && p.type === "person") || (v.token === "today" && p.type === "date")) out[id] = { token: v.token };
+      const days = v.token === "today" || v.token === "now" ? z.number().int().min(-3650).max(3650).catch(0).parse(v.offset_days) : 0;
+      if ((v.token === "me") === (p.type === "person") && (p.type === "person" || p.type === "date")) out[id] = { token: v.token, ...(days ? { offset_days: days } : {}) };
       continue;
     }
     try {
@@ -217,7 +218,7 @@ const cellsInput = z.object({
  * Sets many cells of one table at once (paste, fill down, clear a selection). Every value is cleaned again;
  * cells that don't fit their column are skipped and returned in `rejected`. One transaction, one recompute.
  */
-export async function setCells(databaseId: string, input: z.input<typeof cellsInput>) {
+export async function setCells(databaseId: string, input: z.input<typeof cellsInput>, inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
@@ -225,7 +226,7 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
     const hidden = await hiddenPropIds(user, database.id);
     const props = new Map((await loadProps(db, database.id)).filter((p) => !hidden.has(p.id)).map((p) => [p.id, p]));
     const rowIds = [...new Set([...v.cells.map((c) => c.rowId), ...v.titles.map((t) => t.rowId)])];
-    if (!rowIds.length) return { rows: [], rejected: [] };
+    if (!rowIds.length) return { rows: [], rejected: [], local: inView === true };
     const live = new Set((await db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, rowIds), eq(pages.parentId, database.id), isNull(pages.deletedAt)))).map((r) => r.id));
     const rejected: { rowId: string; propId: string; error: string }[] = [];
     const patch = new Map<string, { set: Record<string, unknown>; clear: string[] }>();
@@ -262,6 +263,6 @@ export async function setCells(databaseId: string, input: z.input<typeof cellsIn
       const rows = touched.length ? await recompute(tx, database, touched, changed) : [];
       return { rows, rejected };
     });
-    return { ...out, rows: await onlyViewable(user, out.rows) };
-  });
+    return { ...out, rows: await onlyViewable(user, out.rows), local: inView === true };
+  }, inView !== true);
 }

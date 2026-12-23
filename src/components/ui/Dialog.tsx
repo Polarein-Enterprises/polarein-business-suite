@@ -55,7 +55,7 @@ const EXIT_MS = 120;
  * plays, and reaches the caller when the exit is over. Callers that unmount the dialog on close still see it
  * animate out. Uncontrolled dialogs need none of this: Radix keeps them mounted through the exit.
  */
-function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boolean) => void) {
+function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boolean) => void, beforeClose?: () => boolean) {
   const [closing, setClosing] = useState(false);
   const latest = useRef(onOpenChange);
   useEffect(() => {
@@ -75,7 +75,7 @@ function useExitThenClose(open: boolean | undefined, onOpenChange?: (open: boole
     return () => (clearTimeout(id), finish());
   }, [closing]);
   if (open === undefined) return { open, onOpenChange };
-  return { open: open && !closing, onOpenChange: (o: boolean) => (o ? onOpenChange?.(true) : setClosing(true)) };
+  return { open: open && !closing, onOpenChange: (o: boolean) => (o ? onOpenChange?.(true) : beforeClose?.() === false ? undefined : setClosing(true)) };
 }
 
 /**
@@ -95,10 +95,10 @@ function useReturnFocus(open: boolean | undefined, hasTrigger: boolean) {
 }
 
 /** Centred dialog for confirmations and short forms: the overlay surface with the lg shadow. A bottom sheet on phones. */
-export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className }: BaseProps & { className?: string }) {
+export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className, beforeClose }: BaseProps & { className?: string; /** Controlled use only: return false to stay open (unsaved changes). */ beforeClose?: () => boolean }) {
   const returnFocus = useReturnFocus(open, Boolean(trigger));
   return (
-    <RD.Root {...useExitThenClose(open, onOpenChange)}>
+    <RD.Root {...useExitThenClose(open, onOpenChange, beforeClose)}>
       {trigger ? <RD.Trigger asChild>{trigger}</RD.Trigger> : null}
       <RD.Portal>
         {overlay}

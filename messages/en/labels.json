@@ -353,6 +353,7 @@
     "setup_completed": "Finished server setup",
     "setup_token_reset": "Made a new setup token",
     "auth_emergency_link": "Made an emergency sign-in link",
+    "emergency_login_used": "Signed in with the emergency link",
     "invitation_created": "Invited someone",
     "invitation_accepted": "Accepted an invitation",
     "invitation_updated": "Changed an invitation",

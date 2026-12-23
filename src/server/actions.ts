@@ -30,10 +30,10 @@ import { isDerived, primaryOf } from "@/lib/title";
 const { pages, teamspaces, teamspaceMembers, teamspaceResources, users, favorites } = schema;
 type Result<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 
-async function run<T>(fn: () => Promise<T>): Promise<Result<T>> {
+async function run<T>(fn: () => Promise<T>, refresh: (data: T) => boolean = () => true): Promise<Result<T>> {
   try {
     const data = await fn();
-    revalidatePath("/", "layout");
+    if (refresh(data)) revalidatePath("/", "layout");
     return { ok: true, data };
   } catch (e) {
     if (e instanceof AppError) return { ok: false, error: e.message };
@@ -317,19 +317,21 @@ export async function createPage(input: { teamspaceId?: string | null; parentId?
   });
 }
 
-export async function updatePageMeta(pageId: string, patch: { title?: string; iconEmoji?: string | null }) {
+export async function updatePageMeta(pageId: string, patch: { title?: string; iconEmoji?: string | null }, inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const v = z.object({ title: z.string().max(500).optional(), iconEmoji: emoji.optional() }).parse(patch);
     const page = await requirePage(user, uuid.parse(pageId));
     if (page.deletedAt) throw new AppError("CONFLICT", "Restore this page from Trash to edit it.");
+    const [parent] = page.parentId ? await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId)) : [];
     if (v.title !== undefined && v.title !== page.title && page.parentId) {
-      const [parent] = await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, page.parentId));
       if (parent?.kind === "database" && isDerived(primaryOf(await getProps(page.parentId)))) throw new AppError("VALIDATION", "This row's title comes from the table's title column. Edit that column instead.");
     }
     await db.update(pages).set({ ...v, lastEditedBy: user.id, lastEditedAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, page.id));
     if (v.title !== undefined && page.parentId) await rowWritten(db, page.id); // 1D: formulas can read a row's title
-  });
+    // A row renamed in an open view: the view loads its rows again. Any other page is named in the sidebar.
+    return { local: inView === true && parent?.kind === "database" };
+  }, (d) => !d.local);
 }
 
 /**

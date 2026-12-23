@@ -167,8 +167,8 @@ test("outbox: a table with unfinished work waits; column changes make no events"
     await s.watch();
     // A bulk rewrite of a column is nobody's edit.
     await db.transaction(async (tx) => {
+      await quietRows(tx);
       await tx.execute(sql`update pages set props = props || jsonb_build_object(${s.num.id}::text, 2) where parent_id = ${s.table.id}`);
-      await quietRows(tx, s.ws.id);
     });
     assert.deepEqual(await s.events(), []);
     await s.edit(r.id, s.status.id, "o2");

@@ -4,10 +4,12 @@
  * every call); only rows that changed are written. Salary and staff ledgers are refused here as well as left out by the agent.
  * Names and amounts never reach a log line. No "server-only" import.
  */
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, eq, gt, isNull, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import { translator } from "../../i18n/translator";
 import { cappedBytes, isTooLarge } from "../../lib/capped-body";
+import { DEFAULT_GROUPS, STAFF, TALLY_FIELDS, TALLY_KINDS, type TallyKind } from "../../lib/automations/connector-fields";
 import { cleanValue } from "../../lib/props/registry";
 import { RowWriteError, writeRow } from "../automations/rows";
 import { db, schema } from "../db";
@@ -17,45 +19,40 @@ import { logEvent, markFailed, markOk, type Connection } from "./connections";
 import { answer, atAddress, runsAs } from "./inbound";
 
 const say = translator(undefined, "connectors");
-const { pages } = schema;
+const { pages, connectorEvents } = schema;
 
-export const TALLY_KINDS = ["ledgers", "bills", "receipts"] as const;
-export type TallyKind = (typeof TALLY_KINDS)[number];
-/** What each kind brings, and the column types each value may go into. */
-export const TALLY_FIELDS: Record<TallyKind, Record<string, string[]>> = {
-  ledgers: { group: ["text"], balance: ["number"] },
-  bills: { party: ["text"], ref: ["text"], date: ["date"], dueDate: ["date"], amount: ["number"] },
-  receipts: { party: ["text"], number: ["text"], date: ["date"], amount: ["number"] },
-};
+export { DEFAULT_GROUPS, TALLY_FIELDS, TALLY_KINDS, type TallyKind };
 export type TallyTable = { tableId: string; keyPropId: string; fields: Record<string, string> };
-export type TallyConfig = { company: string; everyMinutes: number; tables: Partial<Record<TallyKind, TallyTable>> };
+/**
+ * `groups`: the ledger groups an admin listed; a ledger of any other is refused (the agent has its own tick list).
+ * `allowSettleUntil`: an admin saved the setup, so a large batch of paid bills goes through until then.
+ */
+export type TallyConfig = { company: string; everyMinutes: number; groups: string[]; allowSettleUntil?: string; tables: Partial<Record<TallyKind, TallyTable>> };
 export const AGENT_VERSION = 1;
 
 const MAX_BODY = 1024 * 1024;
 const PER_MINUTE = 240;
-const PARTY_GROUPS = new Set(["Sundry Debtors", "Sundry Creditors"]);
-const STAFF = /salar|wage|payroll|pay[\s-]?slip|stipend|remuneration|bonus|provident|\bepf\b|\besic?\b/i;
 
 const text = z.string().trim().min(1).max(500);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
 const amount = z.number().finite();
 const RECORDS = {
-  ledgers: z.object({ id: text, name: text, group: text, primaryGroup: text, balance: amount }),
+  ledgers: z.object({ id: text, name: text, group: text, balance: amount }),
   bills: z.object({ id: text, party: text, ref: text, date: day, dueDate: day, amount }),
   receipts: z.object({ id: text, party: text, number: text.optional(), date: day, amount }),
 };
-const batch = z.object({ company: z.string().max(200), kind: z.enum(TALLY_KINDS), records: z.array(z.unknown()).max(500), open: z.array(z.string().max(1001)).max(20_000).optional() });
+const batch = z.object({ company: z.string().max(200), kind: z.enum(TALLY_KINDS), records: z.array(z.unknown()).max(500), open: z.array(z.string().max(1001)).max(20_000).optional(), parties: z.array(z.string().max(500)).max(5000).optional(), unreadable: z.number().int().min(0).max(1_000_000).optional() });
 
 type Item = { key: string; title: string; data: Record<string, unknown> };
 const PREFIX: Record<TallyKind, string> = { ledgers: "ledger:", bills: "bill:", receipts: "receipt:" };
 
 /** A record as a row, or null when it must not be taken. */
-function item(kind: TallyKind, raw: unknown): Item | null {
+function item(kind: TallyKind, raw: unknown, groups: Set<string>): Item | null {
   const r = RECORDS[kind].safeParse(raw);
   if (!r.success) return null;
   const v = r.data as Record<string, string | number | undefined>;
   if ([v.name, v.group, v.party, v.ref].some((s) => typeof s === "string" && STAFF.test(s))) return null;
-  if (kind === "ledgers" && !PARTY_GROUPS.has(String(v.primaryGroup))) return null;
+  if (kind === "ledgers" && !groups.has(String(v.group).toLowerCase())) return null;
   const title = kind === "ledgers" ? String(v.name) : kind === "bills" ? `${v.party} · ${v.ref}` : v.number ? `${v.number} · ${v.party}` : String(v.party);
   return { key: (PREFIX[kind] + v.id).slice(0, 1000), title: title.slice(0, 500), data: v };
 }
@@ -71,7 +68,7 @@ async function receive(connection: Connection, request: Request): Promise<Respon
   if ((await hit(`tally-in:${connection.id}`, new Date(Math.floor(Date.now() / 60_000) * 60_000))) > PER_MINUTE) return answer(429, { ok: false, error: say("error.tooMany") });
   const config = connection.config as TallyConfig;
   if (request.method === "GET") {
-    return answer(200, { ok: true, company: config.company, kinds: TALLY_KINDS.filter((k) => config.tables[k]), everyMinutes: config.everyMinutes, agentVersion: AGENT_VERSION });
+    return answer(200, { ok: true, company: config.company, kinds: TALLY_KINDS.filter((k) => config.tables[k]), everyMinutes: config.everyMinutes, agentVersion: AGENT_VERSION, groups: config.groups ?? DEFAULT_GROUPS });
   }
   let body: unknown;
   try {
@@ -81,7 +78,7 @@ async function receive(connection: Connection, request: Request): Promise<Respon
   }
   const parsed = batch.safeParse(body);
   if (!parsed.success || JSON.stringify(parsed.data).includes("\\u0000")) return answer(400, { ok: false, error: say("error.invalid") });
-  const { kind, records, open } = parsed.data;
+  const { kind, records, open, parties, unreadable = 0 } = parsed.data;
 
   const refuse = async (sentence: string) => {
     await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: sentence });
@@ -101,8 +98,9 @@ async function receive(connection: Connection, request: Request): Promise<Respon
 
   const items = new Map<string, Item>();
   let skipped = 0;
+  const groups = new Set((config.groups ?? DEFAULT_GROUPS).map((g) => g.toLowerCase()));
   for (const raw of records) {
-    const it = item(kind, raw);
+    const it = item(kind, raw, groups);
     if (it) items.set(it.key.toLowerCase(), it);
     else skipped++;
   }
@@ -141,20 +139,40 @@ async function receive(connection: Connection, request: Request): Promise<Respon
     if (await attempt({ ...base, title: it.title, values, ...(row ? { rowId: row.id } : { key: { propId: target.keyPropId, value: it.key } }) })) count.written++;
   }
 
-  // Bills that are no longer outstanding have been settled. Never on an empty list: that is what a closed company looks like.
-  if (kind === "bills" && open?.length && target.fields.amount && props.has(target.fields.amount)) {
-    const still = new Set(open.map((id) => (PREFIX.bills + id).slice(0, 1000).trim().toLowerCase()));
-    const amountCell = sql<string | null>`${pages.props} ->> ${target.fields.amount}::text`;
-    const rows = await db.select({ id: pages.id, key: cell }).from(pages).where(and(there, sql`${cell} like 'bill:%'`, sql`${amountCell} is not null and ${amountCell} <> '0'`));
-    for (const r of rows) if (!still.has(r.key) && (await attempt({ ...base, rowId: r.id, values: { [target.fields.amount]: 0 } }))) count.settled++;
+  // Bills no longer outstanding have been paid: only those of the parties the agent says its answer covers in full, so a
+  // party it left out, or an answer it could not read, never makes a bill look paid.
+  const settling = kind === "bills" && open !== undefined && parties?.length ? target.fields.amount : undefined;
+  if (settling && props.has(settling)) {
+    const still = new Set(open!.map((id) => (PREFIX.bills + id).slice(0, 1000).trim().toLowerCase()));
+    const covered = new Set(parties!.map((p) => p.trim().toLowerCase()));
+    const amountCell = sql<string | null>`${pages.props} ->> ${settling}::text`;
+    const unpaid = await db.select({ id: pages.id, key: cell }).from(pages).where(and(there, sql`${cell} like 'bill:%|%'`, sql`${amountCell} is not null and ${amountCell} <> '0'`));
+    const paid = unpaid.filter((r) => !still.has(r.key) && covered.has(r.key.slice(PREFIX.bills.length, r.key.indexOf("|"))));
+    // More than half of the open bills in a day, however it is split, waits for an admin: a fault or a stolen token looks like this.
+    const [{ n: today }] = (await db
+      .select({ n: sql<number>`coalesce(sum(cardinality(${connectorEvents.rowIds})), 0)::int` })
+      .from(connectorEvents)
+      .where(and(eq(connectorEvents.connectionId, connection.id), like(connectorEvents.externalEventId, "tally-settle:%"), gt(connectorEvents.at, new Date(Date.now() - 86_400_000))))) as [{ n: number }];
+    if (paid.length + today > Math.max(5, (unpaid.length + today) / 2) && !(Date.parse(config.allowSettleUntil ?? "") > Date.now())) {
+      const sentence = say("log.settleHeld");
+      await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: sentence });
+      await markFailed(connection.id, sentence, { revoked: true });
+      return answer(409, { ok: false, error: sentence });
+    }
+    const done: string[] = [];
+    for (const r of paid) if (await attempt({ ...base, rowId: r.id, values: { [settling]: 0 } })) done.push(r.id);
+    count.settled = done.length;
+    if (done.length) await logEvent({ connectionId: connection.id, direction: "in", status: "ok", summary: say("log.tallySettled", { count: done.length }), rowIds: done, externalEventId: `tally-settle:${randomUUID()}` });
   }
 
-  if (count.written || count.settled || count.failed || count.skipped) {
-    const summary = say("log.tallySynced", { kind, written: count.written + count.settled, skipped: count.skipped, failed: count.failed });
+  if (count.written || count.failed || count.skipped) {
+    const summary = say("log.tallySynced", { kind, written: count.written, skipped: count.skipped, failed: count.failed });
     await logEvent({ connectionId: connection.id, direction: "in", status: count.failed ? "failed" : "ok", summary });
   }
+  if (unreadable) await logEvent({ connectionId: connection.id, direction: "in", status: "failed", summary: say("log.tallyUnreadable", { kind, count: unreadable }) });
   if (problem) await markFailed(connection.id, problem);
-  else await markOk(connection.id);
+  // Held-back payments stay flagged until a settle goes through or an admin saves the setup.
+  else if (settling || connection.lastError !== say("log.settleHeld")) await markOk(connection.id);
   return answer(200, { ok: true, ...count });
 }
 

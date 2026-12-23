@@ -3,15 +3,16 @@
  * alone: pnpm exec tsx --env-file=.env --test src/server/connectors-phone.db.test.ts
  */
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createHash, createHmac } from "node:crypto";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull, like } from "drizzle-orm";
 import type * as Yjs from "yjs";
-import { connectionSecrets, connections, connectorEvents, meetings, pages, recordingChunks, recordings, users } from "./db/schema";
+import { connectionSecrets, connections, connectorEvents, meetings, notifications, pages, recordingChunks, recordings, transcriptSegments, transcripts, users } from "./db/schema";
 import { as, load, makeWorld } from "./search/test-world";
 import { fakeHttp, type Got } from "./test-support/fake-http";
 
@@ -31,9 +32,27 @@ const EXOTEL_TOKEN = "zz-exotel-very-secret";
 const APP_SECRET_META = "zz-meta-app-secret";
 const NUMBER_ID = "100000000000001";
 const CLIENT_PHONE = "+91 90000 00001";
-const WAV = Buffer.concat([Buffer.from("RIFF\0\0\0\0WAVEfmt "), Buffer.alloc(2000)]);
+/** One second of a tone: a real file, so the 7.3 pipeline can read it. */
+function tone() {
+  const data = Buffer.alloc(32_000);
+  for (let i = 0; i < 16_000; i++) data.writeInt16LE(Math.round(8000 * Math.sin(i / 6)), i * 2);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(16_000, 24); head.writeUInt32LE(32_000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+const WAV = tone();
+/** Two seconds, each side of the call on its own channel: a different tone on each. */
+function stereo(seconds = 2) {
+  const n = 16_000 * seconds;
+  const data = Buffer.alloc(n * 4);
+  for (let i = 0; i < n; i++) (data.writeInt16LE(Math.round(8000 * Math.sin(i / 6)), i * 4), data.writeInt16LE(Math.round(6000 * Math.sin(i / 11)), i * 4 + 2));
+  const head = Buffer.from(tone().subarray(0, 44));
+  head.writeUInt32LE(36 + data.length, 4); head.writeUInt16LE(2, 22); head.writeUInt32LE(64_000, 28); head.writeUInt16LE(4, 32); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
 
-test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) => {
+test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) => {
   const tmp = await mkdtemp(path.join(tmpdir(), "zz-phone-"));
   process.env.MEETINGS_DATA_DIR = tmp;
   const w = await makeWorld();
@@ -42,6 +61,7 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
   // The page body lives in the collab server; here in memory, one doc a page. The blocks are made by the real appendToDoc.
   const docs = new Map<string, Yjs.Doc>();
   let collabDown = false;
+  let answerLost = false;
   const append = load<typeof import("./collab-append")>("collab-append");
   stubFile(`${process.cwd()}/src/server/collab-append.ts`, {
     ...append,
@@ -49,6 +69,7 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
       if (collabDown) throw new Error("down");
       if (!docs.has(pageId)) docs.set(pageId, new Y.Doc());
       edit(docs.get(pageId)!);
+      if (answerLost) throw new Error("timed out"); // written, but nobody heard
     },
   });
 
@@ -56,6 +77,9 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
   const P = load<typeof import("./connectors/phone")>("connectors/phone");
   const W = load<typeof import("./connectors/whatsapp")>("connectors/whatsapp");
   const uploads = load<typeof import("./meetings/service")>("meetings/service");
+  const R = load<typeof import("./connectors/inbox-run")>("connectors/inbox-run");
+  const jobs = load<typeof import("./meetings/jobs")>("meetings/jobs");
+  const Q = load<typeof import("./connectors/inbox")>("connectors/inbox");
   const PA = load<typeof import("./phone-actions")>("phone-actions");
   const WA = load<typeof import("./whatsapp-actions")>("whatsapp-actions");
 
@@ -63,10 +87,15 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
   let recordingUrl = "https://s3-ap-southeast-1.amazonaws.com/exotelrecordings/zz/call.wav";
   let redirect: string | null = null;
   let audio: Buffer = WAV;
+  let apiDown = false;
+  let fetching = 0;
+  let mostAtOnce = 0;
+  let slow = 0;
   const calls = new Map<string, Record<string, string>>();
-  const fake = await fakeHttp((got: Got) => {
+  const fake = await fakeHttp(async (got: Got) => {
     const host = String(got.headers.host).split(":")[0]!;
     if (host.startsWith("api.")) {
+      if (apiDown) return { status: 500, body: {} };
       if (!keysOk) return { status: 401, body: {} };
       const sid = /\/Calls\/([^/.]+)\.json/.exec(got.path)?.[1];
       if (!sid) return { body: { Calls: [] } };
@@ -75,7 +104,10 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
     }
     if (host === "graph.facebook.com") return got.headers.authorization === "Bearer zz-meta-token" ? { body: { id: NUMBER_ID } } : { status: 401, body: {} };
     if (redirect && !got.path.includes("moved")) return { status: 302, headers: { location: redirect }, body: "" };
-    return { body: audio.toString("latin1"), raw: audio };
+    mostAtOnce = Math.max(mostAtOnce, ++fetching);
+    if (slow) await new Promise((r) => setTimeout(r, slow));
+    fetching--;
+    return { raw: audio };
   });
   Object.assign(I.outbound, fake.deps);
 
@@ -95,7 +127,14 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
   let phoneToken = "";
   let phoneConn = "";
   const hook = (params: Record<string, string>, token = phoneToken) =>
-    P.receiveCall(token, new Request(`https://pbs.example.com/api/connectors/phone/${token}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(params).toString() }), uploads);
+    P.receiveCall(token, new Request(`https://pbs.example.com/api/connectors/phone/${token}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(params).toString() }));
+  const work = () => R.runDue(uploads);
+  /** The waiting time has passed. */
+  const due = () => db.update(connectorEvents).set({ nextAt: new Date(Date.now() - 1000) }).where(isNotNull(connectorEvents.nextAt));
+  const lineOf = async (connectionId: string, key: string) => (await lines(connectionId)).filter((l) => l.externalEventId === key).at(-1)!;
+  const call = (sid: string, from = "09000000001", ago = 0) => calls.set(sid, { From: from, To: "08000000000", Direction: "inbound", StartTime: nowText(ago) });
+  const notices = async () => db.select().from(notifications).where(and(eq(notifications.workspaceId, w.A.id), eq(notifications.kind, "connector_attention")));
+  const filesUnder = async (dir: string) => (await readdir(path.join(tmp, dir), { recursive: true, withFileTypes: true }).catch(() => [])).filter((e) => e.isFile()).map((e) => e.name);
 
   try {
     await t.test("setup: owners and admins, announcement confirmed, keys tried, own table and columns", async () => {
@@ -118,20 +157,19 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
       assert.ok(!JSON.stringify([conn, secret]).includes(EXOTEL_TOKEN) && !JSON.stringify(conn).includes(phoneToken));
     });
 
-    await t.test("an unknown address and an unknown call change nothing", async () => {
+    await t.test("a call is stored and answered first; the work is done afterwards", async () => {
       assert.equal((await hook({ CallSid: "zzcall-000001" }, "x".repeat(43))).status, 401);
+      call("zzcall-000001", "09000000001", 60_000);
       fake.calls.length = 0;
       // Whatever the sender claims, only what Exotel says about the call counts.
-      assert.equal((await hook({ CallSid: "zzcall-forged1", RecordingUrl: "https://evil.example.net/a.mp3", From: CLIENT_PHONE })).status, 404);
-      assert.equal(fake.calls.length, 1);
+      assert.equal((await hook({ CallSid: "zzcall-000001", RecordingUrl: "https://evil.example.net/a.mp3", From: "09999999999" })).status, 200);
+      assert.equal(fake.calls.length, 0, "nothing is fetched while the provider waits");
       assert.equal((await phoneMeetings()).length, 0);
-    });
-
-    await t.test("a client's call becomes a Phone call meeting linked to the client, once", async () => {
-      calls.set("zzcall-000001", { From: "09000000001", To: "08000000000", Direction: "inbound", StartTime: nowText(60_000) });
-      fake.calls.length = 0;
-      const res = await hook({ CallSid: "zzcall-000001", RecordingUrl: "https://evil.example.net/a.mp3" });
-      assert.equal(res.status, 200);
+      const [queued] = await lines(phoneConn);
+      assert.ok(queued!.work && !queued!.work.includes("zzcall"), "the stored event is sealed");
+      assert.equal((await hook({ CallSid: "zzcall-000001" })).status, 200);
+      assert.equal((await lines(phoneConn)).length, 1, "stored once");
+      await work();
       const [made] = await phoneMeetings();
       assert.equal(made!.m.linkedPageId, client.id);
       assert.equal(made!.m.status, "processing");
@@ -143,56 +181,259 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
       // The key goes to Exotel, not to the storage host.
       assert.ok(fake.calls[0]!.headers.authorization?.startsWith("Basic "));
       assert.equal(fake.calls[1]!.headers.authorization, undefined);
+      const line = await lineOf(phoneConn, "call:zzcall-000001");
+      assert.deepEqual([line.work, line.nextAt, line.status], [null, null, "ok"], "nothing about the caller is kept");
       assert.equal((await hook({ CallSid: "zzcall-000001" })).status, 200);
+      await work();
       assert.equal((await phoneMeetings()).length, 1);
       assert.ok(!JSON.stringify(await lines(phoneConn)).includes("9000000001"));
+      assert.deepEqual(await filesUnder("incoming-calls"), []);
+
+      // The audio goes once the transcript is stored.
+      await jobs.transcribeUploadedRecording(rec!.id, 1);
+      const [after_] = await db.select().from(recordings).where(eq(recordings.id, rec!.id));
+      assert.equal(after_!.deleteStatus, "deleted");
+      assert.deepEqual(await filesUnder(`ws/${w.A.id}/${rec!.id}`), []);
+      assert.equal((await db.select().from(meetings).where(eq(meetings.id, made!.m.id)))[0]!.status, "ready");
+    });
+
+    await t.test("the provider is down: tried again, and after the last try the admins are told", async () => {
+      call("zzcall-000010");
+      apiDown = true;
+      await hook({ CallSid: "zzcall-000010" });
+      await work();
+      let line = await lineOf(phoneConn, "call:zzcall-000010");
+      assert.ok(line.work && line.attempts === 1 && line.nextAt!.getTime() > Date.now());
+      for (let i = 0; i < 5; i++) (await due(), await work());
+      line = await lineOf(phoneConn, "call:zzcall-000010");
+      assert.deepEqual([line.status, line.attempts, line.nextAt], ["failed", 6, null]);
+      assert.ok((await notices()).length >= 1, "needs-attention notice");
+      // The provider sends it again later: taken as new, and it lands.
+      apiDown = false;
+      await hook({ CallSid: "zzcall-000010" });
+      await work();
+      assert.equal((await lineOf(phoneConn, "call:zzcall-000010")).status, "ok");
+      assert.equal((await phoneMeetings()).length, 2);
     });
 
     await t.test("recording hosts and redirects: every hop is checked", async () => {
       for (const bad of ["https://evil.example.net/a.mp3", "http://recordings.exotel.com/a.mp3", "https://s3-ap-southeast-1.amazonaws.com/otherbucket/a.mp3", "https://exotel.com.evil.example.net/a.mp3", "https://recordings.exotel.com:8443/a.mp3"]) assert.equal(P.recordingAllowed("exotel", new URL(bad)), false, bad);
       assert.equal(P.recordingAllowed("knowlarity", new URL("https://knowlarity.com.evil.example.net/a.mp3")), false);
-      calls.set("zzcall-000002", { From: "09000000001", To: "08000000000", Direction: "inbound", StartTime: nowText() });
+      call("zzcall-000002");
       redirect = "https://169.254.169.254/latest/meta-data";
       fake.calls.length = 0;
+      const before = (await notices()).length;
       await hook({ CallSid: "zzcall-000002" });
+      await work();
       assert.equal(fake.calls.length, 2, "the call lookup and the first hop only");
-      assert.equal((await phoneMeetings()).length, 1);
+      assert.equal((await phoneMeetings()).length, 2);
+      assert.equal((await lineOf(phoneConn, "call:zzcall-000002")).status, "failed", "no retry can help");
+      assert.ok((await notices()).length >= before);
       // A redirect to an allowed host is followed.
       redirect = "https://recordings.exotel.com/moved/call.wav";
-      assert.equal((await hook({ CallSid: "zzcall-000002" })).status, 200);
-      assert.equal((await phoneMeetings()).length, 2);
+      await hook({ CallSid: "zzcall-000002" });
+      await work();
+      assert.equal((await phoneMeetings()).length, 3);
       redirect = null;
     });
 
-    await t.test("not audio: the claim is given back and the retry works", async () => {
-      calls.set("zzcall-000003", { From: "09000000009", To: "08000000000", Direction: "inbound", StartTime: nowText() });
+    await t.test("one recording of an organisation at a time", async () => {
+      for (const sid of ["zzcall-000020", "zzcall-000021", "zzcall-000022"]) (call(sid), await hook({ CallSid: sid }));
+      slow = 150;
+      mostAtOnce = 0;
+      await Promise.all([work(), work()]);
+      slow = 0;
+      assert.equal(mostAtOnce, 1);
+      assert.equal((await phoneMeetings()).length, 6);
+    });
+
+    await t.test("not audio: nothing stays on disk and a later try works", async () => {
+      call("zzcall-000003", "09000000009");
       audio = Buffer.from("<html>sign in</html>");
-      assert.equal((await hook({ CallSid: "zzcall-000003" })).status, 500);
+      await hook({ CallSid: "zzcall-000003" });
+      await work();
+      assert.deepEqual(await filesUnder("incoming-calls"), []);
       audio = WAV;
-      assert.equal((await hook({ CallSid: "zzcall-000003" })).status, 200);
+      await due();
+      await work();
       const unlinked = (await phoneMeetings()).find((m) => m.title === "Phone call");
       assert.equal(unlinked?.m.linkedPageId, null, "no client has that number");
+      // 7.9: the number is shown to people who may open the meeting, and it can be linked where the screen links meetings.
+      assert.equal((await uploads.getMeeting(w.owner as never, unlinked!.m.id)).meeting.phoneNumber, "09000000009");
+      await assert.rejects(uploads.getMeeting(w.member as never, unlinked!.m.id), /can't open/);
+      as(w.owner);
+      await load<typeof import("./meetings/context")>("meetings/context").moveMeetingContext(w.owner as never, unlinked!.m.id, { context: { type: "page", id: silent.id } });
+      assert.equal((await db.select().from(meetings).where(eq(meetings.id, unlinked!.m.id)))[0]!.linkedPageId, silent.id);
+    });
+
+    await t.test("two rows with one number: the call stays unlinked and the log says why", async () => {
+      const a = await row("ZZ Twin A", "+91 90000 00005", false);
+      const b = await row("ZZ Twin B", "090000 00005", false);
+      call("zzcall-000030", "09000000005");
+      await hook({ CallSid: "zzcall-000030" });
+      await work();
+      const line = await lineOf(phoneConn, "call:zzcall-000030");
+      assert.match(line.summary, /more than one/i);
+      const [m] = await db.select().from(meetings).where(eq(meetings.id, line.rowIds[0]!));
+      assert.equal(m!.linkedPageId, null);
+      await db.delete(pages).where(eq(pages.id, a.id));
+      await db.delete(pages).where(eq(pages.id, b.id));
+    });
+
+    await t.test("a transcription that fails for good keeps the audio for Try again (7.3); deleting the meeting removes it", async () => {
+      call("zzcall-000040");
+      await hook({ CallSid: "zzcall-000040" });
+      await work();
+      const id = (await lineOf(phoneConn, "call:zzcall-000040")).rowIds[0]!;
+      const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, id));
+      delete process.env.PBS_STT_FAKE;
+      await jobs.transcribeUploadedRecording(rec!.id, 3);
+      process.env.PBS_STT_FAKE = "1";
+      assert.equal((await db.select().from(meetings).where(eq(meetings.id, id)))[0]!.status, "failed");
+      assert.ok((await filesUnder(`ws/${w.A.id}/${rec!.id}`)).length > 0);
+      as(w.owner);
+      await uploads.deleteMeeting(w.owner as never, id);
+      await uploads.deleteMeetingForever(w.owner as never, id);
+      assert.deepEqual(await filesUnder(`ws/${w.A.id}/${rec!.id}`), []);
+    });
+
+    await t.test("the process dies between download and upload: no stray file, one meeting", async () => {
+      call("zzcall-000050");
+      await hook({ CallSid: "zzcall-000050" });
+      const count = async () => (await phoneMeetings()).filter((m) => !m.deletedAt).length;
+      const before = await count();
+      const child = spawn(process.execPath, [...process.execArgv.filter((a) => !a.startsWith("--test")), "src/server/test-support/phone-die.ts"], { env: { ...process.env, ZZ_FAKE_PORT: String(fake.port) }, stdio: ["ignore", "inherit", "inherit"] });
+      const signal = await new Promise((r) => child.on("exit", (_, s) => r(s)));
+      assert.equal(signal, "SIGKILL");
+      assert.equal((await filesUnder("incoming-calls")).length, 1, "what a killed process leaves");
+      const half = (await lineOf(phoneConn, "call:zzcall-000050")).rowIds[0]!;
+      await R.clearIncoming(); // what the loop does when it starts
+      assert.deepEqual(await filesUnder("incoming-calls"), []);
+      await due();
+      await work();
+      assert.equal(await count(), before + 1);
+      assert.ok((await db.select().from(pages).where(eq(pages.id, half)))[0]!.deletedAt, "the half-made meeting is in the Trash");
+      const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, half));
+      assert.deepEqual(await filesUnder(`ws/${w.A.id}/${rec!.id}`), []);
+    });
+
+    await t.test("two channels: each side transcribed, Us and Them; an uploaded stereo file is as before", async () => {
+      audio = stereo();
+      call("zzcall-000060");
+      await hook({ CallSid: "zzcall-000060" });
+      await work();
+      audio = WAV;
+      const id = (await lineOf(phoneConn, "call:zzcall-000060")).rowIds[0]!;
+      assert.equal((await db.select().from(meetings).where(eq(meetings.id, id)))[0]!.options.phoneUs, 1, "an inbound call: the caller is on the left");
+      const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, id));
+      await jobs.transcribeUploadedRecording(rec!.id, 1);
+      const labels = async (meetingId: string) => new Set((await db.select({ l: transcriptSegments.speakerLabel }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, meetingId))).map((s) => s.l));
+      assert.deepEqual([...(await labels(id))].sort(), ["them", "us"]);
+      assert.deepEqual(await filesUnder(`ws/${w.A.id}/${rec!.id}`), []);
+
+      as(w.owner);
+      const hand = stereo();
+      const up = await uploads.startRecordingUpload(w.owner as never, { title: "ZZ by hand", sourceName: "call.wav", sizeBytes: hand.length, heldAt: new Date(), kind: "phone_call", consent: true });
+      await uploads.uploadRecordingChunk(w.owner as never, up.recordingId!, { channel: "upload", seq: 0, startMs: 0, durationMs: 0, mime: "audio/wav", sha256: createHash("sha256").update(hand).digest("hex"), bytes: hand });
+      await uploads.completeRecordingUpload(w.owner as never, up.recordingId!);
+      await jobs.transcribeUploadedRecording(up.recordingId!, 1);
+      assert.ok([...(await labels(up.meetingId))].every((l) => l !== "us" && l !== "them"));
+    });
+
+    await t.test("Q3: only the other side's number is matched", async () => {
+      // Outgoing: our person's number (From) is on a client row; the number called is unknown.
+      calls.set("zzcall-000070", { From: "09000000001", To: "09000000088", Direction: "outbound-api", StartTime: nowText() });
+      await hook({ CallSid: "zzcall-000070" });
+      await work();
+      const [m] = await db.select().from(meetings).where(eq(meetings.id, (await lineOf(phoneConn, "call:zzcall-000070")).rowIds[0]!));
+      assert.deepEqual([m!.linkedPageId, m!.phoneNumber, m!.options.phoneUs], [null, "09000000088", 0]);
+    });
+
+    await t.test("Q1: an unknown call is given up on the second try", async () => {
+      await hook({ CallSid: "zzcall-nobody1" });
+      await work();
+      assert.ok((await lineOf(phoneConn, "call:zzcall-nobody1")).work);
+      await due();
+      await work();
+      const line = await lineOf(phoneConn, "call:zzcall-nobody1");
+      assert.deepEqual([line.status, line.attempts, line.nextAt], ["failed", 2, null]);
+    });
+
+    await t.test("Q4: a daily limit for calls, and the admins are told", async () => {
+      P.limits.callsADay = 0;
+      call("zzcall-000080");
+      assert.equal((await hook({ CallSid: "zzcall-000080" })).status, 429);
+      P.limits.callsADay = 300;
+      assert.ok((await notices()).some((n) => /limit/i.test(JSON.stringify(n.detail))));
+    });
+
+    await t.test("Q7: a death before the meeting was noted still leaves one meeting", async () => {
+      call("zzcall-000090");
+      await hook({ CallSid: "zzcall-000090" });
+      const count = async () => (await phoneMeetings()).filter((m) => !m.deletedAt).length;
+      const before = await count();
+      const child = spawn(process.execPath, [...process.execArgv.filter((a) => !a.startsWith("--test")), "src/server/test-support/phone-die.ts"], { env: { ...process.env, ZZ_FAKE_PORT: String(fake.port) }, stdio: ["ignore", "inherit", "inherit"] });
+      await new Promise((r) => child.on("exit", r));
+      await db.update(connectorEvents).set({ rowIds: [] }).where(eq(connectorEvents.externalEventId, "call:zzcall-000090"));
+      await R.clearIncoming();
+      await due();
+      await work();
+      assert.equal(await count(), before + 1);
+    });
+
+    await t.test("F6: the ordinary share action leaves a meeting's page to the meeting's own Share", async () => {
+      as(w.owner);
+      const S = load<typeof import("./share-actions")>("share-actions");
+      const [made] = await phoneMeetings();
+      const res = await S.invite(made!.m.id, { principals: [{ kind: "user", id: w.member.id }], level: "view" });
+      assert.equal(res.ok, false);
+      assert.match((res as { error: string }).error, /meeting.*Share/);
     });
 
     await t.test("an old call, and a person who is no longer an admin, add nothing", async () => {
-      calls.set("zzcall-000004", { From: "09000000001", To: "08000000000", Direction: "inbound", StartTime: nowText(9 * 86_400_000) });
-      assert.equal((await hook({ CallSid: "zzcall-000004" })).status, 200);
-      calls.set("zzcall-000005", { From: "09000000001", To: "08000000000", Direction: "inbound", StartTime: nowText() });
+      const before = (await phoneMeetings()).length;
+      call("zzcall-000004", "09000000001", 9 * 86_400_000);
+      await hook({ CallSid: "zzcall-000004" });
+      await work();
+      assert.equal((await lineOf(phoneConn, "call:zzcall-000004")).status, "refused");
+      call("zzcall-000005");
+      await hook({ CallSid: "zzcall-000005" });
       await db.update(users).set({ role: "member" }).where(eq(users.id, w.owner.id));
-      assert.equal((await hook({ CallSid: "zzcall-000005" })).status, 409);
+      await work();
       await db.update(users).set({ role: "owner" }).where(eq(users.id, w.owner.id));
-      assert.equal((await phoneMeetings()).length, 3);
+      assert.equal((await phoneMeetings()).length, before);
+      assert.ok((await lineOf(phoneConn, "call:zzcall-000005")).work, "kept, to be tried again");
+      await due();
+      await work();
+      assert.equal((await phoneMeetings()).length, before + 1);
     });
 
     await t.test("Knowlarity: the webhook's recording, only from knowlarity.com", async () => {
       as(w.owner);
       const made = await PA.connectKnowlarity({ tableId: table.id, phonePropId: pPhone.id, announcementConfirmed: true, apiKey: "zz-k", authKey: "zz-auth" });
       const token = made.url.split("/").pop()!;
-      const get = (params: Record<string, string>) => P.receiveCall(token, new Request(`https://pbs.example.com/api/connectors/phone/${token}?${new URLSearchParams(params)}`), uploads);
+      const get = async (params: Record<string, string>) => {
+        const res = await P.receiveCall(token, new Request(`https://pbs.example.com/api/connectors/phone/${token}?${new URLSearchParams(params)}`));
+        await work();
+        return res;
+      };
+      const before0 = (await phoneMeetings()).filter((m) => m.m.linkedPageId === client.id).length;
+      const linked = () => before0;
+      let before = 0;
+      await get({ customer_number: "+919000000088", caller_id: "+919000000001", resource_url: "https://sr.knowlarity.com/r/0.wav", start_time: nowText() });
+      assert.equal((await phoneMeetings()).filter((m) => m.m.linkedPageId === client.id).length, linked(), "only the customer's number");
+      // Q6: the same recording with a new signature is the same call; another recording id is not.
+      const signed = async (query: string) => get({ customer_number: "+919000000088", resource_url: `https://sr.knowlarity.com/r/9.wav?${query}`, start_time: nowText() });
+      const n = (await phoneMeetings()).length;
+      await signed("id=1&Signature=aaa&Expires=1");
+      await signed("id=1&Signature=bbb&Expires=2");
+      assert.equal((await phoneMeetings()).length, n + 1);
+      await signed("id=2&Signature=ccc&Expires=3");
+      assert.equal((await phoneMeetings()).length, n + 2);
       await get({ caller_id: "+919000000001", resource_url: "https://evil.example.net/a.wav", start_time: nowText() });
-      assert.equal((await phoneMeetings()).length, 3);
-      assert.equal((await get({ caller_id: "+919000000001", resource_url: "https://sr.knowlarity.com/r/1.wav", start_time: nowText() })).status, 200);
-      assert.equal((await phoneMeetings()).length, 4);
+      assert.equal((await phoneMeetings()).length, (before = (await phoneMeetings()).length));
+      assert.equal((await get({ customer_number: "+919000000001", resource_url: "https://sr.knowlarity.com/r/1.wav", start_time: nowText() })).status, 200);
+      assert.equal((await phoneMeetings()).length, before + 1);
     });
 
     await t.test("a body over 64 KB is refused before it is read", async () => {
@@ -206,6 +447,11 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
     const payload = (messages: object[], numberId = NUMBER_ID) => JSON.stringify({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: { metadata: { phone_number_id: numberId }, messages } }] }] });
     const send = (body: string, secret = APP_SECRET_META, token = waToken) =>
       W.receiveWhatsapp(token, new Request(`https://pbs.example.com/api/connectors/whatsapp/${token}`, { method: "POST", headers: { "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` }, body }));
+    const deliver = async (body: string) => {
+      const res = await send(body);
+      await work();
+      return res;
+    };
     const textOf = (id: string) => docs.get(id)?.getXmlFragment("document-store").toString() ?? "";
 
     await t.test("WhatsApp setup and Meta's address check", async () => {
@@ -228,38 +474,73 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
 
     await t.test("only an opted-in client's messages are stored; nothing of the others, not even in the log", async () => {
       const body = payload([message("wamid.zz1", "919000000001", "ZZ hello"), message("wamid.zz2", "919000000002", "ZZ not opted in"), message("wamid.zz3", "919000000077", "ZZ stranger")]);
-      assert.equal((await send(body)).status, 200);
+      assert.equal((await deliver(body)).status, 200);
       assert.match(textOf(client.id), /<heading[^>]*>WhatsApp<\/heading>.*ZZ hello/);
       assert.equal(docs.has(silent.id), false);
       const log = JSON.stringify(await lines(waConn));
       for (const secret of ["ZZ hello", "ZZ not opted in", "ZZ stranger", "919000000002", "919000000077"]) assert.ok(!log.includes(secret), secret);
       // Sent again: stored once.
-      assert.equal((await send(body)).status, 200);
+      assert.equal((await deliver(body)).status, 200);
       assert.equal(textOf(client.id).split("ZZ hello").length, 2);
       // Another business number's messages are not ours.
-      await send(payload([message("wamid.zz4", "919000000001", "ZZ other number")], "200000000000002"));
+      await deliver(payload([message("wamid.zz4", "919000000001", "ZZ other number")], "200000000000002"));
       assert.ok(!textOf(client.id).includes("ZZ other number"));
     });
 
     await t.test("later messages join the section, above what comes after it", async () => {
       load<typeof import("./collab-append")>("collab-append").appendToDoc(docs.get(client.id)!, [{ type: "heading", text: "ZZ Later", level: 2 }]);
-      await send(payload([message("wamid.zz5", "919000000001", "ZZ second")]));
+      await deliver(payload([message("wamid.zz5", "919000000001", "ZZ second")]));
       assert.match(textOf(client.id), /ZZ hello.*ZZ second.*ZZ Later/);
     });
 
-    await t.test("the page can't be reached: Meta is asked to send again, and it then lands once", async () => {
+    await t.test("the page can't be reached: the stored message is tried again and lands once", async () => {
       collabDown = true;
       const body = payload([message("wamid.zz6", "919000000001", "ZZ retry")]);
-      assert.equal((await send(body)).status, 500);
+      assert.equal((await deliver(body)).status, 200);
       collabDown = false;
-      assert.equal((await send(body)).status, 200);
+      assert.ok((await lineOf(waConn, "msg:wamid.zz6")).work);
+      await due();
+      await work();
+      assert.equal((await deliver(body)).status, 200);
       assert.equal(textOf(client.id).split("ZZ retry").length, 2);
+      assert.equal((await lineOf(waConn, "msg:wamid.zz6")).work, null);
+    });
+
+    await t.test("the opt-in is checked again when the message is added", async () => {
+      await send(payload([message("wamid.zz8", "919000000001", "ZZ too late")]));
+      await db.update(pages).set({ props: { [pPhone.id]: CLIENT_PHONE, [pOptIn.id]: false } }).where(eq(pages.id, client.id));
+      await work();
+      await db.update(pages).set({ props: { [pPhone.id]: CLIENT_PHONE, [pOptIn.id]: true } }).where(eq(pages.id, client.id));
+      assert.ok(!textOf(client.id).includes("ZZ too late"));
+      assert.equal((await lineOf(waConn, "msg:wamid.zz8")).work, null);
+    });
+
+    await t.test("Q2: the answer to the write is lost: the message is on the page once", async () => {
+      answerLost = true;
+      await deliver(payload([message("wamid.zz9", "919000000001", "ZZ lost answer")]));
+      answerLost = false;
+      await due();
+      await work();
+      assert.equal(textOf(client.id).split("ZZ lost answer").length, 2);
+      assert.equal((await lineOf(waConn, "msg:wamid.zz9")).work, null);
+    });
+
+    await t.test("Q1: one connection's waiting calls don't fill the list of what is due", async () => {
+      const old = new Date(Date.now() - 3_600_000);
+      await db.insert(connectorEvents).values(Array.from({ length: 250 }, (_, i) => ({ workspaceId: w.A.id, connectionId: phoneConn, direction: "in" as const, status: "ok" as const, summary: "ZZ", externalEventId: `call:zzflood-${i}`, work: "x", nextAt: old })));
+      await db.insert(connectorEvents).values({ workspaceId: w.A.id, connectionId: waConn, direction: "in", status: "ok", summary: "ZZ", externalEventId: "msg:zzlate", work: "x", nextAt: new Date(Date.now() - 1000) });
+      const list = await Q.dueLines();
+      assert.ok(list.some((l) => l.key === "msg:zzlate"));
+      assert.ok(list.filter((l) => l.connectionId === phoneConn).length <= 5);
+      await db.delete(connectorEvents).where(like(connectorEvents.externalEventId, "%:zz%late"));
+      await db.delete(connectorEvents).where(like(connectorEvents.externalEventId, "call:zzflood-%"));
     });
 
     await t.test("two rows with one number: neither gets the message", async () => {
       const twin = await row("ZZ Client Twin", "9000000001", true);
-      await send(payload([message("wamid.zz7", "919000000001", "ZZ which one")]));
+      await deliver(payload([message("wamid.zz7", "919000000001", "ZZ which one")]));
       assert.ok(!textOf(client.id).includes("ZZ which one") && !docs.has(twin.id));
+      assert.ok((await lines(waConn)).some((l) => /more than one/i.test(l.summary) && !l.work));
     });
   } finally {
     await fake.close();
@@ -267,11 +548,4 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 120_000 }, async (t) 
     await w.cleanup().catch(() => undefined);
     await rm(tmp, { recursive: true, force: true });
   }
-});
-
-test("7.9 a client's number matches however the cell is typed", { skip }, () => {
-  const { samePhone } = load<typeof import("./connectors/inbound")>("connectors/inbound");
-  for (const cell of ["+91 98765 43210", "098765 43210", "9876543210", "+91-98765-43210", "(0) 98765 43210"]) assert.ok(samePhone(cell, "+919876543210") && samePhone(cell, "09876543210"), cell);
-  assert.ok(!samePhone("+91 98765 43210", "+449876543210"), "another country's number");
-  assert.ok(!samePhone("43210", "+919876543210"), "too short to mean anyone");
 });

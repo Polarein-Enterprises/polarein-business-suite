@@ -4,28 +4,31 @@
  * its runs act as the person who published it. Approvals are answered by the person asked (workflows/approvals.ts), whatever
  * their role. Every export opens with getCurrentUser, and everything is looked up inside the person's organisation.
  */
-import { and, asc, desc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, max, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { draftGraphSchema, graphProblems, templateFields, workflowGraphSchema, type DraftGraph, type GraphProblem, type NodeConfig, type WorkflowGraph, type WorkflowNode, type WorkflowTrigger } from "@/lib/automations/types";
+import { isOwnIncoming } from "@/lib/automations/links";
 import { ACTOR_TYPES } from "@/lib/props/more";
 import { REGISTRY } from "@/lib/props/registry";
 import type { Prop } from "@/lib/props/types";
 import { stampFilter } from "@/lib/views/exact";
 import { defaultSpec, validateViewSpec, type FilterGroup } from "@/lib/views/spec";
 import { canManageOrg } from "@/lib/org";
+import { atLeast } from "@/lib/access";
 import { writeAudit } from "./audit-write";
 import { loadTable, type Table } from "./automations/judge";
 import { currentRow } from "./automations/recipients";
 import { activeConnection } from "./connectors/connections";
+import { listSlackChannels } from "./connectors/slack";
 import { db, schema } from "./db";
 import { limitProblem } from "./limit-problem";
-import { AppError, requirePage } from "./pages";
+import { AppError, pageAccess, requirePage } from "./pages";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { approvalsFor, decide, NoApproval, readApproval, RowChanged } from "./workflows/approvals";
-import { nextOccurrence, zoneOf } from "./workflows/engine";
+import { nextOccurrence, wakeWaits, zoneOf } from "./workflows/engine";
 import { actorFor, approver, canOpen, holdsCondition, Later, StepFail, type Ctx } from "./workflows/steps";
 
-const { databaseForms, databaseViews, users, webhookEndpoints, workflowRuns, workflows, workflowSteps, workflowVersions, auditLog } = schema;
+const { databaseForms, databaseViews, pages, users, webhookEndpoints, workflowRuns, workflows, workflowSteps, workflowVersions, auditLog } = schema;
 
 /** An organisation with more workflows than this has a different problem. */
 const MAX_WORKFLOWS = 100;
@@ -107,6 +110,41 @@ export async function getWorkflow(workflowId: string) {
   return run(async () => {
     const wf = await mine(await requireManager(), workflowId);
     return { ...(await summary(wf)), draft: wf.draft as unknown as DraftGraph };
+  });
+}
+
+/** What the builder can choose from: only tables this person has full access to, and only this organisation's things. */
+export async function workflowOptions() {
+  return run(async () => {
+    const me = await requireManager();
+    const ids = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.workspaceId, me.workspaceId), eq(pages.kind, "database"), isNull(pages.deletedAt))).orderBy(asc(pages.title)).limit(200);
+    const hooks = await db.select({ id: webhookEndpoints.id, name: webhookEndpoints.name, direction: webhookEndpoints.direction, target: webhookEndpoints.targetTableId, tableIds: webhookEndpoints.tableIds }).from(webhookEndpoints).where(eq(webhookEndpoints.workspaceId, me.workspaceId)).orderBy(asc(webhookEndpoints.name));
+    const tables: { id: string; title: string; props: Prop[]; views: { id: string; name: string }[]; forms: { id: string; name: string }[]; incoming: { id: string; name: string }[] }[] = [];
+    for (const t of ids) {
+      if (!atLeast((await pageAccess(me, t.id))?.level ?? "view", "full")) continue;
+      const table = await loadTable(me.workspaceId, t.id);
+      if (!table) continue;
+      const views = await db.select({ id: databaseViews.id, name: databaseViews.name }).from(databaseViews).where(and(eq(databaseViews.databasePageId, t.id), isNull(databaseViews.ownerId)));
+      const forms = await db.select({ id: databaseForms.id, name: databaseForms.name }).from(databaseForms).where(eq(databaseForms.databasePageId, t.id));
+      tables.push({ id: t.id, title: table.title, props: table.props, views, forms, incoming: hooks.filter((h) => h.direction === "in" && h.target === t.id).map((h) => ({ id: h.id, name: h.name })) });
+    }
+    const people = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.workspaceId, me.workspaceId), eq(users.active, true), ne(users.role, "guest"))).orderBy(asc(users.name));
+    const slack = Boolean(await activeConnection(me.workspaceId, "slack"));
+    // A Slack that can't be reached leaves the list empty; the rest of the builder still works.
+    const channels = slack ? await listSlackChannels(me.workspaceId).catch(() => []) : [];
+    return { tables, people, slack, channels: channels.map((c) => ({ id: c.id, name: c.name })), outgoing: hooks.filter((h) => h.direction === "out").map((h) => ({ id: h.id, name: h.name, tableIds: h.tableIds })) };
+  });
+}
+
+/** Rows to try a workflow with: the latest of a table the person has full access to. */
+export async function testRows(tableId: string) {
+  return run(async () => {
+    const me = await requireManager();
+    const table = await ownTable(me, id(tableId));
+    const list = await db.select({ id: pages.id, title: pages.title }).from(pages).where(and(eq(pages.parentId, table.id), eq(pages.workspaceId, me.workspaceId), isNull(pages.deletedAt))).orderBy(desc(pages.createdAt)).limit(100);
+    const out: { id: string; title: string }[] = [];
+    for (const r of list) if (await canOpen(me.id, r.id)) out.push(r);
+    return out;
   });
 }
 
@@ -207,10 +245,36 @@ async function checkTrigger(me: CurrentUser, t: WorkflowTrigger, nodeId: string)
   return table;
 }
 
+/**
+ * Publishing needs full access to every table the graph names. The refusal names those the person can open and only counts the
+ * rest, so it tells nobody what exists.
+ */
+async function checkTables(me: CurrentUser, graph: WorkflowGraph) {
+  const named = graph.nodes.flatMap((n) => {
+    const id = n.type === "trigger" && n.config.kind !== "schedule" ? n.config.tableId : n.type === "create_row" ? n.config.tableId : n.type === "approval" ? n.config.taskTableId : null;
+    return id ? [{ id, nodeId: n.id }] : [];
+  });
+  const open: string[] = [];
+  const hidden = new Set<string>();
+  let first = "";
+  for (const { id: tableId, nodeId } of named) {
+    const a = await pageAccess(me, tableId);
+    const mine = a?.page.workspaceId === me.workspaceId && a.level ? a : null;
+    if (mine && atLeast(mine.level!, "full")) continue;
+    first ||= nodeId;
+    if (!mine) hidden.add(tableId);
+    else if (!open.includes(mine.page.title || "Untitled")) open.push(mine.page.title || "Untitled");
+  }
+  if (!open.length && !hidden.size) return;
+  const more = hidden.size ? `${hidden.size} ${open.length ? "more " : ""}${hidden.size === 1 ? "table" : "tables"} you can't open` : "";
+  fail(`You need full access to every table a workflow uses. Ask for it on ${[open.join(", "), more].filter(Boolean).join(" and ")}.`, first);
+}
+
 /** Everything a graph names exists, belongs to this organisation and may be used by this person. */
 async function checkGraph(me: CurrentUser, graph: WorkflowGraph, draft: DraftGraph) {
   const start = graph.nodes.find((n) => n.type === "trigger")!;
   const trigger = start.config as WorkflowTrigger;
+  await checkTables(me, graph);
   const table = await checkTrigger(me, trigger, start.id);
   const slack = async (nodeId: string) => {
     if (!(await activeConnection(me.workspaceId, "slack"))) fail("Slack isn't connected. An admin can connect it in Settings.", nodeId);
@@ -254,8 +318,9 @@ async function checkGraph(me: CurrentUser, graph: WorkflowGraph, draft: DraftGra
         await slack(node.id);
         checkTexts(table, [node.config.message], node.id);
       } else {
-        const [e] = await db.select({ tables: webhookEndpoints.tableIds }).from(webhookEndpoints).where(and(eq(webhookEndpoints.id, node.config.endpointId), eq(webhookEndpoints.workspaceId, me.workspaceId), eq(webhookEndpoints.direction, "out")));
+        const [e] = await db.select({ tables: webhookEndpoints.tableIds, url: webhookEndpoints.url }).from(webhookEndpoints).where(and(eq(webhookEndpoints.id, node.config.endpointId), eq(webhookEndpoints.workspaceId, me.workspaceId), eq(webhookEndpoints.direction, "out")));
         if (!e || (table && !e.tables.includes(table.id))) fail("Choose an outgoing webhook that covers this table.", node.id);
+        if (isOwnIncoming(e!.url ?? "")) fail("This webhook leads back into this app, which would start itself again.", node.id);
       }
     }
   }
@@ -295,6 +360,7 @@ export async function publishWorkflow(workflowId: string) {
         .where(eq(workflows.id, wf.id));
       await audit(tx, me, "published", wf, { version: version.number });
     });
+    await wakeWaits(me.workspaceId, sql`r.workflow_id = ${wf.id}`);
   });
 }
 
@@ -315,6 +381,8 @@ export async function setWorkflowStatus(workflowId: string, status: "active" | "
       await tx.update(workflows).set({ status: to, nextRunAt, updatedAt: new Date() }).where(eq(workflows.id, wf.id));
       await audit(tx, me, to === "active" ? "resumed" : "paused", wf);
     });
+    // Rows changed while it was paused: its waits for a date read them again.
+    if (to === "active") await wakeWaits(me.workspaceId, sql`r.workflow_id = ${wf.id}`);
   });
 }
 
@@ -356,10 +424,12 @@ export async function getRun(runId: string) {
     const r = await myRun(me, runId);
     const [version] = await db.select().from(workflowVersions).where(eq(workflowVersions.id, r.versionId));
     const steps = await db.select().from(workflowSteps).where(eq(workflowSteps.runId, r.id)).orderBy(asc(workflowSteps.createdAt), asc(workflowSteps.id));
+    const asked = steps.flatMap((s) => (s.assigneeId ? [s.assigneeId] : []));
+    const names = new Map(asked.length ? (await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.workspaceId, me.workspaceId), inArray(users.id, asked)))).map((u) => [u.id, u.name]) : []);
     return {
       id: r.id, workflowId: r.workflowId, status: r.status, error: r.error, rowId: r.rowId, rowTitle: await titleFor(me, r.rowId, r.context),
       graph: version.graph as unknown as WorkflowGraph,
-      steps: steps.map((s) => ({ id: s.id, nodeId: s.nodeId, status: s.status, error: s.error, attempts: s.attempts, resumeAt: s.resumeAt?.toISOString() ?? null, assigneeId: s.assigneeId, decision: s.decision, note: (s.output as { note?: string } | null)?.note ?? null })),
+      steps: steps.map((s) => ({ id: s.id, nodeId: s.nodeId, status: s.status, error: s.error, attempts: s.attempts, resumeAt: s.resumeAt?.toISOString() ?? null, assigneeId: s.assigneeId, assignee: names.get(s.assigneeId ?? "") ?? null, decision: s.decision, note: (s.output as { note?: string } | null)?.note ?? null })),
     };
   });
 }

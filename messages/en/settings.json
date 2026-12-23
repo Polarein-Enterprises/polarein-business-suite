@@ -1000,7 +1000,9 @@
       "audit": "Audit log",
       "roles": "Roles",
       "data": "Data",
-      "about": "About and health"
+      "about": "About and health",
+      "connectors": "Connectors",
+      "workflows": "Workflows"
     }
   },
   "where": {
@@ -1540,7 +1542,9 @@
     "security": "Security",
     "teamspaces": "Teamspaces",
     "about": "About and health",
-    "settings": "Settings"
+    "settings": "Settings",
+    "connectors": "Connectors",
+    "workflows": "Workflows"
   },
   "account": {
     "thisOrganisation": "this organisation",

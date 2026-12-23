@@ -10,6 +10,7 @@ import {
   auditLog, databaseForms, databaseViews, formSubmissions, notifications, pages, teamspaceMembers, users, webhookDeliveries, webhookEndpoints,
   workflowRuns, workflows, workflowSteps, workspaces,
 } from "../db/schema";
+import * as schema from "../db/schema";
 import { fakeHttp, type Got } from "../test-support/fake-http";
 import { as, load, makeWorld } from "../search/test-world";
 
@@ -27,6 +28,8 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
   const { db } = w;
   const E = load<typeof import("../automations/events")>("automations/events");
   const G = load<typeof import("./engine")>("workflows/engine");
+  // A loaded machine must not end a tick before its steps have run.
+  G.pace.waitMs = 120_000;
   const S = load<typeof import("./steps")>("workflows/steps");
   const A = load<typeof import("../workflow-actions")>("workflow-actions");
   const Rows = load<typeof import("../automations/rows")>("automations/rows");
@@ -135,7 +138,10 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
       await bad(chain(setNote("x")), /Add a trigger/);
       await bad(chain(trigger(), node("u", "update_row", { values: {} })), /Finish setting up/);
       await bad(chain(trigger({ kind: "field_changed_to", tableId: hidden.id, propId: titleProp.id, value: "x" }), addOther("x")), /full access/);
-      await bad(chain(trigger(), node("c", "create_row", { tableId: hidden.id, title: "x", values: {} })), /full access/);
+      await bad(chain(trigger(), node("c", "create_row", { tableId: hidden.id, title: "x", values: {} })), /full access.*Ask for it on 1 table you can't open\./);
+      // A table they can open is named; one they can't is only counted.
+      const seen = await w.mk({ kind: "database", title: "ZZ Seen", teamspaceId: w.secret.id });
+      await bad(chain(trigger(), node("c", "create_row", { tableId: seen.id, title: "x", values: {} }), node("d", "create_row", { tableId: hidden.id, title: "x", values: {} })), /on ZZ Seen and 1 more table you can't open\./);
       await bad(chain(trigger({ kind: "field_changed_to", tableId: table.id, propId: otherNote.id, value: "x" }), setNote("x")), /column/i);
       await bad(chain(trigger(), node("u", "update_row", { values: { [titleProp.id]: "x" } })), /can't be filled|column/i);
       await bad(chain(trigger(), node("u", "update_row", { values: { [note.id]: "{field:Nope}" } })), /Nope/);
@@ -331,7 +337,9 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
       assert.equal(more.length, 0);
       assert.equal(task.title, "Approve ZZ ask");
       assert.deepEqual([task.props![owns.id]].flat(), [w.member.id]);
+      const [notice] = await items(w.member.id);
       assert.equal((await items(w.member.id)).length, 1);
+      assert.equal((notice.detail as { href: string }).href, `/approvals/${x.step.id}`);
       for (const u of [w.member2, w.owner, admin, w.guest, w.bOwner]) {
         as(u);
         assert.equal((await A.getApproval(x.step.id)).ok, false, u.name);
@@ -523,6 +531,172 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
       assert.equal(await started(), 60);
       for (let i = 0; i < 3; i++) await G.workflowsTick(new Date(now + 2 * MIN + i));
       assert.equal(await started(), 65);
+    });
+
+    await t.test("a webhook step can't call this app's own incoming address", async () => {
+      const [hook] = await db.insert(webhookEndpoints).values({ workspaceId: w.A.id, direction: "out", name: "ZZ self", url: "https://pbs.example.com/api/connectors/webhook/zz", tableIds: [table.id], events: ["row.created"], sealedSecret: "x", createdBy: admin.id }).returning();
+      try {
+        const id = await save(chain(trigger(), node("h", "connector", { connector: "webhook", endpointId: hook.id })));
+        const p = await A.publishWorkflow(id);
+        assert.ok(!p.ok && /leads back into this app/.test(p.error));
+      } finally {
+        await db.delete(webhookEndpoints).where(eq(webhookEndpoints.id, hook.id));
+      }
+    });
+
+    /** Runs of a published workflow put in the queue by hand. */
+    const queue = async (workflowId: string, n: number, key: string, set: Partial<typeof workflowSteps.$inferInsert> = {}, run: Partial<typeof workflowRuns.$inferInsert> = {}) => {
+      const [v] = [...(await db.execute<{ id: string }>(sql`select published_version_id as id from workflows where id = ${workflowId}`))];
+      const rs = await db.insert(workflowRuns).values(Array.from({ length: n }, (_, i) => ({ workspaceId: w.A.id, workflowId, versionId: v.id, triggerKey: `${key}${i}`, ...run }))).returning();
+      return db.insert(workflowSteps).values(rs.map((r) => ({ workspaceId: w.A.id, runId: r.id, nodeId: "t", status: "queued" as const, nextAt: new Date(), ...set }))).returning();
+    };
+    const daily = () => trigger({ kind: "schedule", every: "day", at: "09:00" });
+    const doneSteps = async (workflowId: string) => [...(await db.execute<{ n: number }>(sql`select count(*)::int as n from workflow_steps s join workflow_runs r on r.id = s.run_id where r.workflow_id = ${workflowId} and s.status = 'done'`))][0].n;
+
+    await t.test("held starts are moved to when there is room, and don't hold up another workflow", async () => {
+      const big = await publish(chain(daily(), addOther("big")));
+      const small = await publish(chain(daily(), addOther("one", "c1"), addOther("two", "c2")));
+      const now = Date.now() + 1000;
+      await queue(big, 250, "big", { nextAt: new Date(now - MIN) });
+      await queue(small, 1, "small", { nextAt: new Date(now - 1000) });
+      for (let i = 0; i < 4; i++) await G.workflowsTick(new Date(now + i));
+      assert.equal(await doneSteps(small), 3);
+      const left = [...(await db.execute<{ soon: number; all: number; last: string }>(sql`
+        select count(*) filter (where s.next_at <= ${new Date(now + 30_000).toISOString()}::timestamptz)::int as soon, count(*)::int as all, max(s.next_at) as last
+        from workflow_steps s join workflow_runs r on r.id = s.run_id where r.workflow_id = ${big} and s.node_id = 't' and s.status = 'queued'`))][0];
+      assert.equal(left.all, 190);
+      assert.equal(left.soon, 0, "none is looked at again before there is room");
+      assert.ok(new Date(left.last).getTime() >= now + 3 * MIN, "60 a minute");
+    });
+
+    await t.test("held at the limit: paused only when new runs kept coming for minutes", async () => {
+      const flood = async (arrivals: "loop" | "import") => {
+        const id = await publish(chain(daily(), addOther("flood")));
+        const now = Date.now();
+        await db.update(workflows).set({ updatedAt: new Date(now - 30 * MIN) }).where(eq(workflows.id, id));
+        const came = (minutesAgo: number) => ({ startedAt: new Date(now - minutesAgo * MIN - 2_000) });
+        // The limit reached minute after minute in both; what differs is when the rows changed.
+        for (let minute = 0; minute <= 4; minute++) await queue(id, 60, `old${minute}-`, { status: "done", attempts: 1, updatedAt: new Date(now - minute * MIN - 5_000) }, came(arrivals === "loop" ? minute : 5));
+        if (arrivals === "import") {
+          // A large import five minutes ago, still being worked off; delivered late, its events keep their own time.
+          await queue(id, 600, "imp", { nextAt: new Date(now + MIN) }, came(5));
+          await queue(id, 300, "late", { nextAt: new Date(now + MIN) }, { startedAt: new Date(now - MIN), context: { at: new Date(now - 6 * MIN).toISOString() } });
+        }
+        await queue(id, 1, "edit", { nextAt: new Date(now - 1_000) }, came(0));
+        await G.workflowsTick(new Date(now));
+        return flow(id);
+      };
+      assert.equal((await flood("import")).status, "active");
+      const stopped = await flood("loop");
+      assert.equal(stopped.status, "paused");
+      const list = await A.getWorkflow(stopped.id);
+      assert.ok(list.ok && /feeding itself/.test(list.data.stopped!));
+      assert.ok((await items(admin.id)).some((n) => (n.detail as { href?: string } | null)?.href === `/settings/organisation/workflows/${stopped.id}`));
+    });
+
+    await t.test("a wait for a date is not looked at until the row changes, a day passes or the date comes", async () => {
+      const id = await publish(chain(trigger(), node("w", "wait", { kind: "until", propId: due.id, offsetDays: 0, at: "09:00" }), addOther("woken")));
+      const r = await mkRow(table.id, "ZZ sleeper", { [due.id]: new Date(Date.now() + 30 * DAY).toISOString().slice(0, 10) });
+      await set(r.id, status.id, "ready");
+      await go();
+      const [run] = await runs(id);
+      const waiting = await step(run.id, "w");
+      assert.ok(waiting.nextAt!.getTime() > Date.now() + 23 * 3600_000, "looked at once a day");
+      // The date moves to the past: the change wakes it at once.
+      await set(r.id, due.id, "2026-01-01");
+      await go();
+      assert.equal((await rowsOf(other.id)).length, 1);
+    });
+
+    await t.test("a slow service holds up only its own workflow's organisation lanes; a claim's lease starts when it is taken", async () => {
+      const slow = await publish(chain(daily()));
+      const quick = await publish(chain(daily()));
+      const now = Date.now() + 1000;
+      const [v] = [...(await db.execute<{ id: string }>(sql`select published_version_id as id from workflows where id = ${quick}`))];
+      // The same trigger-only workflow in the other organisation.
+      const [theirs] = await db.insert(workflows).values({ workspaceId: w.B.id, name: "ZZ b flow", status: "active", draft: chain(daily()) as never, createdBy: w.bOwner.id }).returning();
+      const [{ graph }] = [...(await db.execute<{ graph: unknown }>(sql`select graph from workflow_versions where id = ${v.id}`))];
+      const [bv] = await db.insert(schema.workflowVersions).values({ workspaceId: w.B.id, workflowId: theirs.id, number: 1, graph: graph as never, publishedBy: w.bOwner.id }).returning();
+      await db.update(workflows).set({ publishedVersionId: bv.id }).where(eq(workflows.id, theirs.id));
+      const [brun] = await db.insert(workflowRuns).values({ workspaceId: w.B.id, workflowId: theirs.id, versionId: bv.id, triggerKey: "zz" }).returning();
+      await db.insert(workflowSteps).values({ workspaceId: w.B.id, runId: brun.id, nodeId: "t", status: "queued", nextAt: new Date(now - 100) });
+      await queue(slow, 8, "s", { nextAt: new Date(now - 2000) });
+      const took: Record<string, number> = {};
+      const lease: number[] = [];
+      let at = 0;
+      S.testHooks.beforeCommit = (s) => void lease.push(s.nextAt!.getTime() - now - 5 * MIN);
+      S.testHooks.afterCommit = async (s) => {
+        if (s.workspaceId === w.B.id) took.other = Date.now() - at;
+        else await new Promise((done) => setTimeout(done, 400));
+      };
+      at = Date.now();
+      try {
+        await G.workflowsTick(new Date(now));
+        assert.ok(took.other < 400, `the other organisation waited ${took.other} ms`);
+        assert.equal(await doneSteps(slow), 8);
+        assert.ok(Math.max(...lease) >= 700, `the last claim's lease counted from the tick's start: ${Math.max(...lease)}`);
+      } finally {
+        await db.delete(workflows).where(eq(workflows.id, theirs.id));
+      }
+    });
+
+    await t.test("orphaned approvals are all announced, a batch at a time", async () => {
+      const id = await publish(chain(daily()));
+      const made = await queue(id, 3, "orph", { status: "waiting", nodeId: "t", nextAt: null }, { status: "waiting" });
+      const size = G.pace.orphans;
+      G.pace.orphans = 2;
+      try {
+        await G.scheduleTick();
+        await G.scheduleTick();
+        const told = new Set((await items(admin.id)).map((n) => (n.detail as { href?: string } | null)?.href));
+        for (const s of made) assert.ok(told.has(`/approvals/${s.id}`));
+      } finally {
+        G.pace.orphans = size;
+      }
+    });
+
+    await t.test("after 90 days: a paused workflow's waiting runs end, and versions no run uses are removed", async () => {
+      const id = await publish(chain(daily()));
+      const first = (await flow(id)).publishedVersionId!;
+      as(admin);
+      assert.ok((await A.publishWorkflow(id)).ok);
+      await queue(id, 1, "old", { status: "waiting", nextAt: new Date(Date.now() + DAY) }, { status: "waiting" });
+      await db.update(workflows).set({ status: "paused" }).where(eq(workflows.id, id));
+      await G.scheduleTick(new Date(Date.now() + 80 * DAY));
+      assert.equal((await runs(id))[0].status, "waiting");
+      await G.scheduleTick(new Date(Date.now() + 100 * DAY));
+      assert.equal((await runs(id))[0].status, "cancelled");
+      const versions = [...(await db.execute<{ id: string }>(sql`select id from workflow_versions where workflow_id = ${id}`))].map((v) => v.id);
+      assert.deepEqual(versions, [(await flow(id)).publishedVersionId]);
+      assert.ok(!versions.includes(first));
+    });
+
+    await t.test("date reached: a time moved later the same day fires again", async () => {
+      const id = await publish(chain(trigger({ kind: "date_reached", tableId: table.id, propId: due.id, offsetDays: 0 }), addOther("timed")));
+      const day = new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10);
+      const r = await mkRow(table.id, "ZZ timed", { [due.id]: `${day}T10:00` });
+      await G.scheduleTick(new Date(`${day}T10:00:30Z`));
+      await set(r.id, due.id, `${day}T17:00`);
+      await G.scheduleTick(new Date(`${day}T17:00:30Z`));
+      await G.scheduleTick(new Date(`${day}T17:01:30Z`));
+      assert.equal((await runs(id)).length, 2);
+    });
+
+    await t.test("an approval asked again after a crash is the same person's as the task", async () => {
+      let died = false;
+      S.testHooks.beforeCommit = (s) => {
+        if (died || s.nodeId !== "a") return;
+        died = true;
+        throw new Error("crash");
+      };
+      const x = await asked({ kind: "field", propId: lead.id }, { [lead.id]: [w.member.id] });
+      await set(x.r.id, lead.id, [w.member2.id]);
+      await drain(new Date(Date.now() + 10 * MIN));
+      const [task] = await rowsOf(tasks.id);
+      const again = await step(x.run.id, "a");
+      assert.equal(again.status, "waiting", again.error ?? "");
+      assert.equal(again.assigneeId, w.member.id);
+      assert.deepEqual([task.props![owns.id]].flat(), [w.member.id]);
     });
 
     await t.test("a trial with a row changes nothing", async () => {

@@ -214,7 +214,7 @@ T("work that keeps failing is set aside, said plainly, told to the editors, and 
     const left = (await options(b)).pending!;
     assert.deepEqual(left.map((x) => [x.kind, x.tries, x.failed]), [["retype", 5, true]]);
     assert.equal(await b.count(sql`props ? ${gone}::text`), 0, "the next item was done");
-    assert.equal(await b.W.tableUpdating(b.t), "stuck");
+    assert.deepEqual(await b.W.tableUpdating(b.t), { state: "stuck", version: 'Before changing "N"' });
     await assert.rejects(b.W.settleTable(b.t), (e: Error) => e.message === b.W.STUCK);
     for (const r of [await b.s.A.changePropType(b.n, "select", true), await b.s.A.duplicateProp(b.n), await b.V.saveTableVersion(b.t)] as { ok: boolean; error?: string }[]) assert.equal(r.error, b.W.STUCK);
     const told = await db.select().from(notifications).where(eq(notifications.pageId, b.t));
@@ -261,4 +261,68 @@ T("the values of a retype are not kept on the table page", async (b) => {
   assert.ok((await values(b)) >= 2000);
   await b.Resume.resumeTableWork();
   assert.deepEqual([await values(b), await b.count(sql`jsonb_typeof(props->${x}::text) = 'string'`)], [0, 0]);
+});
+
+/** A retype of N to text that fails every time, set aside. */
+async function stick(b: Awaited<ReturnType<typeof big>>) {
+  await half(b);
+  await admin!.unsafe(`create or replace function zz_fail() returns trigger language plpgsql as $$ begin if new.parent_id = '${b.t}' and jsonb_typeof(old.props->'${b.n}') = 'number' and jsonb_typeof(new.props->'${b.n}') = 'string' and new.row_number % 500 = 0 then raise exception 'zz'; end if; return new; end $$`);
+  await admin!.unsafe("create trigger zz_fail before update on pages for each row execute function zz_fail()");
+  try {
+    for (let i = 0; i < 5; i++) await b.Resume.resumeTableWork();
+  } finally {
+    await admin!.unsafe("drop trigger zz_fail on pages");
+    await admin!.unsafe("drop function zz_fail()");
+  }
+}
+
+T("a set-aside change still counts as unfinished: clients, rules and events see nothing from its column", async (b) => {
+  const E = load<typeof import("./automations/events")>("automations/events");
+  const H = load<typeof import("./hidden-props")>("hidden-props");
+  const J = load<typeof import("./automations/judge")>("automations/judge");
+  const L = load<typeof import("./limit-problem")>("limit-problem");
+  const E2 = load<typeof import("./table-engine")>("table-engine");
+  const { db } = b.s;
+  const note = await b.s.prop(b.t, "Note", "text");
+  const rule = (propId: string) =>
+    ({ id: crypto.randomUUID(), workspaceId: b.s.ws.id, tableId: b.t, scope: "table", createdBy: me.id, triggerKind: "field_changed_to", triggerConfig: { propId, value: "7" }, filter: null, recipients: { userIds: [me.id] }, messageTemplate: null }) as never;
+  await db.execute(sql`insert into alert_rules (workspace_id, table_id, name, scope, trigger_kind, trigger_config, recipients, channels, created_by) values (${b.s.ws.id}, ${b.t}, 'ZZ', 'table', 'field_changed_to', '{}', '{}', ${"{inbox}"}, ${me.id})`);
+  await db.execute(sql`delete from outbox_events where workspace_id = ${b.s.ws.id}`);
+  await stick(b);
+  const row = (await db.select({ id: pages.id }).from(pages).where(sql`parent_id = ${b.t} and jsonb_typeof(props->${b.n}) = 'number'`).limit(1))[0].id;
+  await db.execute(sql`delete from outbox_events where workspace_id = ${b.s.ws.id}`);
+  await db.execute(sql`update pages set props = props || jsonb_build_object(${note}::text, 'hello'::text), last_edited_by = ${me.id}, last_edited_at = clock_timestamp() where id = ${row}`);
+
+  const guest = { workspaceId: b.s.ws.id, role: "guest" as const };
+  assert.ok((await H.hiddenPropIds(guest, b.t)).has(b.n));
+  assert.ok((await H.hiddenPropIds(guest)).has(b.n));
+  assert.equal((await H.hiddenPropIds({ workspaceId: b.s.ws.id, role: "member" }, b.t)).has(b.n), false, "the editors see it, to mend it");
+  assert.deepEqual(await J.judgeRule(rule(b.n)), { wait: true });
+  assert.ok(await J.judgeRule(rule(note)).then((j) => j && "judge" in j && j.judge), "a rule on another column goes on");
+  const props = await E2.loadProps(db, b.t);
+  assert.deepEqual(await L.limitProblem({ id: b.t, workspaceId: b.s.ws.id }, {}, { op: "and", children: [{ propId: b.n, op: "not_empty" }] }, props), { reason: "working" });
+
+  const got: import("./automations/events").RowEvent[] = [];
+  const tick = (later: number) => E.outboxTick(new Date(Date.now() + later), [async (e) => void (e.workspaceId === b.s.ws.id && got.push(e))]);
+  await tick(3600_000);
+  assert.equal(got.length, 0, "events wait");
+  await tick(25 * 3600_000);
+  assert.equal(got.length, 1);
+  const e = got[0];
+  assert.deepEqual([e.after!.props[note], b.n in e.after!.props, b.n in e.before!.props, e.steps.some((s) => b.n in s.props), e.changed], ["hello", false, false, false, [note]]);
+});
+
+T("restoring the version from before clears a set-aside change, and the notice names it", async (b) => {
+  const { db } = b.s;
+  await stick(b);
+  assert.deepEqual(await b.W.tableUpdating(b.t), { state: "stuck", version: 'Before changing "N"' });
+  const [told] = await db.select().from(notifications).where(eq(notifications.pageId, b.t));
+  assert.ok((told.detail as { subject: string }).subject.includes('Before changing "N"'), JSON.stringify(told.detail));
+  const version = (await db.select().from(tableVersions).where(eq(tableVersions.databasePageId, b.t))).find((v) => v.label === 'Before changing "N"')!;
+  ok(await b.V.restoreTableVersion(version.id));
+  assert.equal((await options(b)).pending, undefined);
+  assert.equal(await values(b), 0);
+  assert.deepEqual([await b.kinds(b.n), (await b.types()).find((p) => p.n === "N")!.t], [[{ k: "number", n: 2500 }], "number"]);
+  await b.W.settleTable(b.t);
+  ok(await b.s.A.duplicateProp(b.n));
 });

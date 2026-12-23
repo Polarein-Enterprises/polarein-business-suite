@@ -28,6 +28,8 @@ export type ViewSort = { propId: string; dir: "asc" | "desc" };
 export type ViewProp = { id: string; visible: boolean; width?: number; wrap?: boolean };
 /** A view's property list with `id` hidden (added as hidden when the view hasn't stored it yet). */
 export const hideProp = (props: ViewProp[], id: string): ViewProp[] => (props.some((p) => p.id === id) ? props.map((p) => (p.id === id ? { ...p, visible: false } : p)) : [...props, { id, visible: false }]);
+export const PERIODS = ["day", "week", "month", "quarter", "year"] as const;
+
 export type ViewSpec = {
   type: ViewType;
   filter: FilterGroup;
@@ -51,6 +53,8 @@ export type ViewSpec = {
     x?: { propId: string; bucket?: GroupBy["bucket"] };
     y: { fn: CalcFn; propId?: string };
     split?: string;
+    /** Number view: the figure for this period beside the one before it, by a date column (TB-3). */
+    compare?: { propId: string; period: (typeof PERIODS)[number] };
     cumulative: boolean;
     omitZero: boolean;
     height: "s" | "m" | "l" | "xl";
@@ -244,6 +248,7 @@ const FIELDS = {
       x: z.object({ propId, bucket: bucket.optional() }).optional(),
       y: z.object({ fn: z.enum(CALC_FNS), propId: propId.optional() }),
       split: propId.optional(),
+      compare: z.object({ propId, period: z.enum(PERIODS) }).optional(),
       cumulative: z.boolean(),
       omitZero: z.boolean(),
       height: z.enum(["s", "m", "l", "xl"]),
@@ -296,7 +301,7 @@ export function propIdsOf(s: ViewSpec): string[] {
   if (s.columnTotal) ids.push(s.columnTotal.propId);
   if (s.calendar) ids.push(s.calendar.datePropId);
   if (s.timeline) ids.push(...[s.timeline.startPropId, s.timeline.endPropId, s.timeline.depPropId].filter((x): x is string => Boolean(x)));
-  if (s.chart) ids.push(...[s.chart.x?.propId, s.chart.y.propId, s.chart.split].filter((x): x is string => Boolean(x)));
+  if (s.chart) ids.push(...[s.chart.x?.propId, s.chart.y.propId, s.chart.split, s.chart.compare?.propId].filter((x): x is string => Boolean(x)));
   return ids;
 }
 
@@ -362,6 +367,7 @@ export function readViewSpec(raw: unknown, props: Pick<Prop, "id">[]): ViewSpec 
   if (out.calendar && !known.has(out.calendar.datePropId)) delete out.calendar;
   if (out.columnTotal && !known.has(out.columnTotal.propId)) delete out.columnTotal;
   if (out.timeline && !known.has(out.timeline.startPropId)) delete out.timeline;
+  if (out.chart?.compare && !known.has(out.chart.compare.propId)) out.chart = { ...out.chart, compare: undefined };
   if (out.chart && [out.chart.x?.propId, out.chart.y.propId, out.chart.split].some((id) => id && !known.has(id))) delete out.chart;
   return out;
 }

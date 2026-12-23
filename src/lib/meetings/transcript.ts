@@ -96,7 +96,8 @@ export function companyOf(email: string | null | undefined): string | null {
 export function speakerName(label: string, owners: Map<string, string>, mode: string, recorderName?: string): string {
   const named = owners.get(label);
   if (named) return named;
-  if (label === "us") return recorderName ?? "Us";
+  // On a phone call the sides come from the recording's two channels; whoever connected the phone system need not be on it.
+  if (label === "us") return mode === "phone_call" ? "Us" : (recorderName ?? "Us");
   if (label === "them") return "Them";
   if (label === "room") return "Room";
   const mic = /^mic_(\d+)$/.exec(label)?.[1]; // another voice at the recorder's own microphone
@@ -109,6 +110,7 @@ export function speakerName(label: string, owners: Map<string, string>, mode: st
 /** Our label for a provider's speaker on a channel (spec Live logic 3). */
 export function labelFor(channel: "mic" | "tab" | "upload", mode: string, providerSpeaker?: string): string {
   if (mode === "online") return channel === "tab" ? (providerSpeaker && /^speaker_\d+$/.test(providerSpeaker) ? providerSpeaker : "them") : "us";
+  if (mode === "phone_call" && (providerSpeaker === "us" || providerSpeaker === "them")) return providerSpeaker; // 7.9: the side a channel carries
   if (providerSpeaker) return /^speaker_\d+$/.test(providerSpeaker) ? providerSpeaker : `speaker_${providerSpeaker}`;
   return channel === "upload" ? "unknown" : "room";
 }

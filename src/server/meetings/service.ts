@@ -1133,7 +1133,12 @@ export async function searchMeetings(user: User, q: string, limit = 20): Promise
   const query = z.string().trim().min(1).max(200).parse(q);
   const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   const vis = await visibilityOf(user);
+  // The 400 newest meetings I can see are picked first, so only their notes and lines are read, not every meeting's.
   const rows = await db.execute<{ id: string; title: string; held_at: Date; owner_user_id: string; t_hit: boolean; notes_hit: string | null; sum_hit: string | null; seg_id: string | null; seg_text: string | null; seg_ms: number | null; spk_id: string | null; spk_name: string | null; spk_text: string | null; spk_ms: number | null }>(sql`
+    with newest as materialized (
+      select m.id from meetings m join pages p on p.id = m.id
+      where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and ${visibleSql(user, vis)}
+      order by m.held_at desc limit 400)
     select m.id, p.title, m.held_at, m.owner_user_id,
       p.title ilike ${like} as t_hit,
       (select n.plain_text from meeting_notes n where n.meeting_id = m.id and n.user_id = ${user.id} and n.plain_text ilike ${like} limit 1) as notes_hit,
@@ -1141,21 +1146,30 @@ export async function searchMeetings(user: User, q: string, limit = 20): Promise
          where s.meeting_id = m.id and s.is_current and (s.overview ilike ${like} or (s.key_points || s.decisions)::text ilike ${like}) limit 1) as sum_hit,
       seg.id as seg_id, seg.text as seg_text, seg.start_ms as seg_ms,
       spk.id as spk_id, spk.name as spk_name, spk.text as spk_text, spk.start_ms as spk_ms
-    from meetings m join pages p on p.id = m.id
+    from newest join meetings m on m.id = newest.id join pages p on p.id = m.id
     left join lateral (
-      select s.id, s.text, s.start_ms from transcript_segments s join transcripts t on t.id = s.transcript_id
-      where t.meeting_id = m.id and not s.is_suppressed and s.text ilike ${like} order by s.start_ms limit 1
+      -- One transcript per meeting, named as a value so the lines are read in time order and stop at the first match.
+      select s.id, s.text, s.start_ms from transcript_segments s
+      where s.transcript_id = (select t.id from transcripts t where t.meeting_id = m.id) and not s.is_suppressed and s.text ilike ${like} order by s.start_ms limit 1
     ) seg on true
     left join lateral (
-      -- A speaker's name (the attendee who owns the label, or the recorder for "us"): their first line.
-      select s.id, s.text, s.start_ms, coalesce(a.display_name, case when s.speaker_label = 'us' then ou.name end) as name
-      from transcript_segments s join transcripts t on t.id = s.transcript_id
-      left join meeting_attendees a on a.meeting_id = m.id and a.speaker_label = s.speaker_label
-      left join users ou on ou.id = m.owner_user_id
-      where t.meeting_id = m.id and not s.is_suppressed and coalesce(a.display_name, case when s.speaker_label = 'us' then ou.name end) ilike ${like} order by s.start_ms limit 1
+      -- A speaker's name (the attendee who owns the label, or the recorder for "us"): their first line. The names that
+      -- match are found first, so lines are only read for a meeting that has such a speaker.
+      select first.id, first.text, first.start_ms, who.name
+      from (
+        select a.speaker_label as label, a.display_name as name from meeting_attendees a
+          where a.meeting_id = m.id and a.speaker_label is not null and a.display_name ilike ${like}
+        union all
+        select 'us', ou.name from users ou where ou.id = m.owner_user_id and ou.name ilike ${like}
+          and not exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.speaker_label = 'us' and a.display_name is not null)
+      ) who
+      cross join lateral (
+        select s.id, s.text, s.start_ms from transcript_segments s
+        where s.transcript_id = (select t.id from transcripts t where t.meeting_id = m.id) and s.speaker_label = who.label and not s.is_suppressed order by s.start_ms limit 1
+      ) first
+      order by first.start_ms limit 1
     ) spk on true
-    where m.workspace_id = ${user.workspaceId} and p.deleted_at is null and ${visibleSql(user, vis)}
-    order by m.held_at desc limit 400`);
+    order by m.held_at desc`);
   const hits: MeetingSearchHit[] = [];
   const cut = (text: string) => {
     const i = text.toLowerCase().indexOf(query.toLowerCase());
@@ -1203,7 +1217,7 @@ export async function getMeeting(user: User, meetingId: string) {
     workspaceMeta(user.workspaceId),
     db.select({ id: meetingAttendees.id, userId: meetingAttendees.userId, name: meetingAttendees.displayName, email: meetingAttendees.email, isExternal: meetingAttendees.isExternal, speakerLabel: meetingAttendees.speakerLabel, role: meetingAttendees.role, rsvp: meetingAttendees.rsvp, guestUserId: meetingAttendees.guestUserId }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)).orderBy(asc(meetingAttendees.createdAt)),
     db.select().from(recordings).where(eq(recordings.meetingId, meetingId)).orderBy(asc(recordings.createdAt)),
-    db.select({ id: transcripts.id, status: transcripts.status, provider: transcripts.provider, segmentCount: transcripts.segmentCount, wordCount: transcripts.wordCount, editedSegmentCount: transcripts.editedSegmentCount }).from(transcripts).where(eq(transcripts.meetingId, meetingId)),
+    db.select({ id: transcripts.id, status: transcripts.status, provider: transcripts.provider, segmentCount: transcripts.segmentCount, wordCount: transcripts.wordCount, editedSegmentCount: transcripts.editedSegmentCount, progress: sql<string | null>`${transcripts.metrics}->>'progress'` }).from(transcripts).where(eq(transcripts.meetingId, meetingId)),
     db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true))),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, m.ownerUserId)),
   ]);
@@ -1257,7 +1271,7 @@ export async function getMeeting(user: User, meetingId: string) {
       actionItemsSent: m.actionItemsSent,
       failureReason: m.failureReason,
       consentText: m.consentText,
-      phoneNumber: scope.transcript ? m.phoneNumber : null,
+      phoneNumber: scope.transcript && !guest ? m.phoneNumber : null,
       scheduledEnd: m.scheduledEnd?.toISOString() ?? null,
       timeZone: m.timeZone,
       // Agenda, place and link come with the share's checkboxes; a client sees the link only while the meeting is scheduled or live.

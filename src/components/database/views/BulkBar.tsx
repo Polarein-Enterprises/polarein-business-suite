@@ -54,11 +54,11 @@ export function writeCells(t: T, act: Act, databaseId: string, cells: CellWrite[
         return cp || nt !== undefined ? { ...r, ...(nt !== undefined ? { title: nt } : {}), ...(cp ? { props: { ...r.props, ...cp } } : {}) } : r;
       }),
     async () => {
-      const r = await setCells(databaseId, { cells, titles });
+      const r = await setCells(databaseId, { cells, titles }, true);
       if (!r.ok) return r;
-      // The rest were saved (the route refresh brings them in); the view's act shows this as a toast.
+      // The rest were saved (the view's reload brings them in); the view's act shows this as a toast.
       const n = r.data.rejected.length;
-      if (n) return { ok: false as const, error: t("bulk.cellsFailed", { count: n, error: r.data.rejected[0].error }) };
+      if (n) return { ok: false as const, local: true, error: t("bulk.cellsFailed", { count: n, error: r.data.rejected[0].error }) };
       return r;
     },
   );
@@ -77,7 +77,7 @@ export function applyToRows(t: T, act: Act, databaseId: string, rows: Pick<Table
       // ponytail: links live in row_links, not setCells, so one setRelationLinks per row; add a batch action if bulk link edits get large.
       let last: Awaited<ReturnType<typeof setRelationLinks>> | null = null;
       for (const [rowId, v] of by) {
-        last = await setRelationLinks(rowId, prop.id, (Array.isArray(v) ? v : []).map(linkId));
+        last = await setRelationLinks(rowId, prop.id, (Array.isArray(v) ? v : []).map(linkId), true);
         if (!last.ok) return last;
       }
       for (const id of new Set([databaseId, prop.config?.relation?.databaseId])) if (id) tableChanged(id);

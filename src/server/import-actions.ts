@@ -22,6 +22,7 @@ import { setRowLinks, viewableRowIds } from "./relations";
 import type { CurrentUser } from "./session";
 import { coerceImportedCell, detectImportDuplicates, inferColumnType, mergePreview, newOptionNames, planMerge, type ParsedSheet } from "./spreadsheet";
 import { lockRows, MAX_ROWS, nextRowNumbers, recompute } from "./table-engine";
+import { requireColumnRoom } from "./table-limits";
 import { settleTable } from "./table-work";
 import { loadRows } from "./views";
 import { homeUnder } from "./page-tree";
@@ -315,6 +316,7 @@ async function intoTable(user: CurrentUser, table: Table, sheets: ParsedSheet[],
         // New columns and options go in with the first rows: a first batch that fails leaves the table as it was.
         if (!from) {
           if (plan.created.length) {
+            await requireColumnRoom(tx, table.id, plan.created.length);
             const [last] = await tx
               .select({ p: databaseProps.position })
               .from(databaseProps)

@@ -174,7 +174,7 @@ export const MANIFEST: TableRule[] = [
   }),
   ws("connection_secrets", { excluded: "the outside services' tokens and signing secrets", secret: { sealed: "sealed tokens" } }),
   ws("webhook_endpoints", { secret: { token_hash: "address token hash", sealed_secret: "sealed signing secret" } }),
-  ws("connector_events", { plain: ["endpoint_id"] }),
+  ws("connector_events", { plain: ["endpoint_id"], secret: { work: "a sealed incoming call or message, not yet worked on" } }),
   ws("webhook_deliveries", { excluded: "delivery queue: a restored row would send again", plain: ["endpoint_id"] }),
   ws("workflows", { defer: ["published_version_id"], plain: ["trigger_kind"], userJson: ["draft", "trigger_config"] }),
   ws("workflow_versions", { userJson: ["graph"] }),

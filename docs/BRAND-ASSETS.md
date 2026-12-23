@@ -23,6 +23,6 @@ Trademarks belong to their owners. The licence below is the licence of the *file
 | link | Other link | `IconLink` from the app icon set | Own |
 | phone | Dial-in | Own 20 px handset on the app icon grid | Own |
 
-Slack, GitHub and Notion are not shown anywhere in PBS, so they are not included.
+Slack, GitHub and WhatsApp are shown in Settings ▸ Connectors (7.9): Slack's mark, and Simple Icons `github` (text colour) and `whatsapp` (25D366), CC0-1.0. TallyPrime, Exotel and Knowlarity have no freely licensed mark there, so their names are written. Notion is not shown anywhere in PBS.
 
 Simple Icons: https://github.com/simple-icons/simple-icons (CC0-1.0, package `simple-icons`). SVG Logos: https://github.com/gilbarbara/logos (CC0-1.0 files). To refresh, replace the entry in `serviceLogos.ts` with the new SVG body and viewBox.

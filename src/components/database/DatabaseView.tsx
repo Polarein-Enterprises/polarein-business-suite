@@ -5,9 +5,11 @@
  * active view. Saved views (TB-4) live in database_views; the server runs the active one over every row
  * (src/server/views.ts) and sends the first rows per group. The URL holds which tab (?v=), the search (?q=)
  * and "Load more" counts (?more=<n>:<group>). Cell, column and view edits are optimistic (useOptimistic);
- * each goes through one server action, whose refresh brings the re-run view.
+ * each goes through one server action. Cell and row-title writes, and changes made on other screens, load only this
+ * view again (/api/databases/<id>/view), so the sidebar isn't rendered for them; column and row changes made here refresh the route.
  * The table itself (columns, column menu, cells) is views/TableView.tsx; other view types plug into VIEW_COMPONENTS.
  */
+import type { Updating } from "@/server/table-work";
 import { UpdatingNote } from "./UpdatingNote";
 import { useTranslations } from "next-intl";
 import type { LinkLevel } from "@/lib/access";
@@ -16,10 +18,12 @@ import { DropdownMenu as DM, Popover as RP } from "radix-ui";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useEffect, useId, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useOptimistic, useRef, useState, useTransition, type ComponentType, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { setFavorite, trashPage, updatePageMeta } from "@/server/actions";
 import { useLiveTitle } from "@/lib/live-page";
+import { wroteLocally } from "@/lib/local-writes";
+import type { TableViewData } from "@/server/table-view-data";
 import { updatePageOptions } from "@/server/page-tools";
 import { saveDbTemplate } from "@/server/database-actions";
 import { enableDependencies, enableSubItems } from "@/server/relation-actions";
@@ -39,7 +43,7 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { RepeatMenu } from "./RepeatMenu";
 import { AddSourceDialog } from "@/components/calendar/AddSourceDialog";
 import { TableHistoryPanel } from "@/components/page-tools/TableHistoryPanel";
-import { IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { IconBell, IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import { FavStar } from "@/components/page/FavStar";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
@@ -77,6 +81,9 @@ import { ListView } from "./views/ListView";
 import { NumberView } from "./views/NumberView";
 import { TimelineView } from "./views/TimelineView";
 import { WorkloadView } from "./views/WorkloadView";
+
+// 7.9: loaded when first opened.
+const AlertsDialog = dynamic(() => import("@/components/automations/alerts/AlertsDialog").then((m) => m.AlertsDialog), { ssr: false });
 
 // The table page's own comments (page-level threads in its doc): the editor in comments-only mode.
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level; commentsOnly?: boolean; readOnly?: boolean; description?: boolean; onEditor?: (editor: GalleryEditor | null) => void }>;
@@ -150,16 +157,18 @@ const VIEW_COMPONENTS: Partial<Record<ViewType, ComponentType<ViewProps>>> = {
 const TYPE_NAME: Record<ViewType, string> = { table: "Table", board: "Board", list: "List", gallery: "Gallery", calendar: "Calendar", timeline: "Timeline", chart: "Chart", number: "Number", workload: "Workload" };
 const EMOJIS = "📄 📝 📌 📁 🗂️ 📊 📈 📅 🗓️ ✅ ☑️ 🎯 🚀 💡 🔥 ⭐ 🏢 👥 🤝 💬 📞 🧾 💰 🛠️ ⚙️ 🔒 🧪 🎨 🧭 📦 🚚 📣".split(" ");
 
+type Shown = Omit<TableViewData, "search" | "sidebarRows" | "meetingStrip"> & { meetingStrip: StripRow[] };
+
 function DatabaseViewInner({
   page,
   home,
   crumbs,
   isFavorite,
-  props,
-  people,
-  views,
-  activeId,
-  data,
+  props: serverProps,
+  people: serverPeople,
+  views: serverViews,
+  activeId: serverActiveId,
+  data: serverData,
   search = "",
   note = null,
   level = "edit",
@@ -168,11 +177,13 @@ function DatabaseViewInner({
   dbLocked = false,
   showDescription = true,
   fullWidth = false,
-  commentCounts = {},
-  meetingOrigins = {},
+  commentCounts: serverComments = {},
+  meetingOrigins: serverOrigins = {},
   exportOff = false,
-  meetingStrip = [],
-  updating = false,
+  meetingStrip: serverStrip = [],
+  updating: serverUpdating = false,
+  alerts = false,
+  sidebarRows = "[]",
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -204,21 +215,70 @@ function DatabaseViewInner({
   meetingStrip?: StripRow[];
   /** A change to a whole column of a big table is still being written (table-work.ts). */
   /** A big table's unfinished change (table-work.ts). */
-  updating?: false | "working" | "stuck";
+  updating?: Updating;
   /** Export is limited to owners and admins (Settings ▸ Security) and I'm neither. */
   exportOff?: boolean;
+  /** This table's rows that my sidebar names, as the page rendered them (table-view-data.ts). */
+  sidebarRows?: string;
+  /** 7.9: offer the table's Alerts (not to clients). */
+  alerts?: boolean;
 }) {
   const router = useRouter();
   const tr = useTranslations("database.page");
   const vt = useTranslations("database.viewType");
   const toast = useUndo(6000);
-  useTableStream(page.id, router.refresh); // 7.2.15: a change on any screen re-runs this view
   const pathname = usePathname();
   const params = useSearchParams();
+  // What the page rendered, or what this view has loaded since (a newer page replaces it).
+  const [fresh, setFresh] = useState<{ of: ViewData; v: Shown } | null>(null);
+  const rendered: Shown = { props: serverProps, people: serverPeople, views: serverViews, activeId: serverActiveId, data: serverData, commentCounts: serverComments, meetingOrigins: serverOrigins, meetingStrip: serverStrip, updating: serverUpdating };
+  const { props, people, views, activeId, data, commentCounts, meetingOrigins, meetingStrip, updating } = fresh?.of === serverData ? fresh.v : rendered;
+  const now = useRef({ data: serverData, query: "", level, rendered });
+  now.current = { data: serverData, query: params.toString(), level, rendered };
+  const seenSidebar = useRef(sidebarRows);
+  useEffect(() => void (seenSidebar.current = sidebarRows), [sidebarRows]);
+  const writes = useRef(0);
+  const loading = useRef({ busy: false, again: false, timer: 0 });
+  const reload = useCallback(async () => {
+    const l = loading.current;
+    if (l.busy) return void (l.again = true);
+    l.busy = true;
+    try {
+      do {
+        l.again = false;
+        const { data: of, query, level: had } = now.current;
+        const n = writes.current;
+        const res = await fetch(`/api/databases/${page.id}/view?${query}`, { cache: "no-store" });
+        const v = res.ok && res.headers.get("content-type")?.includes("json") ? ((await res.json()) as TableViewData & { level: Level }) : null;
+        // Gone, or my access changed: the whole page says what there is now.
+        if (!v || v.level !== had) return router.refresh();
+        if (writes.current !== n || now.current.data !== of || now.current.query !== query) l.again = true;
+        else {
+          if (v.sidebarRows !== seenSidebar.current) {
+            seenSidebar.current = v.sidebarRows; // a row named in Favorites or Recent changed
+            router.refresh();
+          }
+          setFresh({ of, v });
+        }
+      } while (l.again);
+    } catch {
+      // Offline: the next ping or navigation brings it.
+    } finally {
+      l.busy = false;
+    }
+  }, [page.id, router]);
+  // Writes land in bursts (a cell, then its ping): one load for them.
+  const reloadSoon = useCallback(() => {
+    window.clearTimeout(loading.current.timer);
+    loading.current.timer = window.setTimeout(() => void reload(), 200);
+  }, [reload]);
+  useEffect(() => () => window.clearTimeout(loading.current.timer), []);
+  useTableStream(page.id, reloadSoon); // 7.2.15: a change on any screen re-runs this view
   const { editing } = usePageMode();
   const lvlRo = !atLeast(level, "edit");
   const ro = lvlRo || !editing; // Present is read-only like a view-only share (PageMode.tsx)
   const [locked, setLocked] = useState(dbLocked);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   // The description is the page's own body (its Yjs doc) under the title: shown in Edit (with a placeholder when empty), and in
   // Present only when it has something in it. `descEmpty` stays null until the doc has synced, so Present never flashes a gap.
   const [showDesc, setShowDesc] = useState(showDescription);
@@ -274,6 +334,25 @@ function DatabaseViewInner({
       start(async () => {
         update(f);
         const r = await call();
+        // A write that left the app unrendered: fold it into what this view holds, then load the view again.
+        const local = r.ok ? Boolean((r as { data?: { local?: boolean } }).data?.local) : Boolean((r as { local?: boolean }).local);
+        if (local) {
+          writes.current++;
+          wroteLocally(() => router.refresh());
+          if (r.ok) {
+            const fold = mergeComputed(r);
+            // In a transition, so it lands together with the end of the optimistic step.
+            start(() => {
+              setFresh((prev) => {
+                const of = now.current.data;
+                const cur = prev?.of === of ? prev.v : now.current.rendered;
+                return { of, v: { ...cur, ...fold(f({ props: cur.props, data: cur.data })) } };
+              });
+              setTempData((d) => d && fold(f({ props, data: d })).data);
+            });
+          }
+          reloadSoon();
+        }
         if (!r.ok) toast.show(r.error);
         else {
           update(mergeComputed(r));
@@ -319,6 +398,14 @@ function DatabaseViewInner({
       // Someone else saved meanwhile: show the draft over their version, so Save again is a choice made knowing it.
       setTemp((t) => t && { ...t, base: undefined });
       router.refresh();
+    });
+  // TB-4: any quick (unsaved) filter becomes a view only I see, in one click.
+  const saveAsMine = () =>
+    start(async () => {
+      const r = await createView(page.id, { name: tr("myViewName", { name: active.name }).slice(0, 100), type: temp!.spec.type, personal: true, spec: readViewSpec(temp!.spec, props) });
+      if (!r.ok) return toast.show(r.error);
+      setTemp(null);
+      setParams((q) => (q.delete("more"), q.set("v", r.data as string)));
     });
   const removeBroken = () => start(async () => void (await updateView(page.id, active.id, { spec: active.spec, base: active.spec, dropBroken: true }).then((r) => !r.ok && toast.show(r.error))));
   const phoneList = usePhoneList(active.id ?? page.id);
@@ -374,6 +461,7 @@ function DatabaseViewInner({
         hasSubItems={hasSubItems}
         hasDeps={hasDeps}
         exportOff={exportOff}
+        onAlerts={alerts ? () => setAlertsOpen(true) : undefined}
         onToggleLock={() => {
           const next = !locked;
           setLocked(next);
@@ -407,6 +495,7 @@ function DatabaseViewInner({
         }
       />
       <PublicBanner level={publicLink} />
+      {alertsOpen ? <AlertsDialog tableId={page.id} props={state.props} people={people} views={views.flatMap((v) => (v.id ? [{ id: v.id, name: v.name, personal: v.personal }] : []))} activeViewId={active.id} open onOpenChange={setAlertsOpen} /> : null}
       {/* BlockNote's own empty-line hint is hidden while the description is empty: the placeholder below replaces it. */}
       <div data-empty={descEmpty || undefined} className={cx(
           "pbs-desc relative [&[data-empty]_.bn-block-content::after]:![content:none]",
@@ -421,7 +510,7 @@ function DatabaseViewInner({
       </div>
       {note ? <p className="rounded-md bg-surface px-3 py-2 text-sm text-ink-2">{note}</p> : null}
 
-      {updating ? <UpdatingNote tableId={page.id} state={updating} canRetry={!ro} className="rounded-md bg-surface px-3 py-2 text-ink-2" /> : null}
+      {updating ? <UpdatingNote tableId={page.id} update={updating} canRetry={!ro} className="rounded-md bg-surface px-3 py-2 text-ink-2" /> : null}
       <MeetingStrip rows={meetingStrip} />
       <div className="flex flex-col">
         {/* When the content area is 1100px or wider (a 1440px window with the sidebar open) the tabs and the tools share one row; the tabs scroll sideways when there are many. */}
@@ -522,7 +611,7 @@ function DatabaseViewInner({
         </div>
         {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{tr("notBuilt", { type: vt(spec.type) })}</p>}
 
-        <ViewNotices blocked={active.clientsSeeNothing} unsaved={tempOn} onReset={() => setTemp(null)} onSave={maySave ? saveDraft : undefined} broken={active.broken} onRemoveBroken={maySave ? removeBroken : undefined} />
+        <ViewNotices blocked={active.clientsSeeNothing} unsaved={tempOn} onReset={() => setTemp(null)} onSave={maySave ? saveDraft : undefined} onSaveMine={editing && tempOn && JSON.stringify(temp.spec.filter) !== JSON.stringify(active.spec.filter) ? saveAsMine : undefined} broken={active.broken} onRemoveBroken={maySave ? removeBroken : undefined} />
         {spec.type === "table" && phoneList.phone ? <PhoneLayout list={asList} onGrid={phoneList.setGrid} /> : null}
 
         <View
@@ -606,7 +695,8 @@ export function ViewTabs({
   const vt = useTranslations("database.viewType");
   const [list, setList] = useState(views);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const menu = Boolean(onRename || onDuplicate || onDelete) && canEdit;
+  const hasMenu = Boolean(onRename || onDuplicate || onDelete);
+  const menuFor = (v: ViewTab) => hasMenu && (canEdit || v.personal); // a personal view is its owner's to change at any level
   useEffect(() => setList(views), [views]);
   const [personal, setPersonal] = useState(false); // view-only people always make personal views (below)
   const [newName, setNewName] = useState(""); // Notion-style: name the view while adding it; blank uses the layout's name
@@ -645,7 +735,7 @@ export function ViewTabs({
         const on = v.id === active.id;
         const editing = renaming === v.id && v.id !== null;
         const label = (
-          <span className={cx("flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover", on && menu && v.id && "pr-7")}>
+          <span className={cx("flex h-7 items-center gap-1.5 rounded-sm px-2 transition-colors group-hover/tab:bg-hover", on && menuFor(v) && v.id && "pr-7")}>
             <IconTable size={14} className={on ? "text-ink-2" : "text-ink-4"} />
             {editing ? (
               <input
@@ -671,7 +761,7 @@ export function ViewTabs({
                 className="h-6 w-32 rounded-xs border border-line-input bg-surface px-1 text-sm text-ink outline-none"
               />
             ) : (
-              <span className="max-w-40 truncate" onDoubleClick={() => menu && onRename && v.id && setRenaming(v.id)}>
+              <span className="max-w-40 truncate" onDoubleClick={() => menuFor(v) && onRename && v.id && setRenaming(v.id)}>
                 {v.name}
               </span>
             )}
@@ -686,7 +776,7 @@ export function ViewTabs({
             aria-selected={on}
             data-drag-row
             onClick={() => onPick(v.id)}
-            onContextMenu={menu && v.id && !editing ? (e) => rc.open(e, v) : undefined}
+            onContextMenu={menuFor(v) && v.id && !editing ? (e) => rc.open(e, v) : undefined}
             {...(v.id && !editing && (canEdit || v.personal) ? { ...d.row, draggable: true, onDragStart: d.grip.onDragStart } : {})}
             className={cx(
               "group/tab relative -mb-px flex h-10 shrink-0 items-center border-b-2 border-transparent text-sm outline-none max-sm:h-11 focus-visible:[&>span:first-child]:outline-1 focus-visible:[&>span:first-child]:outline-(--accent-mark)",
@@ -697,7 +787,7 @@ export function ViewTabs({
             {/* The active underline glides to the picked tab (layout spring; instant under reduced motion). */}
             {on ? <motion.span layoutId={`view-tab-${group}`} transition={move.layout} aria-hidden className="absolute inset-x-0 -bottom-0.5 h-0.5 bg-accent" /> : null}
           </button>
-          {on && menu && v.id && !editing ? (
+          {on && menuFor(v) && v.id && !editing ? (
             <DM.Root modal={false}>
               <DM.Trigger asChild>
                 <button type="button" aria-label={tr("actionsFor", { name: v.name })} className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
@@ -800,6 +890,7 @@ function Header({
   onEnableDeps,
   actions,
   hoverActions,
+  onAlerts,
 }: {
   page: { id: string; title: string; iconEmoji: string | null };
   home: { name: string; iconEmoji: string | null; iconUrl?: string | null; href: string };
@@ -819,6 +910,8 @@ function Header({
   actions?: ReactNode;
   /** More buttons for the hover row above the title (Add description). */
   hoverActions?: ReactNode;
+  /** 7.9: the ••• menu's Alerts (not for clients). */
+  onAlerts?: () => void;
 }) {
   const router = useRouter();
   const tr = useTranslations("database.page");
@@ -922,6 +1015,11 @@ function Header({
                 {canShowOnCalendar && !readOnly ? (
                   <DM.Item className={itemClass} onSelect={() => setOnCalendar(true)}>
                     <IconCalendar size={15} /> {tr("showOnCalendar")}
+                  </DM.Item>
+                ) : null}
+                {onAlerts ? (
+                  <DM.Item className={itemClass} onSelect={onAlerts}>
+                    <IconBell size={15} /> {tr("alerts")}
                   </DM.Item>
                 ) : null}
                 {!readOnly ? (

@@ -8,6 +8,7 @@ import { db } from "../db";
 import { viewableRowIds } from "../relations";
 import type { CurrentUser } from "../session";
 import { canOpenNow } from "./can-open";
+import { alertChecker } from "../automations/alert-access";
 
 type Notice = { pageId: string | null; kind?: string; params?: unknown; pageTitle?: string; pageIcon?: string | null; detail?: unknown };
 
@@ -33,9 +34,17 @@ async function openable(user: CurrentUser, ids: string[]) {
 export async function visibleNotices<T extends Notice>(user: CurrentUser, rows: T[]): Promise<T[]> {
   const ok = await openable(user, [...new Set(rows.map((r) => r.pageId).filter((id): id is string => Boolean(id)))]);
   const client = isClient(user);
-  return rows.flatMap((r) => {
+  const check = alertChecker(user);
+  const checked = await Promise.all(rows.map((r) => (r.kind === "alert" ? check(r.params) : null)));
+  return rows.flatMap((r, at) => {
+    const c = checked[at];
+    if (c && !c.show) return [];
     // A 7.9 alert shows the title made for this person, not the page's stored one.
-    const made = r.kind === "alert" ? { ...r, pageTitle: String((r.params as { title?: unknown } | null | undefined)?.title ?? "") } : r;
+    const params = r.params as Record<string, unknown> | null | undefined;
+    const made =
+      r.kind === "alert"
+        ? { ...r, pageTitle: c?.dropTitle ? "" : String(params?.title ?? ""), ...(c?.dropTitle ? { params: { ...params, title: "" } } : {}), ...(c?.dropMessage ? { detail: { ...(r.detail as object | null), message: undefined } } : {}) }
+        : r;
     // A notice with no page (a teamspace request) never reaches a client, except their own rule alerts: those have none.
     if (!r.pageId) return client && r.kind !== "alert" ? [] : [made];
     if (ok.has(r.pageId)) return [made];

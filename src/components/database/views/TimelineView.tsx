@@ -136,10 +136,10 @@ export function TimelineView(v: ViewProps) {
         const nextEnd = shiftDateValue(row.props[endProp.id], deltaDays, today);
         // L3: start and end in one write, so a failure can't leave them apart.
         void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart, [endProp.id]: nextEnd } })), () =>
-          setCells(databaseId, { cells: [{ rowId: row.id, propId: startProp.id, value: nextStart }, { rowId: row.id, propId: endProp.id, value: nextEnd }] }),
+          setCells(databaseId, { cells: [{ rowId: row.id, propId: startProp.id, value: nextStart }, { rowId: row.id, propId: endProp.id, value: nextEnd }] }, true),
         );
       } else {
-        void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart } })), () => setCell(row.id, startProp.id, nextStart));
+        void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [startProp.id]: nextStart } })), () => setCell(row.id, startProp.id, nextStart, true));
       }
     };
     window.addEventListener("pointermove", move);

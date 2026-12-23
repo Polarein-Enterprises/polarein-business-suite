@@ -10,7 +10,8 @@ import { getBaseUser, getCurrentUser, getSignedInEmail, getViewAs, getWorkspace 
 import { getMyGoogleStatus } from "@/server/google/connection";
 import { getCredential } from "@/server/integrations";
 import { organisationCreation } from "@/server/org-security";
-import { workspaceList } from "@/server/auth";
+import { isEmergencySession, workspaceList } from "@/server/auth";
+import { getTranslations } from "next-intl/server";
 import { ViewingAsPill } from "@/components/settings/ViewAs";
 import { DEFAULTS, readSettings, resolveSettings, toCssText, toCssVars } from "@/lib/appearance";
 import { SettingsShortcut } from "@/components/settings/SettingsShortcut";
@@ -65,6 +66,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // role and canInvite are the effective person's (View as included), so the menus hide what they can't do.
   const role = user.role as OrgRole;
   const canInvite = canInviteBy(readSecurity(ws?.settings), role);
+  const emergency = (await isEmergencySession()) ? (await getTranslations("workspace.emergency"))("bar") : null;
   const account = { email, currentId: me?.workspaceId ?? user.workspaceId, role, canInvite, canCreateOrg: mayCreateOrg.ok, workspaces, ...links };
   const googleConnect = me ? await googleConnectMode(me.workspaceId, me.id, me.role) : null;
   // Pending deletion (only its owners get here): one screen with Cancel deletion instead of the app.
@@ -79,6 +81,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {/* Appearance settings (workspace defaults, then the person's own) as :root variables, server-rendered before the shell so the first paint already uses them. Values are sanitised in appearance.ts. */}
       <style id="pbs-appearance" dangerouslySetInnerHTML={{ __html: toCssText(toCssVars(resolveSettings(DEFAULTS, ws?.settings, user.settings))) }} />
       <SettingsShortcut />
+      {/* 7.6 AC-8: a red bar on every screen of an emergency session; the shell moves down to make room. */}
+      {emergency ? (
+        <>
+          <style>{".app-frame{padding-top:28px}.app-frame .sticky.top-0{top:28px}.app-frame .h-dvh{height:calc(100dvh - 28px)}"}</style>
+          <div role="status" className="fixed inset-x-0 top-0 z-50 flex h-7 items-center justify-center bg-(--danger-fill) text-sm font-medium text-white">{emergency}</div>
+        </>
+      ) : null}
       <DeviceAudio userId={me?.id ?? user.id} />
       {canInvite ? <InviteDialogHost key={account.currentId} /> : null}
       <LiveToasts key={user.id} enabled={readSettings(user.settings)["notifications.toasts"] !== false} />

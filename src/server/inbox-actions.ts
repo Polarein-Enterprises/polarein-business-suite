@@ -17,7 +17,7 @@ import { visibleNotices } from "./notify/visible";
 import { getCurrentUser, type CurrentUser } from "./session";
 
 /** The few `params` the Inbox reads to word a row: the event, the page title and a review outcome. Nothing else leaves the server. */
-type RowParams = { event?: string; title?: string | null; outcome?: "approved" | "changes_requested"; /** 7.9: for "Mute this rule for me". */ ruleId?: string };
+type RowParams = { event?: string; title?: string | null; outcome?: "approved" | "changes_requested"; /** 7.9: for "Mute this rule for me". */ ruleId?: string; muted?: boolean };
 
 const PAGE = 30;
 const listInput = z
@@ -30,26 +30,64 @@ const listInput = z
   .strict();
 export type InboxQuery = z.input<typeof listInput>;
 
-/** Every item of mine I may see now, in list order. */
-async function mine(user: CurrentUser) {
+/**
+ * Every item of mine I may see now, in list order, with only what access, the tabs and the counts read: the titles, names and
+ * details are loaded for the page shown (`full`), not for thousands of items.
+ */
+async function index(user: CurrentUser) {
   const n = schema.notifications;
-  // ponytail: reads all my rows (purged after 90 and 30 days) so today's access applies before the page is cut; page in SQL if inboxes reach thousands.
+  // ponytail: reads all my rows (purged after 90 and 30 days) so today's access applies before the page is cut; page in SQL if inboxes pass tens of thousands.
+  const rows = await db
+    .select({
+      id: n.id, kind: n.kind, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`,
+      category: n.category, groupCount: n.groupCount, reviewState: n.reviewState,
+      // Access reads an alert's `params`, and the form link that keeps an item whose table I can't open.
+      params: sql<unknown>`case when ${n.kind} = 'alert' then ${n.params} end`,
+      detail: sql<unknown>`case when ${n.detail} ->> 'href' like '/f/%' then jsonb_build_object('href', ${n.detail} ->> 'href') end`,
+    })
+    .from(n)
+    .where(eq(n.userId, user.id));
+  return (await visibleNotices(user, rows))
+    .map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      category: (r.category ?? categoryOf(r.kind)) as NotifyCategory,
+      readAt: r.readAt?.toISOString() ?? null,
+      archivedAt: r.archivedAt?.toISOString() ?? null,
+      reviewState: r.reviewState,
+      // Where the item sits: a folded one rises with its last alert.
+      at: (r.groupCount > 1 ? r.updatedAt : r.createdAt).toISOString(),
+    }))
+    .sort((a, b) => (key(a) < key(b) ? 1 : -1));
+}
+
+/** These items of mine as the Inbox shows them. */
+async function full(user: CurrentUser, ids: string[]) {
+  const n = schema.notifications;
+  if (!ids.length) return [];
   const rows = await db
     .select({ id: n.id, kind: n.kind, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt, archivedAt: n.archivedAt, pageId: sql<string>`coalesce(${n.pageId}::text, '')`, pageTitle: sql<string>`coalesce(${schema.pages.title}, '')`, pageKind: schema.pages.kind, pageIcon: schema.pages.iconEmoji, deletedAt: schema.pages.deletedAt, actorId: n.actorId, actorName: schema.users.name, actorLabel: n.actorLabel, detail: n.detail, category: n.category, groupCount: n.groupCount, reviewState: n.reviewState, params: n.params })
     .from(n)
     .leftJoin(schema.pages, eq(schema.pages.id, n.pageId))
     .leftJoin(schema.users, eq(schema.users.id, n.actorId))
-    .where(eq(n.userId, user.id));
+    .where(and(eq(n.userId, user.id), inArray(n.id, ids)));
   const visible = await visibleNotices(user, rows);
   // As when it was written (server/notify-mentions.ts), but by today's access.
   const quoted = [...new Set(visible.filter((r) => r.pageKind === "meeting" && (r.detail as InboxDetail)?.message).map((r) => r.pageId))];
   const closed = quoted.length ? await (await import("./meetings/core")).closedMeetingPages(user.id, quoted) : new Set<string>();
+  // 7.9 AU-4: whether I muted the rule an alert came from.
+  const muted = visible.some((r) => r.kind === "alert")
+    ? new Set((await db.select({ id: schema.alertRuleMutes.ruleId }).from(schema.alertRuleMutes).where(eq(schema.alertRuleMutes.userId, user.id))).map((m) => m.id))
+    : new Set<string>();
   return visible
     .map(({ updatedAt, deletedAt, actorLabel, params: stored, pageKind: _, ...r }) => {
       const p = (stored ?? {}) as Record<string, unknown>;
       const params: RowParams = {};
       if (typeof p.event === "string") params.event = p.event;
-      if (typeof p.rule_id === "string") params.ruleId = p.rule_id;
+      if (typeof p.rule_id === "string") {
+        params.ruleId = p.rule_id;
+        params.muted = muted.has(p.rule_id);
+      }
       if (typeof p.title === "string") params.title = p.title;
       if (p.outcome === "approved" || p.outcome === "changes_requested") params.outcome = p.outcome;
       return {
@@ -76,15 +114,16 @@ const key = (i: { at: string; id: string }) => `${i.at}|${i.id}`;
 export async function listInbox(query: InboxQuery = {}) {
   const user = await getCurrentUser();
   const { tab, cursor, limit } = listInput.parse(query);
-  const all = await mine(user);
+  const all = await index(user);
   const list = all.filter((i) => inTab(i, tab));
   const rest = cursor ? list.filter((i) => key(i) < cursor) : list;
-  const items = rest.slice(0, limit);
+  const shown = rest.slice(0, limit);
+  const items = await full(user, shown.map((i) => i.id));
   const live = all.filter((i) => !i.archivedAt);
   return {
     tab,
     items,
-    nextCursor: rest.length > items.length ? key(items[items.length - 1]) : null,
+    nextCursor: rest.length > shown.length ? key(shown[shown.length - 1]) : null,
     total: live.length,
     unread: live.filter((i) => !i.readAt).length,
     tabUnread: list.filter((i) => !i.readAt).length,
@@ -123,7 +162,7 @@ export async function markNotificationsRead(ids: string[] | null, options?: { al
   const user = await getCurrentUser();
   if (!options?.all) return void (await setNotificationsRead(ids, true));
   const tab = listInput.shape.tab.parse(options.category);
-  const unread = (await mine(user)).filter((i) => !i.readAt && inTab(i, tab)).map((i) => i.id);
+  const unread = (await index(user)).filter((i) => !i.readAt && inTab(i, tab)).map((i) => i.id);
   const n = schema.notifications;
   if (unread.length) await db.update(n).set({ readAt: new Date() }).where(and(eq(n.userId, user.id), inArray(n.id, unread), isNull(n.readAt)));
   revalidatePath("/inbox");

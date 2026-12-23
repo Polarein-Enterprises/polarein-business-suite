@@ -101,6 +101,16 @@ const keyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
   }
   const all = context.droppableContainers;
   const fitting = { getEnabled: () => all.getEnabled().filter((c) => takes(dropOf(c.data), drag)), get: (id: Parameters<typeof all.get>[0]) => all.get(id) };
+  // Row onto row (TB-17 sub-items): an arrow goes to the middle of the next row up or down. The sortable getter would stay on the row picked up.
+  const box = context.collisionRect;
+  if (drag?.scope?.startsWith("nest:") && box && (event.code === "ArrowUp" || event.code === "ArrowDown")) {
+    event.preventDefault();
+    const at = box.top + box.height / 2;
+    const down = event.code === "ArrowDown";
+    const mids = fitting.getEnabled().flatMap((c) => ((r) => (r ? [r.top + r.height / 2] : []))(context.droppableRects.get(c.id)));
+    const next = mids.filter((m) => (down ? m > at + 4 : m < at - 4)).sort((a, b) => (down ? a - b : b - a))[0];
+    return next === undefined ? undefined : { x: currentCoordinates.x, y: currentCoordinates.y + next - at };
+  }
   return sortableKeyboardCoordinates(event, { ...args, context: { ...context, droppableContainers: fitting as unknown as typeof all } });
 };
 

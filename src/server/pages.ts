@@ -214,21 +214,35 @@ const pageRuleAccess = cache(async function pageRuleAccess(user: CurrentUser, pa
   return { page, role, ...a, editorsCanShare, viewersCanDownload, canShare: canShare(a.level, editorsCanShare), canDownload: canDownload(a.level, viewersCanDownload), ownerId: owner, isOwner: owner === user.id };
 });
 
+/** Shares grouped by page, in the order given: a chain reads its own nodes' shares, never the whole list. */
+function byPageId<T extends { pageId: string }>(shares: T[]) {
+  const out = new Map<string, T[]>();
+  for (const g of shares) {
+    const list = out.get(g.pageId);
+    if (list) list.push(g);
+    else out.set(g.pageId, [g]);
+  }
+  return out;
+}
+
 /**
  * Levels for many pages at once (the sidebar): `rows` must hold every ancestor of every page asked about.
- * ponytail: walks each page's chain in memory over the whole workspace; fine for thousands of pages.
+ * `only` answers for those ids alone (their ancestors still have to be in `rows`).
+ * ponytail: walks each page's chain in memory; fine for tens of thousands of pages.
  */
-export async function pageLevels(user: CurrentUser, rows: { id: string; parentId: string | null; teamspaceId: string | null; ownerId?: string | null; kind: string; accessRestricted: boolean; deletedAt?: Date | null }[], opts: { workspace?: boolean } = {}) {
+export async function pageLevels(user: CurrentUser, rows: { id: string; parentId: string | null; teamspaceId: string | null; ownerId?: string | null; kind: string; accessRestricted: boolean; deletedAt?: Date | null }[], opts: { workspace?: boolean; only?: Set<string> } = {}) {
+  const asked = opts.only ? rows.filter((r) => opts.only!.has(r.id)) : rows;
+  if (!asked.length) return new Map<string, Level | null>();
   if (isClient(user)) {
     // 7.6 AC-6: exact shares only, as in pageAccess.
-    const given = await sharesFor(user, [], undefined, false);
+    const given = byPageId(await sharesFor(user, [], undefined, false));
     const kinds = new Map(rows.map((r) => [r.id, r.kind]));
     const out = new Map<string, Level | null>();
-    for (const r of rows) {
+    for (const r of asked) {
       const none = r.deletedAt || r.kind === "database" || (r.parentId && kinds.get(r.parentId) === "database");
-      out.set(r.id, none ? null : await clientClamp(user, given.filter((g) => g.pageId === r.id)));
+      out.set(r.id, none ? null : await clientClamp(user, given.get(r.id) ?? []));
     }
-    return meetingLevels(user, rows, out);
+    return meetingLevels(user, asked, out);
   }
   const tsIds = await myTeamspaceIds(user);
   const [shares, roles] = await Promise.all([
@@ -236,8 +250,8 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
     tsIds.length ? db.select({ id: teamspaceMembers.teamspaceId, role: teamspaceMembers.role, cap: teamspaces.memberLevel }).from(teamspaceMembers).innerJoin(teamspaces, eq(teamspaces.id, teamspaceMembers.teamspaceId)).where(and(eq(teamspaceMembers.userId, user.id), inArray(teamspaceMembers.teamspaceId, tsIds))) : [],
   ]);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const sharedPages = new Set(shares.map((g) => g.pageId));
-  const meetingIds = rows.filter((r) => r.kind === "meeting" && sharedPages.has(r.id)).map((r) => r.id);
+  const byPage = byPageId(shares);
+  const meetingIds = rows.filter((r) => r.kind === "meeting" && byPage.has(r.id)).map((r) => r.id);
   // Only meetings with something under them here: the meeting's own row is settled by meetingLevels.
   const parents = new Set(rows.map((r) => r.parentId));
   const under = meetingIds.filter((id) => parents.has(id));
@@ -245,16 +259,16 @@ export async function pageLevels(user: CurrentUser, rows: { id: string; parentId
   const bases = new Map<string, { level: Level | null; keeps: boolean }>();
   for (const r of roles) bases.set(r.id, await teamspaceBase(user, r.role, r.cap));
   const out = new Map<string, Level | null>();
-  for (const r of rows) {
+  for (const r of asked) {
     const chain: ChainRow[] = [];
     for (let c: typeof r | undefined = r; c && chain.length < 100; c = c.parentId ? byId.get(c.parentId) : undefined)
       chain.push({ id: c.id, parent_id: c.parentId, kind: c.kind, access_restricted: c.accessRestricted });
     const ts = (r.teamspaceId ? bases.get(r.teamspaceId) : undefined) ?? { level: null, keeps: false };
     const own = !r.teamspaceId && r.ownerId === user.id;
-    const counted = closed.size ? shares.filter((g) => g.pageId === r.id || !closed.has(g.pageId)) : shares;
+    const counted = chain.flatMap((c) => (c.id !== r.id && closed.has(c.id) ? [] : (byPage.get(c.id) ?? [])));
     out.set(r.id, effectiveAccess({ chain: toNodes(chain, counted), base: own ? "full" : ts.level, keepsBase: own || ts.keeps }).level);
   }
-  return meetingLevels(user, rows, out);
+  return meetingLevels(user, asked, out);
 }
 
 /** Meeting pages in `rows` get the meeting's rule. Only those the person could open either way are looked at one by one. */
@@ -349,15 +363,20 @@ const notHiddenKind = sql`${pages.kind} not in ('synced', 'meeting') and not (${
 
 /**
  * Of these pages, the ids the person can open (live or in Trash). Shares and restricted pages count, so a title never
- * reaches someone who couldn't open the page. ponytail: like getSidebar, loads the workspace's pages to walk chains.
+ * reaches someone who couldn't open the page. Loads only these pages and their ancestors.
  */
 export async function openPageIds(user: CurrentUser, ids: string[]) {
   if (!ids.length) return new Set<string>();
-  const rows = await db
-    .select({ id: pages.id, parentId: pages.parentId, teamspaceId: pages.teamspaceId, ownerId: pages.ownerId, kind: pages.kind, accessRestricted: pages.accessRestricted, deletedAt: pages.deletedAt })
-    .from(pages)
-    .where(eq(pages.workspaceId, user.workspaceId));
-  const levels = await pageLevels(user, rows);
+  // `union` drops repeats, so shared ancestors are read once and a parent loop ends.
+  const rows = await db.execute<{ id: string; parentId: string | null; teamspaceId: string | null; ownerId: string | null; kind: string; accessRestricted: boolean; deletedAt: string | null }>(sql`
+    with recursive up as (
+      select id, parent_id, teamspace_id, owner_id, kind, access_restricted, deleted_at from pages
+        where workspace_id = ${user.workspaceId} and id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
+      union
+      select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted, p.deleted_at from pages p join up on p.id = up.parent_id
+        where p.workspace_id = ${user.workspaceId}
+    ) select id, parent_id as "parentId", teamspace_id as "teamspaceId", owner_id as "ownerId", kind, access_restricted as "accessRestricted", deleted_at as "deletedAt" from up`);
+  const levels = await pageLevels(user, [...rows] as unknown as Parameters<typeof pageLevels>[1], { only: new Set(ids) });
   return new Set(ids.filter((id) => levels.get(id)));
 }
 
@@ -394,11 +413,13 @@ export async function getSidebar(user: CurrentUser) {
   // isn't in my sidebar (shared from a teamspace I'm not in, or someone's My pages) goes under Shared.
   const capManage = await hasCapability(user, "manage_teamspace_settings"); // 7.6 AC-20: a Member's custom role adds this
   const levels = await pageLevels(user, pageRows);
-  // "Shared with me" lists pages someone gave me or a teamspace of mine, not everything "Anyone in the workspace" opens.
-  const direct = await pageLevels(user, pageRows, { workspace: false });
   const open = pageRows.filter((p) => levels.get(p.id));
   const openIds = new Set(open.map((p) => p.id));
   const inSidebar = (p: (typeof open)[number]) => (p.teamspaceId ? tsIds.includes(p.teamspaceId) : p.ownerId === user.id);
+  // "Shared with me" lists pages someone gave me or a teamspace of mine, not everything "Anyone in the workspace" opens.
+  // Only the pages that could be listed there are asked about.
+  const outside = new Set(open.filter((p) => !inSidebar(p) && !(p.parentId && openIds.has(p.parentId))).map((p) => p.id));
+  const direct = await pageLevels(user, pageRows, { workspace: false, only: outside });
   const list = open.filter(inSidebar).map(({ ownerId: _o, accessRestricted: _r, ...p }) => ({ ...p, canEdit: atLeast(levels.get(p.id), "edit"), parentId: p.parentId && openIds.has(p.parentId) ? p.parentId : null }));
   const shared = open.filter((p) => !inSidebar(p) && direct.get(p.id) && !(p.parentId && openIds.has(p.parentId))).map((p) => ({ id: p.id, title: p.title, iconEmoji: p.iconEmoji, position: p.position, kind: p.kind }));
   return {

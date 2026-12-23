@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { Prop, PropConfig } from "@/lib/props/types";
 import { db, schema } from "./db";
 import { lockRows, nextRowNumbers, recompute } from "./table-engine";
+import { requireColumnRoom } from "./table-limits";
 import { changeColumns } from "./table-work";
 import { getVisibleProps } from "./databases";
 import { AppError, lastSiblingPosition, requirePage, requireUnlockedSchema } from "./pages";
@@ -45,7 +46,7 @@ const uuid = z.uuid();
  * Updates the linked rows for one relation cell (two-way + recompute in one transaction). Returns the recomputed
  * rows ({id, computed}) for the view to merge; only the current route is re-run, not the whole app (M6).
  */
-export async function setRelationLinks(rowId: string, propId: string, targetRowIds: string[]) {
+export async function setRelationLinks(rowId: string, propId: string, targetRowIds: string[], inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const rId = uuid.parse(rowId);
@@ -64,8 +65,8 @@ export async function setRelationLinks(rowId: string, propId: string, targetRowI
         ? setObjectLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, await kindsOf(tx, user, targets)) // 7.2.5: a relation that links any object
         : setRowLinks(tx, user, { id: row.id, parentId: row.parentId! }, prop as unknown as Prop, targets);
     });
-    refreshRoute();
-    return { rows: await onlyViewable(user, rows) };
+    if (inView !== true) refreshRoute();
+    return { rows: await onlyViewable(user, rows), local: inView === true };
   }, false);
 }
 
@@ -237,6 +238,7 @@ async function createSelfRelationPair(databaseId: string, aName: string, bName: 
       const selfRel = existing.filter((p) => p.type === "relation" && (p.config as PropConfig)?.relation?.databaseId === dbPage.id);
       const already = selfRel.find((p) => (p.config as PropConfig).relation?.[marker]) ?? selfRel.find((p) => p.name.toLowerCase() === aName.toLowerCase() && (p.config as PropConfig).relation?.limit === aLimit);
       if (already) return already.id;
+      await requireColumnRoom(tx, dbPage.id, 2);
       const aId = crypto.randomUUID();
       const bId = crypto.randomUUID();
       const posA = generateKeyBetween(existing.at(-1)?.position ?? null, null);

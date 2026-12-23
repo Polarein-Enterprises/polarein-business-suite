@@ -108,6 +108,7 @@
   "tableWork": {
     "stuck": "A change to “{title}” didn't finish. Open the table and press Retry.",
     "table": "Table",
-    "untitled": "Untitled"
+    "untitled": "Untitled",
+    "stuckRestore": "A change to “{title}” didn't finish. Open the table and press Retry, or restore “{version}” from Page history."
   }
 }

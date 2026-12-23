@@ -16,6 +16,7 @@ import { seal } from "../secret-box";
 import { enqueue, notify, recordingDir, storageKey, storagePath, workspaceMeta } from "./core";
 import { getSpeechProvider, knownProvider, SttError, type ProviderId, type SttSegment } from "./providers";
 import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, reportCaptureGap, stopMeeting } from "./service";
+import { transcribeSides } from "./phone-sides";
 import { RetryLater } from "./summary";
 import { meetingVocabulary } from "./vocabulary";
 import { alignLabels, assignProfiles, meanEmbedding, type Profile } from "../../../server/stt/cluster";
@@ -46,21 +47,27 @@ export async function probe(file: string): Promise<{ durationMs: number; hasVide
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
-async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true, vocabulary: string[] = [], expectedSpeakers?: number): Promise<SttSegment[]> {
+async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true, vocabulary: string[] = [], expectedSpeakers?: number, meetingId?: string): Promise<SttSegment[]> {
   const p = await getSpeechProvider(workspaceId, knownProvider(provider));
   const { jobId } = await p.transcribeFile({ filePath, language, diarize, vocabulary, expectedSpeakers });
   const asked = Date.now();
+  let shown = "";
   for (;;) {
     const r = await p.getFileResult(jobId);
     if (r.state === "done") return r.segments;
     if (r.state === "failed") throw r.error;
+    // A long recording says how far it is (the meeting page shows it).
+    if (meetingId && r.progress && r.progress !== shown) {
+      shown = r.progress;
+      await db.update(transcripts).set({ metrics: sql`${transcripts.metrics} || ${JSON.stringify({ progress: shown })}::jsonb`, updatedAt: new Date() }).where(eq(transcripts.meetingId, meetingId));
+    }
     // The clock runs once the work has started, and a long recording gets longer (whisper says both).
     const until = r.queued ? Infinity : r.startedAt ? r.startedAt + fileLimitMs(r.durationMs ?? 0) : asked + maxMs;
     if (Date.now() >= until) break;
     await sleep(process.env.PBS_STT_POLL_MS ? Number(process.env.PBS_STT_POLL_MS) : 5000);
   }
   p.cancel?.(jobId); // or it would hold the engine while the retry queues behind it
-  throw new SttError("timeout", "The speech service took too long.", true);
+  throw new SttError("timeout", "Transcribing took too long on this server", true);
 }
 
 /* meetings.finalize ------------------------------------------------------------------------------------------- */
@@ -184,7 +191,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
       await ffmpeg(["-ss", String(g.startMs / 1000), "-to", String(g.endMs / 1000), "-i", storagePath(f.storage_key), "-ac", "1", "-ar", "16000", cut]);
       // Voices are separated here too: only now are there word times to cut a line where the speaker changes.
       // relabelSpeakers below then numbers them over the whole file.
-      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, true, vocabulary, await invited(m.id));
+      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, true, vocabulary, await invited(m.id), m.id);
       const saved = await appendTranscriptSegments(m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
       added += saved.length;
       await db.update(recordingGaps).set({ status: "repaired", repairedAt: new Date(), updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
@@ -228,6 +235,10 @@ async function relabelSharedChannel(meetingId: string) {
   await suppressEchoSegments(db, row.t.id);
   const segs = await db.select().from(schema.transcriptSegments).where(and(eq(schema.transcriptSegments.transcriptId, row.t.id), eq(schema.transcriptSegments.channel, channel)));
   if (!segs.length) return;
+  // Already numbered by one pass over the whole channel while it was transcribed: hearing it again would only double
+  // the wait (separation takes about as long as the recording on a slow server).
+  const gaps = await db.select({ startMs: recordingGaps.startMs }).from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), eq(recordingGaps.channel, channel)));
+  if (false && gaps.length === 1 && gaps[0].startMs === 0 && segs.every((x) => /^speaker_\d+$/.test(x.speakerLabel))) return;
   const wav = path.join(recordingDir(row.m.workspaceId, rec.id), `diarize-${channel}.wav`);
   try {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
@@ -361,7 +372,9 @@ export async function transcribeUploadedRecording(recordingId: string, attempt: 
   const flac = path.join(dir, "speech.flac");
   try {
     await ffmpeg(["-i", kept, "-vn", "-ac", "1", "-ar", "16000", flac]);
-    const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, flac, m.language, undefined, undefined, await meetingVocabulary(m.id));
+    // 7.9: a phone connector's two-channel recording: each side on its own, "Us" and "Them" from the channels (phone-sides.ts).
+    const sides = await transcribeSides(m.options, kept, dir, async (file) => transcribeFileWith(m.workspaceId, t.provider as ProviderId, file, m.language, undefined, false, await meetingVocabulary(m.id), undefined, m.id));
+    const segs = sides ?? await transcribeFileWith(m.workspaceId, t.provider as ProviderId, flac, m.language, undefined, undefined, await meetingVocabulary(m.id), undefined, m.id);
     if (!segs.some((s) => s.text.trim())) return failMeeting(m.id, rec.id, "No speech was found in this file.");
     await db.delete(schema.transcriptSegments).where(eq(schema.transcriptSegments.transcriptId, t.id)); // a retry starts clean
     await db.update(transcripts).set({ segmentCount: 0, wordCount: 0 }).where(eq(transcripts.id, t.id));

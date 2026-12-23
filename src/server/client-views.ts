@@ -112,6 +112,21 @@ async function requireClientSharing(user: CurrentUser) {
   if (!canShareWithClients(await orgSecurity(user.workspaceId), user.role)) throw new AppError("FORBIDDEN", "Your organisation doesn't let you share with guests (Settings ▸ Security).");
 }
 
+/**
+ * 7.6 AC-10: when neither the view nor the share narrows the rows, how many the client would see (the dialog asks once more);
+ * otherwise null.
+ */
+export async function rowsAllShown(user: CurrentUser, viewId: string, scope: ScopeInput): Promise<number | null> {
+  const { view, database } = await requireShareableView(user, viewId);
+  const conditions = (g: unknown): boolean => {
+    const node = g as { children?: unknown[]; propId?: string } | null | undefined;
+    return node?.children ? node.children.some(conditions) : Boolean(node?.propId);
+  };
+  if (scope.companyMode || conditions(scope.extraFilter) || conditions((view.spec as { filter?: unknown } | null)?.filter)) return null;
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt)));
+  return n;
+}
+
 export async function shareViewWithClient(user: CurrentUser, viewId: string, who: { userId?: string | null; teamId?: string | null }, scope: ScopeInput, expiresAt?: Date | null) {
   const { view, database } = await requireShareableView(user, viewId);
   await requireClientSharing(user);

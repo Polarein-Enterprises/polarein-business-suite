@@ -31,7 +31,7 @@ import { getDatabase, getProps, listTemplates, workspacePeople } from "./databas
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema } from "./pages";
 import { propForCell, propForSchema, refuseHiddenReads } from "./prop-access";
 import { withoutOutsiders } from "./outsiders";
-import { propImpactFor, requireImpactConfirmed } from "./prop-impact";
+import { impactToken, propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { countMcpWriters, listApiConsumersForTable } from "./api/consumers";
 import { hiddenPropIds } from "./hidden-props";
 import { followAsCreator } from "./notify/events";
@@ -39,6 +39,7 @@ import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } f
 import { dropTemplates, workspaceTemplates } from "./template-cache";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { addLateCells, saveVersion } from "./table-versions";
+import { requireColumnRoom } from "./table-limits";
 import { keepFilterType } from "./filter-types";
 import { readLibrary, stampOptions } from "./workspace-options";
 import { compileAll, compileFormula, crossCycleMessage, crossDepth, crossRels, engineCtx, existingPeopleRows, findCrossCycle, isBigTable, loadProps, lockRows, narrowerAccess, nextRowNumbers, planPeopleRows, previewFormula, reachableProps, recompute, relatedOf, rollupBreakdown, rollupsLostProp, syncTitles, tableNotify, sameTypes } from "./table-engine";
@@ -70,6 +71,8 @@ const options = z
       name: z.string().trim().min(1, "Give the option a name.").max(100),
       color: z.enum(OPTION_COLORS),
       group: z.enum(["todo", "in_progress", "complete"]).optional(),
+      // TB-13 (10): sent on an option being deleted: cells that held it take this one instead.
+      replaceWith: z.string().max(64).optional(),
       // Creator stamps are the server's: read leniently so a round trip doesn't fail, then replaced (stampOptions).
       createdBy: z.string().nullable().optional(),
       createdAt: z.string().optional(),
@@ -379,7 +382,8 @@ export async function addRow(databaseId: string) {
  * Sets one cell. Null clears it. Only this cell changes, so two people editing other cells don't collide.
  * Returns the row's recomputed formula results.
  */
-export async function setCell(rowId: string, propId: string, value: unknown) {
+/** `inView`: the caller is an open view that loads its rows again itself, so the app around it isn't rendered again. */
+export async function setCell(rowId: string, propId: string, value: unknown, inView?: boolean) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database, row } = await propForCell(user, rowId, propId);
@@ -406,8 +410,8 @@ export async function setCell(rowId: string, propId: string, value: unknown) {
       return recompute(tx, database, [row.id], [prop.id]);
     });
     (await import("./analytics")).recordEdit(user.id, row.id); // 7.4: a property edit, counted once per 5-minute stretch
-    return { rows: await onlyViewable(user, rows) };
-  });
+    return { rows: await onlyViewable(user, rows), local: inView === true };
+  }, inView !== true);
 }
 
 /** New column at the end. A formula column's config carries at least its text; it is compiled here and backfilled. */
@@ -420,6 +424,10 @@ export async function addProp(databaseId: string, input: { name: string; type: P
     const target = (v.config as PropConfig | undefined)?.relation?.databaseId;
     return changeColumns([database.id, ...(v.type === "relation" && target ? [target] : [])], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
+      // A relation to the same table adds its other side here too.
+      const paired = v.type === "relation" && target && (v.config as PropConfig | undefined)?.relation?.pairedPropId;
+      await requireColumnRoom(tx, database.id, paired && target === database.id ? 2 : 1);
+      if (paired && target !== database.id) await requireColumnRoom(tx, target);
       const existing = await loadProps(tx, database.id);
       const id = crypto.randomUUID();
       let config = compiledConfig(v.type, v.config as PropConfig | undefined, [...existing, { id, name: v.name, type: v.type, config: {} }], id);
@@ -455,6 +463,8 @@ export async function updateProp(propId: string, patch: { name?: string; options
     const user = await getCurrentUser();
     const v = z.object({ icon: z.string().refine(isIconEmojiValue, "Pick an emoji or an icon.").nullable().optional(), name: propName.optional(), options: options.optional(), config: z.record(z.string(), z.unknown()).optional(), description: descriptionSchema.optional() }).parse(patch);
     const { prop, database } = await requireProp(user, propId);
+    const replace = new Map((v.options ?? []).flatMap((o) => (o.replaceWith === undefined ? [] : [[o.id, o.replaceWith] as const])));
+    if (replace.size) v.options = v.options!.filter((o) => !replace.has(o.id));
     const optionsChanged = v.options !== undefined && JSON.stringify(v.options) !== JSON.stringify(prop.options);
     if (v.name !== undefined || v.config !== undefined || v.description !== undefined || v.icon !== undefined || optionsChanged) requireUnlockedSchema(database);
     await changeColumns([database.id], user.workspaceId, async (tx) => {
@@ -516,7 +526,8 @@ export async function updateProp(propId: string, patch: { name?: string; options
       for (const r of rows) {
         const cur = r.props?.[prop.id];
         if (cur === undefined) continue;
-        const next = Array.isArray(cur) ? cur.filter((x) => kept.has(x)) : kept.has(cur as string) ? cur : null;
+        const stays = (x: unknown) => (kept.has(x as string) ? x : kept.has(replace.get(x as string) ?? "") ? replace.get(x as string) : null);
+        const next = Array.isArray(cur) ? [...new Set(cur.map(stays).filter((x) => x !== null))] : stays(cur);
         if (JSON.stringify(next) === JSON.stringify(cur)) continue;
         const props = { ...r.props };
         if (next === null || (Array.isArray(next) && !next.length)) delete props[prop.id];
@@ -546,6 +557,7 @@ export async function duplicateProp(propId: string) {
     const config = prop.type === "relation" || prop.type === "formula" || prop.type === "rollup" ? parseConfig(prop.type, prop.config) : prop.config;
     await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
+      await requireColumnRoom(tx, database.id);
       const last = (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p;
       await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: uniquePropName(`${prop.name} copy`, all.map((p) => p.name)), type: prop.type, options: prop.options, config: config as PropConfig, description: prop.description, position: generateKeyBetween(last ?? null, null) });
       if (prop.type !== "relation" && REGISTRY[prop.type].editable) {
@@ -558,8 +570,22 @@ export async function duplicateProp(propId: string) {
   });
 }
 
+const isComputed = (type: Prop["type"]) => type === "formula" || type === "rollup";
+const peopleOf = (workspaceId: string) => db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(and(eq(users.workspaceId, workspaceId), eq(users.active, true)));
+
+/** What a delete or a change to `to` would do: the dependants (TB-13) and, for a change of type, the values it would leave empty. */
+async function previewOf(user: CurrentUser, prop: Prop & { config: PropConfig }, database: { id: string }, to?: Prop["type"]) {
+  const impact = await propImpactFor(user, prop, database);
+  if (!to || to === prop.type || to === "title" || to === "relation" || prop.type === "title") return impact;
+  const cell = sql`${sql.raw(isComputed(prop.type) ? "computed" : "props")}->${prop.id}::text`;
+  const values = [...(await db.execute<{ v: unknown }>(sql`select ${cell} as v from pages where parent_id = ${database.id} and deleted_at is null order by id`))].map((r) => r.v ?? null);
+  const out = convertColumn(prop, to, values, { people: to === "person" ? await peopleOf(user.workspaceId) : [] }).values;
+  const lost = values.filter((v, i) => v !== null && v !== "" && !(Array.isArray(v) && !v.length) && !(v && typeof v === "object" && "error" in v) && (out[i] === null || out[i] === undefined)).length;
+  return lost ? { ...impact, lost } : impact;
+}
+
 /** Changes a column's type and converts every row's value (see convertColumn). Dependents (TB-13) need `confirmed`. */
-export async function changePropType(propId: string, type: Prop["type"], confirmed = false) {
+export async function changePropType(propId: string, type: Prop["type"], confirmed: boolean | string = false) {
   return run(async () => {
     const user = await getCurrentUser();
     const to = propType.parse(type);
@@ -568,13 +594,17 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
     if (prop.type === to) return;
     if (prop.type === "relation" || to === "relation") throw new AppError("VALIDATION", "A relation can't change type. Delete both sides and make a new one.");
     const primary = primaryOf(await getProps(database.id));
-    if (primary?.id === prop.id) return changePrimaryType(user, prop, database, to === "title" ? "text" : to, confirmed === true);
+    if (primary?.id === prop.id) return changePrimaryType(user, prop, database, to === "title" ? "text" : to, confirmed);
     if (to === "title") throw new AppError("VALIDATION", "Use Set as title column to make this column the title.");
-    requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
+    requireImpactConfirmed(await previewOf(user, prop, database, to), confirmed);
+    // A formula's or rollup's results are in `computed`; they become its values (TB-13 "Convert formula to value").
+    const computed = isComputed(prop.type);
+    const cell = sql`${sql.raw(computed ? "computed" : "props")}->${prop.id}::text`;
+    const people = to === "person" ? await peopleOf(user.workspaceId) : [];
     const before = { auto: false, label: `Before changing "${prop.name}"`, field: { id: prop.id, name: prop.name } };
     await settleTable(database.id); // an earlier change to this table finishes first
     const read = async (q: Parameters<typeof loadProps>[0]) =>
-      [...(await q.execute<{ id: string; v: unknown }>(sql`select id, props->${prop.id}::text as v from pages where parent_id = ${database.id}`))];
+      [...(await q.execute<{ id: string; v: unknown }>(sql`select id, ${cell} as v from pages where parent_id = ${database.id}`))];
     // A big table is read, and its version committed, before anyone has to wait for the lock; its values are written in pieces.
     const early = (await isBigTable(db, database.id))
       ? await db.transaction(async (tx) => ({ version: await saveVersion(tx, database, user.id, before), rows: await read(tx) }), { isolationLevel: "repeatable read" })
@@ -587,23 +617,26 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
       if (early) {
         await addLateCells(tx, early.version, database.id, prop.id);
         const changed = await tx.execute<{ id: string; v: unknown }>(sql`
-          select p.id, p.props->${prop.id}::text as v from pages p
+          select p.id, p.${cell} as v from pages p
           left join jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as x(id uuid, v jsonb) on x.id = p.id
-          where p.parent_id = ${database.id} and coalesce(p.props->${prop.id}::text, 'null') is distinct from coalesce(x.v, 'null')`);
+          where p.parent_id = ${database.id} and coalesce(p.${cell}, 'null') is distinct from coalesce(x.v, 'null')`);
         if (changed.length) {
           const now = new Map(rows.map((r) => [r.id, r.v]));
           for (const c of changed) now.set(c.id, c.v);
           rows = [...now].map(([id, v]) => ({ id, v }));
         }
       }
-      const out = convertColumn(prop, to, rows.map((r) => r.v ?? null));
+      // The results move to where values live, so the rewrite (now or in pieces) finds them.
+      if (computed)
+        await tx.execute(sql`update pages set props = coalesce(props, '{}'::jsonb) || jsonb_build_object(${prop.id}::text, computed->${prop.id}::text), computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
+      const out = convertColumn(prop, to, rows.map((r) => r.v ?? null), { people });
       // The old type's settings don't carry over (a number format stays useful for a formula, nothing else does).
       const keep = prop.config.icon ? { icon: prop.config.icon } : {};
       const config: PropConfig = to === "formula" && prop.config.number ? { ...keep, formula: { text: "", ast: null, deps: [], type: "empty", volatile: false, error: null, format: prop.config.number } } : keep;
       await keepFilterType(tx, database.id, prop.id, prop.type, to);
       await tx.update(databaseProps).set({ type: to, options: out.options, config }).where(eq(databaseProps.id, prop.id));
       const pairs = new Map(rows.flatMap((r, i) => (r.v == null ? [] : [[JSON.stringify(r.v), [r.v, out.values[i]] as [unknown, unknown]] as const])));
-      const work = { kind: "retype" as const, prop: prop.id, to, pairs: [...pairs.values()] };
+      const work = { kind: "retype" as const, prop: prop.id, to, pairs: [...pairs.values()], version: before.label };
       if (early) await addWork(tx, database, work);
       else if (rows.length) {
         await writeRetyped(tx, database, work, rows.map((r) => r.id));
@@ -616,12 +649,14 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
 type TitleSnapshot = { type: Prop["type"]; options: Prop["options"]; config: PropConfig; rows: { id: string; title: string; value: unknown }[] };
 
 /** Changes the title column's type in place (src/lib/title.ts): the names convert like any column's values; a Text target makes it the plain title column. Returns what undoes it. */
-async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropConfig }, database: Awaited<ReturnType<typeof requireDatabase>>, to: Prop["type"], confirmed: boolean) {
+async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropConfig }, database: Awaited<ReturnType<typeof requireDatabase>>, to: Prop["type"], confirmed: boolean | string) {
   if (!canBeTitle(to)) throw new AppError("VALIDATION", "The title column can be Text, Number, Date, Select, Email, URL, Phone, ID, Formula, Created time or Person.");
-  if (prop.type !== "title") requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed);
+  if (prop.type !== "title") requireImpactConfirmed(await previewOf(user, prop, database, to), confirmed);
+  const people = to === "person" ? await peopleOf(user.workspaceId) : [];
   return changeColumns([database.id], user.workspaceId, async (tx) => {
     await lockRows(tx, user.workspaceId);
-    const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
+    const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props, computed: pages.computed }).from(pages).where(eq(pages.parentId, database.id)).for("update");
+    const stored = (r: (typeof rows)[number]) => (isComputed(prop.type) ? r.computed?.[prop.id] : r.props?.[prop.id]) ?? null;
     const undo: TitleSnapshot = { type: prop.type, options: prop.options, config: prop.config, rows: rows.map((r) => ({ id: r.id, title: r.title, value: prop.type === "title" ? null : (r.props?.[prop.id] ?? null) })) };
     const settings = prop.config?.title ?? {};
     let type: Prop["type"] = to;
@@ -629,7 +664,7 @@ async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropC
     if (to === "text") {
       type = "title"; // a Text title is the page's own name
       out = { options: [], values: rows.map(() => null) };
-    } else out = convertColumn(prop.type === "title" ? ({ ...prop, type: "text" } as never) : prop, to, rows.map((r) => (prop.type === "title" ? r.title || null : (r.props?.[prop.id] ?? null))));
+    } else out = convertColumn(prop.type === "title" ? ({ ...prop, type: "text" } as never) : prop, to, rows.map((r) => (prop.type === "title" ? r.title || null : stored(r))), { people });
     const config: PropConfig = type === "title" ? (Object.keys(settings).length ? { title: settings } : {}) : { title: settings };
     await keepFilterType(tx, database.id, prop.id, prop.type, type);
     await tx.update(databaseProps).set({ type, options: out.options, config }).where(eq(databaseProps.id, prop.id));
@@ -754,13 +789,13 @@ async function recomputeReaders(tx: DbTx, tableId: string, relId: string, worksp
 }
 
 /** Deletes a column and its values. The title column stays. Formulas that read it show an error until edited. Dependents (TB-13) need `confirmed`. */
-export async function deleteProp(propId: string, confirmed = false) {
+export async function deleteProp(propId: string, confirmed: boolean | string = false) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
     requireUnlockedSchema(database);
     if (prop.type === "title" || prop.config?.title) throw new AppError("VALIDATION", "Every row needs a title column. Set another column as the title first, then delete this one.");
-    requireImpactConfirmed(await propImpactFor(user, prop, database), confirmed === true);
+    requireImpactConfirmed(await previewOf(user, prop, database), confirmed);
     // TB-5 (9): deleting either side of a relation deletes both.
     const pairedId = prop.type === "relation" ? (prop.config as PropConfig)?.relation?.pairedPropId : null;
     const [pairedRow] = pairedId ? await db.select().from(databaseProps).where(eq(databaseProps.id, pairedId)) : [];
@@ -768,7 +803,7 @@ export async function deleteProp(propId: string, confirmed = false) {
     if (partner) {
       const pdb = await requirePage(user, partner.databasePageId, "full");
       requireUnlockedSchema(pdb);
-      requireImpactConfirmed(await propImpactFor(user, partner as never, pdb as never), confirmed === true);
+      requireImpactConfirmed(await propImpactFor(user, partner as never, pdb as never), confirmed !== false);
     }
     // TB-2 logic 14: the field and its values can be brought back from Page history. A relation comes back with the whole version.
     const version = { auto: false, label: `Before deleting "${prop.name}"`, field: prop.type === "relation" ? undefined : { id: prop.id, name: prop.name } };
@@ -790,7 +825,7 @@ export async function deleteProp(propId: string, confirmed = false) {
       if (prop.type === "relation") await recomputeReaders(tx, database.id, prop.id, user.workspaceId);
       await tableNotify(tx, database.id);
       // A big table's leftover values are dropped afterwards, in pieces; the version already holds them.
-      if (early) await addWork(tx, database, { kind: "strip", prop: prop.id });
+      if (early) await addWork(tx, database, { kind: "strip", prop: prop.id, version: version.label });
       else {
         await tx.execute(sql`update pages set props = props - ${prop.id}::text where parent_id = ${database.id} and props ? ${prop.id}::text`);
         await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
@@ -871,11 +906,12 @@ export async function loadPropTable(propId: string) {
   }, false);
 }
 
-export async function inspectPropImpact(propId: string, action?: "rename") {
+export async function inspectPropImpact(propId: string, action?: "rename", type?: Prop["type"]) {
   return run(async () => {
     const user = await getCurrentUser();
     const { prop, database } = await requireProp(user, propId);
-    const impact = await propImpactFor(user, prop, database);
+    const shown = await previewOf(user, prop, database, type === undefined ? undefined : propType.parse(type));
+    const impact = { ...shown, token: impactToken(shown) };
     const out = action === "rename" ? renameImpact(impact) : impact;
     // 7.7 SN-11: warn which API tokens reach this table. The dialog's only: requireImpactConfirmed doesn't count them.
     const apiTokens = (await listApiConsumersForTable(user.workspaceId, database.id)).map((t) => t.name);

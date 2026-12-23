@@ -220,7 +220,7 @@ export async function saveVoiceSample(user: User, input: { consent: boolean; byt
   if (await voiceServiceConfigured(user.workspaceId)) await enqueue(db, "voice_profile", { profileId: p.id }, { dedupe: `voice:${p.id}` });
 }
 
-/** Deletes the profile and any sample on disk. Also run when someone leaves (users row deleted: cascade). */
+/** Deletes the profile and any sample on disk. When someone is removed: meetings/voice-removed.ts. */
 export async function deleteVoiceProfile(user: User) {
   const [p] = await db.select().from(voiceProfiles).where(eq(voiceProfiles.userId, user.id));
   if (!p) return;

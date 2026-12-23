@@ -10,6 +10,7 @@ import { AppError, requirePage, requireUnlockedSchema } from "./pages";
 import { audienceOf, hiddenPropIds } from "./hidden-props";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { loadProps, lockRows, recompute, tableNotify } from "./table-engine";
+import { requireColumnRoom } from "./table-limits";
 import { changeColumns, settleTable } from "./table-work";
 import { restoreSnapshot, saveVersion, summarize, type TableSnapshot } from "./table-versions";
 
@@ -91,7 +92,7 @@ export async function restoreTableVersion(versionId: string) {
     await changeColumns([page.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       await restoreSnapshot(tx, page, version.snapshot as unknown as TableSnapshot, user);
-    });
+    }, { discardStuck: true }); // a version from before a change that wouldn't finish is the way out of it
   });
 }
 
@@ -118,6 +119,7 @@ export async function restoreDeletedField(versionId: string) {
       for (let i = 2; taken.has(name); i++) name = `${base} ${i}`;
       if (there && there.type === old.type) throw new AppError("CONFLICT", "That field is already there.");
       if (now.some((p) => p.name === `${old.name} (before change)`) && there) throw new AppError("CONFLICT", "That field is already there.");
+      await requireColumnRoom(tx, page.id);
       const id = there ? crypto.randomUUID() : old.id;
       const last = now.length ? (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, page.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p : null;
       await tx.insert(databaseProps).values({ id, databasePageId: page.id, name, type: old.type, options: old.options, config: old.config, description: old.description, hiddenFrom: old.hiddenFrom ?? [], position: generateKeyBetween(last ?? null, null) });

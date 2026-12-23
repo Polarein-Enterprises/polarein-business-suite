@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
@@ -13,6 +16,7 @@ before(async () => {
     if (req.url === "/redirect") { res.writeHead(302, { location: "http://127.0.0.1/" }); return res.end(); }
     if (req.url === "/slow") return void setTimeout(() => res.end("late"), 2000);
     if (req.url === "/big") return void res.end("x".repeat(5000));
+    if (req.url === "/large") return void res.end("x".repeat(3_000_000));
     res.end("ok");
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -70,4 +74,28 @@ test("the time limit covers the name lookup", async () => {
 test("truncate: the status is returned with the body cut at the cap", async () => {
   const r = await pinnedRequest(`http://big.example.com:${port}/big`, { maxBytes: 100, truncate: true }, open);
   assert.deepEqual([r.status, r.body.length <= 100], [200, true]);
+});
+
+test("toFile: the body goes to the file, not to memory, and the size limit holds", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "zz-tofile-"));
+  const file = path.join(dir, "out");
+  try {
+    const res = await pinnedRequest(`http://example.com:${port}/big`, { toFile: file }, open);
+    assert.equal(res.body.length, 0);
+    assert.equal((await readFile(file, "utf8")).length, 5000);
+    assert.equal(await code(pinnedRequest(`http://example.com:${port}/big`, { toFile: file, maxBytes: 100 }, open)), "TOO_LARGE");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("toFile: a body bigger than the stream's buffer arrives whole", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "zz-tofile-"));
+  try {
+    const file = path.join(dir, "out");
+    await pinnedRequest(`http://example.com:${port}/large`, { toFile: file, maxBytes: 4_000_000 }, open);
+    assert.equal((await readFile(file)).length, 3_000_000);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

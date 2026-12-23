@@ -4,6 +4,7 @@
  * original name), so a second DNS answer cannot rebind it. Redirects are refused, the time and the body size are capped.
  * `deps` exists for tests (loopback server, fake DNS); production callers pass none.
  */
+import { createWriteStream } from "node:fs";
 import dns from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
@@ -16,7 +17,7 @@ export class OutboundError extends Error {
   }
 }
 
-export type PinnedOptions = { method?: string; headers?: Record<string, string>; body?: string | Buffer; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; /** Past maxBytes: stop reading and return the status with the cut body, instead of TOO_LARGE. */ truncate?: boolean };
+export type PinnedOptions = { method?: string; headers?: Record<string, string>; body?: string | Buffer; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; /** A 2xx body is written to this file (made new) as it arrives and `body` comes back empty, so a large download is never held in memory. The caller removes the file, also after a failure. */ toFile?: string; /** Past maxBytes: stop reading and return the status with the cut body, instead of TOO_LARGE. */ truncate?: boolean };
 export type PinnedDeps = {
   resolve?: (host: string) => Promise<string[]>;
   checkUrl?: (raw: string) => UrlCheck;
@@ -53,9 +54,11 @@ export async function pinnedRequest(rawUrl: string, opts: PinnedOptions = {}, de
 
   return new Promise<PinnedResponse>((resolve, reject) => {
     let done = false;
+    let sink: ReturnType<typeof createWriteStream> | undefined;
     const fail = (e: OutboundError) => {
       if (done) return;
       done = true;
+      sink?.destroy();
       clearTimeout(timer);
       req.destroy();
       reject(e);
@@ -78,6 +81,28 @@ export async function pinnedRequest(rawUrl: string, opts: PinnedOptions = {}, de
         }
         const chunks: Buffer[] = [];
         let size = 0;
+        if (opts.toFile && status >= 200 && status < 300) {
+          const file = createWriteStream(opts.toFile, { flags: "w", mode: 0o600 });
+          file.on("error", () => fail(new OutboundError("NETWORK", "the file could not be written")));
+          sink = file; // closed by fail(); nothing else: the request can close while the last bytes are still being written
+          res.on("data", (c: Buffer) => {
+            size += c.length;
+            if (size > maxBytes) return (file.destroy(), fail(new OutboundError("TOO_LARGE", "response too large")));
+            if (!file.write(c)) (res.pause(), file.once("drain", () => res.resume()));
+          });
+          res.on("end", () => {
+            if (done) return;
+            if (!res.complete) return fail(new OutboundError("NETWORK", "connection error"));
+            file.end(() => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              resolve({ status, headers: res.headers, body: Buffer.alloc(0) });
+            });
+          });
+          res.on("error", () => (file.destroy(), fail(new OutboundError("NETWORK", "connection error"))));
+          return;
+        }
         res.on("data", (c: Buffer) => {
           size += c.length;
           if (size <= maxBytes) return void chunks.push(c);

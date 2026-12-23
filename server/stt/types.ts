@@ -49,7 +49,7 @@ export interface Capabilities {
 
 export type FileResult =
   /** `queued`: not started yet (another recording has the engine); no time limit runs. */
-  | { state: 'pending'; queued?: boolean; startedAt?: number; durationMs?: number }
+  | { state: 'pending'; queued?: boolean; startedAt?: number; durationMs?: number; /** Chunks done of all, e.g. "2/6". */ progress?: string }
   | { state: 'failed'; error: SttError }
   | { state: 'done'; segments: SttSegment[] };
 

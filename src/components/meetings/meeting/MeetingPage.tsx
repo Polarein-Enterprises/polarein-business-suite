@@ -24,7 +24,7 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 import { chevTrigger, cx } from "@/components/ui/cx";
 import { AvatarStack } from "@/components/ui/AvatarStack";
-import { IconCheck, IconChevronDown, IconChevronLeft, IconClock, IconMeetings, IconMore, IconPencil, IconPin, IconVideo, IconWarning } from "@/components/ui/icons";
+import { IconCheck, IconChevronDown, IconChevronLeft, IconClock, IconMeetings, IconMore, IconPencil, IconPhone, IconPin, IconVideo, IconWarning } from "@/components/ui/icons";
 import { ServiceLogo, SERVICE_FOR } from "@/components/ui/ServiceLogo";
 import { useUserLocale } from "@/i18n/user-locale";
 import { PLATFORM_LABEL, type PlatformId } from "@/lib/integrations";
@@ -191,7 +191,14 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
               </button>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {/* 7.9: an unknown caller: the number stands where the client would, until the call is linked. */}
+            {m.mode === "phone_call" && m.phoneNumber && view.context.type !== "client" && view.context.type !== "page" ? (
+              <span className="num flex items-center gap-2 font-medium text-ink">
+                <IconPhone size={18} className="shrink-0 text-ink-3" />
+                <span aria-label={t("callerNumber", { number: m.phoneNumber })}>{m.phoneNumber}</span>
+              </span>
+            ) : null}
             {view.isOwner ? (
               <button type="button" onClick={() => setDialog("move")} title={t("moveTitle")} aria-label={t("whereLives", { name: view.context.name ?? view.context.type })} className="-ml-1 flex items-center gap-2 rounded-sm px-1 py-0.5 hover:bg-hover">
                 <ContextChip type={view.context.type} name={view.context.name} className="h-auto max-w-72 bg-transparent px-0 text-base text-inherit [&_svg]:size-[18px]" />
@@ -276,7 +283,7 @@ function Steps({ view, fail, onChanged }: { view: View; fail: (m: string) => voi
   const ts = view.transcript?.status;
   const steps: { label: string; state: StepState; retry?: () => void }[] = [
     ...(rec ? [{ label: t("step.audio"), state: (rec.status === "ready" ? "ready" : rec.status === "failed" ? "failed" : "running") as StepState }] : []),
-    ...(ts ? [{ label: t("step.transcript"), state: (ts === "ready" ? "ready" : ts === "failed" ? "failed" : "running") as StepState }] : []),
+    ...(ts ? [{ label: t("step.transcript", { progress: ts !== "ready" && view.transcript?.progress ? ` (${view.transcript.progress})` : "" }), state: (ts === "ready" ? "ready" : ts === "failed" ? "failed" : "running") as StepState }] : []),
     ...(view.notepad && view.aiConfigured ? [{ label: t("step.notes"), state: view.notepad.enhanceStatus as StepState, retry: () => void act(enhanceNotes(view.id), fail).then(onChanged) }] : []),
     ...(view.scope.summary && view.aiConfigured ? [{ label: t("step.summary", { progress: view.meeting.summaryProgress ? ` (${view.meeting.summaryProgress})` : "" }), state: view.meeting.summaryStatus as StepState, retry: () => void act(requestSummary(view.id, "retry"), fail).then(onChanged) }] : []),
   ].filter((s) => s.state !== "none");

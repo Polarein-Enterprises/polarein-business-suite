@@ -140,13 +140,18 @@ export type StaleOpts = { workspaceId?: string; force?: boolean; since?: Date; q
 
 /** Live pages whose document is missing or out of date. `since` limits it to pages touched after that time; `quietSeconds` waits for edits to stop (the debounce). */
 export async function stalePageIds(o: StaleOpts = {}): Promise<string[]> {
+  // With `since`, start from the pages touched after it (two indexes) instead of reading every page every few seconds.
+  const since = o.since?.toISOString();
+  const touched = since
+    ? sql`(select id as touched_id from pages where greatest(updated_at, last_edited_at) >= ${since}::timestamptz
+        union select page_id from page_docs where updated_at >= ${since}::timestamptz) t join pages p on p.id = t.touched_id`
+    : sql`pages p`;
   const rows = await db.execute<{ id: string }>(sql`
-    select p.id from pages p left join page_docs d on d.page_id = p.id
+    select p.id from ${touched} left join page_docs d on d.page_id = p.id
     left join search_documents s on s.entity_id = p.id and s.entity_type in ('page', 'row')
     where p.deleted_at is null and p.kind in ('page', 'database', 'dashboard')
       and (${o.workspaceId ?? null}::uuid is null or p.workspace_id = ${o.workspaceId ?? null}::uuid)
       and (${o.force === true} or s.id is null or s.source_version is distinct from ${VERSION})
-      and (${o.since?.toISOString() ?? null}::timestamptz is null or greatest(p.updated_at, p.last_edited_at, d.updated_at) >= ${o.since?.toISOString() ?? null}::timestamptz)
       and (${o.quietSeconds ?? 0} = 0 or greatest(p.updated_at, p.last_edited_at, d.updated_at) <= now() - make_interval(secs => ${o.quietSeconds ?? 0}))
     limit 5000`);
   return [...rows].map((r) => r.id);

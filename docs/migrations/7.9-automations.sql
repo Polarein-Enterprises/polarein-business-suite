@@ -270,8 +270,15 @@ create table if not exists workflow_steps (
   updated_at timestamptz not null default now()
 );
 create unique index if not exists workflow_steps_node on workflow_steps (run_id, node_id);
-create index if not exists workflow_steps_due on workflow_steps (next_at) where status in ('queued', 'running');
-create index if not exists workflow_steps_resume on workflow_steps (resume_at) where status = 'waiting';
+-- The engine's queue: queued and leased steps, and waits (next_at = when to look again). Approvals have no next_at.
+drop index if exists workflow_steps_due;
+drop index if exists workflow_steps_resume;
+create index if not exists workflow_steps_next on workflow_steps (next_at) where status in ('queued', 'running', 'waiting');
+create index if not exists workflow_steps_unset on workflow_steps (created_at) where next_at is null and status in ('queued', 'running');
+-- The 60 starts a minute: what was started lately, whatever the history.
+create index if not exists workflow_steps_started on workflow_steps (workspace_id, updated_at) where attempts > 0;
+-- A changed row wakes what waits for a date on it.
+create index if not exists workflow_runs_waiting_row on workflow_runs (row_id) where status = 'waiting';
 create index if not exists workflow_steps_ws on workflow_steps (workspace_id, assignee_id);
 
 do $$
@@ -420,6 +427,9 @@ begin
       ('row.created', case when from_table is distinct from to_table then to_table end)
     ) as v(kind, table_id) where v.table_id is not null
   loop
+    -- A column change, a recalculation it causes, a big table's pieces and a version restore rewrite rows that nobody edited:
+    -- the app says so for the transaction (table-engine.ts quietRows). Rows that leave or come back still have their events.
+    continue when e.kind = 'row.updated' and current_setting('pbs.quiet', true) = 'on';
     continue when not pbs_table_watched(e.table_id, new.workspace_id);
     continue when not exists (select 1 from pages p where p.id = e.table_id and p.kind = 'database');
     insert into outbox_events (workspace_id, table_id, row_id, kind, before, after, actor_id, source, restored)
@@ -585,3 +595,14 @@ begin
   end loop;
   perform set_config('app.workspace_id', '', true);
 end $$;
+
+-- AU-10, AU-11: an incoming call or message is stored before the provider is answered and worked on afterwards
+-- (sealed; cleared once done). Safe to run again.
+alter table connector_events add column if not exists work text;
+alter table connector_events add column if not exists attempts smallint not null default 0;
+alter table connector_events add column if not exists next_at timestamptz;
+create index if not exists connector_events_due on connector_events (next_at) where next_at is not null;
+
+-- 7.6 AC-8: an emergency sign-in link, and the 2-hour session it makes, are marked. Safe to run again.
+alter table login_tokens add column if not exists emergency boolean not null default false;
+alter table sessions add column if not exists emergency boolean not null default false;

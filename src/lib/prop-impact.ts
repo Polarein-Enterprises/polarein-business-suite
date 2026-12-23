@@ -63,6 +63,10 @@ export type PropImpact = {
   total: number;
   /** 7.7: live API tokens that reach the table (tools that use field names break on a rename). Added for the field-change dialog only. */
   apiTokens?: string[];
+  /** TB-13: of a change of type, how many values can't be converted and will be left empty. */
+  lost?: number;
+  /** What the preview showed; sent back with the confirm, which is refused when it no longer matches. */
+  token?: string;
   /** 7.7: connector grants that may write. Shown beside the tokens. */
   mcpWriters?: number;
 };
@@ -266,6 +270,7 @@ export function renameNoticeLines(impact: PropImpact): string[] {
 /** Human summary lines of impacted dependents for confirmation dialogs. */
 export function impactSummaryLines(impact: PropImpact): string[] {
   const lines: string[] = [];
+  if (impact.lost) lines.push(impact.lost === 1 ? "1 value can't be converted and will be left empty" : `${impact.lost} values can't be converted and will be left empty`);
   if (impact.formulas.length) lines.push(`Formulas: ${impact.formulas.join(", ")}`);
   if (impact.rollups.length) lines.push(`Rollups: ${impact.rollups.join(", ")}`);
   if (impact.views.length) lines.push(`Views: ${impact.views.join(", ")}`);

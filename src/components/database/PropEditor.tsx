@@ -18,6 +18,7 @@ import { FormulaEditor } from "./FormulaEditor";
 import { ApiTokenNotice } from "./ApiTokenNotice";
 import { HideFromRow } from "./HideFromRow";
 import { useCreatedText, useLibrary } from "./option-library";
+import { ReplaceWith } from "./OptionMenu";
 
 /** The table around the column being edited, for the formula editor's suggestions and row preview. Views provide it. */
 export type PropTable = { props: AnyProp[]; rows: AnyRow[]; people: { id: string; name: string; email?: string }[] };
@@ -72,6 +73,9 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [config, setConfig] = useState<PropConfig>(prop.config ?? {});
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
+  // Saved options removed here, with what their cells get instead ("" leaves them empty).
+  const [replaced, setReplaced] = useState<Record<string, string>>({});
+  const removed = prop.options.filter((o) => !options.some((x) => x.id === o.id));
   const [shrink, setShrink] = useState<{ n: number; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const [impactWarn, setImpactWarn] = useState<{ impact: PropImpact; patch: Parameters<typeof updateProp>[1] } | null>(null);
   const table = useTable(prop.id);
@@ -106,7 +110,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
       const patch: Parameters<typeof updateProp>[1] = {};
       if (name.trim() !== prop.name) patch.name = name.trim();
       if (description.trim() !== (prop.description ?? "")) patch.description = description.trim() || null;
-      if (hasOptions(prop.type) && JSON.stringify(options) !== JSON.stringify(prop.options)) patch.options = options;
+      if (hasOptions(prop.type) && JSON.stringify(options) !== JSON.stringify(prop.options)) patch.options = [...options, ...removed.filter((o) => replaced[o.id] && options.some((x) => x.id === replaced[o.id])).map((o) => ({ ...o, replaceWith: replaced[o.id] }))];
       if (JSON.stringify(config) !== JSON.stringify(prop.config ?? {})) patch.config = config;
       if (!Object.keys(patch).length) return close();
       // TB-5 (10): "Allow several" switched off: count the rows that lose links, then ask inline.
@@ -173,6 +177,14 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
           ) : (
             <Options title={t("options")} all={options} onChange={setOptions} names={lib.names} />
           )}
+          {removed.map((o) => (
+            <div key={o.id} className="flex items-center gap-2">
+              <span className="max-w-32 truncate text-sm text-ink-3 line-through">{o.name}</span>
+              <div className="min-w-0 flex-1">
+                <ReplaceWith name={o.name} others={options} value={replaced[o.id] ?? ""} onChange={(id) => setReplaced((r) => ({ ...r, [o.id]: id }))} />
+              </div>
+            </div>
+          ))}
         </div>
       ) : null}
       {error ? (

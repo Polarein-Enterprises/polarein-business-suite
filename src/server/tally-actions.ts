@@ -12,7 +12,7 @@ import { canManageOrg } from "@/lib/org";
 import { activeConnection, auditConnection, createConnection } from "./connectors/connections";
 import { hashAddress, newAddressToken } from "./connectors/inbound";
 import { requireColumns, requireFree } from "./connectors/setup";
-import { TALLY_FIELDS, TALLY_KINDS, type TallyConfig } from "./connectors/tally";
+import { DEFAULT_GROUPS, TALLY_FIELDS, TALLY_KINDS, type TallyConfig } from "./connectors/tally";
 import { db, schema } from "./db";
 import { AppError } from "./pages";
 import { getCurrentUser } from "./session";
@@ -30,6 +30,7 @@ const table = z.strictObject({ tableId: z.uuid(), keyPropId: z.uuid(), fields: z
 const input = z.strictObject({
   company: z.string().trim().min(1).max(200),
   everyMinutes: z.number().int().min(15).max(1440),
+  groups: z.array(z.string().trim().min(1).max(200)).min(1).max(100).default(DEFAULT_GROUPS),
   tables: z.strictObject({ ledgers: table.optional(), bills: table.optional(), receipts: table.optional() }),
 });
 
@@ -70,7 +71,8 @@ export async function updateTally(connectionId: string, value: z.input<typeof in
   const row = await requireTally(me.workspaceId, connectionId);
   const config = await checked(me, value);
   await db.transaction(async (tx) => {
-    await tx.update(c).set({ name: config.company, config, reach: reach(config), createdBy: me.id, lastError: null, updatedAt: new Date() }).where(eq(c.id, row.id));
+    // Saving also lets through, for a day, a large batch of paid bills that was held back.
+    await tx.update(c).set({ name: config.company, config: { ...config, allowSettleUntil: new Date(Date.now() + 86_400_000).toISOString() }, reach: reach(config), createdBy: me.id, lastError: null, updatedAt: new Date() }).where(eq(c.id, row.id));
     await auditConnection(tx, row, "connector.tables_changed", me.id);
   });
 }

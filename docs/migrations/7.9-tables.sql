@@ -30,3 +30,24 @@ alter table table_work_values enable row level security;
 drop policy if exists pbs_org on table_work_values;
 create policy pbs_org on table_work_values to pbs_app using (workspace_id = (select pbs_ws()))
   with check (workspace_id = (select pbs_ws()) and pbs_sees_pages(table_id));
+
+-- 7.9 speed at scale: an organisation's live pages were found by reading the whole pages table; the tables with work
+-- left to write are a handful of rows among them; delivered events are cleared by age every few seconds.
+create index if not exists pages_workspace on pages (workspace_id) where deleted_at is null;
+create index if not exists pages_pending on pages (workspace_id) where page_options ? 'pending';
+create index if not exists outbox_events_done on outbox_events (done_at) where done_at is not null;
+create index if not exists pages_touched on pages (greatest(updated_at, last_edited_at));
+create index if not exists page_docs_updated on page_docs (updated_at);
+
+-- 7.9 speed at scale: "Linked from" read the bytes of every page body on every page open. The ids a body holds are now
+-- indexed (the index keeps itself up to date whoever writes the body; creating it is the one-time fill).
+create or replace function pbs_doc_ids(state bytea) returns text[] language sql immutable strict parallel safe cost 1000 as $$
+  select coalesce(array_agg(distinct m[1]), '{}') from regexp_matches(encode(state, 'escape'), '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', 'g') m
+$$;
+create index if not exists page_docs_links on page_docs using gin (pbs_doc_ids(state));
+-- With database separation on, a policy keeps this index from being used, so the lookup runs as the owner and returns
+-- ids only, of the asker's own organisation.
+create or replace function pbs_linking_pages(ws uuid, target text) returns setof uuid language sql stable security definer set search_path = public as $$
+  select d.page_id from page_docs d join pages p on p.id = d.page_id
+  where pbs_doc_ids(d.state) @> array[target] and p.workspace_id = ws and (pbs_ws() is null or ws = pbs_ws())
+$$;

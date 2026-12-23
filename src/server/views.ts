@@ -57,7 +57,8 @@ export async function listViews(user: CurrentUser, databaseId: string, props: Pi
   const broken = await brokenCounter(databaseId, props);
   const blocked = await blockedClientViews(user, databaseId, rows.map((v) => v.id));
   const tabs = rows.map((v) => ({ id: v.id, name: v.name, personal: v.ownerId !== null, spec: readViewSpec(v.spec, props), broken: broken(v.spec), ...(blocked.has(v.id) ? { clientsSeeNothing: blocked.get(v.id) } : {}) }));
-  return tabs.length ? tabs : [defaultTab(props)];
+  // Only personal views (a view-only person saved a quick filter, TB-4): the unsaved "Table" tab stays in front of them.
+  return tabs.some((t) => !t.personal) ? tabs : [defaultTab(props), ...tabs];
 }
 
 /**
@@ -135,10 +136,11 @@ export async function loadRows(databaseId: string, opts?: { covers?: boolean; li
       editedAt: pages.lastEditedAt,
       editedBy: pages.lastEditedBy,
       number: pages.rowNumber,
-      // Qualified by hand: drizzle drops table names from columns inside a select field, which would bind "id" to recurrences.
-      repeat: sql<string | null>`(select case when r.paused_reason is null then coalesce(r.next_date::text, '') else 'paused' end from ${recurrences} r where r.row_id = "pages"."id" and r.paused_reason is distinct from ${STOPPED})`,
+      // Joined, not looked up row by row: a row has at most one repeat.
+      repeat: sql<string | null>`case when ${recurrences.id} is null then null when ${recurrences.pausedReason} is null then coalesce(${recurrences.nextDate}::text, '') else 'paused' end`,
     })
     .from(pages)
+    .leftJoin(recurrences, and(eq(recurrences.rowId, pages.id), sql`${recurrences.pausedReason} is distinct from ${STOPPED}`))
     .where(and(eq(pages.parentId, databaseId), isNull(pages.deletedAt)))
     .orderBy(sql`${pages.position} collate "C"`);
   const rows = opts?.limit ? await base.limit(opts.limit) : await base;

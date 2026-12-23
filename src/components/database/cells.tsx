@@ -1,6 +1,7 @@
 "use client";
 
 /* Cell editors and displays, one per property type. Shared by the table view, a row page's property list and component blocks. */
+import { rowAssigned } from "./ShareRowPrompt";
 import { useUserLocale } from "@/i18n/user-locale";
 import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
@@ -298,7 +299,7 @@ export const Cell = memo(function Cell({
     case "multi_select":
       return <OptionPicker prop={prop} value={value} onChange={onChange} onOptions={onOptions} label={label} />;
     case "person":
-      return <PersonPicker people={people} single={prop.config?.person?.limit === 1} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} label={label} />;
+      return <PersonPicker people={people} single={prop.config?.person?.limit === 1} value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} label={label} rowId={row?.id} />;
     case "files":
       return <FilesCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
     case "relation":
@@ -717,8 +718,13 @@ function OptionPicker({ prop, value, onChange, onOptions, label }: { prop: Prop;
   );
 }
 
-function PersonPicker({ people, value, onChange, label, single }: { people: Person[]; value: string[]; onChange: (v: unknown) => void; label: string; single?: boolean }) {
+function PersonPicker({ people, value, onChange, label, single, rowId }: { people: Person[]; value: string[]; onChange: (v: unknown) => void; label: string; single?: boolean; rowId?: string }) {
   const [open, setOpen] = useState(false);
+  const added = useRef(new Set<string>()); // TB-2 logic 9: asked about once, when the picker closes
+  const close = () => {
+    if (rowId) rowAssigned(rowId, [...added.current]);
+    added.current.clear();
+  };
   const [q, setQ] = useState("");
   const router = useRouter();
   const t = useTranslations("database.cells");
@@ -727,9 +733,12 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
   // Limit to one: a pick sets it and closes. Otherwise a pick adds a chip and the picker stays open for more.
   const pick = (id: string) => {
     const on = value.includes(id);
+    if (on) added.current.delete(id);
+    else added.current.add(id);
     if (single) {
       onChange(on ? null : [id]);
       setOpen(false);
+      close();
     } else onChange(on ? (value.length > 1 ? value.filter((x) => x !== id) : null) : [...value, id]);
     setQ("");
   };
@@ -737,7 +746,7 @@ function PersonPicker({ people, value, onChange, label, single }: { people: Pers
     <Picker
       label={label}
       open={open}
-      setOpen={(o) => (setOpen(o), setQ(""))}
+      setOpen={(o) => (setOpen(o), setQ(""), o || close())}
       display={
         <span className="flex min-w-0 items-center gap-2 text-ink-2">
           {value.map((id, i) => (

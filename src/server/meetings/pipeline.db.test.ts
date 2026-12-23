@@ -87,7 +87,8 @@ before(async () => {
   await Promise.all([engine, ai].map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", r))));
   const at = (s: typeof ai) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
   const voices = path.join(tmp, "voices.cjs");
-  writeFileSync(voices, `if (require("fs").existsSync(${JSON.stringify(path.join(tmp, "voices-down"))})) process.exit(1); console.log(JSON.stringify([{start:0,end:20,speaker:0},{start:20,end:42,speaker:1}]));`);
+  writeFileSync(voices, `require("fs").appendFileSync(${JSON.stringify(path.join(tmp, "voices-runs"))}, "x");
+if (require("fs").existsSync(${JSON.stringify(path.join(tmp, "voices-down"))})) process.exit(1); console.log(JSON.stringify([{start:0,end:20,speaker:0},{start:20,end:42,speaker:1}]));`);
   Object.assign(process.env, { WHISPER_ENGINE: "faster-whisper", WHISPER_SERVER_URL: at(engine), PBS_DIARIZE_CLI: voices, SHERPA_SEGMENTATION_MODEL: voices, SHERPA_EMBEDDING_MODEL: voices, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: `${at(ai)}/v1/messages` });
   x = await load();
   [ws] = await x.db.insert(x.schema.workspaces).values({ name: `ZZ zz-pipeline-${Date.now()}` }).returning();
@@ -157,6 +158,7 @@ test("stop, transcribe, filter, speakers, clean, notes, audio deleted", { skip, 
   assert.equal(l[0].originalText, "um so we will send the file to kasif on Friday");
   assert.equal(l[1].originalText, null);
   assert.equal(new Set(l.map((s) => s.speakerLabel)).size, 2, "two voices");
+  assert.equal(readFileSync(path.join(tmp, "voices-runs"), "utf8"), "x", "the recording is separated into voices once, not twice");
   assert.equal(audio(m.rec), false, "audio deleted");
   assert.equal((await meeting(m.id)).summaryStatus, "ready");
   assert.ok(asked.notes.some((n) => n.includes("send the file to Kasif")));

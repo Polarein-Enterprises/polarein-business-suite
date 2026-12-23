@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import { canManageOrg, type OrgRole } from "../lib/org";
 import { db } from "./db";
 import { crossReads, filterPropIds } from "./table-engine";
+import { unsettledColumns } from "./table-work";
 
 export type { Audience } from "../lib/hidden-audience";
 import type { Audience } from "../lib/hidden-audience";
@@ -50,15 +51,23 @@ const none = new Set<string>();
 /** Property ids hidden from an audience in a workspace, directly or through a formula or rollup. */
 export async function hiddenForAudience(audience: Audience | null, workspaceId: string, databaseId?: string): Promise<Set<string>> {
   if (!audience) return none;
+  // Guests and clients also see nothing of a column whose values aren't final (table-work.ts): half of them may be wrong.
+  const unsettled: string[] = [];
+  if (audience === "guest") {
+    const tables = await db.execute<{ id: string }>(sql`
+      select id from pages where workspace_id = ${workspaceId} and kind = 'database' and page_options ? 'pending'`);
+    for (const t of tables) unsettled.push(...(await unsettledColumns(t.id)));
+  }
   const [any] = await db.execute<{ one: number }>(sql`
     select 1 as one from database_props p join pages d on d.id = p.database_page_id
     where d.workspace_id = ${workspaceId} and ${audience} = any(p.hidden_from) limit 1`);
-  if (!any) return none;
+  if (!any && !unsettled.length) return none;
+  const also = unsettled.length ? sql`or p.id in (${sql.join(unsettled.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
   const rows = await db.execute<{ id: string; database_page_id: string; type: string; config: Record<string, unknown> | null; hidden: boolean }>(sql`
     select p.id, p.database_page_id, p.type, p.config, (${audience} = any(p.hidden_from)) as hidden
     from database_props p join pages d on d.id = p.database_page_id
-    where d.workspace_id = ${workspaceId} and (${audience} = any(p.hidden_from) or p.type in ('formula', 'rollup'))`);
-  const list = [...rows].map((r) => ({ id: r.id, databaseId: r.database_page_id, type: r.type, config: r.config, hidden: r.hidden }));
+    where d.workspace_id = ${workspaceId} and (${audience} = any(p.hidden_from) or p.type in ('formula', 'rollup') ${also})`);
+  const list = [...rows].map((r) => ({ id: r.id, databaseId: r.database_page_id, type: r.type, config: r.config, hidden: r.hidden || unsettled.includes(r.id) }));
   const all = hiddenClosure(list);
   return databaseId ? new Set(list.filter((p) => p.databaseId === databaseId && all.has(p.id)).map((p) => p.id)) : all;
 }

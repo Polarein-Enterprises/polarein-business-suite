@@ -104,7 +104,7 @@
   },
   "viewAsClient": {
     "title": "View as client",
-    "none": "No clients yet",
+    "nobody": "A client with nothing else shared",
     "ifShared": "{name} (if shared)"
   },
   "send": {

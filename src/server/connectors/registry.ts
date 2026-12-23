@@ -21,6 +21,11 @@ export type ConnectorInfo = {
 };
 
 const has = (...names: string[]) => () => names.every((n) => Boolean(process.env[n]));
+/** The server .env names a connector needs; the settings page tells the owner which are missing (never their values). */
+export const ENV_KEYS: Partial<Record<ConnectorKey, string[]>> = {
+  slack: ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET"],
+  github: ["GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET", "GITHUB_APP_WEBHOOK_SECRET"],
+};
 const entry = <K extends ConnectorKey>(key: K, name: string, reachKind: ConnectorInfo["reachKind"], more: Partial<Pick<ConnectorInfo, "configured" | "revoke">> = {}): ConnectorInfo => ({
   key,
   name,
@@ -31,10 +36,10 @@ const entry = <K extends ConnectorKey>(key: K, name: string, reachKind: Connecto
 });
 
 export const CONNECTORS: Record<ConnectorKey, ConnectorInfo> = {
-  slack: entry("slack", "Slack", "channels", { configured: has("SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET"), revoke: async (id) => (await import("./slack")).revokeSlack(id) }),
+  slack: entry("slack", "Slack", "channels", { configured: has(...ENV_KEYS.slack!), revoke: async (id) => (await import("./slack")).revokeSlack(id) }),
   tally: entry("tally", "TallyPrime", "tables"),
   github: entry("github", "GitHub", "tables", {
-    configured: has("GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET", "GITHUB_APP_WEBHOOK_SECRET"),
+    configured: has(...ENV_KEYS.github!),
     revoke: async (id) => (await import("./github-app")).revokeGithub(id),
   }),
   exotel: entry("exotel", "Exotel", "tables"),

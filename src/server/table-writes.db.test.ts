@@ -450,7 +450,7 @@ test("a big table: work cut off between two pieces is kept, shown, and finished 
     assert.equal((await s.db.select().from(databaseProps).where(eq(databaseProps.id, m))).length, 0);
     const version = (await s.db.select().from(tableVersions).where(eq(tableVersions.databasePageId, t))).find((v) => v.label === 'Before deleting "M"');
     assert.ok(version, "the history entry was committed with, or before, the delete");
-    assert.equal(await W.tableUpdating(t), true); // the next open: says so, and gets on with it
+    assert.deepEqual(await W.tableUpdating(t), { state: "working" }); // the next open: says so, and gets on with it
     await W.settleTable(t);
     assert.equal(await count(sql`props ? ${m}`), 0);
     ok(await V.restoreDeletedField(version.id));

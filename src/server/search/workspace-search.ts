@@ -135,36 +135,44 @@ export async function runSearch(user: CurrentUser, parsed: ParsedQuery, mode: "f
   let offset = start;
   const out: { item: SearchItem; pos: number }[] = [];
   let exhausted = false;
-  while (out.length <= limit && offset - start < MAX_SCAN) {
-    let rows: Cand[];
+  const timed = async <T extends Record<string, unknown>>(query: SQL): Promise<T[]> => {
     try {
-      rows = await db.transaction(async (tx) => {
+      return await db.transaction(async (tx) => {
         await tx.execute(sql`set local statement_timeout = 3000`);
-        return [...(await tx.execute<Cand>(sql`
-          select s.id, s.entity_type, s.entity_id, s.page_id, s.teamspace_id, s.table_id, s.title, left(s.body_text, ${BODY_LOOKAHEAD}) as body_text,
-            ${seeHidden ? sql`left(s.body_hidden_text, ${BODY_LOOKAHEAD})` : sql`''`} as body_hidden_text, s.source_updated_at, s.source_editor_id, p.icon_emoji
-          from search_documents s left join pages p on p.id = s.page_id
-          where ${whereSql} order by ${order} limit ${BATCH} offset ${offset}`))];
+        return [...(await tx.execute<T>(query))] as T[];
       });
     } catch (e) {
       if ((e as { code?: string }).code === "57014") throw new Error("Search took too long. Try fewer words.");
       throw e;
     }
-    if (!rows.length) {
+  };
+  // Ranked once, ids only (bodies would be sorted through a temporary file); each batch then reads its own rows.
+  const ranked = (await timed<{ id: string }>(sql`select s.id from search_documents s left join pages p on p.id = s.page_id where ${whereSql} order by ${order} limit ${MAX_SCAN} offset ${start}`)).map((r) => r.id);
+  while (out.length <= limit && offset - start < MAX_SCAN) {
+    const batch = ranked.slice(offset - start, offset - start + BATCH);
+    if (!batch.length) {
       exhausted = true;
       break;
     }
-    const pageIds = [...new Set(rows.map((r) => r.page_id).filter((x): x is string => !!x))];
+    const found = await timed<Cand>(sql`
+      select s.id, s.entity_type, s.entity_id, s.page_id, s.teamspace_id, s.table_id, s.title, left(s.body_text, ${BODY_LOOKAHEAD}) as body_text,
+        ${seeHidden ? sql`left(s.body_hidden_text, ${BODY_LOOKAHEAD})` : sql`''`} as body_hidden_text, s.source_updated_at, s.source_editor_id, p.icon_emoji
+      from search_documents s left join pages p on p.id = s.page_id
+      where s.id = any(${uuids(batch)}) and (p.id is null or p.deleted_at is null)`);
+    const byId = new Map(found.map((r) => [r.id, r]));
+    const rows = batch.map((id) => byId.get(id));
+    const pageIds = [...new Set(found.map((r) => r.page_id).filter((x): x is string => !!x))];
     const levels = await pageLevels(user, await ancestors(pageIds));
     // A guest opens a file only if the real file gate says so (what their copy of the page shows), not just because they can open its page.
-    const guestFiles = isClient(user) ? new Map(await Promise.all(rows.filter((r) => r.entity_type === "file").map(async (r) => [r.id, await requireFile(user, r.entity_id).then(() => true, () => false)] as const))) : null;
+    const guestFiles = isClient(user) ? new Map(await Promise.all(found.filter((r) => r.entity_type === "file").map(async (r) => [r.id, await requireFile(user, r.entity_id).then(() => true, () => false)] as const))) : null;
     rows.forEach((r, i) => {
+      if (!r) return;
       if (r.page_id && !levels.get(r.page_id)) return;
       if (guestFiles && r.entity_type === "file" && !guestFiles.get(r.id)) return;
       out.push({ item: toItem(r, parsed.words, seeHidden), pos: offset + i + 1 });
     });
-    offset += rows.length;
-    if (rows.length < BATCH) {
+    offset += batch.length;
+    if (batch.length < BATCH) {
       exhausted = true;
       break;
     }
@@ -200,7 +208,7 @@ export async function searchWorkspace(user: CurrentUser, query: string, o: Searc
 }
 
 /** Meetings are not indexed twice (Q9): the existing 7.3 search, with its own access rules. "Edited" is the meeting page's. */
-async function meetingItems(user: CurrentUser, query: string, o: SearchOpts): Promise<SearchItem[]> {
+export async function meetingItems(user: CurrentUser, query: string, o: SearchOpts): Promise<SearchItem[]> {
   try {
     const { searchMeetings } = await import("../meetings/service");
     const dated = Boolean(o.editedFrom || o.editedTo || o.sort === "edited");

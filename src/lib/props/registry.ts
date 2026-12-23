@@ -898,14 +898,43 @@ export function remapIds(config: PropConfig, idMap: Map<string, string> | Record
   return walk(config) as PropConfig;
 }
 
+export type PersonRef = { id: string; name: string; email: string };
+
+/** The one person a piece of text names: their e-mail address, else their name when exactly one person has it. */
+export function matchPerson(text: string, people: PersonRef[]): string | null {
+  const t = text.trim().toLowerCase();
+  const byMail = people.filter((p) => p.email.toLowerCase() === t);
+  const hit = byMail.length ? byMail : people.filter((p) => p.name.trim().toLowerCase() === t);
+  return t && hit.length === 1 ? hit[0].id : null;
+}
+
+/** TB-13 "Convert formula to value": a formula's or rollup's current results, kept as values of the new type. */
+function freeze(prop: AnyProp, to: PropType, values: unknown[], ctx: { people?: PersonRef[] }): { options: PropOption[]; values: unknown[] } {
+  const shown = values.map((v) => computedText(prop, v) || null);
+  const out = convert({ ...prop, type: "text", options: [], config: {} } as AnyProp, to, shown, ctx);
+  const typed = values.map((v, i) => {
+    if (typeof v === "number" && (to === "number" || to === "duration")) return v;
+    if (typeof v === "boolean" && to === "checkbox") return v || null;
+    const o = v as { start?: unknown; end?: unknown } | null;
+    if (to === "date" && typeof o?.start === "string") return joinDate(o.start, o.end as string | undefined);
+    if (to === "person") {
+      const ids = [v].flat().map((x) => (x as { id?: string } | null)?.id).filter((id): id is string => Boolean(id && ctx.people?.some((p) => p.id === id)));
+      if (ids.length) return [...new Set(ids)];
+    }
+    return out.values[i];
+  });
+  return { options: out.options, values: typed };
+}
+
 /**
  * Converts a column to another type. Returns the new options and each row's new value (same order as `values`).
  * Text becomes numbers where it parses and is dropped where it doesn't; a select becomes a one-item multi-select;
  * text becomes select options by name. Computed and automatic types keep no values.
  */
-export function convert(prop: AnyProp, to: PropType, values: unknown[]): { options: PropOption[]; values: unknown[] } {
+export function convert(prop: AnyProp, to: PropType, values: unknown[], ctx: { people?: PersonRef[] } = {}): { options: PropOption[]; values: unknown[] } {
   const from = prop.type;
   if (from === to) return { options: prop.options, values };
+  if (from === "formula" || from === "rollup") return freeze(prop, to, values, ctx);
   const fromOpts = hasOptions(from);
   let options: PropOption[] = hasOptions(to) && fromOpts ? prop.options : to in STATE_OPTIONS ? defaultOptions(to) : [];
   const optionFor = (name: string) => {
@@ -953,8 +982,12 @@ export function convert(prop: AnyProp, to: PropType, values: unknown[]): { optio
           const ids = raw(v).split(",").map(optionFor).filter((x): x is string => Boolean(x));
           return ids.length ? [...new Set(ids)] : null;
         }
-      case "person":
-        return from === "person" ? v : null;
+      case "person": {
+        if (from === "person") return v;
+        // TB-13: by e-mail, then by name. One part that matches nobody, or more than one, leaves the whole cell unmatched.
+        const found = raw(v).split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).map((x) => matchPerson(x, ctx.people ?? []));
+        return found.length && found.every((x) => x !== null) ? [...new Set(found as string[])] : null;
+      }
       case "date": {
         const s = raw(v).trim();
         return parseDate(s) ? s : null;

@@ -9,7 +9,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { groqTranscribe } from './groq';
-import { createWhisper, fileLimitMs, transcribeChunk } from './whisper';
+import { createWhisper, fileLimitMs, transcribeChunk, transcribeLong } from './whisper';
+import { SttError } from './types';
+import { serverTranscribe } from './whisper-server';
 
 const until = async (ok: () => Promise<boolean> | boolean) => {
   for (const end = Date.now() + 10_000; !(await ok()); ) {
@@ -117,6 +119,60 @@ test('Groq only where it beats the server: Hinglish stays on the installed Hingl
   } finally {
     delete process.env.WHISPER_ENGINE;
     delete process.env.WHISPER_MODEL;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a decode longer than fetch's own 5-minute header timeout still comes back", async () => {
+  const srv = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => setTimeout(() => res.end(JSON.stringify({ language: 'en', segments: [{ start: 0, end: 1, text: ' slow but done' }] })), req.method === 'POST' ? 2500 : 0));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const g = globalThis as unknown as Record<symbol, any>;
+  const key = Symbol.for('undici.globalDispatcher.1');
+  process.env.WHISPER_SERVER_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  await (await fetch(process.env.WHISPER_SERVER_URL)).text();
+  const was = g[key];
+  g[key] = new was.constructor({ headersTimeout: 100 }); // fetch's default is 300 s: the same limit, sooner
+  try {
+    assert.deepEqual((await serverTranscribe(Buffer.alloc(32_000), 'en')).map((s) => s.text), ['slow but done']);
+  } finally {
+    g[key] = was;
+    delete process.env.WHISPER_SERVER_URL;
+    srv.close();
+  }
+});
+
+test('one failed chunk is tried again alone, and finished chunks are kept for the next try', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pbs-parts-'));
+  const pcm = Buffer.alloc(60 * 32_000); // three chunks of at most 25 s
+  const ran: number[] = [];
+  let failures = 1;
+  const run = async (_p: Buffer, _l: string, offsetMs: number) => {
+    ran.push(offsetMs);
+    if (offsetMs > 0 && offsetMs < 30_000 && failures-- > 0) throw new SttError('whisper_failed', 'busy', true);
+    return [{ startMs: offsetMs + 5000, endMs: offsetMs + 6000, text: `at ${offsetMs}`, language: 'en' }];
+  };
+  try {
+    const keep = { file: path.join(dir, 'parts.json'), progress: [] as string[] };
+    const onProgress = (p: string) => keep.progress.push(p);
+    await transcribeLong(pcm, 'en', [], run, 25_000, { file: keep.file, onProgress });
+    assert.equal(ran.length, 4, 'only the failed chunk ran twice');
+    assert.deepEqual(keep.progress, ['1/3', '2/3', '3/3']);
+
+    ran.length = 0;
+    rmSync(keep.file);
+    failures = 9;
+    await assert.rejects(transcribeLong(pcm, 'en', [], run, 25_000, { file: keep.file }), /busy/);
+    failures = 0;
+    const first = ran[0];
+    ran.length = 0;
+    const lines = await transcribeLong(pcm, 'en', [], run, 25_000, { file: keep.file });
+    assert.ok(!ran.includes(first), 'the finished first chunk is not decoded again');
+    assert.equal(ran.length, 2);
+    assert.equal(lines[0].text, 'at 0');
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

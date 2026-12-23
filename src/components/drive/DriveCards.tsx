@@ -6,6 +6,7 @@
  * (Request access, Connect Google, Allow viewing Drive, Reconnect, Check again). The server decides; this only draws it.
  * `DriveApiContext` lets the sandbox and tests run without Google; it defaults to the real server actions.
  */
+import { setPreviewPictures, usePreviewPictures } from "./pictures";
 import { useTranslations } from "next-intl";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
@@ -310,7 +311,7 @@ export function DriveImage({ linkId, pageId, name, thumb, className }: { linkId:
  * Google's own viewer for an open file, in a sandboxed frame. Only rendered for a viewer whose card is `open`, and the address
  * itself comes from the server only for them. The first 3 per page load alone; the rest wait for a click.
  */
-export function DrivePreviewView({ card, pageId, height, onHeight }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void }) {
+export function DrivePreviewView({ card, pageId, height, onHeight, canEdit }: { card: DriveCard; pageId: string | null; height?: number; onHeight?: (h: number) => void; canEdit?: boolean }) {
   const t = useTranslations("drive.preview");
   const api = useContext(DriveApiContext);
   const o = card.open!;
@@ -318,22 +319,24 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
   const [clicked, setClicked] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [asImage, setAsImage] = useState(false);
+  const pictures = usePreviewPictures();
+  const still = asImage || pictures;
   const [h, setH] = useState(() => clampPreviewHeight(height, defaultPreviewHeight(o.previewKind)));
   const drag = useRef<{ y: number; h: number } | null>(null);
   const on = eager || clicked;
   useEffect(() => setH(clampPreviewHeight(height, defaultPreviewHeight(o.previewKind))), [height, o.previewKind]);
   useEffect(() => {
-    if (!on || asImage) return;
+    if (!on || still) return;
     let live = true;
     if (!pageId) return;
     void api.preview(pageId, card.linkId).then((r) => live && setUrl(r.ok && r.data?.state === "open" ? r.data.url : null));
     return () => void (live = false);
-  }, [api, card.linkId, pageId, on, asImage]);
+  }, [api, card.linkId, pageId, on, still]);
   const set = (n: number) => setH(clampPreviewHeight(n));
   return (
     <div className="flex w-full min-w-0 flex-col gap-1.5">
       <div className="relative w-full overflow-hidden rounded-lg border border-line bg-canvas" style={{ height: h }}>
-        {asImage ? (
+        {still ? (
           <DriveImage linkId={card.linkId} pageId={pageId} name={card.name} thumb className="size-full max-h-none rounded-none object-contain" />
         ) : !on ? (
           <button type="button" className="flex size-full flex-col items-center justify-center gap-2 text-sm text-ink-2 hover:bg-hover" onClick={() => setClicked(true)}>
@@ -376,9 +379,15 @@ export function DrivePreviewView({ card, pageId, height, onHeight }: { card: Dri
             </a>
           </Tooltip>
         ) : null}
-        {o.previewKind !== "image" && on ? (
+        {o.previewKind !== "image" && on && !pictures ? (
           <Button size="sm" variant="ghost" className={act} onClick={() => setAsImage((v) => !v)}>
             {asImage ? t("live") : t("image")}
+          </Button>
+        ) : null}
+        {/* Someone who can edit has it in the block menu; a reader has no block menu. */}
+        {!canEdit && o.previewKind !== "image" ? (
+          <Button size="sm" variant="ghost" className={act} aria-pressed={pictures} title={t("asPicturesHint")} onClick={() => setPreviewPictures(!pictures)}>
+            {t("asPictures")}
           </Button>
         ) : null}
       </div>

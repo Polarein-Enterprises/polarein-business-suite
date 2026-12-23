@@ -15,6 +15,7 @@ import { defaultSpec, readViewSpec, validateViewSpec, VIEW_TYPES, type ViewSpec 
 import { SAVE_VIEW_LEVEL, sharedChanged } from "@/lib/views/draft";
 import { pinViewDates } from "@/lib/views/workload";
 import { db, schema } from "./db";
+import { requireViewRoom } from "./table-limits";
 import { getProps } from "./databases";
 import { blankOutsiders } from "./outsiders";
 import { AppError, pageAccess, requireUnlockedSchema } from "./pages";
@@ -84,11 +85,15 @@ export async function createView(databaseId: string, input: { name: string; type
     const [any] = await db.select({ id: databaseViews.id }).from(databaseViews).where(eq(databaseViews.databasePageId, table.id)).limit(1);
     if (!any && atLeast((await pageAccess(user, table.id))?.level, "edit"))
       await db.insert(databaseViews).values({ databasePageId: table.id, name: "Table", spec: readViewSpec(defaultSpec(), props), position: await lastPosition(table.id), createdBy: user.id });
-    const [row] = await db
-      .insert(databaseViews)
-      .values({ databasePageId: table.id, name: v.name, ownerId: v.personal ? user.id : null, spec, position: await lastPosition(table.id), createdBy: user.id })
-      .returning({ id: databaseViews.id });
-    return row.id;
+    const position = await lastPosition(table.id);
+    return db.transaction(async (tx) => {
+      await requireViewRoom(tx, table.id);
+      const [row] = await tx
+        .insert(databaseViews)
+        .values({ databasePageId: table.id, name: v.name, ownerId: v.personal ? user.id : null, spec, position, createdBy: user.id })
+        .returning({ id: databaseViews.id });
+      return row.id;
+    });
   });
 }
 
@@ -148,19 +153,22 @@ export async function duplicateView(viewId: string) {
       .where(and(eq(databaseViews.databasePageId, view.databasePageId), sql`${databaseViews.position} collate "C" > ${view.position}`))
       .orderBy(sql`${databaseViews.position} collate "C"`)
       .limit(1);
-    const [row] = await db
-      .insert(databaseViews)
-      .values({
-        databasePageId: view.databasePageId,
-        hostPageId: view.hostPageId,
-        name: `${view.name} (copy)`.slice(0, 100),
-        ownerId: view.ownerId,
-        spec: view.spec,
-        position: generateKeyBetween(view.position, next?.p ?? null),
-        createdBy: user.id,
-      })
-      .returning({ id: databaseViews.id });
-    return row.id;
+    return db.transaction(async (tx) => {
+      if (!view.hostPageId) await requireViewRoom(tx, view.databasePageId);
+      const [row] = await tx
+        .insert(databaseViews)
+        .values({
+          databasePageId: view.databasePageId,
+          hostPageId: view.hostPageId,
+          name: `${view.name} (copy)`.slice(0, 100),
+          ownerId: view.ownerId,
+          spec: view.spec,
+          position: generateKeyBetween(view.position, next?.p ?? null),
+          createdBy: user.id,
+        })
+        .returning({ id: databaseViews.id });
+      return row.id;
+    });
   });
 }
 

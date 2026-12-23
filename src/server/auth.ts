@@ -30,11 +30,13 @@ export const cookieOptions = (maxAgeSeconds: number) => ({
   maxAge: maxAgeSeconds,
 });
 
+export const EMERGENCY_HOURS = 2;
+
 /**
  * Signs this browser in as `email` (call from a Server Function or Route Handler), replacing any session it had.
  * A fresh token every time, so a planted cookie can't be fixed onto the new session. Expired sessions are swept here.
  */
-export async function startSession(email: string) {
+export async function startSession(email: string, emergency = false) {
   const allowed = await acceptInvitations(email); // 7.8 GP-6/7: first, while earlier sessions still show they've been here
   const jar = await cookies();
   const old = jar.get(SESSION_COOKIE)?.value;
@@ -46,9 +48,10 @@ export async function startSession(email: string) {
   const token = newToken();
   const h = await headers();
   const ip = maskIp(clientIp(h)); // X-Forwarded-For counts only behind our own proxy (TRUST_PROXY)
-  const { maxDays } = await limitsFor(email);
-  await asSystem(() => db.insert(sessions).values({ id: hashToken(token), email, userAgent: h.get("user-agent")?.slice(0, 400) ?? null, ip, expiresAt: new Date(Date.now() + maxDays * 86400_000) }));
-  jar.set(SESSION_COOKIE, token, cookieOptions(maxDays * 86400));
+  // 7.6 AC-8: an emergency session ends after 2 hours whatever the organisation allows otherwise.
+  const seconds = emergency ? EMERGENCY_HOURS * 3600 : (await limitsFor(email)).maxDays * 86400;
+  await asSystem(() => db.insert(sessions).values({ id: hashToken(token), email, userAgent: h.get("user-agent")?.slice(0, 400) ?? null, ip, emergency, expiresAt: new Date(Date.now() + seconds * 1000) }));
+  jar.set(SESSION_COOKIE, token, cookieOptions(seconds));
 }
 
 /**
@@ -65,6 +68,14 @@ const liveOrg = () => and(eq(workspaces.id, users.workspaceId), or(isNull(worksp
 async function limitsFor(email: string) {
   const rows = await asSystem(() => db.select({ role: users.role, settings: workspaces.settings }).from(users).innerJoin(workspaces, liveOrg()).where(and(eq(users.email, email), counts())));
   return sessionLimits(rows.map((r) => ({ role: r.role, security: readSecurity(r.settings) })));
+}
+
+/** True when this request's session came from the emergency link: every screen then shows the red bar. */
+export async function isEmergencySession(): Promise<boolean> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!isToken(token)) return false;
+  const [s] = await asSystem(() => db.select({ emergency: sessions.emergency }).from(sessions).where(eq(sessions.id, hashToken(token))));
+  return Boolean(s?.emergency);
 }
 
 /** Signs this browser out: the session row is deleted, so the cookie is dead even if it lingers. */

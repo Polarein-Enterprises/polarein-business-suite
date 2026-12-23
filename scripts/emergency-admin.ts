@@ -32,7 +32,7 @@ try {
   if (!found.length) throw new Refused("No active owner or admin has that email address. Nothing was changed.");
 
   console.log(`This makes a sign-in link for ${email} (${found.map((r) => `${r.role} of ${r.workspace}`).join(", ")}).`);
-  console.log(`Anyone who has the link can sign in as them. It works once, for ${MAGIC_LINK_MINUTES} minutes, and is written to the Audit log.`);
+  console.log(`Anyone who has the link can sign in as them. It works once, for ${MAGIC_LINK_MINUTES} minutes, signs them in for 2 hours, is written to the Audit log and the other admins are told.`);
   if (!values.yes) {
     if (!process.stdin.isTTY) throw new Refused("Not confirmed. Run it in a terminal, or add --yes.");
     const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -45,7 +45,7 @@ try {
   await sql.begin(async (tx) => {
     const rows = await find(tx);
     if (!rows.length) throw new Refused("No active owner or admin has that email address. Nothing was changed.");
-    await tx`insert into login_tokens (id, email, expires_at) values (${hashToken(token)}, ${email}, now() + make_interval(mins => ${MAGIC_LINK_MINUTES}))`;
+    await tx`insert into login_tokens (id, email, expires_at, emergency) values (${hashToken(token)}, ${email}, now() + make_interval(mins => ${MAGIC_LINK_MINUTES}), true)`;
     for (const r of rows)
       await tx`insert into audit_log (workspace_id, actor_label, action, target_type, target_id, target_label)
         values (${r.workspace_id}, 'Server command line', 'auth.emergency_link', 'user', ${r.id}, ${r.name})`;

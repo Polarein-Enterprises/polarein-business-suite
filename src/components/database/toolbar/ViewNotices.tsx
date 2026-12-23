@@ -7,7 +7,7 @@ import type { FilterProblem } from "@/lib/views/exact";
 
 const touch = "max-sm:h-11";
 
-export function ViewNotices({ unsaved, onReset, onSave, broken = 0, onRemoveBroken, blocked }: { unsaved: boolean; onReset: () => void; /** Missing: this person keeps the change on their own screen only. */ onSave?: () => void; broken?: number; onRemoveBroken?: () => void; /** Clients of this shared view see no rows, and why. */ blocked?: FilterProblem }) {
+export function ViewNotices({ unsaved, onReset, onSave, onSaveMine, broken = 0, onRemoveBroken, blocked }: { unsaved: boolean; onReset: () => void; /** Missing: this person keeps the change on their own screen only. */ onSave?: () => void; /** A changed filter can be kept as a personal view (TB-4). */ onSaveMine?: () => void; broken?: number; onRemoveBroken?: () => void; /** Clients of this shared view see no rows, and why. */ blocked?: FilterProblem }) {
   const t = useTranslations("database.page");
   if (!unsaved && !broken && !blocked) return null;
   return (
@@ -23,6 +23,11 @@ export function ViewNotices({ unsaved, onReset, onSave, broken = 0, onRemoveBrok
           <Button variant="ghost" size="sm" className={touch} title={t("resetTitle")} onClick={onReset}>
             {t("reset")}
           </Button>
+          {onSaveMine ? (
+            <Button variant="ghost" size="sm" className={touch} title={t("saveMineTitle")} onClick={onSaveMine}>
+              {t("saveMine")}
+            </Button>
+          ) : null}
           {onSave ? (
             <Button variant="primary" size="sm" className={touch} title={t("saveTitle")} onClick={onSave}>
               {t("save")}

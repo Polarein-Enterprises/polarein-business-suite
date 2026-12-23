@@ -51,27 +51,83 @@
     "header": "Header",
     "widget": "Widget",
     "component": "Component",
-    "size": { "4": "S", "6": "M", "8": "L", "12": "Full" },
+    "size": {
+      "4": "S",
+      "6": "M",
+      "8": "L",
+      "12": "Full"
+    },
     "builtin": {
-      "greeting": { "name": "Greeting", "description": "Date, quick actions and workspace stats" },
-      "tasks": { "name": "My tasks", "description": "Overdue, today and upcoming, across every table" },
-      "meetings": { "name": "Today's meetings", "description": "What is on today, with join links" },
-      "visited": { "name": "Recently visited", "description": "Pages you opened lately" },
-      "activity": { "name": "Activity", "description": "What others edited lately" },
-      "capture": { "name": "Quick note", "description": "Jot a thought into a new page" },
-      "teamspaces": { "name": "Teamspaces", "description": "Your teamspaces with status and progress" },
-      "recent": { "name": "Recently edited", "description": "Pages and tables edited lately" },
-      "members": { "name": "Members", "description": "People, to drag onto a teamspace" },
-      "favorites": { "name": "Favorites", "description": "Pages you starred" },
-      "mypages": { "name": "My pages", "description": "Your private pages" },
-      "inbox": { "name": "Inbox", "description": "Unread count and the latest five" },
-      "shared": { "name": "Shared with me", "description": "Pages others shared with you" },
-      "templates": { "name": "Templates", "description": "Start a page from a template" }
+      "greeting": {
+        "name": "Greeting",
+        "description": "Date, quick actions and workspace stats"
+      },
+      "tasks": {
+        "name": "My tasks",
+        "description": "Overdue, today and upcoming, across every table"
+      },
+      "meetings": {
+        "name": "Today's meetings",
+        "description": "What is on today, with join links"
+      },
+      "visited": {
+        "name": "Recently visited",
+        "description": "Pages you opened lately"
+      },
+      "activity": {
+        "name": "Activity",
+        "description": "What others edited lately"
+      },
+      "capture": {
+        "name": "Quick note",
+        "description": "Jot a thought into a new page"
+      },
+      "teamspaces": {
+        "name": "Teamspaces",
+        "description": "Your teamspaces with status and progress"
+      },
+      "recent": {
+        "name": "Recently edited",
+        "description": "Pages and tables edited lately"
+      },
+      "members": {
+        "name": "Members",
+        "description": "People, to drag onto a teamspace"
+      },
+      "favorites": {
+        "name": "Favorites",
+        "description": "Pages you starred"
+      },
+      "mypages": {
+        "name": "My pages",
+        "description": "Your private pages"
+      },
+      "inbox": {
+        "name": "Inbox",
+        "description": "Unread count and the latest five"
+      },
+      "shared": {
+        "name": "Shared with me",
+        "description": "Pages others shared with you"
+      },
+      "templates": {
+        "name": "Templates",
+        "description": "Start a page from a template"
+      }
     },
     "tasks": {
       "empty": "Nothing open is assigned to you. Tasks show here when a table has a Person and a Status column and you are the Person.",
-      "group": { "overdue": "Overdue", "today": "Due today", "upcoming": "Upcoming", "undated": "No date" },
-      "day": { "today": "Today", "tomorrow": "Tomorrow", "yesterday": "Yesterday" },
+      "group": {
+        "overdue": "Overdue",
+        "today": "Due today",
+        "upcoming": "Upcoming",
+        "undated": "No date"
+      },
+      "day": {
+        "today": "Today",
+        "tomorrow": "Tomorrow",
+        "yesterday": "Yesterday"
+      },
       "more": "{count} more",
       "count": "Show {count} tasks",
       "undated": "Include tasks with no due date"
@@ -100,12 +156,41 @@
       "actions": "Show quick actions"
     },
     "options": {
-      "view": { "list": "List", "compact": "Compact", "cards": "Cards" },
-      "meta": { "status": "Status", "progress": "Progress", "members": "Members", "pages": "Pages", "lastEdited": "Last edited", "description": "Description" },
-      "tsSort": { "manual": "Manual (sidebar order)", "name": "Name", "lastEdited": "Last edited", "progress": "Progress" },
-      "status": { "planning": "Planning", "active": "Active", "on_hold": "On hold", "done": "Done" },
-      "memberSort": { "name": "Name", "role": "Role", "title": "Job title" },
-      "kind": { "all": "All", "pages": "Pages", "tables": "Tables" }
+      "view": {
+        "list": "List",
+        "compact": "Compact",
+        "cards": "Cards"
+      },
+      "meta": {
+        "status": "Status",
+        "progress": "Progress",
+        "members": "Members",
+        "pages": "Pages",
+        "lastEdited": "Last edited",
+        "description": "Description"
+      },
+      "tsSort": {
+        "manual": "Manual (sidebar order)",
+        "name": "Name",
+        "lastEdited": "Last edited",
+        "progress": "Progress"
+      },
+      "status": {
+        "planning": "Planning",
+        "active": "Active",
+        "on_hold": "On hold",
+        "done": "Done"
+      },
+      "memberSort": {
+        "name": "Name",
+        "role": "Role",
+        "title": "Job title"
+      },
+      "kind": {
+        "all": "All",
+        "pages": "Pages",
+        "tables": "Tables"
+      }
     },
     "teamspacesWidget": {
       "archived": "Archived",
@@ -168,7 +253,15 @@
     "untitled": "Untitled",
     "title": "Title",
     "empty": "Empty page",
-    "views": { "table": "Table", "board": "Board", "list": "List", "gallery": "Gallery", "calendar": "Calendar", "timeline": "Timeline", "workload": "Workload" },
+    "views": {
+      "table": "Table",
+      "board": "Board",
+      "list": "List",
+      "gallery": "Gallery",
+      "calendar": "Calendar",
+      "timeline": "Timeline",
+      "workload": "Workload"
+    },
     "form": "Form",
     "dashboard": "Dashboard",
     "importSpreadsheet": "Import CSV or Excel",
@@ -199,8 +292,17 @@
     "reckonProject": "Reckon project <b>Optional</b>",
     "reckonHint": "Project id or link. When set (and no table is chosen), progress comes live from Reckon.",
     "status": "Status",
-    "statuses": { "planning": "Planning", "active": "Active", "on_hold": "On hold", "done": "Done" },
-    "visibility": { "open": "Open", "closed": "Closed", "private": "Private" },
+    "statuses": {
+      "planning": "Planning",
+      "active": "Active",
+      "on_hold": "On hold",
+      "done": "Done"
+    },
+    "visibility": {
+      "open": "Open",
+      "closed": "Closed",
+      "private": "Private"
+    },
     "progressPercent": "Progress, % <b>{note}</b>",
     "startDate": "Start date <b>Optional</b>",
     "targetDate": "Target date <b>Optional</b>",
@@ -213,7 +315,11 @@
     "access": "Access",
     "defaultAccess": "Default access for members",
     "asSet": "Member role as set",
-    "levels": { "view": "Can view", "comment": "Can comment", "edit": "Can edit" },
+    "levels": {
+      "view": "Can view",
+      "comment": "Can comment",
+      "edit": "Can edit"
+    },
     "resources": "Resources",
     "addLink": "Add link",
     "add": "Add",
@@ -276,7 +382,14 @@
       "noMilestones": "No milestones in Reckon.",
       "noDue": "No due date",
       "of": "{name} progress",
-      "reckonStatus": { "done": "Done", "in_review": "In review", "in_progress": "In progress", "todo": "To do", "backlog": "Backlog", "cancelled": "Cancelled" }
+      "reckonStatus": {
+        "done": "Done",
+        "in_review": "In review",
+        "in_progress": "In progress",
+        "todo": "To do",
+        "backlog": "Backlog",
+        "cancelled": "Cancelled"
+      }
     },
     "page": {
       "notFound": "Not found",
@@ -369,8 +482,23 @@
     "yes": "Yes",
     "no": "No"
   },
-  "inboxPage": { "title": "Inbox" },
-  "searchPage": { "title": "Search" },
-  "proofPage": { "title": "Proofing" },
-  "templatesPage": { "title": "Templates", "saved": "{count} saved" }
+  "inboxPage": {
+    "title": "Inbox"
+  },
+  "searchPage": {
+    "title": "Search"
+  },
+  "proofPage": {
+    "title": "Proofing"
+  },
+  "templatesPage": {
+    "title": "Templates",
+    "saved": "{count} saved"
+  },
+  "emergency": {
+    "bar": "Emergency sign-in",
+    "subject": "Emergency sign-in used",
+    "message": "{name} signed in with the emergency link. That session ends after 2 hours.",
+    "label": "Security"
+  }
 }

@@ -15,6 +15,7 @@ import { clientIp } from "@/lib/forms";
 import { escapeHtml } from "@/lib/html-export";
 import { hashToken, isToken, MAGIC_LINK_MINUTES, newToken, normalizeEmail, WORKSPACE_COOKIE } from "@/lib/auth";
 import { cookieOptions, endSession, memberships, startSession } from "./auth";
+import { emergencyUsed } from "./emergency";
 import { db, schema } from "./db";
 import { asSystem } from "./db/tenant";
 import { acceptInvitationHere } from "./general/invitations";
@@ -47,7 +48,8 @@ export async function signInWithLink(token: string): Promise<AuthReply> {
   const [row] = await asSystem(() => db.delete(loginTokens).where(and(eq(loginTokens.id, hashToken(token)), gt(loginTokens.expiresAt, new Date()))).returning());
   if (!row) return { ok: false, error: "This sign-in link has expired or was already used. Ask for a new one." };
   if (!(await memberships(row.email)).length) return { ok: false, error: NO_WORKSPACE };
-  await startSession(row.email);
+  await startSession(row.email, row.emergency);
+  if (row.emergency) await emergencyUsed(row.email).catch((e) => console.error("[emergency] alert", (e as Error).name));
   redirect("/");
 }
 

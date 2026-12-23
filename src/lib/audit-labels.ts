@@ -115,6 +115,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "setup.completed": "Finished server setup",
   "setup.token_reset": "Made a new setup token",
   "auth.emergency_link": "Made an emergency sign-in link",
+  "emergency_login.used": "Signed in with the emergency link",
   "invitation.created": "Invited someone",
   "invitation.accepted": "Accepted an invitation",
   "invitation.updated": "Changed an invitation",

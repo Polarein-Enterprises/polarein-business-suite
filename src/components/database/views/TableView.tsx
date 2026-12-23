@@ -51,7 +51,7 @@ import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
 import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
-import { carryRename, isOptimisticId, PropGlyph, PropNameField, takeCarry, takePendingRename } from "../PropLabel";
+import { carryRename, isOptimisticId, PropGlyph, PropNameField, takeCarry, takePendingRename, useFreshImpact } from "../PropLabel";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
@@ -62,6 +62,8 @@ import { TitleSettings } from "../TitleSettings";
 import { CellCommandsContext, SubtableExpand, type CellCommands } from "../SubtableCell";
 import { fitWidth, MAX_COL, MIN_COL, startColumnResize } from "./useColumnResize";
 import { groupLabel } from "./labels";
+import { NestRow, OutsideParent, SubItemGrip, useNesting } from "./SubItems";
+import { orderSubItems } from "@/lib/views/sub-items";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
 /** What a column change that affects other things is called; a message key under `table`. */
@@ -74,48 +76,6 @@ type Coord = { r: number; c: number };
 const GUTTER = 28;
 const GUTTER_STYLE: React.CSSProperties = { position: "sticky", left: 0, zIndex: 1, background: "var(--row-bg, var(--canvas))", width: GUTTER };
 
-/** Nests rows under their parent row when a table has a Parent item self-relation and subItems != "flat". */
-function orderSubItems(rows: TableRow[], parentPropId: string | undefined, mode: ViewSpec["subItems"], collapsed: Set<string>): { row: TableRow; depth: number; hasChildren: boolean }[] {
-  if (!parentPropId || mode === "flat") return rows.map((row) => ({ row, depth: 0, hasChildren: false }));
-  const rowIds = new Set(rows.map((r) => r.id));
-  const parentOf = new Map<string, string>();
-  const childrenOf = new Map<string, TableRow[]>();
-  for (const r of rows) {
-    const raw = r.props[parentPropId];
-    const pid = Array.isArray(raw) && raw[0] ? (typeof raw[0] === "string" ? raw[0] : (raw[0] as { id?: string }).id) : null;
-    if (pid && pid !== r.id && rowIds.has(pid)) {
-      parentOf.set(r.id, pid);
-      childrenOf.set(pid, [...(childrenOf.get(pid) ?? []), r]);
-    }
-  }
-  const roots = rows.filter((r) => !parentOf.has(r.id));
-  // H4: rows in a parent cycle never hang off a root; the first of each stands in as one, so none disappear.
-  const reach = new Set<string>();
-  const mark = (id: string) => {
-    if (reach.has(id)) return;
-    reach.add(id);
-    for (const k of childrenOf.get(id) ?? []) mark(k.id);
-  };
-  for (const r of roots) mark(r.id);
-  for (const r of rows)
-    if (!reach.has(r.id)) {
-      roots.push(r);
-      mark(r.id);
-    }
-  if (mode === "top") return roots.map((row) => ({ row, depth: 0, hasChildren: (childrenOf.get(row.id)?.length ?? 0) > 0 }));
-  const out: { row: TableRow; depth: number; hasChildren: boolean }[] = [];
-  const seen = new Set<string>();
-  const walk = (r: TableRow, depth: number) => {
-    if (seen.has(r.id)) return;
-    seen.add(r.id);
-    const kids = childrenOf.get(r.id) ?? [];
-    out.push({ row: r, depth, hasChildren: kids.length > 0 });
-    if (!collapsed.has(r.id)) for (const k of kids) walk(k, Math.min(depth + 1, 6));
-  };
-  for (const r of roots) walk(r, 0);
-  return out;
-}
-
 /** Present mode: a cell's inputs and buttons must not take focus (Tab); only its links work. */
 function blurEditable(e: React.FocusEvent) {
   const t = e.target as HTMLElement;
@@ -125,7 +85,7 @@ function blurEditable(e: React.FocusEvent) {
 type LinkItems = Parameters<NonNullable<React.ComponentProps<typeof Cell>["onLinks"]>>[0];
 /** The latest render's handlers and row renderer. Memoised rows keep stable closures and call through this, so they never act on stale state. */
 type Latest = {
-  renderRow: (r: TableRow, i: number, depth: number, hasChildren: boolean) => ReactNode;
+  renderRow: (r: TableRow, i: number, depth: number, hasChildren: boolean, outside?: string) => ReactNode;
   pick: (id: string, how: "only" | "toggle" | "range") => void;
   change: (r: TableRow, p: Prop, cIdx: number, v: unknown) => unknown;
   links: (r: TableRow, p: Prop, cIdx: number, items: LinkItems) => Promise<void>;
@@ -136,16 +96,16 @@ type Latest = {
   nav: (e: React.MouseEvent, href: string, r?: TableRow) => void;
   touch: () => void;
 };
-type RowShellProps = { ctx: RefObject<Latest>; r: TableRow; i: number; depth: number; hasChildren: boolean; deps: unknown[] };
+type RowShellProps = { ctx: RefObject<Latest>; r: TableRow; i: number; depth: number; hasChildren: boolean; outside?: string; deps: unknown[] };
 /**
  * One table row. It re-renders only when its row, its position or one of `deps` (selection state of this row, columns, spec...) changes,
  * so a header click or a selection move touches a handful of rows, not all of them.
  */
 const RowShell = memo(
-  function RowShell({ ctx, r, i, depth, hasChildren }: RowShellProps) {
-    return ctx.current!.renderRow(r, i, depth, hasChildren);
+  function RowShell({ ctx, r, i, depth, hasChildren, outside }: RowShellProps) {
+    return ctx.current!.renderRow(r, i, depth, hasChildren, outside);
   },
-  (a, b) => a.r === b.r && a.i === b.i && a.depth === b.depth && a.hasChildren === b.hasChildren && a.deps.length === b.deps.length && a.deps.every((d, k) => Object.is(d, b.deps[k])),
+  (a, b) => a.r === b.r && a.i === b.i && a.depth === b.depth && a.hasChildren === b.hasChildren && a.outside === b.outside && a.deps.length === b.deps.length && a.deps.every((d, k) => Object.is(d, b.deps[k])),
 );
 /** Ungrouped views longer than this render only the rows near the viewport (fixed row height, spacer rows for the rest). */
 const VIRT_MIN = 60;
@@ -196,6 +156,8 @@ export function TableView(view: ViewProps) {
       if (k in o && !db) return Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
       return { ...o, [k]: db ?? "" };
     });
+  // TB-17: drag a row onto a row, "Make sub-item of", "Move out" (SubItems.tsx). Rows are memoised, so the write goes through `live`.
+  const nesting = useNesting(view, parentProp?.id, (text) => say(text));
   const [collapsedSubs, setCollapsedSubs] = useState<Set<string>>(() => new Set());
   const toggleSub = (id: string) => setCollapsedSubs((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id)));
 
@@ -212,6 +174,7 @@ export function TableView(view: ViewProps) {
     if (!stub) stubFns.current.set(key, (stub = (...a) => liveFns.current.get(key)!(...a)));
     return stub as F;
   };
+  const nest = nesting && { ...nesting, setParent: live("nest", nesting.setParent) };
   const setOptions = (propId: string) => (options: PropOption[]) => act(mapProp(propId, (p) => ({ ...p, options })), () => updateProp(propId, { options }));
   const calcFor = (propId: string) => (fn: ViewSpec["calcs"][string] | null) => {
     const calcs = { ...spec.calcs };
@@ -415,7 +378,7 @@ export function TableView(view: ViewProps) {
       if (!rel.has(c.propId)) continue;
       const items = normalizeLinks(c.value);
       void act(mapRow(c.rowId, (x) => ({ ...x, props: { ...x.props, [c.propId]: items } })), async () => {
-        const res = await setRelationLinks(c.rowId, c.propId, items.map((i) => i.id));
+        const res = await setRelationLinks(c.rowId, c.propId, items.map((i) => i.id), true);
         if (res.ok) for (const id of new Set([databaseId, rel.get(c.propId)])) if (id) tableChanged(id);
         return res;
       });
@@ -664,12 +627,15 @@ export function TableView(view: ViewProps) {
     );
   };
 
-  const renderRow = (r: TableRow, i: number, depth: number, hasChildren: boolean) => {
+  const renderRow = (r: TableRow, i: number, depth: number, hasChildren: boolean, outside?: string) => {
       const rIdx = rowIdx.get(r.id) ?? i;
       const rc = rowColor(r);
       return (
         <Fragment key={r.id}>
-        <tr
+        <NestRow
+          as="tr"
+          nest={nest}
+          row={r}
           data-row={rIdx}
           style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}` } : {}) } as React.CSSProperties}
           className={cx(
@@ -757,6 +723,7 @@ export function TableView(view: ViewProps) {
                     )}
                     {isOpenCol ? (
                       <>
+                    {outside ? <OutsideParent title={outside} /> : null}
                     {meetingOrigins[r.id] ? (
                       <a href={`/meetings/${meetingOrigins[r.id]}`} onClick={(e) => e.stopPropagation()} title={t("table.fromMeeting")} aria-label={t("table.fromMeeting")} className="mr-1 grid size-5 shrink-0 place-items-center rounded-xs text-ink-3 hover:bg-hover hover:text-ink">
                         <IconMeetings size={13} />
@@ -775,6 +742,7 @@ export function TableView(view: ViewProps) {
                     {/* Hover actions overlay the cell (they used to sit in the flex row, invisible but reserving ~140px of the title).
                         On a phone there is no hover, so they would cover the title for good: there they sit on their own line, 44px each. */}
                     <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center group-hover:pointer-events-auto focus-within:pointer-events-auto max-sm:static max-sm:ml-auto max-sm:shrink-0 pointer-coarse:pointer-events-auto">
+                    {nest ? <SubItemGrip nest={nest} row={r} className="mr-1 bg-surface-raised opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100 max-sm:bg-transparent" /> : null}
                     {parentProp && !ro ? (
                       <button
                         type="button"
@@ -817,7 +785,7 @@ export function TableView(view: ViewProps) {
             );
           })}
           <td />
-        </tr>
+        </NestRow>
         {cols.filter((p) => p.type === "subtable" && `${r.id}:${p.id}` in subOpen).map((p) => {
           const db = (r.computed?.[p.id] as { db?: string } | undefined)?.db ?? subOpen[`${r.id}:${p.id}`];
           return (
@@ -835,13 +803,13 @@ export function TableView(view: ViewProps) {
   const renderRows = (rs: TableRow[], windowed = false) => {
     const items = orderSubItems(rs, parentProp?.id, spec.subItems, collapsedSubs);
     const anyPicked = rowSel.selected.length > 0;
-    const shell = ({ row: r, depth, hasChildren }: (typeof items)[number], i: number) => {
+    const shell = ({ row: r, depth, hasChildren, outside }: (typeof items)[number], i: number) => {
       const rIdx = rowIdx.get(r.id) ?? i;
       const selRange = sel && rIdx >= sel.r0 && rIdx <= sel.r1 ? `${sel.c0}:${sel.c1}` : "";
       const subSig = cols.filter((p) => p.type === "subtable" && `${r.id}:${p.id}` in subOpen).map((p) => `${p.id}=${subOpen[`${r.id}:${p.id}`]}`).join();
       const ccs = compiledRules.length ? cols.map((p) => cellColor(r, p.id) ?? "").join() : "";
       const deps = [cols, spec, state.props, people, ro, present, colDrag, openColId, parentProp?.id, databaseId, virt, rIdx, rowSel.has(r.id), anyPicked, selRange, focus && focus.r === rIdx ? focus.c : -1, collapsedSubs.has(r.id), subSig, rowColor(r), ccs, commentCounts[r.id] ?? 0];
-      return <RowShell key={r.id} ctx={L} r={r} i={i} depth={depth} hasChildren={hasChildren} deps={deps} />;
+      return <RowShell key={r.id} ctx={L} r={r} i={i} depth={depth} hasChildren={hasChildren} outside={outside} deps={deps} />;
     };
     if (!windowed) return items.map(shell);
     const h = rh || 36;
@@ -1097,14 +1065,14 @@ export function TableView(view: ViewProps) {
       const many = bulkRows(r.id, cIdx);
       recordSet(many ?? [r], p.id, v);
       if (many) return void applyToRows(t, act, databaseId, many, p, v);
-      return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v).then(named(p.name)));
+      return act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: v } })), () => setCell(r.id, p.id, v, true).then(named(p.name)));
     },
     links: async (r, p, cIdx, items) => {
       const many = bulkRows(r.id, cIdx);
       recordSet(many ?? [r], p.id, items);
       if (many) return void (await applyToRows(t, act, databaseId, many, p, items));
       await act(mapRow(r.id, (x) => ({ ...x, props: { ...x.props, [p.id]: items } })), async () => {
-        const res = named(p.name)(await setRelationLinks(r.id, p.id, items.map((i) => i.id)));
+        const res = named(p.name)(await setRelationLinks(r.id, p.id, items.map((i) => i.id), true));
         if (res.ok) for (const id of new Set([databaseId, p.config?.relation?.databaseId])) if (id) tableChanged(id);
         return res;
       });
@@ -1116,7 +1084,7 @@ export function TableView(view: ViewProps) {
       if (!e.shiftKey && sel && sel.r1 > sel.r0 && sel.c0 === cIdx && sel.c1 === cIdx && inSel(rIdx, cIdx)) return;
       selectAt(rIdx, cIdx, e.shiftKey);
     },
-    commitTitle: (r, title) => (record(snapshot(rowById, [], [{ rowId: r.id }]), { cells: [], titles: [{ rowId: r.id, title }] }), act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }).then(named(titleProp?.name ?? t("table.name"))))),
+    commitTitle: (r, title) => (record(snapshot(rowById, [], [{ rowId: r.id }]), { cells: [], titles: [{ rowId: r.id, title }] }), act(mapRow(r.id, (x) => ({ ...x, title })), () => updatePageMeta(r.id, { title }, true).then(named(titleProp?.name ?? t("table.name"))))),
     addSubItem,
     // Plain anchors (no next/link per row): the row's open mode decides, modified clicks keep the browser's behaviour, the rest navigates client-side.
     nav: (e, href, r) => {
@@ -1199,7 +1167,7 @@ export function TableView(view: ViewProps) {
                           act(
                             (s) => {
                               const rows = s.data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((x) => x.rows)]);
-                              const out = convertColumn(p as never, type as never, rows.map((r) => r.props[p.id] ?? null));
+                              const out = convertColumn(p as never, type as never, rows.map((r) => r.props[p.id] ?? r.computed?.[p.id] ?? null));
                               const next = new Map(rows.map((r, i) => [r.id, out.values[i]]));
                               const fix = (r: TableRow) => (next.has(r.id) ? { ...r, props: { ...r.props, [p.id]: next.get(r.id) } } : r);
                               return {
@@ -1207,10 +1175,10 @@ export function TableView(view: ViewProps) {
                                 data: { ...s.data, groups: s.data.groups.map((g) => ({ ...g, rows: g.rows.map(fix), sub: g.sub?.map((x) => ({ ...x, rows: x.rows.map(fix) })) })) },
                               };
                             },
-                            () => changePropType(p.id, type as never, confirmed === true),
+                            () => changePropType(p.id, type as never, confirmed),
                           )
                         }
-                        onDelete={(confirmed) => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id, confirmed === true))}
+                        onDelete={(confirmed) => act((s) => ({ ...s, props: s.props.filter((x) => x.id !== p.id) }), () => deleteProp(p.id, confirmed))}
                         primary={p.id === primary?.id}
                         titleCandidates={state.props.filter((x) => x.id !== primary?.id && canBeTitle(x.type))}
                         onSetTitle={setTitleCol}
@@ -1423,8 +1391,8 @@ function ColumnMenu({
   schemaLocked: boolean;
   onRename: (name: string) => void;
   onIcon: (icon: string | null) => void;
-  onType: (t: PropType, confirmed?: boolean) => void;
-  onDelete: (confirmed?: boolean) => void;
+  onType: (t: PropType, confirmed?: string) => void;
+  onDelete: (confirmed?: string) => void;
   onSort: (dir: "asc" | "desc") => void;
   onWrap?: () => void;
   onHide?: () => void;
@@ -1437,13 +1405,15 @@ function ColumnMenu({
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(false);
   const [pickTitle, setPickTitle] = useState(false);
-  const [impactPrompt, setImpactPrompt] = useState<{ action: ImpactAction; description: string; impact: PropImpact; run: () => void } | null>(null);
-  const withImpactCheck = (kind: ImpactAction, description: string, fn: (confirmed?: boolean) => void, action?: "rename") => {
-    void inspectPropImpact(prop.id, action)
+  const [shownImpact, setImpactPrompt] = useState<{ action: ImpactAction; description: string; impact: PropImpact; run: (token?: string) => void; to?: PropType; changed?: boolean } | null>(null);
+  const { prompt: impactPrompt, confirm: confirmImpact } = useFreshImpact(shownImpact, () => setImpactPrompt(null));
+  const withImpactCheck = (kind: ImpactAction, description: string, fn: (confirmed?: string) => void, action?: "rename", to?: PropType) => {
+    void inspectPropImpact(prop.id, action, to)
       .then((r) => {
         if (!r.ok) return say(r.error);
-        if (r.data.total > 0) setImpactPrompt({ action: kind, description, impact: r.data, run: () => fn(true) });
-        else fn();
+        const impact = action ? { ...r.data, token: undefined } : r.data;
+        if (impact.total > 0 || impact.lost) setImpactPrompt({ action: kind, description, impact, to, run: fn });
+        else fn(impact.token);
       })
       .catch(() => say(t("table.checkFailed")));
   };
@@ -1453,7 +1423,7 @@ function ColumnMenu({
         if (!r.ok) return say(r.error);
         if (r.data.total > 0) {
           setOpen(false);
-          setImpactPrompt({ action: "deleteColumn", description: t("table.deleteAffects", { name: prop.name }), impact: r.data, run: () => onDelete(true) });
+          setImpactPrompt({ action: "deleteColumn", description: t("table.deleteAffects", { name: prop.name }), impact: r.data, run: onDelete });
         } else {
           setConfirm(true);
         }
@@ -1549,7 +1519,7 @@ function ColumnMenu({
                     current={prop.type}
                     onPick={(type) => {
                       if (type !== prop.type) {
-                        withImpactCheck("changeColumnType", t("table.typeAffects", { name: prop.name, type: tType(type) }), (confirmed) => onType(type, confirmed));
+                        withImpactCheck("changeColumnType", t("table.typeAffects", { name: prop.name, type: tType(type) }), (confirmed) => onType(type, confirmed), undefined, type);
                       }
                       setOpen(false);
                     }}
@@ -1648,16 +1618,14 @@ function ColumnMenu({
               ))}
               <ApiTokenNotice impact={impactPrompt.impact} />
             </ul>
+            {impactPrompt.changed ? <p role="alert" className="text-sm text-danger-ink">{t("table.changedMeanwhile")}</p> : null}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setImpactPrompt(null)}>
                 {t("cancel")}
               </Button>
               <Button
                 variant={impactPrompt.action === "deleteColumn" ? "danger" : "primary"}
-                onClick={() => {
-                  impactPrompt.run();
-                  setImpactPrompt(null);
-                }}
+                onClick={() => void confirmImpact()}
               >
                 {t(`table.${impactPrompt.action}`)}
               </Button>

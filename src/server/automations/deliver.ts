@@ -13,6 +13,7 @@ import { db, schema } from "../db";
 import { audienceOf, hiddenForAudience } from "../hidden-props";
 import type { PinnedDeps } from "../net/pinned-request";
 import { notify } from "../notify";
+import { groupKeys } from "../../lib/notify/folding";
 import type { AlertSubject, Recipient } from "./recipients";
 import { currentRow } from "./recipients";
 import { loadTable, type Snapshot, type Table } from "./judge";
@@ -53,14 +54,17 @@ async function words(table: Table, row: Snapshot, shown: Set<string>, template: 
   const { props, timeZone } = table;
   const ctx = { people, timeZone, now: new Date() };
   const titleProp = props.find((p) => p.config?.title || p.type === "title");
-  const title = titleProp && !shown.has(titleProp.id) ? "" : titleFor(row, props, (id) => shown.has(id), ctx);
-  if (!template) return { title, text: null };
+  // What the two are made from, kept with the alert: a column hidden later takes its text along (alert-access.ts).
+  const titleCols: string[] = [];
+  const title = titleProp && !shown.has(titleProp.id) ? "" : titleFor(row, props, (id) => (shown.has(id) && !titleCols.includes(id) && titleCols.push(id), shown.has(id)), ctx);
+  const cols: string[] = [];
+  if (!template) return { title, text: null, cols, titleCols };
   const fields: Record<string, string> = {};
   for (const name of templateFields(template)) {
     const p = props.find((x) => x.name === name);
-    if (p && shown.has(p.id)) fields[name] = await cellText(p, row, ctx, readerId);
+    if (p && shown.has(p.id)) (fields[name] = await cellText(p, row, ctx, readerId)), cols.push(p.id);
   }
-  return { title, text: renderTemplate(template, { rowTitle: title, fields }).trim() || null };
+  return { title, text: renderTemplate(template, { rowTitle: title, fields }).trim() || null, cols, titleCols };
 }
 
 async function cellText(p: Prop, row: Snapshot, ctx: { people: Map<string, { name: string }>; timeZone: string }, readerId: string | null): Promise<string> {
@@ -149,7 +153,7 @@ export async function deliverAlert(message: AlertMessage, recipients: Recipient[
       shown = new Set(table.props.filter((p) => !hidden.has(p.id)).map((p) => p.id));
     }
     const t = translator(resolveUserLocale(person.settings, ws?.settings).language, "events");
-    const w = many ? { title: t("rows", { count: rows.length }), text: null } : await words(table, rows[0], shown, template, r.userId, people);
+    const w = many ? { title: t("rows", { count: rows.length }), text: null, cols: [], titleCols: [] } : await words(table, rows[0], shown, template, r.userId, people);
     // A client never opens a table or a row, so their item has no page.
     const target = many ? table.id : rows[0].id;
     const pageId = r.isClient ? null : !many || (await accessNow(db.$client, r.userId, table.id)).level !== null ? target : null;
@@ -170,7 +174,10 @@ export async function deliverAlert(message: AlertMessage, recipients: Recipient[
       if (item || fallback || channelFailed) {
         const done = await notify(db.$client, {
           workspaceId, userId: r.userId, event: "alert.fired", sourceId: `alert:${message.key}`, actorLabel: name, pageId, title: w.title,
-          detail: w.text ? { message: w.text } : null, channels: only, params: message.ruleId ? { rule_id: message.ruleId } : {},
+          detail: w.text ? { message: w.text } : null, channels: only,
+          params: { table_id: table.id, ...(message.ruleId ? { rule_id: message.ruleId } : {}), ...(w.cols.length ? { cols: w.cols.join(",") } : {}), ...(w.titleCols.length ? { title_cols: w.titleCols.join(",") } : {}), ...(many ? { rows: rows.length } : {}) },
+          // Parts of one bulk change (a later tick's) join the unread item and add their rows to it.
+          ...(many && message.ruleId ? { groupKey: groupKeys.alert(message.ruleId), foldRows: (count: number) => t("rows", { count }) } : {}),
         });
         if (done.ok || done.skipped === "duplicate") got = true;
       }

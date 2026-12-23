@@ -9,6 +9,8 @@
 // WHISPER_SERVER_URL, WHISPER_THREADS (4), WHISPER_AUDIO_CTX (640 = windows up to ~12 s; 1500 = full 30 s, slower).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import path from 'node:path';
 import { sttSettings } from './settings';
 import { SttError, isDevanagari, normLang, type Language, type SttSegment } from './types';
@@ -164,6 +166,25 @@ export function requestFields(language: Language, vocabulary: string[] = [], env
   return fields;
 }
 
+/**
+ * A form POST with no limit of its own, only the caller's signal. fetch can't be used for a decode: it gives up when
+ * the answer hasn't started after 300 s, and ten minutes of audio takes longer than that on a slow or busy server.
+ */
+async function postForm(url: string, form: FormData, signal: AbortSignal): Promise<{ status: number; text: string }> {
+  const packed = new Response(form);
+  const body = Buffer.from(await packed.arrayBuffer());
+  return new Promise((resolve, reject) => {
+    const req = (url.startsWith('https:') ? httpsRequest : httpRequest)(url, { method: 'POST', headers: { 'content-type': packed.headers.get('content-type')!, 'content-length': body.length }, signal }, (res) => {
+      const parts: Buffer[] = [];
+      res.on('data', (d) => parts.push(d));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString() }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 /** One 16 kHz mono WAV through the loaded model. Retries once if the server went away. */
 export async function serverTranscribe(wav: Buffer, language: Language, offsetMs = 0, vocabulary: string[] = [], signal?: AbortSignal): Promise<SttSegment[]> {
   used(1);
@@ -181,9 +202,9 @@ async function send(wav: Buffer, language: Language, offsetMs: number, vocabular
       const form = new FormData();
       form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'a.wav');
       for (const [k, v] of Object.entries(requestFields(language, vocabulary))) form.set(k, v);
-      const res = await fetch(`${serverUrl()}/inference`, { method: 'POST', body: form, signal: AbortSignal.any([AbortSignal.timeout(300_000 + Math.round(wav.length / 4)), ...(signal ? [signal] : [])]) }); // 5 min + 8 times the audio's length
-      if (!res.ok) throw new SttError('whisper_failed', `whisper-server answered ${res.status}`, res.status >= 500);
-      return parseServerJson(await res.json(), offsetMs);
+      const res = await postForm(`${serverUrl()}/inference`, form, AbortSignal.any([AbortSignal.timeout(300_000 + Math.round(wav.length / 4)), ...(signal ? [signal] : [])])); // 5 min + 8 times the audio's length
+      if (res.status < 200 || res.status > 299) throw new SttError('whisper_failed', `whisper-server answered ${res.status}`, res.status >= 500);
+      return parseServerJson(JSON.parse(res.text), offsetMs);
     } catch (e) {
       if (signal?.aborted) {
         // Our own server would go on working on a request nobody waits for: end it (the next call starts it again).

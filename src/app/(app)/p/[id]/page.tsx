@@ -1,6 +1,6 @@
-import { newFromMeetingsToday, rowOrigin, rowOrigins } from "@/server/meetings/tasks";
+import { rowOrigin } from "@/server/meetings/tasks";
 import Link from "next/link";
-import { tableUpdating } from "@/server/table-work";
+import { tableViewData } from "@/server/table-view-data";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/server/db";
@@ -12,9 +12,7 @@ import { DashboardPageView, DatabaseView } from "@/components/page/LazyViews";
 import { RowProps } from "@/components/database/RowProps";
 import { RepeatMenu } from "@/components/database/RepeatMenu";
 import { maskDeniedWidgets, parseDashboardWidgets, widgetSource, type DashboardWidget } from "@/lib/dashboards";
-import { getVisibleProps, getRowContext, rowCommentCounts, workspacePeople } from "@/server/databases";
-import { listViews, runView } from "@/server/views";
-import type { Prop } from "@/lib/props/types";
+import { getRowContext } from "@/server/databases";
 import { AppError, getPage, pageAccess } from "@/server/pages";
 import { recordViewFor } from "@/server/analytics";
 import { atLeast } from "@/lib/access";
@@ -83,24 +81,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     );
   }
   if (page.kind === "database" && !page.deletedAt) {
-    // Saved views (src/server/views.ts): ?v= picks the tab, ?q= searches, ?more=<n>:<group> is "Load more".
-    const sp = await searchParams;
-    const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
-    const [props, people] = await Promise.all([getVisibleProps(user, page.id) as Promise<Prop[]>, workspacePeople(user)]);
-    const views = await listViews(user, page.id, props);
-    const active = views.find((v) => v.id === one(sp.v)) ?? views[0];
-    const search = one(sp.q).slice(0, 200);
-    const shown = Object.fromEntries(
-      [sp.more ?? []].flat().flatMap((m) => {
-        const i = m.indexOf(":");
-        const n = Number(m.slice(0, i));
-        return i > 0 && Number.isInteger(n) && n > 0 ? [[m.slice(i + 1), Math.min(n, 10_000)]] : [];
-      }),
-    );
-    const day = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "");
-    const dateWindow = day(one(sp.from)) && day(one(sp.to)) ? { start: one(sp.from), end: one(sp.to) } : undefined; // calendar days (M4)
-    const data = await runView(user, page.id, active.spec, { search, shown, window: dateWindow }, { props, people });
-    const rowIds = data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((s) => s.rows)]).map((r) => r.id);
+    // Saved views (src/server/views.ts): the query string picks the tab, the search and the rows loaded.
+    const v = await tableViewData(user, page.id, await searchParams);
+    const { props, people, views, activeId, data, search } = v;
     return (
       <DatabaseView
         key={page.id}
@@ -111,9 +94,10 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         props={props}
         people={people}
         views={views}
-        activeId={active.id}
+        activeId={activeId}
         data={data}
-        updating={await tableUpdating(page.id)}
+        updating={v.updating}
+        sidebarRows={v.sidebarRows}
         search={search}
         note={typeof page.props?.note === "string" ? page.props.note : null}
         level={level}
@@ -122,10 +106,11 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         dbLocked={Boolean(page.pageOptions?.dbLocked)}
         showDescription={page.pageOptions?.showDescription !== false}
         fullWidth={page.pageOptions?.width === "full" || (page.pageOptions as { fullWidth?: boolean } | null)?.fullWidth === true}
-        commentCounts={await rowCommentCounts(rowIds)}
+        commentCounts={v.commentCounts}
         exportOff={exportOff || copyOff}
-        meetingOrigins={await rowOrigins(rowIds)}
-        meetingStrip={await newFromMeetingsToday(user.workspaceId, page.id)}
+        alerts={!isClient(user)}
+        meetingOrigins={v.meetingOrigins}
+        meetingStrip={v.meetingStrip}
       />
     );
   }

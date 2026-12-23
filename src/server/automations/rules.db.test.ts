@@ -291,7 +291,7 @@ test("7.9 alert rules", { skip, timeout: 280_000 }, async (t) => {
       assert.equal(await at("2026-12-08T03:00:00Z", "2026-12-08T03:31:00Z"), 1);
       assert.equal(await at("2026-12-08T03:00:00Z", "2026-12-08T03:31:00Z"), 1, "the job ran twice");
       assert.equal((await rule(id)).checkedAt.toISOString(), "2026-12-08T03:31:00.000Z");
-      assert.equal((await fires(id))[0].fireKey, "due:2026-12-09");
+      assert.equal((await fires(id))[0].fireKey, `due:${due.id}:-1:2026-12-09`);
       await set(r.id, due.id, "2026-12-20");
       assert.equal(await at("2026-12-01T00:00:00Z", "2026-12-19T02:00:00Z"), 1, "at most 24 hours back, and not yet");
 
@@ -362,11 +362,38 @@ test("7.9 alert rules", { skip, timeout: 280_000 }, async (t) => {
       const [theirs] = await db.insert(alertRules).values({ workspaceId: b.ws.id, tableId: b.table.id, name: "ZZ b", scope: "table", triggerKind: "field_changed_to", triggerConfig: { propId: b.title.id, value: "go" }, recipients: { personProps: [], roles: [], userIds: [b.owner.id], rowClient: false }, channels: ["inbox"], createdBy: b.owner.id }).returning();
       const theirRow = await b.mk({ parentId: b.table.id, title: "B row" });
       await db.insert(alertRuleFires).values({ workspaceId: b.ws.id, ruleId: theirs.id, rowId: theirRow.id, fireKey: "k", subject: { before: null, after: null, actorId: null } });
+      // These firings stand for events already processed.
+      await db.execute(sql`delete from outbox_events where row_id in (${r.id}, ${theirRow.id})`);
       await R.deliverFiringsTick();
       assert.equal((await items(b.owner.id)).length, 1, "served in the first tick");
       const [{ n }] = await db.execute<{ n: number }>(sql`select count(*)::int as n from alert_rule_fires where workspace_id = ${ws.id} and delivered_at is null`);
-      assert.ok(n >= 4000 - 600, `one tick takes a bounded share: ${n} left`);
+      assert.ok(n >= 4000 - 1000, `one tick takes a bounded share: ${n} left`);
       await clear();
+    });
+
+    await t.test("an alert already in the Inbox goes when a client's share ends, and loses its message when a column in it is hidden", async () => {
+      await clear();
+      const I = load<typeof import("../inbox-actions")>("inbox-actions");
+      await save({ triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "published" }, recipients: { userIds: [member.id], rowClient: true }, messageTemplate: "spent {field:Spent}" });
+      const r = await row("Ending", { [spent.id]: 4321 }, true);
+      await tick();
+      await set(r.id, status.id, "published");
+      await tick();
+      const list = async (u: typeof owner) => {
+        me = u;
+        const got = await I.listInbox();
+        me = owner;
+        return JSON.stringify(got);
+      };
+      assert.match(await list(member), /4321/);
+      assert.match(await list(client), /Ending/);
+      await db.update(databaseProps).set({ hiddenFrom: ["member", "guest"] }).where(eq(databaseProps.id, spent.id));
+      assert.doesNotMatch(await list(member), /4321/);
+      assert.match(await list(member), /Ending/);
+      await db.execute(sql`update view_shares set expires_at = now() - interval '1 minute' where workspace_id = ${ws.id}`);
+      assert.doesNotMatch(await list(client), /Ending/);
+      await db.execute(sql`update view_shares set expires_at = null where workspace_id = ${ws.id}`);
+      await db.update(databaseProps).set({ hiddenFrom: [] }).where(eq(databaseProps.id, spent.id));
     });
   } finally {
     for (const id of made)

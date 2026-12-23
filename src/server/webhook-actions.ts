@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { resolveAppOrigin } from "@/lib/app-url";
+import { NOT_WRITABLE, WEBHOOK_EVENTS } from "@/lib/automations/connector-fields";
+import { isOwnIncoming } from "@/lib/automations/links";
 import { checkPublicUrl } from "@/lib/net/public-host";
 import { canManageOrg } from "@/lib/org";
 import { writeAudit } from "./audit-write";
@@ -26,12 +28,8 @@ const { webhookEndpoints: E, webhookDeliveries: D, connectorEvents: ev, database
 
 /** Endpoints an organisation may have, both directions together. */
 const LIMIT = 20;
-const EVENTS = ["row.created", "row.updated", "row.deleted", "comment.created"] as const;
-/** Columns a call can't write. */
-const NOT_WRITABLE = ["formula", "rollup", "created_time", "created_by", "edited_time", "edited_by", "unique_id", "button", "subtable", "status_history", "sla"];
-
 const name = z.string().trim().min(1).max(120);
-const outgoing = z.strictObject({ name, url: z.string().trim().min(1).max(2000), tableIds: z.array(z.uuid()).min(1).max(50), events: z.array(z.enum(EVENTS)).min(1).max(EVENTS.length) });
+const outgoing = z.strictObject({ name, url: z.string().trim().min(1).max(2000), tableIds: z.array(z.uuid()).min(1).max(50), events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).max(WEBHOOK_EVENTS.length) });
 const incoming = z.strictObject({
   name,
   tableId: z.uuid(),
@@ -69,6 +67,8 @@ async function requireTables(me: CurrentUser, ids: string[]) {
 function checkUrl(url: string) {
   const c = checkPublicUrl(url);
   if (!c.ok) throw new AppError("VALIDATION", say("error.badUrl"));
+  // Sending to our own incoming address would have the app feed itself.
+  if (isOwnIncoming(url)) throw new AppError("VALIDATION", say("error.ownUrl"));
 }
 async function checkMapping(tableId: string, keyPropId: string | null, fieldMap: Record<string, string>) {
   const targets = Object.values(fieldMap);

@@ -21,19 +21,20 @@ type Table = { id: string; workspaceId: string };
 export type TableWork =
   /** Formula and rollup columns still to be computed. */
   | { kind: "recompute"; columns: string[] }
-  /** A deleted column's leftover values (its history entry is already saved). */
-  | { kind: "strip"; prop: string }
+  /** A deleted column's leftover values (its history entry is already saved). `version` names that entry. */
+  | { kind: "strip"; prop: string; version?: string }
   /** Formula results to replace with the error of a deleted field. */
   | { kind: "stamp"; prop: string; message: string }
   /** A retyped column: each old value and what it becomes. A cell that holds no old value is already right. */
-  | { kind: "retype"; prop: string; to: string; pairs: [unknown, unknown][] };
+  | { kind: "retype"; prop: string; to: string; pairs: [unknown, unknown][]; version?: string };
 
 /** An item as listed on the table page. A retype's pairs are in table_work_values, not here. */
 type Item = (Exclude<TableWork, { kind: "retype" }> | Omit<Extract<TableWork, { kind: "retype" }>, "pairs">) & { id: string; tries?: number; failed?: boolean };
 
 /** How often a piece may fail before its item is set aside for the table's editors to retry. */
 const MAX_TRIES = 5;
-export const STUCK = "An earlier change to this table didn't finish. Open the table and press Retry, then try this again.";
+export const STUCK = "An earlier change to this table didn't finish. Open the table and press Retry, or restore the version saved before that change from Page history.";
+export type Updating = false | { state: "working" } | { state: "stuck"; version: string | null };
 const BUSY = "An earlier change to this table is still being applied. Try again in a moment.";
 
 const inIds = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
@@ -114,10 +115,7 @@ async function failedOnce(table: Table, work: Item): Promise<boolean> {
     item.tries = (item.tries ?? 0) + 1;
     item.failed = item.tries >= MAX_TRIES;
     await tx.execute(sql`update pages set page_options = jsonb_set(page_options, '{pending}', ${JSON.stringify(row.list)}::jsonb) where id = ${table.id}`);
-    if (item.failed) {
-      await forgetItem(tx, table, work);
-      await tableNotify(tx, table.id);
-    }
+    if (item.failed) await tableNotify(tx, table.id); // events keep waiting (automations/events.ts)
     return item.failed;
   });
   if (aside) await tellEditors(table, work.id).catch((e) => console.error("[table-work]", e));
@@ -125,6 +123,7 @@ async function failedOnce(table: Table, work: Item): Promise<boolean> {
 }
 
 async function tellEditors(table: Table, workId: string) {
+  const version = await stuckVersion(table.id);
   const [page] = await db.select({ title: pages.title }).from(pages).where(eq(pages.id, table.id));
   const people = await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, table.workspaceId), eq(users.active, true), sql`${users.role} in ('owner','admin','member')`));
   const sql_ = (db as unknown as { $client: Parameters<typeof accessNow>[0] }).$client;
@@ -140,10 +139,28 @@ async function tellEditors(table: Table, workId: string) {
     .values(
       to.map((p) => {
         const t = translator(locale(p.id).language, "server.tableWork");
-        return { workspaceId: table.workspaceId, userId: p.id, actorId: null, pageId: table.id, kind: "system" as const, sourceId: `tablework:${workId}`, detail: { subject: t("stuck", { title: page?.title || t("untitled") }), label: t("table") } };
+        return { workspaceId: table.workspaceId, userId: p.id, actorId: null, pageId: table.id, kind: "system" as const, sourceId: `tablework:${workId}`, detail: { subject: t(version ? "stuckRestore" : "stuck", { title: page?.title || t("untitled"), version: version ?? "" }), label: t("table") } };
       }),
     )
     .onConflictDoNothing();
+}
+
+/** The history entry saved before the change that was set aside: restoring it is the other way out. */
+async function stuckVersion(tableId: string): Promise<string | null> {
+  const [row] = await db.execute<{ v: string }>(sql`
+    select x ->> 'version' as v from pages, jsonb_array_elements(page_options -> 'pending') x where pages.id = ${tableId} and x ->> 'failed' = 'true' and x ? 'version' limit 1`);
+  return row?.v ?? null;
+}
+
+/**
+ * The columns of a table whose values aren't final: an item of work names them, or they are worked out from one that is.
+ * Clients, rules, workflows and events see nothing of them until it is done.
+ */
+export async function unsettledColumns(tableId: string, q: Tx | typeof db = db): Promise<Set<string>> {
+  const [row] = await q.execute<{ list: Item[] | null }>(sql`select page_options -> 'pending' as list from pages where id = ${tableId} and page_options ? 'pending'`);
+  const direct = (row?.list ?? []).flatMap((w) => (w.kind === "recompute" ? w.columns : [w.prop]));
+  if (!direct.length) return new Set();
+  return new Set([...direct, ...downstream(await loadProps(q as Tx, tableId), direct)]);
 }
 
 const running = new Map<string, Promise<void>>();
@@ -165,8 +182,8 @@ export async function finishTableWork(table: Table): Promise<void> {
         await inRowPieces(
           table,
           async (tx, ids) => {
+            await quietRows(tx); // 7.9: nobody edits these rows
             await piece(tx, table, work, ids);
-            await quietRows(tx, table.workspaceId); // 7.9: nobody edited these rows
           },
           async (tx) => {
             // Crossed off under the row lock and the page's own, so an item added meanwhile is never written over.
@@ -201,24 +218,27 @@ async function unfinished(tableId: string): Promise<(Table & { stuck: boolean })
 }
 
 /** For a screen: whether the table is still being updated or has stopped, and gets on with it in the background. */
-export async function tableUpdating(tableId: string): Promise<false | "working" | "stuck"> {
+export async function tableUpdating(tableId: string): Promise<Updating> {
   const left = await unfinished(tableId);
   for (const t of left) void finishTableWork(t).catch((e) => console.error("[table-work]", e));
-  return !left.length ? false : left.some((t) => t.stuck) ? "stuck" : "working";
+  if (!left.length) return false;
+  const stuck = left.find((t) => t.stuck);
+  return stuck ? { state: "stuck", version: await stuckVersion(stuck.id) } : { state: "working" };
 }
 
 /**
  * Before values leave the app (export, API) or a column changes again: finish first, so nothing half-converted gets out.
  * What can't be finished is said in plain words.
  */
-export async function settleTable(tableId: string) {
+export async function settleTable(tableId: string, { discarding = false } = {}) {
   try {
     for (const t of await unfinished(tableId)) await finishTableWork(t);
   } catch (e) {
     console.error("[table-work]", e);
     throw new AppError("CONFLICT", BUSY);
   }
-  if ((await unfinished(tableId)).some((t) => t.stuck)) throw new AppError("CONFLICT", STUCK);
+  // A restore writes every value of its table anew, so that table's set-aside work goes with it.
+  if ((await unfinished(tableId)).some((t) => t.stuck && !(discarding && t.id === tableId))) throw new AppError("CONFLICT", STUCK);
 }
 
 /** The table's editors ask for what was set aside to be tried again. */
@@ -235,21 +255,34 @@ export async function retryWork(table: Table) {
 
 const AGAIN = Symbol("work was added meanwhile");
 
+/** Drops a table's set-aside work, for a restore that replaces every value in the same transaction. */
+async function discard(tx: DbTx, tableId: string) {
+  const [row] = await tx.execute<{ list: Item[] | null }>(sql`select page_options -> 'pending' as list from pages where id = ${tableId} and page_options ? 'pending' for no key update`);
+  for (const work of row?.list ?? []) {
+    await forgetItem(tx, { id: tableId, workspaceId: "" }, work); // events held back are not judged on values from before the restore
+    await tx.execute(sql`delete from table_work_values where work_id = ${work.id}`);
+  }
+  await tx.execute(sql`update pages set page_options = page_options - 'pending' where id = ${tableId} and page_options ? 'pending'`);
+}
+
 /**
  * THE RULE (src/server/column-changes.test.ts reads the source for it): a change to a table's column definitions waits for
  * unfinished work, or values half converted become permanent. Runs `fn` in a transaction under the row lock, once the
  * named tables have nothing left to do; rows it rewrites are nobody's edit (7.9).
  */
-export async function changeColumns<T>(tableIds: string[], workspaceId: string, fn: (tx: DbTx) => Promise<T>): Promise<T> {
+export async function changeColumns<T>(tableIds: string[], workspaceId: string, fn: (tx: DbTx) => Promise<T>, { discardStuck = false } = {}): Promise<T> {
   for (;;) {
-    for (const id of tableIds) await settleTable(id);
+    for (const id of tableIds) await settleTable(id, { discarding: discardStuck });
     const out = await db.transaction(async (tx) => {
       await lockRows(tx, workspaceId);
       // Someone else added work between the two: finish it first.
-      const [busy] = await tx.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, tableIds), sql`${pages.pageOptions} ? 'pending'`)).limit(1);
-      if (busy) return AGAIN;
+      const busy = discardStuck ? sql`jsonb_path_exists(${pages.pageOptions}, '$.pending[*] ? (!(@.failed == true))')` : sql`${pages.pageOptions} ? 'pending'`;
+      if ((await tx.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, tableIds), busy)).limit(1)).length) return AGAIN;
+      if (discardStuck) for (const id of tableIds) await discard(tx, id);
+      await quietRows(tx);
       const result = await fn(tx);
-      await quietRows(tx, workspaceId);
+      // Inside a caller's transaction the setting would outlive the change.
+      await tx.execute(sql`select set_config('pbs.quiet', '', true)`);
       return result;
     });
     if (out !== AGAIN) return out as T;

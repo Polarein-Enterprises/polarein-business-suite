@@ -6,16 +6,20 @@
  * The audio is deleted by the 7.3 pipeline once transcribed. No "server-only" import.
  */
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { mkdir, open as openFile, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import { and, eq, gt, like, sql } from "drizzle-orm";
 import { translator } from "../../i18n/translator";
 import { cappedBytes, isTooLarge } from "../../lib/capped-body";
 import { db, schema } from "../db";
-import { MeetingError } from "../meetings/core";
+import { removeAudioFiles } from "../meetings/admin";
+import { dataRoot, MeetingError } from "../meetings/core";
 import type * as Meetings from "../meetings/service";
 import { OutboundError, pinnedRequest } from "../net/pinned-request";
 import { hit } from "../rate-count";
-import { logEvent, markFailed, markOk, readSecrets, type Connection } from "./connections";
-import { answer, atAddress, claim, clientByPhone, finishClaim, outbound, releaseClaim, runsAs } from "./inbound";
+import { logEvent, markFailed, markOk, readSecrets, type Connection, tellAdmins } from "./connections";
+import { answer, atAddress, clientByPhone, outbound, runsAs } from "./inbound";
+import { enqueue, failTry, finish, noteRows, Stop, type Line } from "./inbox";
 
 const say = translator(undefined, "connectors");
 
@@ -25,7 +29,6 @@ export const MAX_RECORDING = 100 * 1024 * 1024;
 const CHUNK = 8 * 1024 * 1024;
 const MAX_AGE_MS = 7 * 86_400_000;
 const MAX_HOPS = 3;
-const MAX_WAITING = 4;
 
 export type PhoneConfig = { tableId: string; phonePropId: string; accountSid?: string; region?: "singapore" | "mumbai" };
 export const exotelApi = (config: PhoneConfig, apiPath: string) =>
@@ -48,34 +51,30 @@ function keyFor(provider: "exotel" | "knowlarity", url: URL, secrets: Record<str
   return under(url.hostname, "knowlarity.com") ? { "x-api-key": secrets.apiKey ?? "", authorization: secrets.authKey ?? "" } : {};
 }
 
-/** A plain sentence for the log, and the answer: 200 stops the provider's retries, 500 asks for one. */
-class Stop extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
+export const incomingDir = () => path.join(dataRoot(), "incoming-calls");
 
-async function download(provider: "exotel" | "knowlarity", from: string, secrets: Record<string, string>): Promise<Buffer> {
+/** Streams the recording into `file`, checking the host of every hop. */
+async function download(provider: "exotel" | "knowlarity", from: string, secrets: Record<string, string>, file: string): Promise<void> {
   let next = from;
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     let url: URL;
     try {
       url = new URL(next);
     } catch {
-      throw new Stop(say("log.recordingFailed"), 200);
+      throw new Stop(say("log.recordingFailed"), { final: true });
     }
-    if (!recordingAllowed(provider, url)) throw new Stop(say("log.recordingHost", { host: url.hostname.slice(0, 100) }), 200);
+    if (!recordingAllowed(provider, url)) throw new Stop(say("log.recordingHost", { host: url.hostname.slice(0, 100) }), { final: true });
     try {
-      const res = await pinnedRequest(url.href, { headers: keyFor(provider, url, secrets), maxBytes: MAX_RECORDING, timeoutMs: 120_000 }, outbound);
-      if (res.status !== 200) throw new Stop(say("log.recordingFailed"), 500);
-      return res.body;
+      const res = await pinnedRequest(url.href, { headers: keyFor(provider, url, secrets), maxBytes: MAX_RECORDING, timeoutMs: 120_000, toFile: file }, outbound);
+      if (res.status !== 200) throw new Stop(say("log.recordingFailed"));
+      return;
     } catch (e) {
       if (e instanceof OutboundError && e.code === "REDIRECT" && e.location) next = new URL(e.location, url).href;
-      else if (e instanceof OutboundError) throw new Stop(say("log.recordingFailed"), e.code === "TOO_LARGE" ? 200 : 500);
+      else if (e instanceof OutboundError) throw new Stop(say("log.recordingFailed"), { final: e.code === "TOO_LARGE" });
       else throw e;
     }
   }
-  throw new Stop(say("log.recordingFailed"), 200);
+  throw new Stop(say("log.recordingFailed"), { final: true });
 }
 
 /** The format by the file's first bytes: the name and the headers are the sender's. */
@@ -91,7 +90,8 @@ export function audioType(b: Buffer): { ext: string; mime: string } | null {
 
 /* The call --------------------------------------------------------------------------------------------------------- */
 
-type Call = { id: string; recordingUrl: string; startedAt: Date; numbers: string[] };
+/** `number`: the other side's, never our own person's or the firm's (by the call's direction); "" when that can't be told. */
+type Call = { id: string; recordingUrl: string; startedAt: Date; number: string; us?: 0 | 1 };
 
 /** A time without a zone is India's: both providers are Indian. Unreadable or in the future: now. */
 export function callTime(raw: string | undefined, now = new Date()): Date {
@@ -100,33 +100,53 @@ export function callTime(raw: string | undefined, now = new Date()): Date {
   return Number.isNaN(d.getTime()) || d > now ? now : d;
 }
 
-async function exotelCall(connection: Connection, params: Record<string, string>, secrets: Record<string, string>): Promise<Call | null> {
-  const sid = params.CallSid ?? "";
-  if (!/^[A-Za-z0-9_-]{8,100}$/.test(sid)) throw new Stop(say("log.callNotFound"), 400);
+async function exotelCall(connection: Connection, sid: string, attempts: number, secrets: Record<string, string>): Promise<Call | null> {
   let res;
   try {
     res = await pinnedRequest(exotelApi(connection.config as PhoneConfig, `Calls/${sid}.json`), { headers: { authorization: basic(secrets.apiKey!, secrets.apiToken!) } }, outbound);
   } catch (e) {
-    if (e instanceof OutboundError) throw new Stop(say("error.providerDown", { name: "Exotel" }), 500);
+    if (e instanceof OutboundError) throw new Stop(say("error.providerDown", { name: "Exotel" }));
     throw e;
   }
   if (res.status === 401 || res.status === 403) {
     await markFailed(connection.id, say("error.keysRefused", { name: "Exotel" }), { revoked: true });
-    throw new Stop(say("error.keysRefused", { name: "Exotel" }), 500);
+    throw new Stop(say("error.keysRefused", { name: "Exotel" }));
   }
-  if (res.status === 404) throw new Stop(say("log.callNotFound"), 404);
-  if (res.status !== 200) throw new Stop(say("error.providerDown", { name: "Exotel" }), 500);
+  if (res.status === 404) throw new Stop(say("log.callNotFound"), { final: attempts >= 2 }); // once more: Exotel may list a call late
+  if (res.status !== 200) throw new Stop(say("error.providerDown", { name: "Exotel" }));
   let call: Record<string, unknown>;
   try {
     call = (JSON.parse(res.body.toString("utf8")) as { Call: Record<string, unknown> }).Call;
     if (call.Sid !== sid) throw new Error("other call");
   } catch {
-    throw new Stop(say("error.providerDown", { name: "Exotel" }), 500);
+    throw new Stop(say("error.providerDown", { name: "Exotel" }));
   }
   const text = (k: string) => (typeof call[k] === "string" ? (call[k] as string) : "");
   if (!text("RecordingUrl")) return null;
-  const inbound = text("Direction") === "inbound";
-  return { id: sid, recordingUrl: text("RecordingUrl"), startedAt: callTime(text("StartTime")), numbers: inbound ? [text("From")] : [text("To"), text("From")] };
+  const us = ourChannel(text("Direction"));
+  // Inbound: the caller. Outbound (our person is called first, then the client): the one called.
+  const number = us === 1 ? text("From") : us === 0 ? text("To") : "";
+  return { id: sid, recordingUrl: text("RecordingUrl"), startedAt: callTime(text("StartTime")), number, us };
+}
+
+/**
+ * Which channel of a two-channel recording is our side. Both providers are taken to put the leg that started the call on the
+ * left: the caller on an inbound call, our person on an outbound one. To be proven with a real account. Unknown direction: none.
+ */
+export function ourChannel(direction: string): 0 | 1 | undefined {
+  const d = direction.toLowerCase();
+  return d.startsWith("in") ? 1 : d.startsWith("out") ? 0 : undefined;
+}
+
+/** The recording's address without the signing parts, which change each time the same recording is sent. */
+function unsigned(address: string): string {
+  try {
+    const url = new URL(address);
+    for (const name of [...url.searchParams.keys()]) if (/^(x-amz-|x-goog-)|^(signature|sig|expires|token|policy|key-pair-id|awsaccesskeyid|googleaccessid|hash)$/i.test(name)) url.searchParams.delete(name);
+    return url.href;
+  } catch {
+    return address;
+  }
 }
 
 /** Field names of Knowlarity's end-of-call webhook (their integration guide) and of their newer samples. */
@@ -134,106 +154,159 @@ function knowlarityCall(params: Record<string, string>): Call | null {
   const first = (...names: string[]) => names.map((n) => params[n]?.trim()).find((v) => v && v !== "None") ?? "";
   const recordingUrl = first("resource_url", "call_recording", "recording_url");
   if (!recordingUrl) return null;
-  const id = first("uuid", "callid", "call_id") || createHash("sha256").update(recordingUrl).digest("hex");
-  return { id: id.slice(0, 150), recordingUrl, startedAt: callTime(first("start_time")), numbers: [first("customer_number"), first("caller_id"), first("destination")].filter(Boolean) };
-}
-
-/** Recordings of one organisation are fetched one at a time, a few may wait: one busy firm does not take the memory of all. */
-const turns = new Map<string, { tail: Promise<unknown>; size: number }>();
-async function inTurn<T>(workspaceId: string, fn: () => Promise<T>): Promise<T> {
-  const q = turns.get(workspaceId) ?? { tail: Promise.resolve(), size: 0 };
-  if (q.size >= MAX_WAITING) throw new Stop(say("error.tooMany"), 503);
-  turns.set(workspaceId, q);
-  q.size++;
-  const run = q.tail.then(fn);
-  q.tail = run.catch(() => undefined);
-  try {
-    return await run;
-  } finally {
-    if (--q.size === 0) turns.delete(workspaceId);
-  }
+  const id = first("uuid", "callid", "call_id") || createHash("sha256").update(unsigned(recordingUrl)).digest("hex");
+  const us = ourChannel(first("call_direction", "direction"));
+  const number = first("customer_number") || (us === 1 ? first("caller_id") : us === 0 ? first("destination") : "");
+  return { id: id.slice(0, 150), recordingUrl, startedAt: callTime(first("start_time")), number, us };
 }
 
 type Owner = NonNullable<Awaited<ReturnType<typeof runsAs>>>;
-/** The 7.3 upload pipeline, handed in by the route: it reaches web-only files, and nothing here may for the collab process. */
+/** The 7.3 upload pipeline, handed in by the loop: nothing here may import it, for the collab process's sake. */
 export type Uploads = Pick<typeof Meetings, "startRecordingUpload" | "uploadRecordingChunk" | "completeRecordingUpload">;
 
-/** The recording as a meeting, exactly as an uploaded one: start, pieces, complete. */
-async function toMeeting(uploads: Uploads, user: Owner, call: Call, audio: Buffer, client: { id: string; title: string } | null, number: string | null) {
-  const type = audioType(audio);
-  if (!type) throw new Stop(say("log.notAudio"), 500);
-  const { meetingId, recordingId } = await uploads.startRecordingUpload(user, {
-    title: (client?.title ? say("phone.title", { name: client.title }) : say("phone.titleUnknown")).slice(0, 200),
-    sourceName: `call.${type.ext}`,
-    sizeBytes: audio.length,
-    heldAt: call.startedAt,
-    kind: "phone_call",
-    phoneNumber: number?.slice(0, 40) ?? null,
-    context: client ? { type: "client", id: client.id } : undefined,
-    consent: true,
-  });
-  try {
-    for (let seq = 0; seq * CHUNK < audio.length; seq++) {
-      const bytes = audio.subarray(seq * CHUNK, (seq + 1) * CHUNK);
-      await uploads.uploadRecordingChunk(user, recordingId!, { channel: "upload", seq, startMs: 0, durationMs: 0, mime: type.mime, sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
-    }
-    await uploads.completeRecordingUpload(user, recordingId!);
-  } catch (e) {
-    await db.update(schema.pages).set({ deletedAt: new Date() }).where(eq(schema.pages.id, meetingId)); // half made: to the Trash
-    throw e;
-  }
-  return meetingId;
+/** A meeting an earlier try left half made (the process died): its pieces are removed and it goes to the Trash. */
+export async function alreadyMade(meetingId: string): Promise<boolean> {
+  const [rec] = await db.select({ id: schema.recordings.id, status: schema.recordings.status }).from(schema.recordings).where(eq(schema.recordings.meetingId, meetingId));
+  if (rec && rec.status !== "open") return true;
+  if (rec) await removeAudioFiles(rec.id);
+  await db.update(schema.pages).set({ deletedAt: new Date() }).where(eq(schema.pages.id, meetingId));
+  return false;
 }
 
-async function handle(uploads: Uploads, connection: Connection, params: Record<string, string>): Promise<Response> {
+/** Uploads of this person for a call at this very time that were never completed: recordings run one at a time, so these are stray. */
+async function dropLeftovers(userId: string, startedAt: Date) {
+  const { meetings, recordings } = schema;
+  const open = await db
+    .select({ id: meetings.id })
+    .from(meetings)
+    .innerJoin(recordings, eq(recordings.meetingId, meetings.id))
+    .where(and(eq(meetings.ownerUserId, userId), eq(meetings.mode, "phone_call"), eq(meetings.heldAt, startedAt), eq(recordings.status, "open")));
+  for (const m of open) await alreadyMade(m.id);
+}
+
+/** The recording as a meeting, exactly as an uploaded one: start, pieces (read from the file one at a time), complete. */
+async function toMeeting(uploads: Uploads, user: Owner, line: Line, call: Call, file: string, client: { id: string; title: string } | null, number: string | null) {
+  const handle = await openFile(file, "r");
+  try {
+    const head = Buffer.alloc(12);
+    await handle.read(head, 0, 12, 0);
+    const type = audioType(head);
+    if (!type) throw new Stop(say("log.notAudio"));
+    const { size } = await stat(file);
+    const { meetingId, recordingId } = await uploads.startRecordingUpload(user, {
+      title: (client?.title ? say("phone.title", { name: client.title }) : say("phone.titleUnknown")).slice(0, 200),
+      sourceName: `call.${type.ext}`,
+      sizeBytes: size,
+      heldAt: call.startedAt,
+      kind: "phone_call",
+      phoneNumber: number?.slice(0, 40) ?? null,
+      context: client ? { type: "client", id: client.id } : undefined,
+      consent: true,
+    });
+    await noteRows(line.id, [meetingId]);
+    // Before the upload is completed: the transcription job reads it (meetings/phone-sides.ts).
+    if (call.us !== undefined) await db.update(schema.meetings).set({ options: sql`${schema.meetings.options} || ${JSON.stringify({ phoneUs: call.us })}::jsonb` }).where(eq(schema.meetings.id, meetingId));
+    try {
+      const piece = Buffer.alloc(Math.min(CHUNK, size));
+      for (let seq = 0; seq * CHUNK < size; seq++) {
+        const { bytesRead } = await handle.read(piece, 0, piece.length, seq * CHUNK);
+        const bytes = piece.subarray(0, bytesRead);
+        await uploads.uploadRecordingChunk(user, recordingId!, { channel: "upload", seq, startMs: 0, durationMs: 0, mime: type.mime, sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
+      }
+      await uploads.completeRecordingUpload(user, recordingId!);
+    } catch (e) {
+      await alreadyMade(meetingId); // half made: its pieces removed, to the Trash
+      throw e;
+    }
+    return meetingId;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** One stored call, run by the inbox loop. */
+export async function processCall(connection: Connection, line: Line, uploads: Uploads): Promise<void> {
   const provider = connection.connectorKey as "exotel" | "knowlarity";
   const config = connection.config as PhoneConfig;
-  let key: string | null = null;
-  const refused = async (message: string, status: number) => {
-    await logEvent({ connectionId: connection.id, direction: "in", status: status < 500 ? "refused" : "failed", summary: message });
-    return answer(status, status === 200 ? { ok: true, skipped: true } : { ok: false, error: message });
-  };
+  const stored = line.work as { sid: string } | { call: Call };
+  const file = path.join(incomingDir(), line.id);
   try {
     const secrets = await readSecrets(connection.id);
-    if (!secrets) return refused(say("error.secretsUnreadable"), 409);
+    if (!secrets) throw new Stop(say("error.secretsUnreadable"));
     const user = await runsAs(connection, config.tableId);
     if (!user) {
       await markFailed(connection.id, say("log.noAccess"), { revoked: true });
-      return refused(say("log.noAccess"), 409);
+      throw new Stop(say("log.noAccess"));
     }
-    const call = provider === "exotel" ? await exotelCall(connection, params, secrets) : knowlarityCall(params);
-    if (!call) return refused(say("log.noRecording"), 200);
-    if (Date.now() - call.startedAt.getTime() > MAX_AGE_MS) return refused(say("log.callTooOld"), 200);
+    if (line.rowIds[0] && (await alreadyMade(line.rowIds[0]))) return void (await finish(line.id, say("log.callAdded")));
+    const call = "sid" in stored ? await exotelCall(connection, stored.sid, line.attempts, secrets) : { ...stored.call, startedAt: new Date(stored.call.startedAt) };
+    // Exotel fills the recording in a little after the call ends.
+    if (!call) throw new Stop(say("log.noRecording"), { quiet: true });
+    if (Date.now() - call.startedAt.getTime() > MAX_AGE_MS) return void (await finish(line.id, say("log.callTooOld"), undefined, "refused"));
 
-    const id = `call:${call.id}`;
-    const state = await claim(connection.id, id, say("log.receivingCall"));
-    if (state === "done") return answer(200, { ok: true, duplicate: true });
-    if (state === "busy") return answer(503, { ok: false, error: say("error.tooMany") });
-    key = id;
-
-    let client: Awaited<ReturnType<typeof clientByPhone>> = null;
-    let number: string | null = call.numbers[0] ?? null;
-    for (const n of call.numbers) {
-      client = await clientByPhone(connection.workspaceId, config.tableId, config.phonePropId, n);
-      if (client) {
-        number = n;
-        break;
-      }
-    }
-    const meetingId = await inTurn(connection.workspaceId, async () => toMeeting(uploads, user, call, await download(provider, call.recordingUrl, secrets), client, number));
-    await finishClaim(connection.id, id, say(client ? "log.callAdded" : "log.callAddedUnlinked"), [meetingId]);
+    const hit = call.number ? await clientByPhone(connection.workspaceId, config.tableId, config.phonePropId, call.number) : null;
+    const several = hit === "several";
+    const client = hit && hit !== "several" ? hit : null;
+    const number = call.number || null;
+    // A try that died before the meeting was noted on the line.
+    if (!line.rowIds[0] && line.attempts > 1) await dropLeftovers(user.id, call.startedAt);
+    await mkdir(incomingDir(), { recursive: true });
+    await download(provider, call.recordingUrl, secrets, file);
+    const meetingId = await toMeeting(uploads, user, line, call, file, client, number);
+    await finish(line.id, say(client ? "log.callAdded" : several ? "log.callManyRows" : "log.callAddedUnlinked"), [meetingId]);
     await markOk(connection.id);
-    return answer(200, { ok: true });
   } catch (e) {
     // A meeting rule's message (size limit, no speech service) is a plain sentence; anything else is not shown or logged.
     const known = e instanceof Stop || e instanceof MeetingError;
-    if (!known) console.error("[phone] receive", (e as Error).name);
-    const message = known ? e.message : say("log.failed");
-    const status = e instanceof Stop ? e.status : e instanceof MeetingError && e.code === "LIMIT" ? 503 : 500;
-    if (key) await releaseClaim(connection.id, key);
-    if (status !== 404 && status !== 400) await markFailed(connection.id, message);
-    return refused(message, status);
+    if (!known) console.error("[phone] process", (e as Error).name);
+    const stop = e instanceof Stop ? e : new Stop(known ? (e as Error).message : say("log.failed"));
+    if (!stop.how.quiet) await markFailed(connection.id, stop.message);
+    await failTry(connection, line, stop);
+  } finally {
+    await rm(file, { force: true });
   }
+}
+
+/** A test lowers this. Each call becomes a meeting that is transcribed and summarised, so a flood costs money. */
+export const limits = { callsADay: 300 };
+
+/** True for a new call past the day's number; the owners and admins are told, once a day. */
+async function overDailyLimit(connection: Connection, key: string): Promise<boolean> {
+  const ev = schema.connectorEvents;
+  const mine = and(eq(ev.connectionId, connection.id), eq(ev.direction, "in"));
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(ev).where(and(mine, like(ev.externalEventId, "call:%"), gt(ev.at, new Date(Date.now() - 86_400_000))));
+  if (n < limits.callsADay) return false;
+  const [known] = await db.select({ id: ev.id }).from(ev).where(and(mine, eq(ev.externalEventId, key), eq(ev.status, "ok"))).limit(1);
+  if (known) return false;
+  const message = say("log.callLimit", { max: limits.callsADay });
+  const day = new Date().toISOString().slice(0, 10);
+  if ((await hit(`phone-limit:${connection.id}`, new Date(`${day}T00:00:00Z`))) === 1) {
+    await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: message });
+    await db.transaction((tx) => tellAdmins(tx, connection.workspaceId, `connector:${connection.id}:limit:${day}`, { subject: say("notice.connectorSubject", { name: connection.name }), message, label: say("notice.connectorLabel") }));
+  }
+  return true;
+}
+
+/** Stores what is needed of the webhook and answers: the fetching happens later, so a slow or failing service loses nothing. */
+async function store(connection: Connection, params: Record<string, string>): Promise<Response> {
+  const refused = async (message: string, status: number) => {
+    await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: message });
+    return answer(status, status === 200 ? { ok: true, skipped: true } : { ok: false, error: message });
+  };
+  let id: string;
+  let work: object;
+  if (connection.connectorKey === "exotel") {
+    const sid = params.CallSid ?? "";
+    if (!/^[A-Za-z0-9_-]{8,100}$/.test(sid)) return refused(say("log.callNotFound"), 400);
+    [id, work] = [sid, { sid }];
+  } else {
+    const call = knowlarityCall(params);
+    if (!call) return refused(say("log.noRecording"), 200);
+    [id, work] = [call.id, { call }];
+  }
+  if (await overDailyLimit(connection, `call:${id}`)) return answer(429, { ok: false, error: say("log.callLimit", { max: limits.callsADay }) });
+  const added = await enqueue(connection, `call:${id}`, say("log.receivingCall"), work);
+  return answer(200, added === "new" ? { ok: true } : { ok: true, duplicate: true });
 }
 
 /** Query string, then the body: form, multipart or JSON, whichever the provider sends. */
@@ -254,7 +327,7 @@ async function readParams(request: Request): Promise<Record<string, string>> {
 }
 
 /** GET or POST /api/connectors/phone/[token]. */
-export async function receiveCall(token: string, request: Request, uploads: Uploads): Promise<Response> {
+export async function receiveCall(token: string, request: Request): Promise<Response> {
   const res = await atAddress(token, ["exotel", "knowlarity"], async (connection) => {
     if ((await hit(`phone-in:${connection.id}`, new Date(Math.floor(Date.now() / 60_000) * 60_000))) > PER_MINUTE) return answer(429, { ok: false, error: say("error.tooMany") });
     let params: Record<string, string>;
@@ -263,7 +336,7 @@ export async function receiveCall(token: string, request: Request, uploads: Uplo
     } catch (e) {
       return answer(isTooLarge(e) ? 413 : 400, { ok: false, error: say("error.unreadable") });
     }
-    return handle(uploads, connection, params);
+    return store(connection, params);
   });
   return res ?? answer(401, { ok: false, error: say("error.notAccepted") });
 }

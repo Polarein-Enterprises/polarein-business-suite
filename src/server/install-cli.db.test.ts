@@ -85,6 +85,7 @@ test("setup-token and emergency-admin", { skip, timeout: 120_000 }, async () => 
     const token = /https:\/\/zz\.example\.test\/login\?t=([A-Za-z0-9_-]{43})/.exec(r.out)![1];
     const [link] = await links();
     assert.equal(link.id, hashToken(token));
+    assert.equal(link.emergency, true);
     const minutes = (link.expiresAt.getTime() - Date.now()) / 60_000;
     assert.ok(minutes > 13 && minutes <= 15);
     const [line] = await lines();

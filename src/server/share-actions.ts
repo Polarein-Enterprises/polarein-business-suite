@@ -246,6 +246,7 @@ export async function invite(
     const user = await getCurrentUser();
     const a = await requireSharer(user, uuid.parse(pageId));
     const page = a.page;
+    notAMeeting(page);
     const v = z
       .object({
         principals: z.array(principal).min(1, "Pick someone to invite.").max(50),
@@ -373,6 +374,11 @@ async function notifyShared(user: CurrentUser, page: typeof pages.$inferSelect, 
   );
 }
 
+/** A meeting keeps its share settings beside the page share: changed from here, the two would disagree. */
+function notAMeeting(page: { kind: string }) {
+  if (page.kind === "meeting") throw new AppError("VALIDATION", "This is a meeting. Share it with the Share button on the meeting.");
+}
+
 /** Changes the role of a share on this page, or removes it (level null). `expiresOn` (when given) sets or clears the end day. */
 export async function setShare(pageId: string, shareId: string, newLevel: Level | null, expiresOn?: string | null, clientActions?: ClientAction[]) {
   return run(async () => {
@@ -380,6 +386,7 @@ export async function setShare(pageId: string, shareId: string, newLevel: Level 
     const a = await requireSharer(user, uuid.parse(pageId));
     const page = a.page;
     const lv = level.nullable().parse(newLevel);
+    if (lv) notAMeeting(page); // taking access away stays possible
     const [share] = await db.select().from(pageShares).where(and(eq(pageShares.id, uuid.parse(shareId)), eq(pageShares.pageId, page.id)));
     if (!share) throw new AppError("NOT_FOUND", "That share is already gone.");
     guardFull(a, share.level, lv);

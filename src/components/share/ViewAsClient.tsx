@@ -19,7 +19,6 @@ export function ViewAsClient({ pageId }: { pageId: string }) {
         {t("title")}
       </Button>
     );
-  if (!targets.clients.length && !targets.companies.length) return <span className="text-sm text-ink-3">{t("none")}</span>;
   return (
     <ul className="flex max-h-40 basis-full flex-col overflow-y-auto" aria-label={t("title")}>
       {targets.clients.map((c) => (
@@ -27,6 +26,14 @@ export function ViewAsClient({ pageId }: { pageId: string }) {
           <a className={link} target="_blank" rel="noopener noreferrer" href={`/preview-client?as=${c.id}&page=${pageId}`}>{c.name} · {c.company}</a>
         </li>
       ))}
+      {targets.others?.map((c) => (
+        <li key={c.id}>
+          <a className={link} target="_blank" rel="noopener noreferrer" href={`/preview-client?as=${c.id}&draft=${pageId}&page=${pageId}`}>{t("ifShared", { name: c.name })}</a>
+        </li>
+      ))}
+      <li>
+        <a className={link} target="_blank" rel="noopener noreferrer" href={`/preview-client?company=new&pages=${pageId}&page=${pageId}`}>{t("nobody")}</a>
+      </li>
       {targets.companies.map((c) => (
         <li key={c.id}>
           <a className={link} target="_blank" rel="noopener noreferrer" href={`/preview-client?company=${c.id}&pages=${pageId}&page=${pageId}`}>{t("ifShared", { name: c.name })}</a>

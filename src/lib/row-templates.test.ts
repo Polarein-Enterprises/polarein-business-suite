@@ -20,7 +20,7 @@ test("template tokens resolve in Asia/Kolkata", () => {
     props,
     { me: "u1", now, timeZone: "Asia/Kolkata" },
   );
-  assert.deepEqual(out, { emp: ["u1"], month: "2026-12-15", at: "2026-12-15T01:30", status: "draft", pt: "ka" });
+  assert.deepEqual(out, { emp: ["u1"], month: "2026-12-15", at: "2026-12-15T09:00", status: "draft", pt: "ka" });
 });
 
 test("stale defaults are dropped, not thrown", () => {
@@ -36,4 +36,19 @@ test("a group's key becomes the new row's value", () => {
   assert.equal(groupValue(props[1], "today"), undefined);
   assert.equal(groupValue(props[3], ""), undefined);
   assert.equal(groupValue(props[5], "1"), undefined);
+});
+
+test("today plus or minus N days, now and start of this month; a column with time gets 09:00 (TB-9)", () => {
+  const day = { id: "d", name: "Due", type: "date", options: [], config: {} };
+  const at = { id: "t", name: "At", type: "date", options: [], config: { date: { format: "dmy", time: "24h", range: false } } };
+  const ctx = { me: "u", now: new Date("2026-12-30T20:00:00Z"), timeZone: "Asia/Kolkata" }; // 31 Dec, 01:30 there
+  const one = (token: object, p: object) => resolveDefaults({ [(p as { id: string }).id]: token }, [p as never], ctx)[(p as { id: string }).id];
+  assert.equal(one({ token: "today" }, day), "2026-12-31");
+  assert.equal(one({ token: "today" }, at), "2026-12-31T09:00");
+  assert.equal(one({ token: "today", offset_days: 7 }, day), "2027-01-07");
+  assert.equal(one({ token: "today", offset_days: -31 }, at), "2026-11-30T09:00");
+  assert.equal(one({ token: "now" }, at), "2026-12-31T01:30");
+  assert.equal(one({ token: "now", offset_days: 1 }, day), "2027-01-01");
+  assert.equal(one({ token: "start_of_month" }, day), "2026-12-01");
+  assert.equal(one({ token: "start_of_month" }, at), "2026-12-01T09:00");
 });

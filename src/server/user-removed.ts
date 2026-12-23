@@ -11,9 +11,12 @@ import { pauseToken } from "./api/auth";
 import { db, schema } from "./db";
 import { revokeGoogleConnection } from "./google/connection";
 import { revokeGrantsWhere } from "./mcp/grants";
+import { dropRemovedVoices } from "./meetings/voice-removed";
 import { tellTokenPaused } from "./notify/events";
 
 export async function handleUserRemoved(workspaceId: string, userId: string, f: typeof fetch = fetch): Promise<void> {
+  // 7.3 MT-21: only for someone removed (not deactivated): their voice profile and its sample.
+  await dropRemovedVoices(userId).catch((e) => console.error("[user-removed] voice", e instanceof Error ? e.message : e));
   await revokeGoogleConnection(workspaceId, userId, f).catch((e) => console.error("[user-removed] google", e instanceof Error ? e.message : e));
   await revokeGrantsWhere(workspaceId, "user_removed", userId).catch((e) => console.error("[user-removed] mcp", e instanceof Error ? e.message : e));
   await (async () => {

@@ -6,8 +6,11 @@ import { asSystem, orgHint, rlsOn, tenant } from "./tenant";
 
 const url = process.env.DATABASE_URL ?? "postgres://localhost:5432/pbs";
 const globalForDb = globalThis as unknown as { sql?: ReturnType<typeof postgres>; __pbsPools?: Map<string, Pool> };
+// Every query here is short and frequent: compiling one (JIT) costs more than it saves, 0.3 to 1.5 s on the big ones.
+// work_mem: sorting a large table's rows or search hits in memory, not through a temporary file.
+const session = { jit: "off", work_mem: "16MB" };
 // One pool per process, reused across dev hot reloads.
-const client = (globalForDb.sql ??= reserve(postgres(url, { max: 10 }), 7));
+const client = (globalForDb.sql ??= reserve(postgres(url, { max: 10, connection: session }), 7));
 const owner = drizzle(client, { schema });
 
 /*
@@ -61,7 +64,7 @@ function pool(workspaceId: string): Pool {
   let p = pools.get(workspaceId);
   if (p) pools.delete(workspaceId); // re-inserted below: a Map keeps insertion order, so the first is the least recently used
   else {
-    const c = postgres(url, { max: 5, idle_timeout: 20, connection: { role: "pbs_app", ...(workspaceId ? { "app.workspace_id": workspaceId } : {}) } });
+    const c = postgres(url, { max: 5, idle_timeout: 20, connection: { ...session, role: "pbs_app", ...(workspaceId ? { "app.workspace_id": workspaceId } : {}) } });
     const made: Pool = { client: c, db: drizzle(c, { schema }), used: 0, busy: 0 };
     reserve(c, 3, (n) => (made.busy += n)); // of 5; `busy` keeps a pool with a transaction from being closed
     p = made;

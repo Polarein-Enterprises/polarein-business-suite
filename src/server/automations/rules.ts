@@ -20,7 +20,7 @@ import { asSystem, withWorkspace } from "../db/tenant";
 import { notify } from "../notify";
 import { deliverAlert, type AlertMessage } from "./deliver";
 import type { RowEvent, RowSnapshot } from "./events";
-import { judgeRule, type Judge, type Person, type Snapshot } from "./judge";
+import { judgeRule, type Judge, type Person, type Shared, type Snapshot } from "./judge";
 import { resolveRecipients, type AlertSubject, type Recipient } from "./recipients";
 
 const { alertRules, alertRuleFires, pages, users, workspaces } = schema;
@@ -30,11 +30,16 @@ export type AlertRule = typeof alertRules.$inferSelect;
 
 /** More firings of one rule than this in one tick become one "N rows" message. */
 const GROUP_AFTER = 5;
-/** Firings of one rule taken at once, and of all rules in one tick: the next tick goes on where the turns left off. */
-const PER_RULE = 200;
-const PER_TICK = 600;
+/**
+ * Firings of one rule taken at once (more follow next tick and fold into the same Inbox item), and of all rules in one tick
+ * once every organisation has had a turn: the next tick goes on where the turns left off.
+ */
+const PER_RULE = 1000;
+const PER_TICK = 1000;
 const KEEP_DAYS = 90;
 const KEEP_LAST = 50;
+/** A rule waits this long at most for the rest of a bulk change to be judged, so it goes out as one message. */
+const HOLD_MAX_MS = 5 * 60_000;
 /** A firing that still can't be sent after this is given up, with a note. */
 const GIVE_UP_MS = 24 * 3600_000;
 
@@ -61,8 +66,8 @@ async function creatorReason(rule: AlertRule): Promise<string | null> {
 }
 
 /** The judge of an active rule, breaking it when it can't work any more. */
-async function usable(rule: AlertRule): Promise<{ judge?: Judge; wait?: boolean }> {
-  const judged = await judgeRule(rule);
+async function usable(rule: AlertRule, shared?: Shared): Promise<{ judge?: Judge; wait?: boolean }> {
+  const judged = await judgeRule(rule, shared);
   if (!judged) return {};
   if (judged.wait) return { wait: true };
   const reason = judged.broken ?? (await creatorReason(rule));
@@ -94,8 +99,23 @@ async function readers(rule: AlertRule, judge: Judge): Promise<Person[]> {
   return db.select({ id: users.id, clientCompanyId: users.clientCompanyId }).from(users).where(and(eq(users.workspaceId, rule.workspaceId), eq(users.active, true), isNull(users.removedAt)));
 }
 
-async function claim(rule: AlertRule, rowId: string, rowTitle: string, fireKey: string, subject: { before: RowSnapshot | null; after: RowSnapshot; actorId: string | null }) {
-  await db.insert(alertRuleFires).values({ workspaceId: rule.workspaceId, ruleId: rule.id, rowId, rowTitle, fireKey, subject }).onConflictDoNothing();
+type Claim = typeof alertRuleFires.$inferInsert;
+const claimOf = (rule: AlertRule, rowId: string, rowTitle: string, fireKey: string, subject: { before: RowSnapshot | null; after: RowSnapshot; actorId: string | null }): Claim => ({ workspaceId: rule.workspaceId, ruleId: rule.id, rowId, rowTitle, fireKey, subject });
+/** Many rules firing for one row share what was seen of it: one statement, one copy of the snapshot on the wire. */
+async function claim(claims: Claim[]) {
+  const groups = new Map<string, Claim[]>();
+  for (const c of claims) {
+    const key = `${c.rowId} ${JSON.stringify(c.subject)}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(c);
+  }
+  for (const [key, of] of groups) {
+    const { workspaceId, rowId, rowTitle } = of[0];
+    await db.$client`
+      insert into alert_rule_fires (workspace_id, rule_id, row_id, row_title, fire_key, subject)
+      select ${workspaceId}, x.rule_id, ${rowId}, ${rowTitle ?? ""}, x.fire_key, ${key.slice(key.indexOf(" ") + 1)}::text::jsonb
+      from unnest(${of.map((c) => c.ruleId)}::uuid[], ${of.map((c) => c.fireKey)}::text[]) as x(rule_id, fire_key)
+      on conflict do nothing`;
+  }
 }
 
 export const valueOf = (s: RowSnapshot | null, propId: string): unknown => s?.computed?.[propId] ?? s?.props?.[propId];
@@ -127,55 +147,97 @@ export function crossed(s: RowSnapshot | null, t: Judge["trigger"]): boolean {
  * A rule whose column or view is missing, or whose column is only worked out on reading, is set "broken" here (and in
  * dateRulesTick), whatever removed it (a table version restore, a linked view or a dashboard too).
  */
-export async function evaluateRulesForEvent(e: RowEvent): Promise<void> {
-  if ((e.kind !== "row.created" && e.kind !== "row.updated") || !e.after || (e.kind === "row.created" && e.restored)) return;
-  const rules = await db
-    .select()
-    .from(alertRules)
-    .where(and(eq(alertRules.workspaceId, e.workspaceId), eq(alertRules.tableId, e.tableId), eq(alertRules.status, "active"), ne(alertRules.triggerKind, "date_reached")))
-    .orderBy(asc(alertRules.createdAt));
-  let waiting = false;
-  for (const rule of rules) {
-    const { judge, wait } = await usable(rule);
-    waiting ||= Boolean(wait);
-    if (!judge) continue;
-    const who = await readers(rule, judge);
-    const as = (s: RowSnapshot): Snapshot => ({ ...s, id: e.rowId });
-    const forAnyone = async (before: RowSnapshot | null, after: RowSnapshot, entering: boolean) => {
-      for (const p of who) if ((await judge.matches(as(after), p)) && !(entering && before && (await judge.matches(as(before), p)))) return true;
-      return false;
-    };
-    const fire = (key: string, before: RowSnapshot | null, after: RowSnapshot) => claim(rule, e.rowId, e.after!.title, key, { before, after, actorId: e.actorId });
-    const t = judge.trigger;
-    if (rule.triggerKind === "enters_view") {
-      if (await forAnyone(e.before, e.after, true)) await fire(`entered:${t.viewId}:${e.id}`, e.before, e.after);
-      continue;
+export function rulesConsumer(): (e: RowEvent) => Promise<void> {
+  const tables = new Map<string, { rules: Promise<AlertRule[]>; shared: Shared; people: Map<string, Promise<Person[]>> }>();
+  const ready = new Map<string, Promise<{ judge?: Judge; wait?: boolean; who?: Person[] }>>();
+
+  const prepare = (rule: AlertRule, shared: Shared, people: Map<string, Promise<Person[]>>) => {
+    let got = ready.get(rule.id);
+    if (!got) {
+      got = usable(rule, shared).then(async ({ judge, wait }) => {
+        if (!judge) return { wait };
+        const key = !judge.perPerson || rule.scope === "personal" ? rule.createdBy : "all";
+        let who = people.get(key);
+        if (!who) people.set(key, (who = readers(rule, judge)));
+        return { judge, who: await who };
+      });
+      ready.set(rule.id, got);
+      got.catch(() => ready.delete(rule.id));
     }
-    // Every state the row passed through: a value on the way (Approved, then Published) counts.
-    const became = (s: RowSnapshot | null) => (rule.triggerKind === "number_crosses" ? crossed(s, t) : holds(valueOf(s, t.propId!), t.value));
-    let previous = e.before;
-    for (const step of e.steps.length ? e.steps : [e.after]) {
-      if (became(step) && !became(previous) && (await forAnyone(previous, step, false))) {
-        await fire(`${rule.triggerKind === "number_crosses" ? "crosses" : "changed"}:${t.propId}:${e.id}`, previous, step);
-        break;
+    return got;
+  };
+
+  return async (e) => {
+    if ((e.kind !== "row.created" && e.kind !== "row.updated") || !e.after || (e.kind === "row.created" && e.restored)) return;
+    // The collab process also edits documents: it gets a turn between events.
+    await new Promise((r) => setImmediate(r));
+    let table = tables.get(e.tableId);
+    if (!table) {
+      const rules = db
+        .select()
+        .from(alertRules)
+        .where(and(eq(alertRules.workspaceId, e.workspaceId), eq(alertRules.tableId, e.tableId), eq(alertRules.status, "active"), ne(alertRules.triggerKind, "date_reached")))
+        .orderBy(asc(alertRules.createdAt))
+        .then((r) => r);
+      tables.set(e.tableId, (table = { rules, shared: {}, people: new Map() }));
+      rules.catch(() => tables.delete(e.tableId));
+    }
+    /** Did the column differ at any point from how the row was? */
+    const moved = (id?: string) => Boolean(id) && (e.changed.includes(id!) || e.steps.some((s) => !same(valueOf(s, id!), valueOf(e.before, id!))));
+    let waiting = false;
+    const claims: Claim[] = [];
+    for (const rule of await table.rules) {
+      // The trigger's own column first: most events don't touch it, and judging a rule costs.
+      const own = rule.triggerConfig as { propId?: string; ofPropId?: string };
+      if (rule.triggerKind !== "enters_view" && !moved(own.propId) && !moved(own.ofPropId)) continue;
+      const { judge, wait, who } = await prepare(rule, table.shared, table.people);
+      waiting ||= Boolean(wait);
+      if (!judge) continue;
+      const as = (s: RowSnapshot): Snapshot => ({ ...s, id: e.rowId });
+      const forAnyone = async (before: RowSnapshot | null, after: RowSnapshot, entering: boolean) => {
+        const state = as(after);
+        const earlier = entering && before ? as(before) : null;
+        const only = judge.candidates && rule.scope !== "personal" ? new Set(judge.candidates(state)) : null;
+        for (const p of who!) if ((!only || only.has(p.id)) && (await judge.matches(state, p)) && !(earlier && (await judge.matches(earlier, p)))) return true;
+        return false;
+      };
+      const fire = (key: string, before: RowSnapshot | null, after: RowSnapshot) => claims.push(claimOf(rule, e.rowId, e.after!.title, key, { before, after, actorId: e.actorId }));
+      const t = judge.trigger;
+      if (rule.triggerKind === "enters_view") {
+        if (await forAnyone(e.before, e.after, true)) fire(`entered:${t.viewId}:${e.id}`, e.before, e.after);
+        continue;
       }
-      previous = step;
+      // Every state the row passed through: a value on the way (Approved, then Published) counts.
+      const became = (s: RowSnapshot | null) => (rule.triggerKind === "number_crosses" ? crossed(s, t) : holds(valueOf(s, t.propId!), t.value));
+      let previous = e.before;
+      for (const step of e.steps.length ? e.steps : [e.after]) {
+        if (became(step) && !became(previous) && (await forAnyone(previous, step, false))) {
+          fire(`${rule.triggerKind === "number_crosses" ? "crosses" : "changed"}:${t.propId}:${e.id}`, previous, step);
+          break;
+        }
+        previous = step;
+      }
     }
-  }
-  // Nothing can be judged while values are being worked out: the outbox hands the event over again.
-  if (waiting) throw new Error("The table is still working out its values.");
+    await claim(claims);
+    // Nothing can be judged while values are being worked out: the outbox hands the event over again.
+    if (waiting) throw new Error("The table is still working out its values.");
+  };
 }
+/** One event on its own. */
+export const evaluateRulesForEvent = (e: RowEvent): Promise<void> => rulesConsumer()(e);
+
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /* ---------------------------------------------------------------- dates */
 
 /** When a date cell's alert fires: the day is shifted first, then turned into a time in the zone, so clock changes don't move it. */
-export function fireAt(cell: unknown, offsetDays: number, at: string, timeZone: string): { at: Date; day: string } | null {
+export function fireAt(cell: unknown, offsetDays: number, at: string, timeZone: string): { at: Date; day: string; time: string } | null {
   const d = parseDate(cell);
   if (!d) return null;
   // A date with a time (stored as wall time) keeps its own time of day; a date alone fires at the rule's time.
   const day = d.start.slice(0, 10);
   const when = zonedToUtc(`${addDays(day, offsetDays)}T${d.time ? d.start.slice(11, 16) : at}`, timeZone);
-  return when ? { at: when, day } : null;
+  return when ? { at: when, day, time: d.time ? d.start.slice(11, 16) : "" } : null;
 }
 
 async function checkDates(rule: AlertRule, now: Date): Promise<void> {
@@ -184,28 +246,37 @@ async function checkDates(rule: AlertRule, now: Date): Promise<void> {
   const t = judge.trigger;
   const from = Math.max(rule.checkedAt.getTime(), now.getTime() - 24 * 3600_000);
   if (from >= now.getTime()) return;
+  // Only rows whose day can fall due in the window (a day either side, for the time zone): never the whole table.
+  const day = (at: number, by: number) => addDays(new Date(at).toISOString().slice(0, 10), by - (t.offsetDays ?? 0));
   const rows = await db
     .select()
     .from(pages)
-    .where(and(eq(pages.parentId, rule.tableId), eq(pages.workspaceId, rule.workspaceId), isNull(pages.deletedAt), sql`${pages.props} ->> ${t.propId!} is not null`));
+    .where(and(eq(pages.parentId, rule.tableId), eq(pages.workspaceId, rule.workspaceId), isNull(pages.deletedAt), sql`left(${pages.props} ->> ${t.propId!}, 10) between ${day(from, -1)} and ${day(now.getTime(), 1)}`));
   const who = await readers(rule, judge);
+  const claims: Claim[] = [];
   for (const r of rows) {
     const due = fireAt((r.props as Record<string, unknown>)[t.propId!], t.offsetDays ?? 0, t.at ?? "09:00", judge.table.timeZone);
     if (!due || due.at.getTime() <= from || due.at.getTime() > now.getTime()) continue;
     const after: Snapshot = { id: r.id, title: r.title, props: r.props ?? {}, computed: r.computed ?? {}, meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.lastEditedAt?.toISOString() ?? null, editedBy: r.lastEditedBy, number: r.rowNumber } };
+    const only = judge.candidates && rule.scope !== "personal" ? new Set(judge.candidates(after)) : null;
     for (const p of who)
-      if (await judge.matches(after, p)) {
-        await claim(rule, r.id, r.title, `due:${due.day}`, { before: null, after, actorId: null });
+      if ((!only || only.has(p.id)) && (await judge.matches(after, p))) {
+        // The column, the offset and the cell's own time: changing any of them is a new date to alert on. The rule's time isn't.
+        claims.push(claimOf(rule, r.id, r.title, `due:${t.propId}:${t.offsetDays ?? 0}:${due.day}${due.time ? `T${due.time}` : ""}`, { before: null, after, actorId: null }));
         break;
       }
   }
+  await claim(claims);
   // Only once the whole window is claimed; a rule saved meanwhile keeps its own time.
   await db.update(alertRules).set({ checkedAt: now }).where(and(eq(alertRules.id, rule.id), eq(alertRules.checkedAt, rule.checkedAt)));
 }
 
+const IDLE_CHECK_MS = 3600_000;
+const looked = new Map<string, number>();
+
 /**
  * Every 60 s. For each active date_reached rule: rows whose date plus offset, at the rule's time in the workspace's time zone,
- * falls in (checked_at, now], at most 24 hours back; claims once per fire_key (due:{date}), for deliverFiringsTick to send. Shift the calendar date first, then
+ * falls in (checked_at, now], at most 24 hours back; claims once per fire_key (column, offset, day and the cell's time), for deliverFiringsTick to send. Shift the calendar date first, then
  * turn it into a time in the zone. checked_at moves to now only after the whole window is claimed.
  */
 export async function dateRulesTick(now: Date = new Date()): Promise<void> {
@@ -215,8 +286,12 @@ export async function dateRulesTick(now: Date = new Date()): Promise<void> {
   for (const rule of rules)
     await withWorkspace(rule.workspaceId, async () => {
       if (rule.triggerKind === "date_reached") await checkDates(rule, now);
-      // An event rule with a deleted column or view is told even when no row changes.
-      else await usable(rule);
+      // An event rule with a deleted column or view is told even when no row changes. Deletions call checkRules at once,
+      // so once an hour is enough for the rest.
+      else if (now.getTime() - (looked.get(rule.id) ?? 0) >= IDLE_CHECK_MS) {
+        looked.set(rule.id, now.getTime());
+        await usable(rule);
+      }
     }).catch((e) => console.error("[alert-dates]", rule.id, (e as Error).message));
   // The log: 90 days, and never fewer than the last 50 of a rule.
   await asSystem(async () =>
@@ -346,6 +421,13 @@ async function deliverRule(ruleId: string, now: Date): Promise<number> {
         await finish(rule, fires.map((f) => f.id), say("alertNote.stopped"));
         return fires.length;
       }
+      // Events older than the first firing belong with it: wait for them (not for ones that keep failing).
+      if (now.getTime() - fires[0].firedAt.getTime() < HOLD_MAX_MS) {
+        const [more] = await db.execute(sql`
+          select 1 from outbox_events e where e.workspace_id = ${rule.workspaceId} and e.table_id = ${rule.tableId} and e.done_at is null and e.attempts < 2
+            and e.at <= (select min(fired_at) from alert_rule_fires where rule_id = ${rule.id} and delivered_at is null) limit 1`);
+        if (more) return 0;
+      }
       try {
         await send(rule, fires);
       } catch (e) {
@@ -388,8 +470,11 @@ export async function deliverFiringsTick(now: Date = new Date()): Promise<void> 
   const live = new Set(waiting.flatMap((r) => [r.rule_id, r.workspace_id]));
   for (const id of served.keys()) if (!live.has(id)) served.delete(id);
   let left = PER_TICK;
-  while (left > 0 && orgs.length) {
+  const had = new Set<string>();
+  while (orgs.length) {
     const org = orgs.shift()!;
+    if (left <= 0 && had.has(org)) continue;
+    had.add(org);
     const rule = queues.get(org)!.shift()!;
     served.set(org, ++turn);
     served.set(rule, turn);

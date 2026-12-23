@@ -3,6 +3,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Sql } from "postgres";
 import { generateKeyBetween } from "fractional-indexing";
 import { atLeast } from "../../lib/access";
+import { phoneTail, samePhone } from "../../lib/phone";
 import { ACTOR_TYPES } from "../../lib/props/more";
 import { coerce } from "../../lib/grid-clipboard";
 import { hasOptionValues, optionIds } from "../../lib/props/option-names";
@@ -93,8 +94,20 @@ function keyValue(prop: Prop, raw: unknown): unknown {
   return read.value;
 }
 
-/** The oldest live row of the table whose title, or cell, is `value` (already cleaned). Text matches whatever its capitals. */
+/**
+ * The oldest live row of the table whose title, or cell, is `value` (already cleaned). Text matches whatever its capitals; a
+ * phone number however it is typed (samePhone).
+ */
 async function findBy(tx: Tx, workspaceId: string, tableId: string, propId: string, value: unknown, type: string) {
+  const tail = type === "phone" ? phoneTail(String(value)) : null;
+  if (tail) {
+    const rows = await tx
+      .select({ id: pages.id, phone: sql<string>`${pages.props} ->> ${propId}::text` })
+      .from(pages)
+      .where(and(eq(pages.workspaceId, workspaceId), eq(pages.parentId, tableId), isNull(pages.deletedAt), sql`regexp_replace(${pages.props} ->> ${propId}::text, '[^0-9]', '', 'g') like ${`%${tail}%`}`))
+      .orderBy(asc(pages.createdAt), asc(pages.id));
+    return rows.find((r) => samePhone(r.phone, String(value)))?.id ?? null;
+  }
   const match =
     type === "title"
       ? sql`lower(btrim(${pages.title})) = lower(${String(value)})`
@@ -168,7 +181,9 @@ async function write(tx: Tx, input: WriteRowInput) {
     const [row] = await tx.select({ parentId: pages.parentId, deletedAt: pages.deletedAt }).from(pages).where(and(eq(pages.id, rowId), eq(pages.workspaceId, workspaceId)));
     if (row?.parentId !== tableId || row.deletedAt) refuse("That row is no longer in the table.");
   } else if (key) {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`row-key:${tableId}:${key.propId}:${JSON.stringify(key.value).toLowerCase()}`}, 0))`);
+    // One number typed two ways must take the same lock.
+    const same = (key.type === "phone" && phoneTail(String(key.value))) || JSON.stringify(key.value).toLowerCase();
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`row-key:${tableId}:${key.propId}:${same}`}, 0))`);
     rowId = (await findBy(tx, workspaceId, tableId, key.propId, key.value, key.type)) ?? undefined;
     // A row found keeps its own spelling of the key; a new one holds it, so the next call finds it.
     if (rowId) {

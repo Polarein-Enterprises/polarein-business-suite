@@ -23,7 +23,7 @@ function Shown({ linkId, pageId, editable, display, height, onHeight }: Pick<Pro
   const o = card?.state === "open" ? card.open : undefined;
   if (card && o && display !== "card") {
     if (o.previewKind === "image") return <DriveImage linkId={linkId} pageId={pageId} name={card.name} />;
-    if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} />;
+    if (display === "preview" && o.previewKind !== "folder" && o.previewKind !== "form") return <DrivePreviewView card={card} pageId={pageId} height={height} onHeight={onHeight} canEdit={editable} />;
   }
   return <DriveCardView linkId={linkId} pageId={pageId} canEdit={editable} className="flex-1" />;
 }

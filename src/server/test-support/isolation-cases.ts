@@ -365,6 +365,7 @@ export const ACTION_CASES: Record<string, Case> = {
   }),
   ...server("connector-actions", {
     listConnectors: none,
+    connectorPickerData: none,
     connectorLog: id("connector"),
     disconnectConnector: id("connector"),
     connectorSlackChannels: c(() => [], { noControl: "calls Slack" }),
@@ -387,6 +388,8 @@ export const ACTION_CASES: Record<string, Case> = {
   }),
   ...server("workflow-actions", {
     listWorkflows: none,
+    workflowOptions: none,
+    testRows: id("db"),
     createWorkflow: c(() => ["ZZ flow"], { noControl: "names nothing of an organisation" }),
     getWorkflow: id("workflow"),
     saveWorkflow: c((o) => [o.workflow, { name: "ZZ renamed flow" }]),
@@ -790,6 +793,7 @@ export const ROUTE_CASES: Record<string, Case> = {
   ...route("api/connectors/webhook/[token]", "POST", (o) => ({ path: `/api/connectors/webhook/${o.webhookToken}`, json: { note: "zz" }, headers: { "polarein-signature": "t=0,v1=0" } }), (o) => ({ token: o.webhookToken }), { link: true, noControl: "needs a signed body; covered by connectors-webhooks.db.test.ts" }),
   ...route("api/databases/[id]/export", "GET", get((o) => `/api/databases/${o.db}/export?view=${o.view}`), pid("db")),
   ...route("api/databases/[id]/stream", "GET", get((o) => `/api/databases/${o.db}/stream`), pid("db")),
+  ...route("api/databases/[id]/view", "GET", get((o) => `/api/databases/${o.db}/view`), pid("db")),
   ...route("api/databases/import", "POST", (o) => ({ path: `/api/databases/import?op=import&mode=existing&databaseId=${o.db}`, form: { file: ["zz.csv", "Name\nzz\n", "text/csv"], config: JSON.stringify({ mappings: [{ header: "Name", targetPropId: o.pTitle }] }) } })),
   ...route("api/drive/content/[linkId]", "GET", get((o) => `/api/drive/content/${o.driveLink}?pageId=${o.page}`), (o) => ({ linkId: o.driveLink }), { noControl: "streams bytes from Google" }),
   ...route("api/drive/upload", "POST", (o) => ({ path: `/api/drive/upload?pageId=${o.page}&folderId=${o.driveFolder}`, body: "zz", headers: { "x-pbs-size": "2", "x-pbs-name": "zz.txt", "content-type": "text/plain" } }), undefined, { noControl: "uploads to Google; covered by drive-upload tests" }),
@@ -875,6 +879,8 @@ export const PAGE_CASES: Record<string, Case> = {
   ...pg("(print)/meetings/[id]/export", (o) => ({ id: o.meeting })),
   ...pg("(print)/p/[id]/present", (o) => ({ id: o.page })),
   ...pg("(print)/p/[id]/print", (o) => ({ id: o.page })),
+  ...pg("(app)/approvals/[stepId]", (o) => ({ stepId: o.workflowStep })),
+  ...pg("(app)/settings/organisation/workflows/[id]", (o) => ({ id: o.workflow })),
   ...pg("f/[token]", (o) => ({ token: o.formToken }), { link: true }),
   ...pg("s/[token]", (o) => ({ token: o.linkToken }), { link: true }),
   ...pg("unsubscribe/[token]", (o) => ({ token: o.linkToken })),

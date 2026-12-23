@@ -314,7 +314,9 @@
     "headerRow": "Header row",
     "headerColumn": "Header column",
     "delete": "Delete",
-    "proof": "Open proofing"
+    "proof": "Open proofing",
+    "showToolbar": "Show toolbar",
+    "previewPictures": "Show previews as pictures"
   },
   "toolbar": {
     "label": "Editing",

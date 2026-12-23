@@ -8,6 +8,8 @@
  */
 import { UpdatingNote } from "./UpdatingNote";
 import { useTranslations } from "next-intl";
+import { useRouter } from "next/navigation";
+import { wroteLocally } from "@/lib/local-writes";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type ComponentType } from "react";
 import { addBlockView, claimEmbeddedView, deleteBlockView, duplicateBlockView, loadLinkedView, updateLinkedView, type LinkedViewPayload } from "@/server/linked-view-actions";
@@ -98,6 +100,7 @@ export function EmbeddedDatabaseView({
   claim?: { hostPageId: string; blockId: string; onClaimed: (viewId: string) => void };
 }) {
   const t = useTranslations("database.embedded");
+  const router = useRouter();
   const [viewId, setViewId] = useState(shownId);
   /** The tab on screen now: a load that answers after a tab switch must not overwrite the new tab's spec or rows. */
   const viewIdNow = useRef(viewId);
@@ -256,6 +259,7 @@ export function EmbeddedDatabaseView({
   const act: ViewProps["act"] = async (f, call) => {
     setViewState((prev) => (prev ? f(prev) : prev));
     const res = await call();
+    if (res.ok ? (res as { data?: { local?: boolean } }).data?.local : (res as { local?: boolean }).local) wroteLocally(() => router.refresh());
     if (!res.ok) fail(res.error);
     else setViewState((prev) => (prev ? mergeComputed(res)(prev) : prev));
     tableChanged(payload.database.id);
@@ -420,7 +424,7 @@ export function EmbeddedDatabaseView({
         </Link>
       </div>
       {descriptionLine}
-      {payload.updating ? <UpdatingNote tableId={payload.database.id} state={payload.updating} canRetry={atLeast(payload.tableLevel, "edit")} className="text-ink-3" /> : null}
+      {payload.updating ? <UpdatingNote tableId={payload.database.id} update={payload.updating} canRetry={atLeast(payload.tableLevel, "edit")} className="text-ink-3" /> : null}
 
       {/* 1100px or wider: one header row, like the full page (view tabs left, tools right). Narrower: tabs on top, tools in their own strip that scrolls sideways if it must, the rarer tools in ⋯. */}
       <div className="flex min-w-0 flex-col border-b border-line @min-[1100px]:flex-row @min-[1100px]:items-center @min-[1100px]:gap-x-2">

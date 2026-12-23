@@ -314,7 +314,10 @@
     "weekStart": "Week starts on",
     "monday": "Monday",
     "sunday": "Sunday",
-    "weekends": "Show weekends"
+    "weekends": "Show weekends",
+    "setDate": "Set date",
+    "setDateFor": "Set date for {name}",
+    "set": "Set"
   },
   "chart": {
     "countRows": "Count of rows",
@@ -341,7 +344,9 @@
     "cumulative": "Cumulative",
     "omitZero": "Omit zero values",
     "labels": "Show data labels",
-    "gridLines": "Show grid lines"
+    "gridLines": "Show grid lines",
+    "splitBy": "Split by",
+    "noSplit": "Nothing"
   },
   "number": {
     "rows": "Rows ({count})",
@@ -349,7 +354,19 @@
     "viewOptions": "Number view options",
     "calculate": "Calculate",
     "field": "Field",
-    "chooseColumn": "Choose a column…"
+    "chooseColumn": "Choose a column…",
+    "compare": "Compare with",
+    "noCompare": "Nothing",
+    "dateColumn": "Date column",
+    "period": {
+      "day": "Previous day",
+      "week": "Previous week",
+      "month": "Previous month",
+      "quarter": "Previous quarter",
+      "year": "Previous year"
+    },
+    "change": "{change} from {period, select, day {yesterday} week {last week} month {last month} quarter {last quarter} other {last year}} ({previous})",
+    "noPrevious": "No figure for {period, select, day {yesterday} week {last week} month {last month} quarter {last quarter} other {last year}} to compare with"
   },
   "actionBar": {
     "label": "Table actions",
@@ -379,6 +396,7 @@
     "move": "Move to table"
   },
   "table": {
+    "changedMeanwhile": "Things changed while you were looking. Review again.",
     "changeFailed": "Couldn't change {name}: {error}",
     "changedCells": "Changed {count} cells",
     "movedToTrash": "{count, plural, one {Moved {count} row to Trash} other {Moved {count} rows to Trash}}",
@@ -623,5 +641,15 @@
     "lostField": "{count, plural, one {{name}: {count} row} other {{name}: {count} rows}}",
     "kept": "Kept: {names}",
     "subItems": "{count, plural, one {{count} sub-item moves too.} other {{count} sub-items move too.}}"
+  },
+  "subItems": {
+    "menu": "Sub-item actions for {name}",
+    "handle": "Drag onto a row to nest it",
+    "makeSubItemOf": "Make sub-item of",
+    "moveOut": "Move out",
+    "search": "Search rows",
+    "none": "No rows found",
+    "parent": "Sub-item of {name}",
+    "insideItself": "A row can't go inside itself"
   }
 }

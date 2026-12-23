@@ -4,7 +4,7 @@
  * belongs to its creator alone. Clients have no rules. Every export opens with getCurrentUser and checks the table through
  * requirePage, which also keeps another organisation's ids out.
  */
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { atLeast, isClient } from "@/lib/access";
 import { alertRuleInputSchema, templateFields, type AlertRuleParsed } from "@/lib/automations/types";
@@ -67,10 +67,18 @@ export async function listAlertRules(tableId: string) {
     const manage = await canManage(user, tableId);
     const all = (await rulesOf(user.workspaceId, tableId)).filter((r) => r.scope === "table" || r.createdBy === user.id);
     const muted = new Set(all.length ? (await db.select({ id: alertRuleMutes.ruleId }).from(alertRuleMutes).where(and(eq(alertRuleMutes.userId, user.id), inArray(alertRuleMutes.ruleId, all.map((r) => r.id))))).map((m) => m.id) : []);
+    const [table, hidden] = await Promise.all([loadTable(user.workspaceId, tableId), hiddenPropIds(user, tableId)]);
+    // Who a table rule can name: the people who work here. Clients are told only as "the row's client".
+    const staff = await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.workspaceId, user.workspaceId), eq(users.active, true), ne(users.role, "guest"))).orderBy(asc(users.name));
     return {
       canManage: manage,
+      me: user.id,
+      people: staff,
+      slack: Boolean(await activeConnection(user.workspaceId, "slack")),
       rules: all.map((r) => {
-        const editable = r.scope === "personal" || manage;
+        // Full access to a table is not a way to read its conditions on a column hidden from you.
+        const secret = ruleColumns(r as AlertRule, null, table?.props ?? []).some((id) => hidden.has(id));
+        const editable = (r.scope === "personal" || manage) && !secret;
         return {
           id: r.id, name: r.name, scope: r.scope, status: r.status, brokenReason: r.brokenReason, triggerKind: r.triggerKind, templateKey: r.templateKey,
           lastFiredAt: r.lastFiredAt?.toISOString() ?? null, muted: muted.has(r.id), editable,
@@ -156,8 +164,8 @@ export async function saveAlertRule(raw: unknown) {
       messageTemplate: input.messageTemplate?.trim() || null,
       templateKey: input.templateKey,
     };
-    // The person saving it answers for it from now on.
-    const next = { ...values, workspaceId: user.workspaceId, tableId: table.id, scope: input.scope, createdBy: old?.scope === "personal" || !old ? user.id : old.createdBy };
+    // The person saving it answers for it from now on: its channel post and the check that stops it follow their access.
+    const next = { ...values, workspaceId: user.workspaceId, tableId: table.id, scope: input.scope, createdBy: user.id };
     await checkRule(user, input, table, next);
     const judged = await judgeRule(next);
     if (judged?.broken) throw new AppError("VALIDATION", judged.broken);

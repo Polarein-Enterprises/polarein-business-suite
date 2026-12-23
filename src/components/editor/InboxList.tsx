@@ -4,13 +4,14 @@
  * The Inbox (docs/inbox-design.md): filter tabs, day groups and rich rows — who, what, which page, the line they wrote,
  * when — with an unread dot, hover actions (read / unread, archive) and keyboard triage (j / k, e, u, Enter).
  */
+import { muteAlertRule } from "@/server/alert-actions";
 import { motion } from "motion/react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
-import { IconArchive, IconCheck, IconChevronDown, IconChevronRight, IconClock, IconDocument, IconEye, IconMeetings, IconMessage, IconShare, IconUndo, IconUnread } from "@/components/ui/icons";
+import { IconArchive, IconBell, IconCheck, IconChevronDown, IconChevronRight, IconClock, IconDocument, IconEye, IconMeetings, IconMessage, IconShare, IconUndo, IconUnread } from "@/components/ui/icons";
 import { Kbd } from "@/components/ui/Kbd";
 import { dayGroups, INBOX_EXTRA_TABS, INBOX_TABS, inboxHref, inboxSentence, inTab, isGoogleNotice, type InboxTab } from "@/lib/inbox";
 import { useMotionTokens } from "@/lib/motion";
@@ -292,6 +293,7 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
       {/* Hover actions: a small floating toolbar on desktop; always there on touch screens. */}
       <div className={cx("flex shrink-0 items-center gap-0.5 pointer-coarse:self-center pointer-fine:absolute pointer-fine:top-2 pointer-fine:rounded-md pointer-fine:border pointer-fine:border-line pointer-fine:bg-surface-raised pointer-fine:p-0.5 pointer-fine:opacity-0 pointer-fine:shadow-xs pointer-fine:transition-opacity pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100", i.expandable ? "pointer-fine:right-10" : "pointer-fine:right-2")}>
         <IconButton size="sm" label={unread ? t("markRead") : t("markUnread")} shortcut="U" icon={unread ? <IconCheck size={14} /> : <IconUnread size={14} />} onClick={onRead} />
+        {i.params?.event === "alert.fired" && i.params.ruleId ? <MuteRule ruleId={i.params.ruleId} muted={Boolean(i.params.muted)} /> : null}
         <IconButton size="sm" label={i.archivedAt ? t("moveToInbox") : t("archive")} shortcut="E" icon={i.archivedAt ? <IconUndo size={14} /> : <IconArchive size={14} />} onClick={onArchive} />
       </div>
       {open && targets ? (
@@ -318,6 +320,30 @@ function Row({ i, n, rowRef, onFocus, onOpen, onRead, onArchive }: { i: Item; n:
 }
 
 /** 7.7 SN-14: a review request is answered right in the Inbox: Approve or Ask for changes (completeReview). */
+/** 7.9 AU-4: "Mute this rule for me", on any alert. */
+function MuteRule({ ruleId, muted: initial }: { ruleId: string; muted: boolean }) {
+  const t = useTranslations("alerts.inbox");
+  const [muted, setMuted] = useState(initial);
+  const [busy, start] = useTransition();
+  return (
+    <IconButton
+      size="sm"
+      className={cx("pointer-coarse:size-11", muted && "text-ink-3 opacity-60")}
+      label={muted ? t("unmute") : t("mute")}
+      aria-pressed={muted}
+      disabled={busy}
+      icon={<IconBell size={14} />}
+      onClick={() =>
+        start(async () => {
+          const r = await muteAlertRule(ruleId, !muted).catch(() => ({ ok: false as const, error: t("failed") }));
+          if (r.ok) setMuted(!muted);
+          else alert(r.error);
+        })
+      }
+    />
+  );
+}
+
 function ReviewReply({ id, state, onAnswered }: { id: string; state: "open" | "approved" | "changes_requested" | "cancelled"; onAnswered: () => void }) {
   const t = useTranslations("editor.inbox.review");
   const [done, setDone] = useState<"approved" | "changes_requested" | "cancelled" | null>(state === "open" ? null : state);

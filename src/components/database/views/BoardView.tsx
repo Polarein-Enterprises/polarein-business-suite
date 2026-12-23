@@ -84,7 +84,7 @@ export function BoardView(v: ViewProps) {
       const row = state.data.groups.flatMap(rowsOf).find((r) => r.id === d.id);
       const move = row && boardMove(groupProp, row.props[groupProp.id] ?? null, d.from, to);
       if (!row || !move) return;
-      void act(moveCard(row, d.from, to, move.value), () => setCell(row.id, groupProp.id, move.value));
+      void act(moveCard(row, d.from, to, move.value), () => setCell(row.id, groupProp.id, move.value, true));
     },
   });
 

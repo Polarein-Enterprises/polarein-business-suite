@@ -14,7 +14,7 @@ import { asSystem, withWorkspace } from "../db/tenant";
 import { hit } from "../rate-count";
 import { loadProps } from "../table-engine";
 import { auditConnection, createConnection, ConnectorError, cut, disconnect, logEvent, markFailed, markOk, type Connection } from "./connections";
-import { userInstallations } from "./github-app";
+import { canWrite, claimableAccount } from "./github-app";
 import { answer, runsAs } from "./inbound";
 
 const say = translator(undefined, "connectors");
@@ -25,17 +25,16 @@ export type GithubConfig = { tables?: GithubTable[] };
 
 const MAX_BODY = 2 * 1024 * 1024;
 const PER_MINUTE = 300;
-const MAX_ROWS_PER_MERGE = 50;
+const MAX_ROWS_PER_MERGE = 5;
 
 /**
- * The end of the sign-in at GitHub. The installation id in the address is anyone's to type, so it counts only when the person's
- * own GitHub token lists it, and it belongs to one organisation at a time.
+ * The end of the sign-in at GitHub. The installation id in the address is anyone's to type, so it counts only when the person
+ * administers the GitHub account it is installed on (claimableAccount), and it belongs to one organisation at a time.
  */
-export async function saveGithubInstall(user: { id: string; workspaceId: string }, grant: { code: string; redirectUri: string; installationId: string }): Promise<"ok" | "not_yours" | "taken" | "failed"> {
-  const list = await userInstallations(grant.code, grant.redirectUri);
-  if (!list) return "failed";
-  const found = list.find((i) => i.id === grant.installationId);
-  if (!found) return "not_yours";
+export async function saveGithubInstall(user: { id: string; workspaceId: string }, grant: { code: string; redirectUri: string; installationId: string }): Promise<"ok" | "not_yours" | "not_admin" | "taken" | "failed"> {
+  const claim = await claimableAccount(grant.code, grant.redirectUri, grant.installationId);
+  if (typeof claim === "string") return claim;
+  const found = { id: grant.installationId, account: claim.account };
   const taken = await asSystem(() =>
     db.select({ id: c.id }).from(c).where(and(eq(c.connectorKey, "github"), eq(c.externalId, found.id), ne(c.status, "disconnected"), ne(c.workspaceId, user.workspaceId))),
   );
@@ -73,7 +72,7 @@ type Payload = {
   action?: unknown;
   installation?: { id?: unknown };
   repository?: { id?: unknown; full_name?: unknown };
-  pull_request?: { number?: unknown; merged?: unknown; title?: unknown; head?: { ref?: unknown } };
+  pull_request?: { number?: unknown; merged?: unknown; title?: unknown; head?: { ref?: unknown }; user?: { login?: unknown } };
 };
 
 /** The whole of POST /api/connectors/github/webhook. */
@@ -103,8 +102,11 @@ export async function receiveGithub(request: Request): Promise<Response> {
   if (!found) return answer(202, { ok: true, ignored: true });
   const connection = found.c;
   return withWorkspace(connection.workspaceId, async () => {
-    if ((await hit(`github-in:${connection.id}`, new Date(Math.floor(Date.now() / 60_000) * 60_000))) > PER_MINUTE) return answer(429, { ok: false, error: say("error.tooMany") });
     const event = request.headers.get("x-github-event");
+    const isMerge = event === "pull_request" && payload.action === "closed" && payload.pull_request?.merged === true;
+    // Only events that do something count: GitHub doesn't send a refused one again by itself.
+    if (!isMerge && event !== "installation") return answer(200, { ok: true, ignored: true });
+    if ((await hit(`github-in:${connection.id}`, new Date(Math.floor(Date.now() / 60_000) * 60_000))) > PER_MINUTE) return answer(429, { ok: false, error: say("error.tooMany") });
     if (event === "installation") {
       if (payload.action === "deleted" || payload.action === "suspend") {
         const sentence = say(payload.action === "deleted" ? "log.githubRemoved" : "log.githubSuspended");
@@ -113,7 +115,6 @@ export async function receiveGithub(request: Request): Promise<Response> {
       } else if (payload.action === "unsuspend") await markOk(connection.id);
       return answer(200, { ok: true });
     }
-    if (event !== "pull_request" || payload.action !== "closed" || payload.pull_request?.merged !== true) return answer(200, { ok: true, ignored: true });
     try {
       return answer(200, { ok: true, moved: await merged(connection, payload) });
     } catch (e) {
@@ -133,69 +134,94 @@ async function merged(connection: Connection, payload: Payload): Promise<number>
   const number = Number(pr.number);
   if (!name || !Number.isSafeInteger(number) || !Number.isSafeInteger(Number(repo?.id))) return 0;
   const words = `${typeof pr.head?.ref === "string" ? pr.head.ref : ""}\n${typeof pr.title === "string" ? pr.title : ""}`.slice(0, 2000);
-  let moved = 0;
+  // First what each table's rule reaches, then at most MAX_ROWS_PER_MERGE of them, the pasted addresses first.
+  type Found = { rule: GithubTable; userId: string; rowId: string; linked: boolean };
+  const found: Found[] = [];
+  let stuck = false;
   for (const rule of (connection.config as GithubConfig).tables ?? []) {
-    // `stuck`: no merge will work for this table until an admin acts, so they are told.
-    const fail = async (problem: string, stuck = false) => {
-      const sentence = say("log.rowNotMoved", { problem });
-      await logEvent({ connectionId: connection.id, direction: "in", status: "failed", summary: sentence });
-      await markFailed(connection.id, sentence, { revoked: stuck });
-    };
     const user = await runsAs(connection, rule.tableId);
-    if (!user) {
-      await fail(say("error.creatorNoAccess"), true);
+    const rows = user ? await rowsNamed(connection.workspaceId, rule.tableId, words, `github.com/${name}/pull/${number}`) : [];
+    const status = user ? (await loadProps(db, rule.tableId)).find((p) => p.id === rule.statusPropId) : undefined;
+    const problem = !user
+      ? say("error.creatorNoAccess")
+      : !status || (status.type !== "status" && status.type !== "select") || !status.options.some((o) => o.id === rule.mergedValue)
+        ? say("log.statusGone", { name: status?.name ?? "?" })
+        : null;
+    if (problem) {
+      stuck = true;
+      // Said when a merge meets it; a table it doesn't name stays flagged as it is.
+      if (!user || rows.length) await fail(problem, true);
       continue;
     }
-    const rows = await rowsNamed(connection.workspaceId, rule.tableId, words, `github.com/${name}/pull/${number}`);
-    if (!rows.length) continue;
-    const status = (await loadProps(db, rule.tableId)).find((p) => p.id === rule.statusPropId);
-    if (!status || (status.type !== "status" && status.type !== "select") || !status.options.some((o) => o.id === rule.mergedValue)) {
-      await fail(say("log.statusGone", { name: status?.name ?? "?" }), true);
-      continue;
-    }
-    for (const rowId of rows) {
-      // The same merge, delivered again (or a copy of it replayed), leaves the row as its people have it since.
-      const key = `merge:${Number(repo!.id)}:${number}:${rowId}`;
-      const [seen] = await db.select({ id: ev.id }).from(ev).where(and(eq(ev.connectionId, connection.id), eq(ev.externalEventId, key), eq(ev.status, "ok")));
-      if (seen) continue;
-      try {
-        await writeRow({
-          workspaceId: connection.workspaceId, tableId: rule.tableId, actorId: user.id, rowId,
-          source: { kind: "connector", id: connection.id, label: "GitHub" },
-          values: { [rule.statusPropId]: rule.mergedValue },
-          also: async (tx) => {
-            const line = await logEvent({ connectionId: connection.id, direction: "in", status: "ok", summary: say("log.rowMoved", { pr: `${name}#${number}` }), rowIds: [rowId], externalEventId: key }, tx);
-            if (line === "duplicate") throw new Done();
-          },
-        });
-        moved++;
-        await markOk(connection.id);
-      } catch (e) {
-        if (e instanceof Done) continue;
-        if (!(e instanceof RowWriteError)) throw e;
-        await fail(e.message);
-      }
+    found.push(...rows.map((r) => ({ rule, userId: user!.id, ...r })));
+  }
+  // A branch or title is anyone's to write (an outsider's fork too): it counts only from someone who can push here.
+  let chosen = found;
+  if (found.some((f) => !f.linked)) {
+    const login = typeof pr.user?.login === "string" ? pr.user.login : "";
+    if (!(await canWrite(connection.externalId!, repo!.full_name as string, login))) {
+      chosen = found.filter((f) => f.linked);
+      await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: say("log.notWriter") });
     }
   }
+  chosen.sort((a, b) => Number(b.linked) - Number(a.linked));
+  if (chosen.length > MAX_ROWS_PER_MERGE) await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: say("log.tooManyRows") });
+
+  let moved = 0;
+  let failed = false;
+  for (const { rule, userId, rowId } of chosen.slice(0, MAX_ROWS_PER_MERGE)) {
+    // The same merge, delivered again (or a copy of it replayed), leaves the row as its people have it since.
+    const key = `merge:${Number(repo!.id)}:${number}:${rowId}`;
+    const [seen] = await db.select({ id: ev.id }).from(ev).where(and(eq(ev.connectionId, connection.id), eq(ev.externalEventId, key), eq(ev.status, "ok")));
+    if (seen) continue;
+    try {
+      await writeRow({
+        workspaceId: connection.workspaceId, tableId: rule.tableId, actorId: userId, rowId,
+        source: { kind: "connector", id: connection.id, label: "GitHub" },
+        values: { [rule.statusPropId]: rule.mergedValue },
+        also: async (tx) => {
+          const line = await logEvent({ connectionId: connection.id, direction: "in", status: "ok", summary: say("log.rowMoved", { pr: `${name}#${number}` }), rowIds: [rowId], externalEventId: key }, tx);
+          if (line === "duplicate") throw new Done();
+        },
+      });
+      moved++;
+    } catch (e) {
+      if (e instanceof Done) continue;
+      if (!(e instanceof RowWriteError)) throw e;
+      failed = true;
+      await fail(e.message);
+    }
+  }
+  // One good table must not say all is well while another is stuck.
+  if (moved && !stuck && !failed) await markOk(connection.id);
   return moved;
+
+  // `stuck`: no merge will work for this table until an admin acts, so they are told.
+  async function fail(problem: string, needsAdmin = false) {
+    const sentence = say("log.rowNotMoved", { problem });
+    await logEvent({ connectionId: connection.id, direction: "in", status: "failed", summary: sentence });
+    await markFailed(connection.id, sentence, { revoked: needsAdmin });
+  }
 }
 
-/** Live rows of the table that name this pull request, by their ID in `words` or by its address in a link or text column. */
-async function rowsNamed(workspaceId: string, tableId: string, words: string, address: string): Promise<string[]> {
+/** Live rows of the table that name this pull request: `linked` by its address in a link or text column, else by their ID in `words`. */
+async function rowsNamed(workspaceId: string, tableId: string, words: string, address: string): Promise<{ rowId: string; linked: boolean }[]> {
   const props = await loadProps(db, tableId);
   const live = and(eq(pages.workspaceId, workspaceId), eq(pages.parentId, tableId), isNull(pages.deletedAt));
-  const found = new Set<string>();
+  const found = new Map<string, boolean>();
+  const linked = props.filter((p) => p.type === "url" || p.type === "text");
+  if (linked.length) {
+    const pattern = `${address.replace(/\./g, "\\.")}($|[^0-9])`;
+    const any = sql.join(linked.map((p) => sql`lower(${pages.props} ->> ${p.id}::text) ~ ${pattern}`), sql` or `);
+    for (const r of await db.select({ id: pages.id }).from(pages).where(and(live, sql`(${any})`)).orderBy(pages.rowNumber).limit(MAX_ROWS_PER_MERGE + 1)) found.set(r.id, true);
+  }
   // Only an ID with a prefix: a bare number in a branch name means nothing.
   const numbers = props.flatMap((p) => {
     const prefix = p.type === "unique_id" ? p.config?.uniqueId?.prefix : undefined;
     return prefix ? [...words.matchAll(new RegExp(`(?<![A-Za-z0-9])${prefix}-(\\d{1,9})(?![0-9])`, "gi"))].map((m) => Number(m[1])) : [];
   });
-  if (numbers.length) for (const r of await db.select({ id: pages.id }).from(pages).where(and(live, inArray(pages.rowNumber, numbers.slice(0, MAX_ROWS_PER_MERGE))))) found.add(r.id);
-  const linked = props.filter((p) => p.type === "url" || p.type === "text");
-  if (linked.length) {
-    const pattern = `${address.replace(/\./g, "\\.")}($|[^0-9])`;
-    const any = sql.join(linked.map((p) => sql`lower(${pages.props} ->> ${p.id}::text) ~ ${pattern}`), sql` or `);
-    for (const r of await db.select({ id: pages.id }).from(pages).where(and(live, sql`(${any})`)).limit(MAX_ROWS_PER_MERGE)) found.add(r.id);
-  }
-  return [...found].slice(0, MAX_ROWS_PER_MERGE);
+  if (numbers.length)
+    for (const r of await db.select({ id: pages.id }).from(pages).where(and(live, inArray(pages.rowNumber, numbers.slice(0, 50)))).orderBy(pages.rowNumber))
+      if (!found.has(r.id)) found.set(r.id, false);
+  return [...found].map(([rowId, l]) => ({ rowId, linked: l }));
 }

@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 import { expiryFor } from "@/lib/access";
-import { approveClientRow, exportClientView, listClientViewShares, peekClientRow, readClientView, removeClientViewShare, shareViewWithClient, updateClientViewScope, type Decision, type ScopeInput } from "./client-views";
+import { approveClientRow, exportClientView, listClientViewShares, peekClientRow, readClientView, removeClientViewShare, rowsAllShown, shareViewWithClient, updateClientViewScope, type Decision, type ScopeInput } from "./client-views";
 import { AppError } from "./pages";
 import { getCurrentUser } from "./session";
 
@@ -37,6 +37,11 @@ export async function shareView(viewId: string, who: { userId?: string; teamId?:
     const w = z.object({ userId: z.uuid().optional(), teamId: z.uuid().optional() }).parse(who);
     return shareViewWithClient(user, uuid.parse(viewId), w, scope.parse(input) as ScopeInput, expiryFor(day.parse(expiresOn)));
   });
+}
+
+/** 7.6 AC-10: asked before saving a share; a number means every row will be visible. */
+export async function everyRowCount(viewId: string, input: unknown) {
+  return run(async () => rowsAllShown(await getCurrentUser(), uuid.parse(viewId), scope.parse(input) as ScopeInput));
 }
 
 export async function changeViewScope(viewShareId: string, input: unknown, expiresOn?: string | null) {

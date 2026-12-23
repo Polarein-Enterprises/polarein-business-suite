@@ -7,7 +7,7 @@ import "server-only";
  * - Writes write both sides of a two-way relation in one transaction and cascade recompute to both tables.
  */
 import { sourceLabel } from "../lib/automations/source-label";
-import { and, asc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNull, or, sql, type AnyColumn } from "drizzle-orm";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
 import { atLeast } from "@/lib/access";
 import { pageObjectKind, type ObjectKind } from "@/lib/object-links";
@@ -38,10 +38,9 @@ export type LinkItem = { id: string; title: string; restricted?: boolean; /** Se
 export async function viewableRowIds(user: CurrentUser, targetRows: { id: string; parentId: string | null; accessRestricted: boolean }[]): Promise<Set<string>> {
   if (!targetRows.length) return new Set();
   const ids = [...new Set(targetRows.map((r) => r.id))];
-  // ponytail: one statement for every id; chunk it if a view ever links more than ~30k distinct rows.
   const chain = await db.execute<{ id: string; parent_id: string | null; teamspace_id: string | null; owner_id: string | null; kind: string; access_restricted: boolean }>(sql`
     with recursive up as (
-      select id, parent_id, teamspace_id, owner_id, kind, access_restricted, 0 as depth from pages where workspace_id = ${user.workspaceId} and id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+      select id, parent_id, teamspace_id, owner_id, kind, access_restricted, 0 as depth from pages where workspace_id = ${user.workspaceId} and id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)
       union
       select p.id, p.parent_id, p.teamspace_id, p.owner_id, p.kind, p.access_restricted, up.depth + 1 from pages p join up on p.id = up.parent_id where up.depth < 100
     ) select distinct id, parent_id, teamspace_id, owner_id, kind, access_restricted from up`);
@@ -131,16 +130,18 @@ export async function attachLinks<R extends Pick<Row, "id" | "props">>(
   const anyIds = new Set(props.filter((p) => p.type === "relation" && p.config?.links).map((p) => p.id)); // 7.2.5: link any object
 
   const rowIds = rows.map((r) => r.id);
+  // One parameter however many ids: a table's every row, or a cell with thousands of links.
+  const among = (column: AnyColumn, ids: string[]) => sql`${column} in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid)`;
   const links = await db
     .select({ propId: rowLinks.propId, fromRowId: rowLinks.fromRowId, toRowId: rowLinks.toRowId, position: rowLinks.position })
     .from(rowLinks)
-    .where(and(inArray(rowLinks.propId, relIds), inArray(rowLinks.fromRowId, rowIds)))
+    .where(and(inArray(rowLinks.propId, relIds), among(rowLinks.fromRowId, rowIds)))
     .orderBy(sql`${rowLinks.position} collate "C"`);
   const objs = anyIds.size
     ? await db
         .select({ propId: objectLinks.propId, fromRowId: objectLinks.fromRowId, teamspaceId: objectLinks.teamspaceId, userId: objectLinks.userId, position: objectLinks.position })
         .from(objectLinks)
-        .where(and(inArray(objectLinks.propId, [...anyIds]), inArray(objectLinks.fromRowId, rowIds)))
+        .where(and(inArray(objectLinks.propId, [...anyIds]), among(objectLinks.fromRowId, rowIds)))
     : [];
   if (!links.length && !objs.length) return rowTitles;
 
@@ -149,14 +150,18 @@ export async function attachLinks<R extends Pick<Row, "id" | "props">>(
     ? await db
         .select({ id: pages.id, title: pages.title, parentId: pages.parentId, accessRestricted: pages.accessRestricted, kind: pages.kind, iconEmoji: pages.iconEmoji, parentKind: sql<string | null>`(select d.kind from pages d where d.id = pages.parent_id)` })
         .from(pages)
-        .where(and(inArray(pages.id, toIds), isNull(pages.deletedAt)))
+        .where(and(among(pages.id, toIds), isNull(pages.deletedAt)))
     : [];
 
   const allowed = await viewableRowIds(user, targetRows);
   const targetMap = new Map(targetRows.map((r) => [r.id, r]));
 
   const byCell = new Map<string, { pos: string; item: LinkItem }[]>();
-  const put = (k: string, pos: string, item: LinkItem) => byCell.set(k, [...(byCell.get(k) ?? []), { pos, item }]);
+  const put = (k: string, pos: string, item: LinkItem) => {
+    const list = byCell.get(k);
+    if (list) list.push({ pos, item });
+    else byCell.set(k, [{ pos, item }]);
+  };
   for (const l of links) {
     const t = targetMap.get(l.toRowId);
     if (!t) continue;

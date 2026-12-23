@@ -214,6 +214,11 @@ export const pages = pgTable(
     index("pages_siblings").on(t.teamspaceId, t.ownerId, t.parentId, t.position),
     index("pages_parent").on(t.parentId),
     index("pages_trash_root").on(t.trashRootId),
+    // What the search index loop asks every few seconds: pages touched since its last pass.
+    index("pages_touched").on(sql`greatest(${t.updatedAt}, ${t.lastEditedAt})`),
+    // Whole-organisation reads (sidebar, search, pickers) and the big-table work queue (table-work.ts).
+    index("pages_workspace").on(t.workspaceId).where(sql`${t.deletedAt} is null`),
+    index("pages_pending").on(t.workspaceId).where(sql`${t.pageOptions} ? 'pending'`),
     /* 1D: table engine */
     uniqueIndex("pages_row_number").on(t.parentId, t.rowNumber),
     index("pages_rows").on(t.parentId, t.position).where(sql`${t.deletedAt} is null`),
@@ -227,7 +232,7 @@ export const pageDocs = pgTable("page_docs", {
   pageId: uuid("page_id").primaryKey().references(() => pages.id, { onDelete: "cascade" }),
   state: bytea("state").notNull(),
   updatedAt: updatedAt(),
-});
+}, (t) => [index("page_docs_updated").on(t.updatedAt)]);
 
 export const favorites = pgTable(
   "favorites",
@@ -919,6 +924,8 @@ export const sessions = pgTable(
     /** Raw User-Agent at sign-in (Settings ▸ Sessions and devices parses it) and the client IP, masked (192.168.x.x). */
     userAgent: text("user_agent"),
     ip: text("ip"),
+    /** 7.6 AC-8: made by the emergency link: 2 hours, a red bar on every screen. */
+    emergency: boolean("emergency").notNull().default(false),
   },
   (t) => [index("sessions_email").on(t.email)],
 );
@@ -928,6 +935,7 @@ export const loginTokens = pgTable("login_tokens", {
   email: text("email").notNull(),
   createdAt: createdAt(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  emergency: boolean("emergency").notNull().default(false),
 });
 /* end 7.0/7.6 */
 
@@ -2451,6 +2459,7 @@ export const outboxEvents = pgTable(
   },
   (t) => [
     index("outbox_events_due").on(t.at).where(sql`${t.doneAt} is null`),
+    index("outbox_events_done").on(t.doneAt).where(sql`${t.doneAt} is not null`),
     index("outbox_events_pending").on(t.rowId, t.id).where(sql`${t.doneAt} is null`),
     uniqueIndex("outbox_events_comment").on(t.rowId, t.commentId).where(sql`${t.commentId} is not null`),
     check("outbox_events_kind_check", sql`${t.kind} in ('row.created','row.updated','row.deleted','comment.created')`),
@@ -2651,8 +2660,13 @@ export const connectorEvents = pgTable(
     rowIds: uuid("row_ids").array().notNull().default(emptyUuids),
     externalEventId: text("external_event_id"),
     at: stamp("at").notNull().defaultNow(),
+    /** An incoming call or message not yet worked on (sealed); null once done. src/server/connectors/inbox.ts */
+    work: text("work"),
+    attempts: smallint("attempts").notNull().default(0),
+    nextAt: stamp("next_at"),
   },
   (t) => [
+    index("connector_events_due").on(t.nextAt).where(sql`${t.nextAt} is not null`),
     uniqueIndex("connector_events_connection_replay").on(t.connectionId, t.externalEventId).where(sql`${t.status} = 'ok'`),
     uniqueIndex("connector_events_endpoint_replay").on(t.endpointId, t.externalEventId).where(sql`${t.status} = 'ok'`),
     index("connector_events_ws").on(t.workspaceId, t.at.desc()),
@@ -2754,6 +2768,7 @@ export const workflowRuns = pgTable(
   (t) => [
     uniqueIndex("workflow_runs_trigger").on(t.workflowId, t.triggerKey),
     index("workflow_runs_recent").on(t.workflowId, t.startedAt.desc()),
+    index("workflow_runs_waiting_row").on(t.rowId).where(sql`${t.status} = 'waiting'`),
     index("workflow_runs_ws").on(t.workspaceId),
     check("workflow_runs_status_check", sql`${t.status} in ('running','waiting','done','failed','cancelled')`),
   ],
@@ -2781,8 +2796,9 @@ export const workflowSteps = pgTable(
   },
   (t) => [
     uniqueIndex("workflow_steps_node").on(t.runId, t.nodeId),
-    index("workflow_steps_due").on(t.nextAt).where(sql`${t.status} in ('queued','running')`),
-    index("workflow_steps_resume").on(t.resumeAt).where(sql`${t.status} = 'waiting'`),
+    index("workflow_steps_next").on(t.nextAt).where(sql`${t.status} in ('queued','running','waiting')`),
+    index("workflow_steps_unset").on(t.createdAt).where(sql`${t.nextAt} is null and ${t.status} in ('queued','running')`),
+    index("workflow_steps_started").on(t.workspaceId, t.updatedAt).where(sql`${t.attempts} > 0`),
     index("workflow_steps_ws").on(t.workspaceId, t.assigneeId),
     check("workflow_steps_status_check", sql`${t.status} in ('queued','running','waiting','done','failed','skipped')`),
     check("workflow_steps_decision_check", sql`${t.decision} in ('approved','rejected')`),

@@ -211,10 +211,10 @@ export function swapColumns(plan: SwapPlan, old: { type: PropType; config: PropC
  * How a title column's values convert to `to`, for the preview: the first rows before and after, how many
  * values would be lost, and whether the new type fills itself in (ID, Created time, Formula).
  */
-export function convertPreview(prop: P & { options?: AnyProp["options"] }, to: PropType, rows: { title: string; value: unknown }[], sample = 5) {
+export function convertPreview(prop: P & { options?: AnyProp["options"] }, to: PropType, rows: { title: string; value: unknown }[], sample = 5, ctx: Parameters<typeof convert>[3] = {}) {
   const from = { ...prop, options: prop.options ?? [], type: prop.type === "title" ? ("text" as const) : prop.type };
   const values = rows.map((r) => (prop.type === "title" ? r.title || null : (r.value ?? null)));
-  const out = convert(from as AnyProp, to === "title" ? "text" : to, values);
+  const out = convert(from as AnyProp, to === "title" ? "text" : to, values, ctx);
   const after = { ...from, type: to === "title" ? ("text" as const) : to, options: out.options, config: {} } as AnyProp;
   const lost = values.filter((v, i) => v !== null && v !== "" && (out.values[i] === null || out.values[i] === undefined)).length;
   const shown = rows.flatMap((_, i) => (values[i] === null ? [] : [{ before: textOf(from as AnyProp, values[i]), after: out.values[i] == null ? "" : textOf(after, out.values[i]) }])).slice(0, sample);

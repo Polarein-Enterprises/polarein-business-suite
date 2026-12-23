@@ -8,7 +8,7 @@
 // stream is cut every 6 s; without the speaker models there are no speaker labels.
 // Config (env only): WHISPER_BIN, WHISPER_MODEL, plus the variables in whisper-server.ts, sherpa.ts, diarize.ts.
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,7 @@ import { embeddingAvailable, openVad, vadAvailable, type VadSegment } from './sh
 import { filterSegments } from './filter';
 import { groqEnabled, groqTranscribe } from './groq';
 import { sttSettings } from './settings';
-import { fasterWhisper, serverIsRemote, serverPossible, serverTranscribe } from './whisper-server';
+import { fasterWhisper, serverIsRemote, requestFields, serverPossible, serverTranscribe } from './whisper-server';
 import { BYTES_PER_MS, SttError, normLang, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
 
 const exec = promisify(execFile);
@@ -231,16 +231,32 @@ export function stitch(before: SttSegment[], after: SttSegment[], cutMs: number)
   return [...keepWhere(before, (w) => !tail.has(w), (x) => middle(x) < cutMs), ...keepWhere(after, (w) => !heard.has(w), (x) => middle(x) >= cutMs)];
 }
 
+/** Where finished chunks are kept between tries, and who is told how far it is ("2/6"). */
+type Keep = { file?: string; onProgress?: (done: string) => void };
+
 /** A whole 16 kHz mono recording -> lines, in chunks cut at pauses and stitched back together. */
-export async function transcribeLong(pcm: Buffer, language: Language, vocabulary: string[] = [], run: (pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[]) => Promise<SttSegment[]> = transcribeChunk, maxMs = FILE_CHUNK_MS): Promise<SttSegment[]> {
+export async function transcribeLong(pcm: Buffer, language: Language, vocabulary: string[] = [], run: (pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[]) => Promise<SttSegment[]> = transcribeChunk, maxMs = FILE_CHUNK_MS, keep: Keep = {}): Promise<SttSegment[]> {
   const chunks = chunkPieces(pcm, maxMs);
   let out: SttSegment[] = [];
+  // A long recording's finished chunks go to a file beside its audio (and are removed with it), so a later try, even
+  // after a restart, decodes only what is missing.
+  const file = chunks.length > 1 ? keep.file : undefined;
+  const done: Record<string, SttSegment[]> = file ? await readFile(file, 'utf8').then(JSON.parse).catch(() => ({})) : {};
+  const settings = JSON.stringify([language, vocabulary, requestFields(language, vocabulary), groqEnabled()]);
   for (const [i, c] of chunks.entries()) {
     const from = Math.max(0, c.startMs - CHUNK_OVERLAP_MS / 2);
     const slice = pcm.subarray(from * BYTES_PER_MS, (c.endMs + CHUNK_OVERLAP_MS / 2) * BYTES_PER_MS);
     if (slice.length < MIN_PIECE_MS * BYTES_PER_MS) continue;
-    const segs = await run(Buffer.from(slice), language, from, vocabulary);
+    const key = file ? createHash('sha256').update(settings).update(`${from}:`).update(slice).digest('hex') : '';
+    let segs = done[key];
+    if (!segs) {
+      const once = () => run(Buffer.from(slice), language, from, vocabulary);
+      // One chunk that failed for a passing reason is tried again alone.
+      segs = await once().catch((e) => (e instanceof SttError && e.retryable && e.code !== 'timeout' ? once() : Promise.reject(e)));
+      if (file) await writeFile(file, JSON.stringify(Object.assign(done, { [key]: segs })));
+    }
     out = i ? stitch(out, segs, c.startMs) : segs;
+    if (chunks.length > 1) keep.onProgress?.(`${i + 1}/${chunks.length}`);
   }
   return out;
 }
@@ -322,7 +338,7 @@ export function chunkPieces(pcm: Buffer, maxMs = FILE_CHUNK_MS, searchMs = 15_00
 }
 
 export function createWhisper(): SpeechProvider {
-  const jobs = new Map<string, { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number }>();
+  const jobs = new Map<string, { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number; progress?: string }>();
 
   return {
     id: 'whisper',
@@ -455,7 +471,7 @@ export function createWhisper(): SpeechProvider {
 
     async transcribeFile({ filePath, language, diarize: wantSpeakers, vocabulary = [], expectedSpeakers }) {
       const jobId = randomUUID();
-      const job = { abort: new AbortController() } as { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number };
+      const job = { abort: new AbortController() } as { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number; progress?: string };
       const ctl: Control = { signal: job.abort.signal, onStart: () => void (job.startedAt ??= Date.now()) };
       jobs.set(jobId, job);
       job.result = (async (): Promise<FileResult> => {
@@ -463,7 +479,7 @@ export function createWhisper(): SpeechProvider {
           job.durationMs = durationMs;
           try {
             let segments: SttSegment[] = [];
-            if (fasterWhisper() || groqEnabled()) segments = await transcribeLong(pcm, language, vocabulary, (c, l, o, v) => transcribeChunk(c, l, o, v, ctl));
+            if (fasterWhisper() || groqEnabled()) segments = await transcribeLong(pcm, language, vocabulary, (c, l, o, v) => transcribeChunk(c, l, o, v, ctl), undefined, { file: `${filePath}.parts.json`, onProgress: (p) => void (job.progress = p) });
             else
               for (const p of await pieces(pcm)) {
                 const slice = pcm.subarray(Math.round(p.startMs * 32), Math.round(p.endMs * 32));
@@ -490,7 +506,7 @@ export function createWhisper(): SpeechProvider {
       const j = jobs.get(jobId);
       if (!j) return { state: 'failed', error: new SttError('job_lost', 'Unknown job', true) };
       const r = await Promise.race([j.result, Promise.resolve(null)]);
-      if (!r) return { state: 'pending', queued: !j.startedAt, startedAt: j.startedAt, durationMs: j.durationMs };
+      if (!r) return { state: 'pending', queued: !j.startedAt, startedAt: j.startedAt, durationMs: j.durationMs, progress: j.progress };
       jobs.delete(jobId); // the transcript is not kept in memory once read
       return r;
     },

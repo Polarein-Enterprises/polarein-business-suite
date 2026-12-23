@@ -19,16 +19,14 @@ type Home = { teamspaceId: string | null; ownerId: string | null };
 
 /**
  * Pages whose body links to or mentions this one (/p/<id> links, mention ids): any body holding the id.
- * ponytail: scans every page_docs row's bytes per page view. Fine for thousands of pages; index links
- * into a page_links table from server/collab.ts onStoreDocument when it gets slow.
+ * The ids in each body are indexed (docs/migrations/7.9-tables.sql).
  */
 export async function getBacklinks(user: CurrentUser, pageId: string) {
   const tsIds = await myTeamspaceIds(user);
   const rows = await db.execute<{ id: string; title: string; icon_emoji: string | null }>(sql`
-    select p.id, p.title, p.icon_emoji from page_docs d join pages p on p.id = d.page_id
-    where p.id <> ${pageId} and p.deleted_at is null and p.workspace_id = ${user.workspaceId}
+    select p.id, p.title, p.icon_emoji from pages p
+    where p.id in (select pbs_linking_pages(${user.workspaceId}::uuid, ${pageId})) and p.id <> ${pageId} and p.deleted_at is null and p.workspace_id = ${user.workspaceId}
       and (p.teamspace_id in (select unnest(${sql.raw(`'{${tsIds.join(",")}}'::uuid[]`)})) or (p.teamspace_id is null and p.owner_id = ${user.id}))
-      and position(convert_to(${pageId}, 'UTF8') in d.state) > 0
     order by p.title limit 100`);
   return [...rows].map((r) => ({ id: r.id, title: r.title, iconEmoji: r.icon_emoji }));
 }

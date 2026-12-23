@@ -22,14 +22,16 @@ export default async function PreviewClientPage({ searchParams }: { searchParams
   const as = one(q.as);
   const company = one(q.company);
   const pageIds = (one(q.pages) ?? "").split(",").filter(Boolean);
-  const subject: Subject | null = as && UUID.test(as) ? { userId: as } : company && UUID.test(company) ? { companyId: company, pageIds } : null;
+  const draft = one(q.draft);
+  const subject: Subject | null =
+    as && UUID.test(as) ? { userId: as, ...(draft && UUID.test(draft) ? { draftPage: draft } : {}) } : company === "new" || (company && UUID.test(company)) ? { companyId: company === "new" ? null : company, pageIds } : null;
   if (!subject) notFound();
   const user = await getCurrentUser();
   const t = await getTranslations("workspace.preview");
   const yesNo = { yes: t("yes"), no: t("no") };
   const page = one(q.page);
   const view = one(q.view);
-  const qs = (extra: string) => `/preview-client?${new URLSearchParams(as ? { as } : { company: company!, pages: pageIds.join(",") })}${extra}`;
+  const qs = (extra: string) => `/preview-client?${new URLSearchParams(as ? { as, ...(draft ? { draft } : {}) } : { company: company!, pages: pageIds.join(",") })}${extra}`;
   const run = async <T,>(f: () => Promise<T>) => f().catch((e) => (e instanceof AppError ? notFound() : Promise.reject(e)));
 
   let label = "";

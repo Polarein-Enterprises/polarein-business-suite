@@ -10,6 +10,7 @@ import { accessNow } from "../access-sql";
 import { db, schema } from "../db";
 import { hiddenForAudience } from "../hidden-props";
 import { limitProblem } from "../limit-problem";
+import { unsettledColumns } from "../table-work";
 import { teamIdsOf } from "../meetings/core";
 import { ALLOWED_TYPES, companyRowIds, readRelations, searchNames, strictConditions } from "../row-match";
 import type { RowEvent } from "./events";
@@ -34,7 +35,10 @@ export type Recipient = { userId: string; role: OrgRole; /** 7.6 client rules ap
 export async function currentRow(workspaceId: string, tableId: string, rowId: string): Promise<Snapshot | null> {
   const [r] = await db.select().from(pages).where(and(eq(pages.id, rowId), eq(pages.parentId, tableId), eq(pages.workspaceId, workspaceId), isNull(pages.deletedAt)));
   if (!r) return null;
-  return { id: r.id, title: r.title, props: r.props ?? {}, computed: r.computed ?? {}, meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.lastEditedAt?.toISOString() ?? null, editedBy: r.lastEditedBy, number: r.rowNumber } };
+  // Nothing of a column whose values aren't final (table-work.ts): alerts and workflows see it as empty.
+  const unsettled = await unsettledColumns(tableId);
+  const keep = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([k]) => !unsettled.has(k)));
+  return { id: r.id, title: r.title, props: keep(r.props ?? {}), computed: keep(r.computed ?? {}), meta: { createdAt: r.createdAt.toISOString(), createdBy: r.createdBy, editedAt: r.lastEditedAt?.toISOString() ?? null, editedBy: r.lastEditedBy, number: r.rowNumber } };
 }
 
 /** The fields a client may see of this row: those of every live share of theirs that shows it. Null: none shows it. */

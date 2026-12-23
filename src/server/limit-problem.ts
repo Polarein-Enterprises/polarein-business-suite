@@ -19,7 +19,7 @@ export async function limitProblem(database: { id: string; workspaceId: string }
   const [people, linked, deferred] = await Promise.all([
     wanted.length ? db.select({ id: users.id }).from(users).where(and(inArray(users.id, wanted), eq(users.workspaceId, database.workspaceId), eq(users.active, true))) : [],
     wanted.length ? db.select({ id: pages.id }).from(pages).where(and(inArray(pages.id, wanted), eq(pages.workspaceId, database.workspaceId), isNull(pages.deletedAt))) : [],
-    db.transaction((tx) => onReadIds(tx, database.id, props)), // worked out per reader, never stored
+    onReadIds(db, database.id, props), // worked out per reader, never stored; only reads, so the caller's transaction serves
   ]);
   const progressSource = (p: Prop) => (p.type === "progress" ? p.config?.progress?.source : undefined);
   const unreadable = new Set(
