@@ -319,3 +319,13 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 
 - **Table calendar on a phone keeps both "+" (new today) and "New":** they don't make the same row. "+" sets today's date; "New" leaves the date empty.
 - **Organisation danger zone keeps both export places:** the link is inside the Delete organisation dialog, and a scheduled deletion replaces the whole app with its own screen, so the link and the Export row are never usable together.
+
+## Public repository (23 Dec 2026)
+
+- **The repository stays public.** Aman's decision of 23 Dec. It replaces the earlier rule to keep it private.
+- **For Aman to decide: the Switzer font.** Its files are in the repository, and its licence (`src/app/fonts/switzer/FFL.txt`) forbids making them available to others, including through a repository, and offering it as a font others can choose in an online app. So it also matters once clients use PBS. Inter is the main font and isn't affected. Nothing was removed.
+- **For Aman to decide: sample data and internal details.** The sample data and some documents name real colleagues. Nothing was changed; asked on 23 Dec.
+
+## Places in a list (23 Dec 2026)
+
+- **Two items made at the same moment get their own places,** and dropping something between two items that already share one works now. The order people see stays as it was.

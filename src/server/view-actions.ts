@@ -8,6 +8,8 @@ import { checkRules } from "./automations/rules";
 import { stampFilter } from "@/lib/views/exact";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
+import { keyForDrop } from "./positions";
+import { lockRows } from "./table-engine";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { atLeast } from "@/lib/access";
@@ -183,12 +185,11 @@ export async function moveView(viewId: string, beforeId: string | null, afterId:
     const v = z.object({ beforeId: uuid.nullable(), afterId: uuid.nullable() }).parse({ beforeId, afterId });
     const view = await requireView(user, uuid.parse(viewId), "edit");
     await requireUnlockedView(view);
-    const ids = [v.beforeId, v.afterId].filter((x): x is string => Boolean(x));
-    const near = ids.length
-      ? await db.select({ id: databaseViews.id, p: databaseViews.position }).from(databaseViews).where(and(inArray(databaseViews.id, ids), eq(databaseViews.databasePageId, view.databasePageId)))
-      : [];
-    const pos = (id: string | null) => (id ? (near.find((n) => n.id === id)?.p ?? null) : null);
-    await db.update(databaseViews).set({ position: generateKeyBetween(pos(v.beforeId), pos(v.afterId)) }).where(eq(databaseViews.id, view.id));
+    await db.transaction(async (tx) => {
+      await lockRows(tx, user.workspaceId);
+      const position = await keyForDrop(tx, { table: "database_views", where: sql`database_page_id = ${view.databasePageId}` }, v.beforeId, v.afterId, view.id);
+      await tx.update(databaseViews).set({ position }).where(eq(databaseViews.id, view.id));
+    });
   });
 }
 

@@ -52,13 +52,18 @@ export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
     const { name } = props.block.props;
     const url = safeMediaUrl(props.block.props.url);
     const k = url ? kind(name, url) : null;
+    // Nothing to preview must mean no children at all: BlockNote then shows the file's name and icon. (An array of
+    // empty slots counts as a preview, and the block came out blank.)
+    const preview =
+      k === "pdf" && isOwnFileUrl(url) ? <iframe title={name || "PDF"} src={url} className="h-[480px] w-full rounded-sm border border-line bg-surface" contentEditable={false} />
+      : k === "image" ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={url} alt={name} className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} draggable={false} />
+      : k === "video" ? <video src={url} controls className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} />
+      : k === "audio" ? <audio src={url} controls contentEditable={false} />
+      : null;
     return (
-      <FileBlockWrapper {...props}>
+      <>
         {props.editor.isEditable ? <SwapToDrive fileId={ownFileId(url ?? "")} swap={(linkId, n) => props.editor.updateBlock(props.block, { type: "drive_file", props: { linkId, name: n } } as never)} /> : null}
-        {k === "pdf" && isOwnFileUrl(url) ? <iframe title={name || "PDF"} src={url} className="h-[480px] w-full rounded-sm border border-line bg-surface" contentEditable={false} /> : null}
-        {k === "image" ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={url} alt={name} className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} draggable={false} /> : null}
-        {k === "video" ? <video src={url} controls className="max-h-[480px] max-w-full rounded-sm" contentEditable={false} /> : null}
-        {k === "audio" ? <audio src={url} controls contentEditable={false} /> : null}
+        <FileBlockWrapper {...props}>{preview}</FileBlockWrapper>
         {props.editor.isEditable && ownFileId(url ?? "") ? (
           <div contentEditable={false}>
             <MoveToDriveIfConnected
@@ -66,7 +71,7 @@ export const fileBlock = createReactBlockSpec(createFileBlockConfig(), {
             />
           </div>
         ) : null}
-      </FileBlockWrapper>
+      </>
     );
   },
   parse: fileParse(),

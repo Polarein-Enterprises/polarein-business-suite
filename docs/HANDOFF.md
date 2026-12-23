@@ -13,9 +13,9 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Item | Value |
 |---|---|
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
-| Repo | `Polarein-Enterprises/polarein-business-suite`. **Private: keep it private.** The Switzer font licence requires this. |
+| Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.9-nwewno`, PR 47 (23 Dec). |
+| Current branch | `7.9-nwewno`. PR 47 was merged into `main` on 23 Dec (`814cdcb`); fixes made after that need a new PR. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -32,8 +32,8 @@ If anything here disagrees with `git log`, the code or the database, trust those
 - **7.2** Tables and databases: built and live. Spec: `docs/spec/7.2.md`, status: `docs/tables/PRD-CHECK.md`.
 - **7.3** Meetings: built and live, **but not done until a real meeting has been checked** with the new transcriber. Spec: `docs/spec/7.3.md`, status: `docs/meetings/PRD-CHECK.md`.
 - **7.4** Calendar, **7.5** Google Workspace, **7.6** Access and clients, **7.7** Search, notifications and API: built and live (7.7). Fixes since then are not live.
-- **7.8** General platform: built, in `main`, not live. Its leftovers are on the 7.9 branch.
-- **7.9** Automations and connectors: **built**, in PR 47, not live. AU-12 (cloud costs) is design only in the PRD and is not built. Status: `docs/automations/PRD-CHECK.md`.
+- **7.8** General platform: built, in `main`, not live. Its leftovers came with PR 47.
+- **7.9** Automations and connectors: **built**, in `main`, not live. AU-12 (cloud costs) is design only in the PRD and is not built. Status: `docs/automations/PRD-CHECK.md`.
 
 ---
 
@@ -90,10 +90,10 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.000000 23 Dec: 7.9 built and the whole app reviewed, not live (read first)
 
-- **Branch `7.9-nwewno`, PR 47.** Not merged, not live. The live database has none of the 7.8 or 7.9 migrations.
+- **Branch `7.9-nwewno`, PR 47: merged into `main` on 23 Dec (`814cdcb`), not live.** Fixes found after that are in PR 48, from the same branch. One-page overview: `docs/OVERVIEW.md`. The live database has none of the 7.8 or 7.9 migrations.
 - **What is in it:** 7.9 (alerts, workflows, Slack, GitHub, TallyPrime, webhooks, phone calls, WhatsApp; a new transcriber run by PBS itself), the leftovers of 7.5 and 7.8, and fixes to 7.1 to 7.8 from the test of the whole app (access and security, hidden columns, speed for large firms, files of copies and deleted pages, table views, double buttons, daily backup and health checks).
 - **Every choice made, and the ones for Aman to decide:** `docs/DECISIONS-LOG.md`.
-- **Deploy order:** merge PR 47, then `docs/general/ADMIN.md` §1 (backup, try on a copy, migrate, start), after Aman's yes. Then `bash scripts/setup-transcription.sh` and restart `collab`. Aman's own steps: `docs/GO-LIVE.md`.
+- **Deploy order:** merge the PR with the last fixes, then `docs/general/ADMIN.md` §1 (backup, try on a copy, migrate, start), after Aman's yes. Then `bash scripts/setup-transcription.sh` and restart `collab`. Aman's own steps: `docs/GO-LIVE.md`.
 - **Not proven:** any 7.9 connector with a real account (Knowlarity is built from a 2013 guide, Tally's field names need a real Tally); a real meeting with the new transcriber; live Google; a real phone; a rented x86 server with a domain; the update on the live Postgres 14 (step 5 of the deploy tries it on a copy).
 
 ### 4.00000 22 Dec, evening: 7.8 built and sent to `main`, not live (read first)
@@ -181,7 +181,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.0.1 Owner actions (Aman)
 
-1. Make the GitHub repository private (the Switzer font licence needs it).
+1. **Decided 23 Dec:** the GitHub repository stays public.
 2. **Done.** `PBS_DB_PASSWORD` and `PBS_MODELS_DIR` are in the Mac's `.env`.
 3. **Open.** Google Cloud: add the scope `https://www.googleapis.com/auth/calendar` and `gmail.send` to the consent screen. Steps: `docs/calendar/ADMIN.md`.
 4. **Open.** Everyone reconnects Google once (Settings ▸ Keys & connections). Needs step 3 first.
@@ -437,7 +437,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 23 Dec), in this order
 
-1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 47 with its checks.
+1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 48 with its checks.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.

@@ -2,8 +2,8 @@
 
 As of 23 Dec 2026. Nothing from 7.8 or 7.9 is live. Do these in order. Never put a password or key in git or in a chat.
 
-1. **Make the repository private.** GitHub ▸ the repository ▸ Settings ▸ General ▸ Danger Zone ▸ Change visibility. The Switzer font licence needs it.
-2. **Merge PR 47** into `main` (GitHub), after reading `docs/DECISIONS-LOG.md`, including the lines marked for you to decide.
+1. **The repository stays public** (your decision, 23 Dec). Decide what happens to the Switzer font files in it: their licence forbids passing them on (`src/app/fonts/switzer/FFL.txt`). Either take the font out or make the repository private.
+2. **Merge the last fixes** into `main` (GitHub; PR 47 is already in), after reading `docs/DECISIONS-LOG.md`, including the lines marked for you to decide.
 3. **Google Cloud** (console.cloud.google.com, PBS's project; `docs/google/ADMIN.md`):
    - Library: enable the Calendar, Gmail, Drive and Google Meet REST APIs.
    - OAuth consent screen (Internal), scopes: `openid`, `email`, `…/auth/calendar`, `…/auth/meetings.space.created`, `…/auth/gmail.send`, `…/auth/drive`.

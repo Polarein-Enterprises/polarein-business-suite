@@ -133,6 +133,7 @@ function messages(dir: string): string[] {
 
 /** Strings whose sentence was rebuilt as whole messages; a test pins the wording of each. */
 const REWORDED = new Set([
+  "src/server/actions.ts: The sidebar changed. Refresh and try again.", // the drop works now, also between two teamspaces in the same place (positions.db.test.ts)
   "src/server/meetings/jobs.ts: The speech service couldn't transcribe this file: {}", // it showed people the server's own error, with paths; now "The recording couldn't be transcribed." (r37.db.test.ts)
   "src/server/meetings/summary.ts: Created from the meeting {}, {}", // PRD 7.3: both ways make the same task now, with "From meeting: …" (meetings/tasks.ts)
   "src/components/share/ViewAsClient.tsx: No clients yet", // 7.6 AC-13: a client with nothing shared can be previewed too, so the list is never empty
