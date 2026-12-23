@@ -90,7 +90,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.0000000 23 Dec, afternoon: meeting notes and speakers (read first)
 
-- `main` is at `767e736` (PR 48 merged). Branch `7.3-meeting-notes`, not pushed: the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-7`) and the speaker fix.
+- `main` is at `767e736` (PR 48 merged). Branch `7.3-meeting-notes`, not pushed: the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-8`) and the speaker fix.
 - **Why one person became 12 speakers:** the who-spoke model (`wespeaker_en_voxceleb_resnet34_LM.onnx`) was not on this Mac, and the fallback split voices. The file is installed now, with Aman's yes. The live update to 7.9 needs no other step for it.
 - **The app on :3100 runs on the test database** `pbs_test` (7.9 schema), not on the live one, which is still at 7.7.
 - **Not proven:** a new real recording with the new model and the new notes.

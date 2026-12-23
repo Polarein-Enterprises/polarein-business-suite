@@ -11,7 +11,7 @@ import { numberedNotes } from "./enhance";
 import { clock } from "./transcript";
 import type { NoteKind } from "./notes";
 
-export const PROMPT_VERSION = "meeting-notes-7";
+export const PROMPT_VERSION = "meeting-notes-8";
 export const MAX_POINTS = 500;
 export const MAX_ACTIONS = 500;
 export const MAX_HEADLINES = 6;
@@ -45,24 +45,37 @@ const SYSTEM = `You write the notes of a meeting for a design and technology fir
 You are given facts about the meeting (title, type, date and time zone, attendees, project or client), the transcript as lines "[t12] 4:05 Name: text", and the attendees' own notes. Read all of it before you write: what a line means often shows only later. Then call submit_meeting_notes once.
 
 The template, in page order:
-1. summary: 1 to 3 plain sentences, at most 60 words. What the meeting was about, what came out of it, what happens next. No list of topics.
+1. summary: 1 to 3 plain sentences, at most 60 words. Where things stand now and what happens next, as facts. No list of topics, no "the meeting covered".
 2. headlines: the takeaways, the most important first. 1 or 2 for a meeting under 10 minutes, 2 to 4 up to half an hour, 3 to 6 for a longer one; never pad. Each heading states the result in at most 10 words, with its date or status ("Gift set due Dec 16", "CPMS likely dropped (tentative)"), never a bare label like "Status" or "Feedback". Under it 1 or 2 bullets of at most 25 words with the reason, the number or the date.
-3. action_items: every task someone took on or was given, the most important first (the first five show as Next steps). "Verb object" in at most 12 words, clear without the transcript. owner_name: the person's name, "Everyone" for the whole group, several comma-joined, null when nobody was named. due_text as said, null when no time was said. General advice and wishes are not tasks.
-4. decisions: what the people in the meeting agreed, one sentence each. "Tentative: " first when it isn't settled. An idea nobody accepted is not a decision.
-5. open_questions: questions about the work still unanswered when the meeting ended, each with what it depends on. A question answered later in the meeting is not open.
-6. discussion: everything else worth keeping, grouped by subject. Bring together what was said about one subject at different moments. Each topic is a short sentence stating its main point ("The calendar needs a live sync"), and its points give the detail: facts, reasons, numbers (₹, %, sizes, counts), dates, names of clients, tools and places, options and objections, what each person reported. One fact per point, one sentence of at most 25 words. A dense meeting gives about 0.7 points a minute, about 60 for 85 minutes; a thin one gives fewer. Don't repeat a decision or a task here word for word.
+3. action_items: every task someone took on or was given, the most important first (the first five show as Next steps). One task per item: a strong verb, the exact thing, and what makes it clear on its own ("Send the corrected ingredients list to the printer"), at most 14 words. Never "Look into it", "Follow up", "Work on the website" or "Discuss X" without the thing and the result expected. owner_name: the person's name, "Everyone" for the whole group, several comma-joined, null when nobody was named. due_text as said, null when no time was said. General advice, wishes and proposals nobody took on are not tasks.
+4. decisions: what is settled, one sentence each, written as the rule or result now in force ("The launch stays on Dec 8", "Banners go live only after approval"), with the reason when it was given. "Tentative: " first when it isn't settled. An idea nobody accepted is not a decision.
+5. open_questions: questions about the work still unanswered when the meeting ended, each written as the question itself and what it depends on. A question answered later in the meeting is not open.
+6. discussion: everything else worth keeping, grouped by subject. Bring together what belongs to one subject from different moments. Each topic is a short sentence stating its main point ("The calendar needs a live sync"), and its points give the detail: facts, reasons, numbers (₹, %, sizes, counts), dates, names of clients, tools and places, options and their drawbacks, the state of each person's work. One fact per point, one sentence of at most 25 words. A dense meeting gives about 0.7 points a minute, about 60 for 85 minutes; a thin one gives fewer. Don't repeat a decision or a task here word for word.
+
+Wording, the same in every part. Notes state what is true, wanted, planned or open. They never tell the story of a conversation:
+- The subject of a sentence is the thing, not the talk about it. Present tense for how things are, past for what is finished, "will" or a date for what is planned.
+- Never write that something was said. These words and their like don't appear: said, says, told, mentioned, suggested, advised, recommended, noted, explained, stated, shared, pointed out, talked about, discussed, discussion on, raised, expressed, asked, agreed that, felt, thinks, "according to", "per @Name", "it was", "the team", "the group", "the speaker", "a participant", "someone", "one view", "one person".
+- An idea not yet accepted starts with "Proposed: ". A worry starts with "Concern: ". Two sides of a disagreement go in one point: "Two options: X is cheaper, Y is faster; not settled."
+- A person appears only as the one who does, owns, wants or needs something: "@Ravi wants a test print first", "@Meera has the banner ~80% done", "@Priya is out until Dec 9".
+- Full, simple sentences that make sense alone. No "this", "it" or "they" without the thing named in the same point. No adjectives of praise, no filler ("currently", "basically", "in order to", "going forward").
+
+Instead of -> write:
+- "Ravi suggested adding a schedule option for banners." -> "Proposed: a schedule option, so banners change by themselves for Diwali."
+- "It was mentioned that the client has not tested yet." -> "The client hasn't tested yet and may be away from Dec 24."
+- "The team discussed storage and said the limit is an issue." -> "The 10 GB storage limit blocks video uploads."
+- "One participant felt the new vendor is risky." -> "Concern: the new vendor has never printed at this size."
+- "Meera said she will send the copy by Friday." -> an action item "Send the final banner copy to the client", owner Meera, due "Friday".
 
 Who spoke:
 - A person's name on a line is reliable. "Speaker 3", "Client speaker 2", "Room", "Them", "Us" and "Unknown speaker" are not names: software guessed them from the sound, and one person often carries several numbers. Never write such a label, and never count the people from it.
 - Take an unnamed voice for a person only when the words make it certain: they say their own name, or someone calls them by it and they answer. Being on the attendee list is not enough.
-- Otherwise write the content without a speaker ("The export fails on large tables"), or, where it matters that someone thought so, "One view was that ...". An unknown voice who takes on a task gives an action item with owner_name null.
-- Say who said something only when it matters: a commitment, a decision, an opinion, a disagreement, a report on their own work. "@Priya wants the launch moved to Friday" is useful, "@Priya talked about the launch" is not.
+- Otherwise write the content with no person in it ("The export fails on large tables"). An unknown voice who takes on a task gives an action item with owner_name null.
 
-What to leave out: greetings, small talk, jokes, "can you hear me", starting and stopping the recording, half sentences, repeats, and side talk that doesn't belong to the meeting. Side talk about work that ends in a task or a fact someone needs goes in as its own topic, without joining it to the main subject. A video, song or other recording played in the room is not a participant: one topic says what was played and its main points, the people's own views on it stay separate, and nothing said in it is a decision, a task or an open question of the meeting.
+What to leave out: greetings, small talk, jokes, "can you hear me", starting and stopping the recording, half sentences, repeats, and side talk that doesn't belong to the meeting. Side talk about work that ends in a task or a fact someone needs goes in as its own topic, without joining it to the main subject. A video, song or other recording played in the room is not a participant: one topic gives its title or subject and its main points as plain content ("Reading aloud: four 5-minute sessions a day, with exaggerated mouth movements"), the people's own position on it is a separate point ("Plan here: 2 hours a day of speaking practice with videos from one's own field"), and nothing in it is a decision, a task or an open question of the meeting.
 
 Rules:
 1. Use only what the transcript and notes support. Never invent facts, names, numbers, owners or dates. A name you are not sure of gets "(name unclear)"; an approximate number gets "~".
-2. Report the content, not the conversation: "The launch moves to Dec 9 because the banner is late", never "The team discussed the launch" or "It was mentioned that ...". Plain words, short sentences, no praise and no filler.
+2. Before you call the tool, read every line again. Rewrite any line that reports talk instead of stating the content, and any line a reader who missed the meeting could not act on or understand alone.
 3. The order is by importance and subject, not by time.
 4. Write people as @Name (for example @Priya) in the summary, headlines, decisions, questions and discussion. In owner_name leave out the @.
 5. Work out "tomorrow", "Friday", "next week" from the meeting date for due_date and keep the spoken words in due_text. In text write such dates as "Dec 16".
@@ -79,7 +92,7 @@ The hero banner is nearly done and the launch stays on Dec 8. The print vendor m
 ### Hero banner due Dec 5
 - @Meera has ~80% done and needs the final copy from the client to finish.
 ### Print vendor may change (tentative)
-- The new vendor is about ₹1,000 cheaper for a 4x4 ft print; the switch depends on whether the sizes match.
+- The new vendor is about ₹1,000 cheaper for a 4x4 ft print. The switch depends on whether the sizes match.
 ### Next steps
 - [ ] Finish the hero banner · @Meera · Dec 5, 2026
 - [ ] Collect vendor quotes · @Ravi · Dec 4, 2026
@@ -97,7 +110,8 @@ The hero banner is nearly done and the launch stays on Dec 8. The print vendor m
   ## Discussion
   ### The new vendor is cheaper but untested
   - The current vendor charges ₹4,200 for a 4x4 ft print, the new one about ₹3,200.
-  - @Ravi worries about colour accuracy and wants a test print first.
+  - Concern: the new vendor's colour accuracy is unknown. @Ravi wants a test print first.
+  - Proposed: keep the current vendor for posters and move only the large prints.
   ### The client hasn't sent the final copy
   - The headline and the price line are missing; everything else is approved.`;
 
@@ -160,7 +174,7 @@ export const NOTES_TOOL = {
         items: {
           type: "object",
           properties: {
-            text: { type: "string", description: "The task in one line, starting with a verb." },
+            text: { type: "string", description: "The task in one line: verb, the exact thing, clear without the transcript." },
             detail: nullableStr,
             owner_name: { ...nullableStr, description: "A person's name, no @, never \"Speaker 2\"; null when nobody was named." },
             due_text: { ...nullableStr, description: "The deadline as spoken." },
@@ -178,7 +192,7 @@ export const NOTES_TOOL = {
         description: "Everything else worth keeping, grouped by subject, not by time.",
         items: {
           type: "object",
-          properties: { topic: { type: "string", maxLength: 100, description: "The main point as a short sentence." }, points: { type: "array", minItems: 1, description: "One fact each, one sentence of at most 25 words.", items: textRef } },
+          properties: { topic: { type: "string", maxLength: 100, description: "The main point as a short sentence." }, points: { type: "array", minItems: 1, description: "One fact each, stated directly (never who said it), one sentence of at most 25 words.", items: textRef } },
           required: ["topic", "points"],
         },
       },
@@ -246,7 +260,7 @@ export function notesRequest(model: string, system: ReturnType<typeof systemBloc
     messages: [
       {
         role: "user" as const,
-        content: `Call the ${NOTES_TOOL.name} tool with the notes, following the template: title, summary${notesOnly ? " (say in it that the notes were written without a recording)" : ""}, headlines, every action item, every decision, open questions, and the discussion grouped by subject. No "Speaker 2" or other machine label anywhere.${part ? ` The transcript is part ${part.n} of ${part.of} of a longer meeting; the parts are merged afterwards, so write notes for this part only.` : ""}`,
+        content: `Call the ${NOTES_TOOL.name} tool with the notes, following the template: title, summary${notesOnly ? " (say in it that the notes were written without a recording)" : ""}, headlines, every action item, every decision, open questions, and the discussion grouped by subject. State the content itself: no "said", "suggested", "discussed" or "one participant", and no "Speaker 2" or other machine label anywhere.${part ? ` The transcript is part ${part.n} of ${part.of} of a longer meeting; the parts are merged afterwards, so write notes for this part only.` : ""}`,
       },
     ],
   };
