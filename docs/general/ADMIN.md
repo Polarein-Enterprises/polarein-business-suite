@@ -25,9 +25,10 @@ The whole path was rehearsed on 22 Dec with made-up data (20,000 pages) on Postg
    colima start
    export DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
    git status --short
-   git fetch origin main && git switch main && git merge --ff-only origin/main
-   docker compose stop web collab
-   docker compose up -d --wait db
+   git fetch origin main && git switch main && git merge --ff-only origin/main &&
+     docker compose stop web collab &&
+     docker compose up -d --wait db &&
+     echo "The new code is here, and only the database is running."
    ```
 2. **See who is affected.** This only reads:
    ```bash
@@ -53,23 +54,26 @@ The whole path was rehearsed on 22 Dec with made-up data (20,000 pages) on Postg
      cp .env "$B.env" && ls -lh "$B".*)
    ```
    You must see three files: `.dump`, `.files.tar.gz` and `.env`. If one is missing or a `.partial` file is left, delete the `.partial` and find out why (often the disk is full) before you go on. Keep a copy away from this Mac; `.env` holds secrets, and without its `APP_SECRET` saved keys can't be read.
-4. **Build both images:** the old version to fall back to (no old image is left on this Mac), then the new one. For the new one, use `docs/HANDOFF.md` §8, steps 2 and 3 only, with the tag `pbs-app:latest`. **Skip its step 4:** it would overwrite the old version. Two images need about 6 GB of free disk space (an estimate).
+4. **Build both images:** the old version to fall back to (no old image is left on this Mac), then the new one. For the new one, use `docs/HANDOFF.md` §8, steps 2 and 3 only, with the tag `pbs-app:latest`. **Skip its step 4:** it would overwrite the old version. Then give the new one a second name, so that it's still there after way 1: `docker tag pbs-app:latest pbs-app:new`. Two images need about 6 GB of free disk space (an estimate).
    ```bash
    rm -rf /tmp/pbs-old && mkdir /tmp/pbs-old && git archive 4e13ca6 | tar -x -C /tmp/pbs-old
    docker build -t pbs-app:prev --build-arg NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:1234 /tmp/pbs-old
    ```
 5. **Try the update on a copy.** `7.7-page-origins-mcp.sql` is the last file the live database already has; `--mark-through` only notes that. The list must show exactly these five: `7.8-general.sql`, `7.8-checks.sql`, `7.8-rls.sql`, `7.9-automations.sql`, `7.9-tables.sql`.
    ```bash
-   docker exec pbs-db-1 dropdb -U pbs --if-exists pbs_try
-   docker exec pbs-db-1 createdb -U pbs pbs_try
-   docker exec -i pbs-db-1 pg_restore -U pbs -d pbs_try --exit-on-error --single-transaction < "$B.dump"
+   docker exec pbs-db-1 dropdb -U pbs --if-exists pbs_try &&
+   docker exec pbs-db-1 createdb -U pbs pbs_try &&
+   docker exec -i pbs-db-1 pg_restore -U pbs -d pbs_try --exit-on-error --single-transaction < "$B.dump" &&
    docker compose run --rm --no-deps -T web sh -ec '
      export DATABASE_URL="${DATABASE_URL%/pbs}/pbs_try"
      pnpm exec tsx scripts/migrate.ts --mark-through 7.7-page-origins-mcp.sql
      pnpm exec tsx scripts/migrate.ts --dry-run
-     pnpm exec tsx scripts/migrate.ts' </dev/null
-   docker exec pbs-db-1 dropdb -U pbs pbs_try
+     pnpm exec tsx scripts/migrate.ts' </dev/null &&
+   docker exec pbs-db-1 dropdb -U pbs pbs_try &&
+   echo "The copy was updated."
    ```
+   Go on only if the last line says "The copy was updated."
+
    An error here has not touched the live database. Stop, and start the old version again ("Going back" below, way 1).
 6. **Note what the live database already has, and look at the list again.** The same five files:
    ```bash
@@ -97,6 +101,7 @@ The Hinglish speech model is optional: `bash scripts/setup-transcription.sh` add
 ```bash
 docker tag pbs-app:prev pbs-app:latest && docker compose up -d --no-build web collab
 ```
+To try the update again later, stop the app, take a new backup (steps 1 and 3) and put the new version back with `docker tag pbs-app:new pbs-app:latest`. Then go on from step 5; files that are already applied are skipped.
 
 **Way 2: the old data as well.** Only if the data itself is damaged. **Everything written since the backup is lost.** The backup is first restored into a new database beside the live one. The live one is only set aside, under the name `pbs_broken`, once that has worked. Never use `pg_restore --clean` on the updated database: it fails halfway and leaves a mix of both versions.
 

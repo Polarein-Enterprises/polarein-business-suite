@@ -249,3 +249,5 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 - **A number written without a country code counts as Indian (+91),** because PBS has no setting for the country.
 - **A person's voice profile is deleted when they leave the workspace,** as the PRD for meetings asks. Before, it stayed.
 - **Emergency sign-in lasts 2 hours,** shows a red bar, is logged when it's used, and the other admins are told, as the PRD for access asks.
+- **The history of row changes is never cleaned up.** The PRD asks for the history, so nothing is deleted without Aman's word.
+- **Quick search doesn't put pages you open often higher up.** Meetings are in it; the weighting is not built.
