@@ -90,7 +90,7 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.000000 23 Dec: 7.9 built and the whole app reviewed, not live (read first)
 
-- **Branch `7.9-nwewno`, PR 47: merged into `main` on 23 Dec (`814cdcb`), not live.** Fixes found after that are in a new PR from the same branch. The live database has none of the 7.8 or 7.9 migrations.
+- **Branch `7.9-nwewno`, PR 47: merged into `main` on 23 Dec (`814cdcb`), not live.** Fixes found after that are in PR 48, from the same branch. One-page overview: `docs/OVERVIEW.md`. The live database has none of the 7.8 or 7.9 migrations.
 - **What is in it:** 7.9 (alerts, workflows, Slack, GitHub, TallyPrime, webhooks, phone calls, WhatsApp; a new transcriber run by PBS itself), the leftovers of 7.5 and 7.8, and fixes to 7.1 to 7.8 from the test of the whole app (access and security, hidden columns, speed for large firms, files of copies and deleted pages, table views, double buttons, daily backup and health checks).
 - **Every choice made, and the ones for Aman to decide:** `docs/DECISIONS-LOG.md`.
 - **Deploy order:** merge the PR with the last fixes, then `docs/general/ADMIN.md` §1 (backup, try on a copy, migrate, start), after Aman's yes. Then `bash scripts/setup-transcription.sh` and restart `collab`. Aman's own steps: `docs/GO-LIVE.md`.
@@ -437,7 +437,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 23 Dec), in this order
 
-1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 47 with its checks.
+1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 48 with its checks.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.
