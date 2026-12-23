@@ -169,9 +169,10 @@ const REWORDED = new Set([
   "src/lib/meetings/notes-page.ts: Full notes",
   "src/lib/meetings/notes-page.ts: {}Meeting Notes - {}",
 ]);
-/** Instructions to the notes model (not screen text) that changed on purpose, matched by how they start. */
+/** Instructions to the model (not screen text) that changed on purpose, matched by how they start. */
 const PROMPTS = [
   "src/lib/meetings/prompt.ts: ", // meeting-notes-7: the notes template (docs/meetings/NOTES-TEMPLATE.md)
+  "src/lib/meetings/ask.ts: You answer questions about a firm's past meetings.", // 24 Dec: the passages carry a kind and a date now
 ];
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */
