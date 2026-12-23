@@ -1830,6 +1830,33 @@ body > .bn-root :is(.mantine-Menu-dropdown, .mantine-Popover-dropdown) {
 .pbs-notes .bn-block-outer:has(> .bn-block > [data-content-type="heading"][data-level="2"]) + .bn-block-outer > .bn-block > [data-content-type="heading"][data-level="3"] { padding-top: calc(var(--editor-fs) * 0.5); }
 .pbs-notes .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="checkListItem"]) { padding-block: calc(var(--editor-fs) * 0.25); }
 .pbs-notes .bn-block-group .bn-block-group .bn-block-content { padding-block: calc(var(--editor-fs) * 0.125); }
+/* A heading and a subheading never look alike: two faces, two inks (page-fonts.ts notesFaces). */
+.pbs-notes .bn-editor [data-content-type="heading"] > :is(h1, h2) { font-family: var(--font-notes-heading); }
+.pbs-notes .bn-editor [data-content-type="heading"] > :is(h3, h4, h5, h6) { font-family: var(--font-notes-subheading); }
+/* Handwritten: a brush heading in coloured ink with a pen stroke under it, a printed subheading, ballpoint text. */
+.pbs-notes[data-hand] .pbs-editor { --editor-lh: 1.7; font-synthesis: none; }
+.pbs-notes[data-hand] .bn-editor { font-size: 1.125em; font-weight: 300; letter-spacing: 0.005em; }
+.pbs-notes[data-hand] .bn-editor [data-content-type="heading"] > :is(h1, h2) {
+  position: relative;
+  width: fit-content;
+  padding-bottom: 0.2em;
+  font-size: 1.25em;
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  color: var(--accent-text);
+}
+.pbs-notes[data-hand] .bn-editor [data-content-type="heading"] > :is(h1, h2)::after {
+  content: "";
+  position: absolute;
+  inset: auto -0.35em 0 -0.05em;
+  height: 0.24em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 8' preserveAspectRatio='none'%3E%3Cpath d='M1 5.2C40 2.6 90 1.8 199 2.6 150 3.4 90 4.4 40 7.2 90 5.6 130 5 170 5.4 120 4.2 60 4.6 1 5.2Z' fill='black'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+.pbs-notes[data-hand] .bn-block-content[data-content-type="bulletListItem"]::before { font-family: var(--font-sans); font-weight: 400; }
+.pbs-notes[data-hand] .bn-editor [data-content-type="heading"] > :is(h3, h4, h5, h6) { font-weight: 600; letter-spacing: 0; }
 /* Indentation is enough: no rule beside sub-points. A task's detail sits right under it, quieter. */
 .pbs-notes .bn-block-group .bn-block-group .bn-block-outer::before { border-left: 0 !important; }
 .pbs-notes [data-content-type="checkListItem"] ~ .bn-block-group .bn-block-content { padding-top: 0; padding-bottom: calc(var(--editor-fs) * 0.375); }

@@ -7,11 +7,12 @@ import { db } from "../db";
 import { listActionItems } from "./summary";
 import { getMeeting, getTranscript } from "./service";
 
-export async function meetingExport(user: User, meetingId: string) {
+/** `transcript`: the person asked for it in this file. Without it the transcript is never read or added. */
+export async function meetingExport(user: User, meetingId: string, opts: { transcript?: boolean } = {}) {
   const v = await getMeeting(user, meetingId); // throws NOT_FOUND without access
   const owners = new Map(v.attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.name]));
   const items = v.scope.action_items ? await listActionItems(user, meetingId) : [];
-  const tr = v.scope.transcript ? await getTranscript(user, meetingId) : null;
+  const tr = opts.transcript && v.scope.transcript ? await getTranscript(user, meetingId) : null;
   const notes = (v.notepad?.enhancedContent ?? v.notepad?.content ?? v.ownerNotes ?? null) as NoteBlock[] | null;
   const fmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: v.meeting.timeZone ?? v.timeZone });
   const input: ExportInput = {
@@ -19,7 +20,7 @@ export async function meetingExport(user: User, meetingId: string) {
     whenText: fmt.format(new Date(v.meeting.heldAt)),
     ownerName: v.owner?.name ?? null,
     attendees: v.attendees.map((a) => a.name),
-    scope: v.scope,
+    scope: { ...v.scope, transcript: Boolean(tr) },
     agenda: v.meeting.agenda,
     summary: v.summary,
     actionItems: items.map(({ item }) => ({ text: item.text, owner: item.ownerName, due: item.dueDate, priority: item.priority })),

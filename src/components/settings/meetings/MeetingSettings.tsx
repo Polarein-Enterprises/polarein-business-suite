@@ -24,6 +24,7 @@ import { IconNotetaker } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { AutoField, Section, saveOn, selectClass, useAutosave, useReadOnlyNote } from "../org/autosave";
 import { MeetingTemplates } from "./MeetingTemplates";
+import { YourNotes, type NotesPrefs } from "./YourNotes";
 import { TaskTargets } from "./TaskTargets";
 
 export type TemplateRow = {
@@ -82,7 +83,10 @@ export function MeetingSettingsPage({
   targets,
   canSetDefaultTarget,
   audio,
+  prefs,
 }: {
+  /** The person's own choices for their notes. */
+  prefs: NotesPrefs;
   canManage: boolean;
   settings: MeetingSettings;
   server: { configured: SttProviderId[]; fake: boolean; ai: boolean; groq: boolean; speech: { ok: boolean; hint: string | null; checks: { id: string; label: string; ok: boolean; detail: string }[] } };
@@ -131,6 +135,7 @@ export function MeetingSettingsPage({
 
   return (
     <div className="flex flex-col gap-8">
+      <div className="[&>section]:border-t-0 [&>section]:pt-0"><YourNotes prefs={prefs} /></div>
       <p className="text-sm text-ink-3">
         {t("howMeetingsAreRecorded")}{canManage ? null : ` ${t("anyoneCanShape", { note: readOnlyNote })}`}
       </p>

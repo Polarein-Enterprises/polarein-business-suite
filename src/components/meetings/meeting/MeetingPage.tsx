@@ -41,13 +41,14 @@ import { ActionItems } from "./ActionItems";
 import { AudioPlayer, Retention, type AudioHandle } from "./Audio";
 import { AttendeeSection, RsvpBar, TransferOwner } from "./Attendees";
 import { Details, HeldAt } from "./Details";
+import { useExports } from "./Export";
 import { MeetingShare } from "./MeetingShare";
 import { JoinLink } from "./JoinLink";
 import { Notetaker } from "./Notetaker";
 import { useWide } from "./Panel";
 import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
-import { notesStyle } from "./NotesFont";
+import { notesProps } from "./NotesFont";
 import { Transcript } from "./Transcript";
 import { act, fmtDate, fmtTime, OFFLINE, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
 import { useCopy } from "@/lib/use-copy";
@@ -80,6 +81,7 @@ type Teamspaces = { id: string; name: string; canAdd: boolean }[];
 /** The header is drawn by the page, or by the live screen (recording badge and language beside the facts). */
 export type HeaderOpts = { badge?: React.ReactNode; extra?: React.ReactNode; onGuests?: () => void };
 export type HeaderRender = (o: HeaderOpts) => React.ReactNode;
+const exportRow = "flex min-h-9 items-center rounded-sm px-2 text-sm text-ink hover:bg-hover pointer-coarse:min-h-11";
 const menuItem = "flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11";
 
 function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, badge, extra, onGuests }: HeaderOpts & { view: View; me: Me; teamspaces: Teamspaces; consentText: string; notify: (m: string) => void; fail: (m: string) => void; onChanged: () => void }) {
@@ -108,6 +110,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
   const joinable = Boolean(m.joinUrl) && m.status !== "cancelled"; // the link shows in every state except Cancelled (docs/meetings/LIFECYCLE.md)
   const startable = (planned || m.status === "not_recorded") && view.level === "full";
   const live = m.status === "recording" || m.status === "paused";
+  const exports = useExports(view, me, fail);
   const menu = true; // Export PDF is for everyone who can open the meeting; the rest of the menu checks level itself.
   const cancel = () => (setDialog(null), void act(cancelMeeting(view.id), fail).then((r) => r !== undefined && onChanged()));
   return (
@@ -119,17 +122,13 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
         <span className="ml-auto flex items-center gap-1">
           {badge}
           {canEdit ? null : <span className="text-sm text-ink-3">{t("viewOnly")}</span>}
-          {view.level === "full" ? <MeetingShare view={view} fail={fail} /> : null}
+          {view.level === "full" ? <MeetingShare view={view} font={me.notesFont} exports={exports.links(exportRow)} fail={fail} /> : null}
           {menu ? (
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label={t("more")} icon={<IconMore size={16} />} />}>
               {view.summary && view.bodyOpen ? (
-                <>
-                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => copy(md)).then((ok) => (ok ? notify(t("copied")) : fail(t("copyFailed"))), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
-                  <a href={`/api/meetings/${view.id}/notes?format=file`} className={menuItem}>{t("exportMarkdown")}</a>
-                  <a href={`/api/meetings/${view.id}/notes?format=doc`} className={menuItem}>{t("exportWord")}</a>
-                </>
+                <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => copy(md)).then((ok) => (ok ? notify(t("copied")) : fail(t("copyFailed"))), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
               ) : null}
-              <a href={`/meetings/${view.id}/export`} target="_blank" rel="noopener" className={menuItem}>{t("exportPdf")}</a>
+              {exports.links(menuItem)}
               {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>{t("history")}</button> : null}
               {view.summary && view.scope.summary && canEdit && view.linkedPage?.id ? <button type="button" onClick={() => void act(copySummaryToPage(view.id), fail).then((r) => r !== undefined && notify(t("addedTo", { title: view.linkedPage?.title || t("theProjectPage") })))} className={menuItem}>{t("addToProject")}</button> : null}
               {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>{t("askMenu")}</button> : null}
@@ -140,6 +139,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
                   {m.platform === "google_meet" && m.platformStatus === "ready" ? <button type="button" onClick={() => void act(sendInvitation(view.id), fail).then((r) => (r ? notify(t("invitationSent", { count: r.sent, who: t("person", { count: r.sent }) })) : onChanged()))} className={menuItem}>{t("sendInvitation")}</button> : null}
                 </>
               ) : null}
+              {me.guest ? null : <Link href="/settings/organisation/meetings" className={menuItem}>{t("meetingSettings")}</Link>}
               {view.isOwner ? <button type="button" onClick={() => setDialog("transfer")} className={menuItem}>{t("transferMenu")}</button> : null}
               {me.isAdmin && !view.isOwner ? (
                 <button type="button" onClick={() => confirm(t("takeOverConfirm")) && void act(takeOverMeeting(view.id), fail).then((r) => r !== undefined && onChanged())} className={menuItem}>
@@ -150,6 +150,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
               {view.level === "full" ? <button type="button" onClick={() => setDialog("trash")} className={cx(menuItem, "text-danger-ink")}>{t("moveToTrash")}</button> : null}
             </Popover>
           ) : null}
+          {exports.dialog}
         </span>
       </div>
 
@@ -313,7 +314,6 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   const t = useTranslations("meetings.page");
   const router = useRouter();
   const refresh = () => router.refresh();
-  const [notesFont, setNotesFont] = useState(me.notesFont);
   const canEdit = view.level === "edit" || view.level === "full";
   const planned = view.meeting.status === "scheduled" || view.meeting.status === "cancelled";
   const notRecorded = view.meeting.status === "not_recorded";
@@ -449,9 +449,9 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
         <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={-1} className="min-w-0 outline-none">
           {tab === "notes" ? (
             <div className="flex flex-col gap-8">
-              {!planned && !notRecorded && view.scope.summary ? <Summary view={view} userName={me.name} font={notesFont} onFont={setNotesFont} onChanged={refresh} fail={fail} /> : null}
+              {!planned && !notRecorded && view.scope.summary ? <Summary view={view} userName={me.name} font={me.notesFont} onChanged={refresh} fail={fail} /> : null}
               {view.notepad || view.ownerNotes ? (
-                <div className="pbs-notes" style={notesStyle(notesFont)}>
+                <div {...notesProps(me.notesFont)}>
                   <NotesTab view={view} onJump={jumpTo} onChanged={refresh} fail={fail} />
                 </div>
               ) : null}

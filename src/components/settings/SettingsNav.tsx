@@ -9,7 +9,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { createContext, useEffect, useRef, useState } from "react";
-import { ACCOUNT_SECTIONS, accountSections, HASH_REDIRECTS, ORG_SECTIONS, canSeeOrgSection, searchSettings, type SettingsHit } from "@/lib/settings-nav";
+import { ACCOUNT_SECTIONS, accountSections, HASH_REDIRECTS, ORG_SECTIONS, canSeeOrgSection, personHit, searchSettings, type SettingsHit } from "@/lib/settings-nav";
 import { PERSON_DEFS, WORKSPACE_DEFS } from "@/lib/appearance";
 import { canManageOrg, type OrgRole } from "@/lib/org";
 import { OrgMark } from "@/components/shell/WorkspaceMenu";
@@ -46,7 +46,7 @@ type Props = {
 const allHits = (role: OrgRole): SettingsHit[] => [
   ...accountSections(role).map(([slug, title]) => ({ title, where: "Account", href: `/settings/${slug}` })),
   ...ORG_SECTIONS.filter(([slug]) => canSeeOrgSection(role, slug)).map(([slug, title]) => ({ title, where: "Organisation", href: `/settings/organisation/${slug}` })),
-  ...PERSON_DEFS.map((d) => ({ title: d.title, ...(d.section === "notifications" ? { where: "Notifications", href: "/settings/notifications" } : { where: "Preferences", href: "/settings/preferences" }) })),
+  ...PERSON_DEFS.flatMap((d) => personHit(d, role)),
   ...(canSeeOrgSection(role, "defaults") ? WORKSPACE_DEFS.map((d) => ({ title: d.title, where: "Organisation ▸ Defaults", href: "/settings/organisation/defaults" })) : []),
 ];
 

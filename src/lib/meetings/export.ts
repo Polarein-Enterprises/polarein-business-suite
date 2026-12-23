@@ -3,6 +3,7 @@
  * (getMeeting, listActionItems, getTranscript each refuse a part the person may not read) and lays it out as plain
  * sections, so a part the scope hides can't be in the file. The page renders these; the browser prints them.
  */
+import { escapeHtml } from "../html-export";
 import { clock } from "./transcript";
 
 export type ExportInput = {
@@ -49,3 +50,9 @@ export function buildExport(i: ExportInput): { title: string; meta: string[]; se
   if (i.scope.transcript) add({ heading: "Transcript", lines: i.transcript.map((t) => ({ at: clock(t.startMs), who: t.speaker, text: t.text })) });
   return { title: i.title, meta, sections };
 }
+
+type Line = NonNullable<ExportSection["lines"]>[number];
+/** The transcript at the end of the Markdown and Word files, only when the person asked for it. */
+export const transcriptMarkdown = (lines: Line[]) => (lines.length ? `\n\n## Transcript\n\n${lines.map((l) => `**${md(l.who)}** (${l.at}): ${md(l.text)}`).join("\n\n")}\n` : "");
+export const transcriptHTML = (lines: Line[]) => (lines.length ? `<h2>Transcript</h2>${lines.map((l) => `<p><b>${escapeHtml(l.who)}</b> (${l.at}): ${escapeHtml(l.text)}</p>`).join("")}` : "");
+const md = (s: string) => s.replace(/[\\`*_[\]<>]/g, "\\$&").replace(/\s+/g, " ");

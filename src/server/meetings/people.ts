@@ -180,6 +180,30 @@ export async function transferOwnership(user: User, meetingId: string, toUserId:
 }
 
 /**
+ * The accounts behind typed addresses, for Share. Someone already here keeps their account; anyone else gets a guest account
+ * through the organisation's own invite rules. Someone who was removed is not brought back this way.
+ */
+export async function peopleByEmail(user: User, emails: string[]): Promise<string[]> {
+  if (!emails.length) return [];
+  const read = () => db.select({ id: users.id, email: users.email, active: users.active, removedAt: users.removedAt }).from(users).where(and(eq(users.workspaceId, user.workspaceId), inArray(users.email, emails)));
+  const have = await read();
+  const gone = have.find((u) => !u.active || u.removedAt);
+  if (gone) throw new MeetingError("VALIDATION", `${gone.email} was removed from this organisation. An admin can bring them back in Settings, People.`);
+  const fresh = emails.filter((e) => !have.some((u) => u.email === e));
+  if (!fresh.length) return have.map((u) => u.id);
+  const { inviteInto, OrgRefusal } = await import("../org");
+  try {
+    await db.transaction((tx) => inviteInto(user, { emails: fresh, role: "guest", teamIds: [], teamspaceIds: [] }, tx));
+  } catch (e) {
+    if (e instanceof OrgRefusal) throw new MeetingError("FORBIDDEN", e.message);
+    throw e;
+  }
+  const all = await read();
+  if (all.length !== emails.length) throw new MeetingError("VALIDATION", "Check the email addresses.");
+  return all.map((u) => u.id);
+}
+
+/**
  * "Add a client by email" for someone with no account yet: creates a guest account through the organisation's own invite
  * rules (refused when guests are off or the person may not invite), then adds them as a client attendee. No email is sent:
  * an admin sends the sign-in link from Settings, People.

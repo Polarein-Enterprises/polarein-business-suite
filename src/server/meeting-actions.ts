@@ -122,7 +122,11 @@ export const transferOwnership = async (id: string, toUserId: string) => run(asy
 export const inviteClient = async (id: string, input: unknown) => run(async (u) => (await throttle(u, "invite", 10), people.inviteClient(u, id, input)));
 export const getSharing = async (id: string) => run((u) => sharing.getSharing(u, id));
 export const getShareTargets = async () => run(async (u) => (isClient(u) ? { groups: [], teamspaces: [] } : sharing.shareTargets(u)));
-export const shareMeeting = async (id: string, input: unknown) => run((u) => sharing.shareMeeting(u, id, input));
+export const shareMeeting = async (id: string, input: unknown) =>
+  run(async (u) => {
+    if ((input as { emails?: unknown[] } | null)?.emails?.length) await throttle(u, "invite", 10); // may make guest accounts
+    return sharing.shareMeeting(u, id, input);
+  });
 export const updateShare = async (id: string, shareId: string, patch: unknown) => run(async (u) => (await sharing.updateShare(u, id, shareId, patch), true));
 export const removeShare = async (id: string, shareId: string) => run(async (u) => (await sharing.removeShare(u, id, shareId), true));
 export const previewAsClient = async (id: string, scope: unknown) => run((u) => sharing.previewAsClient(u, id, scope));
@@ -163,7 +167,7 @@ export const enhanceNotes = async (id: string) => run(async (u) => (await thrott
 
 /* Summary and action items ----------------------------------------------------------------------------------- */
 
-export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null) => run(async (u) => (await throttle(u, "ai", 10), sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind)));
+export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null, language?: "en" | "hi") => run(async (u) => (await throttle(u, "ai", 10), sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind, language)));
 export const copySummaryToPage = async (id: string, pageId?: string | null) => run((u) => sum.copySummaryToPage(u, id, pageId));
 export const listActionItems = async (id: string) => run((u) => sum.listActionItems(u, id));
 export const addActionItem = async (id: string, input: unknown) => run((u) => sum.addActionItem(u, id, input));

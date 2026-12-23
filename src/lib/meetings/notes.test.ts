@@ -195,3 +195,10 @@ test("@names become chips only for known people; first names need to be unique",
   assert.equal(withChips("@Rohit knows", who), undefined, "two Rohits: stays text");
   assert.equal(withChips("no names", who), undefined);
 });
+
+test("notes in Hindi: Hindi headings, and the script tells the language apart", async () => {
+  const { notesBlocks, notesLanguage } = await import("./notes-page");
+  const b = notesBlocks({ overview: "Portal की reports रात में बनेंगी।", topics: [{ title: "Okhla का lease रुका है", points: [] }], actionItems: [], decisions: [{ text: "Monday को भेजना है" }], sections: [] }, { heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata" });
+  assert.deepEqual(b.filter((x) => x.type === "heading").map((x) => x.text), ["मुख्य बातें", "फ़ैसले"]);
+  assert.equal(notesLanguage("The office in ओखला stays unsigned."), "en");
+});

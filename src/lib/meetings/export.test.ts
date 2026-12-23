@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildExport, type ExportInput } from "./export";
+import { buildExport, transcriptHTML, transcriptMarkdown, type ExportInput } from "./export";
 
 const base: ExportInput = {
   title: "Client call", whenText: "16 Dec 2026, 10:00", ownerName: "Aman", attendees: ["Neha"],
@@ -24,4 +24,11 @@ test("export leaves out a part the scope hides, even when data is passed", () =>
   const text = JSON.stringify(e);
   assert.ok(!text.includes("Send quote") && !text.includes("private note") && !text.includes("five lakh"));
   assert.ok(text.includes("Go ahead"));
+});
+
+test("the transcript is added to a file only when there are lines to add, escaped", () => {
+  assert.equal(transcriptMarkdown([]) + transcriptHTML([]), "");
+  const lines = [{ at: "1:05", who: "Neha <b>", text: "Cap is *five* lakh" }];
+  assert.equal(transcriptMarkdown(lines), "\n\n## Transcript\n\n**Neha \\<b\\>** (1:05): Cap is \\*five\\* lakh\n");
+  assert.equal(transcriptHTML(lines), "<h2>Transcript</h2><p><b>Neha &lt;b&gt;</b> (1:05): Cap is *five* lakh</p>");
 });

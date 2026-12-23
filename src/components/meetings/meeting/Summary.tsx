@@ -10,13 +10,13 @@ import { unstable_isUnrecognizedActionError } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useState, type ComponentType } from "react";
 import { requestSummary } from "@/server/meeting-actions";
+import { notesLanguage } from "@/lib/meetings/notes-page";
 import { clock } from "@/lib/meetings/transcript";
 import type { Level } from "@/lib/access";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { IconRefresh } from "@/components/ui/icons";
-import { fontStack } from "@/lib/page-fonts";
-import { NotesFont, notesStyle } from "./NotesFont";
+import { notesProps } from "./NotesFont";
 import { act, type View } from "./shared";
 
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level }>;
@@ -35,8 +35,9 @@ export function Chips({ ids, startOf, onJump }: { ids: string[]; startOf: (id: s
   );
 }
 
-export function Summary({ view, userName, font, onFont, onChanged, fail }: { view: View; userName: string; font: string; onFont: (id: string) => void; onChanged: () => void; fail: (m: string) => void }) {
+export function Summary({ view, userName, font, onChanged, fail }: { view: View; userName: string; font: string; onChanged: () => void; fail: (m: string) => void }) {
   const t = useTranslations("meetings.summary");
+  const tl = useTranslations("meetings.language");
   const s = view.summary;
   const canEdit = view.level === "edit" || view.level === "full";
   const [confirmRegen, setConfirmRegen] = useState(false);
@@ -45,18 +46,23 @@ export function Summary({ view, userName, font, onFont, onChanged, fail }: { vie
   const status = view.meeting.summaryStatus;
   const latest = view.latestSummary;
 
-  const regenerate = async (trigger: "regenerate" | "retry") => {
+  /** The language the notes are in, and the one picked to write them again in. */
+  const written = s ? notesLanguage([s.overview, ...s.topics.map((x) => x.title)].join(" ")) : undefined;
+  const [language, setLanguage] = useState<"en" | "hi">();
+
+  const regenerate = async (trigger: "regenerate" | "retry", lang = trigger === "retry" ? (["en", "hi"] as const).find((l) => l === latest?.language) : written) => {
     setConfirmRegen(false);
     if (!view.aiConfigured) return setNeedKey(true);
     setBusy(true);
     // A tab opened before an update calls an action the server no longer has: load the new page instead of failing.
-    const asked = requestSummary(view.id, trigger).catch((e) => {
+    const asked = requestSummary(view.id, trigger, undefined, lang).catch((e) => {
       if (unstable_isUnrecognizedActionError(e)) location.reload();
       throw e;
     });
     const r = await act(asked, fail);
     if (r?.status === "unchanged") fail(t("unchanged"));
     setBusy(false);
+    setLanguage(undefined);
     onChanged();
   };
 
@@ -88,22 +94,35 @@ export function Summary({ view, userName, font, onFont, onChanged, fail }: { vie
       {!s && !latest && canWrite && status === "none" ? (
         <Button size="sm" variant="secondary" className="self-start" disabled={busy} onClick={() => void regenerate("regenerate")}>{t("write")}</Button>
       ) : null}
-      {s ? (
-        <div className="flex flex-wrap items-center gap-3">
-          {canWrite && !pending ? (
-            <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
-              {t("regenerate")}
-            </Button>
-          ) : null}
-          <NotesFont value={font} onPick={onFont} fail={fail} />
+      {s && canWrite && !pending ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
+            {t("regenerate")}
+          </Button>
+          <select
+            aria-label={t("language")}
+            title={t("languageTip")}
+            value={language ?? written}
+            disabled={busy}
+            onChange={(e) => {
+              const lang = e.target.value as "en" | "hi";
+              setLanguage(lang);
+              if (view.notesEdited) setConfirmRegen(true);
+              else void regenerate("regenerate", lang);
+            }}
+            className="h-7 rounded-sm border border-line-input bg-surface px-1 text-sm pointer-coarse:h-11"
+          >
+            <option value="en">{tl("en")}</option>
+            <option value="hi">{tl("hi")}</option>
+          </select>
         </div>
       ) : null}
       {s ? (
-        <div className="pbs-notes" style={notesStyle(font)}>
+        <div {...notesProps(font)}>
           {view.bodyOpen ? (
             <Editor key={s.id} pageId={view.id} userName={userName} level={level} />
           ) : (
-            <div className="flex flex-col gap-3 text-ink" style={{ fontFamily: fontStack(font) ?? undefined }}>
+            <div className="flex flex-col gap-3 text-ink" style={{ fontFamily: "var(--font-editor, inherit)" }}>
               {s.overview ? <p>{s.overview}</p> : null}
               {s.keyPoints.length ? <ul className="list-disc pl-5">{s.keyPoints.map((k, i) => <li key={i}>{k.text}</li>)}</ul> : null}
             </div>
@@ -112,12 +131,12 @@ export function Summary({ view, userName, font, onFont, onChanged, fail }: { vie
       ) : null}
       <Dialog
         open={confirmRegen}
-        onOpenChange={setConfirmRegen}
+        onOpenChange={(o) => (setConfirmRegen(o), o || setLanguage(undefined))}
         title={t("replaceTitle")}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmRegen(false)}>{t("cancel")}</Button>
-            <Button variant="primary" onClick={() => void regenerate("regenerate")}>{t("confirmRegenerate")}</Button>
+            <Button variant="ghost" onClick={() => (setConfirmRegen(false), setLanguage(undefined))}>{t("cancel")}</Button>
+            <Button variant="primary" onClick={() => void regenerate("regenerate", language ?? written)}>{t("confirmRegenerate")}</Button>
           </>
         }
       />

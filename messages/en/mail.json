@@ -69,7 +69,8 @@
     "shared": "{name} shared {title}.",
     "sharedLink": "{name} shared the join link for {title}.",
     "linkSubject": "{title}: join link",
-    "inviteText": "{name} invited you to \"{title}\".\nWhen: {when}\n{join}Meeting page: {url}\n"
+    "inviteText": "{name} invited you to \"{title}\".\nWhen: {when}\n{join}Meeting page: {url}\n",
+    "sharedNotes": "{name} shared the notes of {title}."
   },
   "invite": {
     "invitedText": "You are invited to a meeting.",

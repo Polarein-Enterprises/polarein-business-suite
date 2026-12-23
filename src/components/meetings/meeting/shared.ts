@@ -8,7 +8,7 @@ export type Segment = { id: string; channel: string; speakerLabel: string; start
 export type Gap = { id: string; channel: string; startMs: number; endMs: number; reason: string; status: string };
 export type Pause = { at_ms: number; wall_start: string; wall_end?: string };
 export type Person = { id: string; name: string };
-export type Me = { id: string; name: string; isAdmin: boolean; notesFont: string };
+export type Me = { id: string; name: string; isAdmin: boolean; guest: boolean; notesFont: string; /** Add the transcript to exported notes; "ask" until the first export. */ exportTranscript: string };
 
 /** Speaker label -> name, from the attendees who own a label. */
 export function speakerNamer(view: View) {

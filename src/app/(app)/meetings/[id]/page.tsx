@@ -39,8 +39,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const seg = one(sp.seg);
   const tab = one(sp.tab);
   const [teamspaces, { settings }, ws] = await Promise.all([teamspaceChoices(user), workspaceMeta(user.workspaceId), getWorkspace(user.workspaceId)]);
-  const notesFont = resolveSettings(DEFAULTS, ws?.settings, user.settings)["meetings.notesFont"] ?? "default";
-  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin, notesFont }} teamspaces={teamspaces} consentText={consentFor(settings)} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200), tab: /^[a-z]{4,12}$/.test(tab) ? tab : null }} />;
+  const mine = resolveSettings(DEFAULTS, ws?.settings, user.settings);
+  const [notesFont, exportTranscript] = (["meetings.notesFont", "meetings.exportTranscript"] as const).map((k) => mine[k] ?? DEFAULTS[k]);
+  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin, guest: user.role === "guest", notesFont, exportTranscript }} teamspaces={teamspaces} consentText={consentFor(settings)} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200), tab: /^[a-z]{4,12}$/.test(tab) ? tab : null }} />;
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {

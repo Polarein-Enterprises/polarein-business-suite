@@ -33,7 +33,7 @@ export type MeetingFacts = {
   attendees: string[];
   sections: { title: string; kind: string; hint?: string }[];
   instructions: string | null;
-  summaryLanguage: "english" | "spoken";
+  summaryLanguage: "english" | "hindi" | "spoken";
   notesOnly: boolean;
   noteKind?: NoteKind;
   /** The meeting's teamspace or page name, shown to the model so project_hint can be matched to it. */
@@ -144,7 +144,9 @@ function factsText(f: MeetingFacts) {
     f.instructions ? `Extra guidance for this meeting type: ${f.instructions}` : null,
     f.summaryLanguage === "english"
       ? "Write in English even when the meeting was in Hindi; keep names and quoted phrases as spoken."
-      : "Write in the main language of the transcript.",
+      : f.summaryLanguage === "hindi"
+        ? "Write everything in Hindi, in Devanagari, even when the meeting was in English: summary, headings, tasks and details. Use everyday spoken Hindi, not formal Hindi; keep names, numbers and the English words people use at work (invoice, deadline, server) in English letters."
+        : "Write in the main language of the transcript.",
   ]
     .filter(Boolean)
     .join("\n");

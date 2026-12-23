@@ -166,13 +166,29 @@ const other: MeetingPlatform = {
   },
 };
 
+const GMAIL_SEND = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+/** The person's own Gmail as a sender (mail lands in their Sent folder), or null when Google isn't connected with that permission. */
+export async function gmailSender(ctx: PlatformCtx, f: Fetch = fetch): Promise<{ from: string; send: (raw: string) => Promise<void> } | null> {
+  const c = await connection(ctx);
+  if (!c?.scopes.includes(GMAIL_SEND_SCOPE)) return null;
+  const t = await googleAccessToken(ctx, f);
+  if (!t.ok) return null;
+  return {
+    from: c.accountEmail ?? ctx.email,
+    send: async (raw) => {
+      const r = await f(GMAIL_SEND, { method: "POST", headers: { authorization: `Bearer ${t.token}`, "content-type": "application/json" }, body: JSON.stringify({ raw }), signal: AbortSignal.timeout(60_000) });
+      if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "Gmail refused to send. Connect Google again." : "Gmail couldn't send this. Try again.");
+    },
+  };
+}
+
 /** Sends one invitation email as the organiser (Gmail users.messages.send on "me"), so it lands in their Sent folder. */
 async function sendMail(ctx: PlatformCtx, token: string, i: Omit<Invite, "from">, f: Fetch): Promise<SyncResult> {
   const c = await connection(ctx);
   if (!c?.scopes.includes(GMAIL_SEND_SCOPE)) return { ok: false, message: RECONNECT_GOOGLE };
   if (!i.to.length) return { ok: true };
   try {
-    const r = await f("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ raw: buildInviteRaw({ ...i, from: c.accountEmail ?? ctx.email }, undefined, translator(await workspaceLanguage(db, ctx.workspaceId), "mail.invite")) }), signal: AbortSignal.timeout(20_000) });
+    const r = await f(GMAIL_SEND, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ raw: buildInviteRaw({ ...i, from: c.accountEmail ?? ctx.email }, undefined, translator(await workspaceLanguage(db, ctx.workspaceId), "mail.invite")) }), signal: AbortSignal.timeout(20_000) });
     if (r.ok) return { ok: true };
     return { ok: false, message: r.status === 401 || r.status === 403 ? `${RECONNECT_GOOGLE} (Gmail refused to send; check the Gmail API is enabled for the OAuth client).` : "Gmail couldn't send the invitation. Use Send invitation in the meeting menu to try again." };
   } catch {

@@ -56,6 +56,17 @@ export function withChips(text: string, who: (name: string) => Person | null): I
   return out;
 }
 
+/** The language notes are written in, by their script: Hindi keeps names and work words in English letters, so a quarter of the letters is enough. */
+export function notesLanguage(text: string): "en" | "hi" {
+  const count = (re: RegExp) => text.match(re)?.length ?? 0;
+  return count(/\p{Script=Devanagari}/gu) * 3 > count(/\p{Script=Latin}/gu) ? "hi" : "en";
+}
+/** The headings of the notes page, in the language of the notes (not of the person reading). */
+const HEADS = {
+  en: { points: "Key points", actions: "Action items", decisions: "Decisions", questions: "Open questions", discussion: "Discussion" },
+  hi: { points: "मुख्य बातें", actions: "करने के काम", decisions: "फ़ैसले", questions: "खुले सवाल", discussion: "चर्चा" },
+};
+
 export function notesBlocks(n: NotesInput, meeting: Meeting): AppendBlock[] {
   const who = (name: string) => resolvePerson(name, meeting.people ?? []) ?? resolvePerson(name, meeting.members ?? []);
   const stamp = (ids?: string[]) => {
@@ -102,12 +113,13 @@ export function notesBlocks(n: NotesInput, meeting: Meeting): AppendBlock[] {
   };
   const h = (level: 2 | 3, text: string): AppendBlock => ({ type: "heading", level, text });
   const part = (title: string, blocks: AppendBlock[]) => (blocks.length ? [h(2, title), ...blocks] : []);
+  const heads = HEADS[notesLanguage([n.overview, ...n.topics.map((t) => t.title)].join(" "))];
   return [
     ...(n.overview ? [{ type: "paragraph" as const, text: n.overview, inline: chips(n.overview) }] : []),
-    ...part("Key points", n.topics.map(keyPoint)),
-    ...part("Action items", n.actionItems.map(todo)),
-    ...part("Decisions", n.decisions.map(bullet)),
-    ...part("Open questions", (n.openQuestions ?? []).map(bullet)),
-    ...part("Discussion", n.sections.flatMap((x) => [h(3, x.title), ...x.items.map(bullet)])),
+    ...part(heads.points, n.topics.map(keyPoint)),
+    ...part(heads.actions, n.actionItems.map(todo)),
+    ...part(heads.decisions, n.decisions.map(bullet)),
+    ...part(heads.questions, (n.openQuestions ?? []).map(bullet)),
+    ...part(heads.discussion, n.sections.flatMap((x) => [h(3, x.title), ...x.items.map(bullet)])),
   ];
 }

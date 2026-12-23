@@ -809,6 +809,7 @@ export const ROUTE_CASES: Record<string, Case> = {
   ...route("api/google/calendar/notify/[workspaceId]", "POST", (o) => ({ path: `/api/google/calendar/notify/${o.ws}`, headers: { "x-goog-channel-id": "zz", "x-goog-resource-state": "exists", "x-goog-channel-token": "zz" } }), (o) => ({ workspaceId: o.ws }), { noControl: "needs the channel token Google was given" }),
   ...route("api/meetings/[id]/ics", "GET", get((o) => `/api/meetings/${o.meeting}/ics`), pid("meeting")),
   ...route("api/meetings/[id]/notes", "GET", get((o) => `/api/meetings/${o.meeting}/notes?format=md`), pid("meeting")),
+  ...route("api/meetings/[id]/notes", "POST", (o) => ({ path: `/api/meetings/${o.meeting}/notes`, form: { to: JSON.stringify([o.member]), subject: "ZZ notes", picture: ["notes.png", "zz", "image/png"], alt: "ZZ" } }), pid("meeting"), { noControl: "sends mail through Google; covered by notes-mail.db.test.ts" }),
   ...route("api/meetings/[id]/state", "GET", get((o) => `/api/meetings/${o.meeting}/state`), pid("meeting")),
   ...route("api/meetings/prompts", "GET", get(() => "/api/meetings/prompts")),
   ...route("api/meetings/recordings/[id]/audio/[channel]", "GET", get((o) => `/api/meetings/recordings/${o.recording}/audio/mic`), (o) => ({ id: o.recording, channel: "mic" }), { noControl: "needs a finished audio file" }),

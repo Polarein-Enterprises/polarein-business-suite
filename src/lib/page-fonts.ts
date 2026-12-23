@@ -43,3 +43,18 @@ const BY_ID = new Map<string, PageFont>([...BASE_FONTS, ...MORE_FONTS].map((x) =
 export const fontLabel = (id: string) => BY_ID.get(id)?.label ?? id;
 /** The CSS font-family stack for a page font id, or null for "default" (which follows the global font setting). */
 export const fontStack = (id: string | undefined) => (id && id !== "default" ? BY_ID.get(id)?.stack ?? null : null);
+
+/** Meeting notes written by hand, the default: three different hands, as in good handwritten notes. Each has Hindi. */
+export const HANDWRITTEN = {
+  id: "handwritten",
+  text: "var(--font-hand-text), cursive",
+  heading: "var(--font-hand-heading), var(--font-hand-heading-hindi), cursive",
+  subheading: "var(--font-hand-subheading), var(--font-hand-text), cursive",
+} as const;
+
+/** The faces of meeting notes for a chosen font. A heading never shares its face with a subheading, whatever is chosen. */
+export function notesFaces(id: string): { text: string | null; heading: string; subheading: string } {
+  if (id === HANDWRITTEN.id) return HANDWRITTEN;
+  const text = fontStack(id);
+  return { text, heading: `var(--font-pf-${BY_ID.get(id)?.group === "Serif" ? "cabinet-grotesk" : "source-serif-4"}), ${BY_ID.get(id)?.group === "Serif" ? SANS : SERIF}`, subheading: text ?? "var(--font-headings, var(--font-editor, var(--font-global)))" };
+}

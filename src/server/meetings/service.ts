@@ -1254,7 +1254,7 @@ export async function getMeeting(user: User, meetingId: string) {
   ]);
   const [pg] = await db.select({ editedAt: pages.lastEditedAt, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
   const notesAt = typeof pg?.props?.notesAt === "number" ? pg.props.notesAt : null;
-  const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
+  const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id, language: meetingSummaries.language }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
   const linked = m.linkedPageId ? await pageLevel(user, m.linkedPageId) : null;
   const guest = user.role === "guest";
   const showLink = reveal.join_link && (!guest || m.status === "scheduled" || m.status === "recording" || m.status === "paused");

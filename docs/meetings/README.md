@@ -171,7 +171,7 @@ The note type adds sections after the common part. Pick a template in Start, or 
 
 ### Export PDF
 
-More menu, then **Export PDF**. The browser prints the page. The file contains only what you may see. A client's file has no transcript or private notes. The export is recorded in the audit log.
+More menu, then **Export PDF**. The browser prints the page. The file contains only what you may see, without the transcript unless you chose to add it (asked once, then Settings ▸ Organisation ▸ Meetings ▸ Your notes). A client's file has no transcript or private notes. The export is recorded in the audit log.
 
 ## Decisions, action items and tasks
 

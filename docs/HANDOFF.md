@@ -88,7 +88,16 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.0000000 23 Dec, afternoon: meeting notes, speakers and the Apex test (read first)
+### 4.00000000 23 Dec, evening: handwritten notes, sharing by email, export (read first)
+
+- **Branch `7.3-notes-focus`, not pushed.** Notes are in handwriting by default, with headings and subheadings never in the same font; the same drawing goes into the email. Details: `docs/meetings/NOTES-TEMPLATE.md`, "On the page" to "Exports".
+- **Share** follows Claude's dialog: Copy link in the title row, one field for people, groups, teamspaces and email addresses (a new address becomes a guest, under the organisation's guest rules), Email the notes with a preview, who has access, General access, Export. The meeting has no public link: a link opens only for people with access.
+- **The Font button is gone from the meeting page** (Aman, 23 Dec). The font and "Export the transcript with the notes" are in Settings ▸ Organisation ▸ Meetings ▸ Your notes; ••• ▸ Meeting settings goes there.
+- **Notes in English or Hindi:** a choice beside Regenerate notes writes them again in that language, Hindi with Hindi headings. Without a choice the organisation's "Summary language" setting decides. Not tried with a real Claude call.
+- **No migration.** Both choices are in `users.settings` (`meetings.notesFont`, `meetings.exportTranscript`).
+- **Not proven:** a real email. It needs the sender's Google connection with Gmail. Links in mails use `APP_URL`, which is localhost for now, so other people cannot open them until the app has a public address.
+
+### 4.0000000 23 Dec, afternoon: meeting notes, speakers and the Apex test
 
 - **Branch `7.3-meeting-notes`** (cut from `767e736`): the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-10` since branch `7.3-notes-focus`: the real subject first, then key points, each task once, decisions, questions and an outline with sub-points; new page styles `.pbs-notes`, a Font button for the notes, and 18 fonts for the whole app in Settings ▸ Preferences ▸ Typography), notes that state the content instead of "X said", the speaker fix, and Regenerate that says when nothing changed and reloads a tab from before an update. Aman asked for the push, the PR and the merge on 23 Dec.
 - **Why one person became 12 speakers:** the who-spoke model (`wespeaker_en_voxceleb_resnet34_LM.onnx`) was not on this Mac, and the fallback split voices. The file is installed now, with Aman's yes. The live update to 7.9 needs no other step for it.
