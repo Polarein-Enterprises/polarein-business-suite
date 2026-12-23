@@ -765,7 +765,8 @@
       "defaultAccess": "Notifications: Default access when I send"
     },
     "meetings": {
-      "askToRecord": "Meetings: Ask me to record planned meetings"
+      "askToRecord": "Meetings: Ask me to record planned meetings",
+      "notesFont": "Meetings: Notes font"
     },
     "general": {
       "timezone": "Time zone"
@@ -835,7 +836,8 @@
       "defaultAccess": "What people can do with what you send, preselected in the Send dialog."
     },
     "meetings": {
-      "askToRecord": "When a meeting you planned is about to start, show a pop-up with Start recording. It never records by itself: you still confirm the notice first."
+      "askToRecord": "When a meeting you planned is about to start, show a pop-up with Start recording. It never records by itself: you still confirm the notice first.",
+      "notesFont": "Typeface of the notes of your meetings. Default is the app's font."
     },
     "general": {
       "timezone": "The zone your Calendar and meeting times show in. Leave it empty to follow the workspace's. An IANA name, like Europe/London."
@@ -966,6 +968,28 @@
         "comment": "Can comment",
         "edit": "Can edit",
         "link": "Just a link"
+      }
+    },
+    "meetings": {
+      "notesFont": {
+        "default": "Default",
+        "serif": "Serif",
+        "mono": "Mono",
+        "inter": "Inter",
+        "geist": "Geist",
+        "satoshi": "Satoshi",
+        "general-sans": "General Sans",
+        "manrope": "Manrope",
+        "dm-sans": "DM Sans",
+        "plus-jakarta-sans": "Plus Jakarta Sans",
+        "source-serif-4": "Source Serif 4",
+        "fraunces": "Fraunces",
+        "lora": "Lora",
+        "newsreader": "Newsreader",
+        "clash-display": "Clash Display",
+        "cabinet-grotesk": "Cabinet Grotesk",
+        "jetbrains-mono": "JetBrains Mono",
+        "ibm-plex-mono": "IBM Plex Mono"
       }
     }
   },

@@ -4,17 +4,14 @@ Every meeting's notes follow this, in this order (Aman, 23 Dec 2026). The instru
 
 | Part | What it holds | Length |
 |---|---|---|
-| Title | "{Meeting} Meeting Notes - Dec 23, 2026" | One line |
-| Summary | Where things stand and what happens next, as facts | 1 to 3 sentences, 60 words |
-| Takeaways | A heading that states the result, with its date or status, and why | 1 or 2 under 10 minutes, 2 to 4 up to half an hour, 3 to 6 beyond; 1 or 2 bullets each |
-| Next steps | The five most important tasks, as checkboxes with owner and date | Up to 5 |
-| **Full notes** (closed) | | |
-| Action items | Every task someone took on: a verb and the exact thing, clear on its own; owner, date as said | All |
-| Decisions | What was agreed; "Tentative:" when it isn't settled | All |
+| Summary | Where things stand and what happens next, as facts | 1 to 3 sentences, 50 words |
+| Key points | The result in bold (3 to 9 words), then one sentence with the why, the number or the date | 1 or 2 under 10 minutes, 2 to 4 up to half an hour, 3 to 6 beyond |
+| Action items | Every task someone took on, once: a verb and the exact thing, owner, date as said; under it, quieter, what the owner needs to know | All |
+| Decisions | What was agreed, with the reason; "Tentative:" when it isn't settled | All |
 | Open questions | Still unanswered at the end, and what each depends on | All |
-| Discussion | Everything else worth keeping, grouped by subject, not by time | About 0.7 points a minute when dense, fewer when thin |
+| Discussion | An outline: a heading per subject that states the outcome, points of up to 18 words, details as sub-points (at most 5) | About 0.7 points a minute when dense, fewer when thin |
 
-A part with nothing in it is left out. Each point links to its moment in the transcript.
+A part with nothing in it is left out. Each point links to its moment in the transcript. The page doesn't repeat the meeting's title; the copied and downloaded files start with it.
 
 **Wording.** Notes state what is true, wanted, planned or open; they don't retell the conversation. So never "said", "suggested", "mentioned", "discussed", "one participant" or "the team". An idea not accepted yet starts with "Proposed:", a worry with "Concern:". A person appears only as the one who does, owns, wants or needs something.
 
@@ -30,4 +27,6 @@ A part with nothing in it is left out. Each point links to its moment in the tra
 
 **The real subject first.** The notes lead with what the meeting was really about, even when its type promised something else. What the type's template looks for and the meeting doesn't have ("no blockers") is left out; only when nothing of it came up does the summary end with one short sentence saying so.
 
-**Where it comes from.** Claude's meeting notes: result headings, Next steps, everything else under "Full notes". Wispr Flow's Notetaker: the short overview first, sections by subject, no small talk; a decision states what was approved, not that it was talked about. Notion's AI meeting notes: facts as bullets under each subject, "Proposed" for ideas, tasks with the full detail.
+**On the page.** Lines are at most 43 times the font size wide (about 75 characters) with a line height of at least 1.6, whatever the reader's own line height is. More space comes before a heading than after it. Bold is only for the leading words. The styles are `.pbs-notes` in `src/app/globals.css`. The Font button on the Notes tab sets the reader's own font for all meeting notes.
+
+**Where it comes from.** Claude's meeting notes: results first. Wispr Flow's Notetaker: a short overview, sections by subject, no small talk. Notion's AI meeting notes: facts as bullets under each subject, tasks with the full detail. Outline note-taking: main points at the left, details indented.

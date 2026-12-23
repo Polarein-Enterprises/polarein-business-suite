@@ -1817,6 +1817,56 @@ body > .bn-root :is(.mantine-Menu-dropdown, .mantine-Popover-dropdown) {
 .pbs-editor .pbs-paste-menu button:focus-visible { color: var(--ink); background: var(--hover); }
 .pbs-editor .pbs-paste-menu button:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
 
+/*
+ * Meeting notes (MT-4): a reading page. Lines never closer than 1.6, whatever Settings ▸ Editor says, a column of about 70
+ * characters, each heading near its own text and clear of the text above, sub-points close under their point.
+ */
+.pbs-notes .pbs-editor {
+  --editor-lh: max(var(--lh-editor, 1.625), 1.6);
+  max-width: calc(var(--editor-fs) * 43);
+}
+.pbs-notes .bn-block-content[data-content-type="heading"][data-level="2"] { padding-top: calc(var(--editor-fs) * 2.25); padding-bottom: calc(var(--editor-fs) * 0.375); }
+.pbs-notes .bn-block-content[data-content-type="heading"][data-level="3"] { padding-top: calc(var(--editor-fs) * 1.375); padding-bottom: calc(var(--editor-fs) * 0.25); }
+.pbs-notes .bn-block-outer:has(> .bn-block > [data-content-type="heading"][data-level="2"]) + .bn-block-outer > .bn-block > [data-content-type="heading"][data-level="3"] { padding-top: calc(var(--editor-fs) * 0.5); }
+.pbs-notes .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="checkListItem"]) { padding-block: calc(var(--editor-fs) * 0.25); }
+.pbs-notes .bn-block-group .bn-block-group .bn-block-content { padding-block: calc(var(--editor-fs) * 0.125); }
+/* Indentation is enough: no rule beside sub-points. A task's detail sits right under it, quieter. */
+.pbs-notes .bn-block-group .bn-block-group .bn-block-outer::before { border-left: 0 !important; }
+.pbs-notes [data-content-type="checkListItem"] ~ .bn-block-group .bn-block-content { padding-top: 0; padding-bottom: calc(var(--editor-fs) * 0.375); }
+.pbs-notes [data-content-type="checkListItem"] ~ .bn-block-group { font-size: 0.9375em; }
+.pbs-notes .bn-editor [data-style-type="textColor"][data-value="gray"] { color: var(--ink-3); }
+/* The box: a clear outline on the first line of the task, filled with the accent and a tick when done. */
+.pbs-notes .bn-block-content[data-content-type="checkListItem"] > div:has(> input) { height: calc(var(--editor-fs) * var(--editor-lh)); display: flex; align-items: center; }
+.pbs-notes .bn-block-content[data-content-type="checkListItem"] > div > input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 10px 0 0;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 4px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.pbs-notes .bn-block-content[data-content-type="checkListItem"] > div > input:hover { border-color: var(--accent); }
+.pbs-notes .bn-block-content[data-content-type="checkListItem"] > div > input:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 2px; }
+.pbs-notes .bn-block-content[data-content-type="checkListItem"] > div > input:checked {
+  border-color: var(--accent);
+  background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.5 5 9l4.5-6'/%3E%3C/svg%3E") center / 11px no-repeat;
+}
+/* Long reading on pure black glares: in the Dark theme the meeting page is charcoal. Black (OLED) stays black. */
+html[data-theme="dark"]:has([data-meeting-page]) { --canvas: oklch(0.17 0.003 286); }
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"]:has([data-meeting-page]) { --canvas: oklch(0.17 0.003 286); }
+}
+/* The clock time a point was said at: there for whoever checks, quiet for whoever reads. */
+.pbs-notes .bn-editor a[href*="?seg="] {
+  margin-left: 2px;
+  font-size: 0.75em;
+  color: var(--ink-4);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.pbs-notes .bn-editor a[href*="?seg="]:hover { color: var(--accent-text); text-decoration: underline; }
+
 /* @ mention chips (WS-7): a soft hover-fill chip with ink text; a page chip is a link. */
 .pbs-editor .pbs-mention {
   display: inline-flex;

@@ -11,7 +11,8 @@ import { teamspaceChoices } from "@/server/meetings/home";
 import { consentFor } from "@/lib/meetings/settings";
 import { workspaceMeta } from "@/server/meetings/core";
 import { recordViewFor } from "@/server/analytics";
-import { getCurrentUser } from "@/server/session";
+import { getCurrentUser, getWorkspace } from "@/server/session";
+import { DEFAULTS, resolveSettings } from "@/lib/appearance";
 
 /*
  * 7.3 /meetings/<id>: getMeeting clips everything to the person's scope on the server. No access is a 404 (the
@@ -37,8 +38,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
   const seg = one(sp.seg);
   const tab = one(sp.tab);
-  const [teamspaces, { settings }] = await Promise.all([teamspaceChoices(user), workspaceMeta(user.workspaceId)]);
-  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin }} teamspaces={teamspaces} consentText={consentFor(settings)} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200), tab: /^[a-z]{4,12}$/.test(tab) ? tab : null }} />;
+  const [teamspaces, { settings }, ws] = await Promise.all([teamspaceChoices(user), workspaceMeta(user.workspaceId), getWorkspace(user.workspaceId)]);
+  const notesFont = resolveSettings(DEFAULTS, ws?.settings, user.settings)["meetings.notesFont"] ?? "default";
+  return <MeetingPage key={id} view={view} people={await workspacePeople(user)} me={{ id: user.id, name: user.name, isAdmin, notesFont }} teamspaces={teamspaces} consentText={consentFor(settings)} initial={{ seg: UUID.test(seg) ? seg : null, q: one(sp.q).slice(0, 200), tab: /^[a-z]{4,12}$/.test(tab) ? tab : null }} />;
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {

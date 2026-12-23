@@ -15,6 +15,8 @@ import type { Level } from "@/lib/access";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { IconRefresh } from "@/components/ui/icons";
+import { fontStack } from "@/lib/page-fonts";
+import { NotesFont, notesStyle } from "./NotesFont";
 import { act, type View } from "./shared";
 
 const Editor = dynamic(() => import("@/components/page/Editor"), { ssr: false }) as ComponentType<{ pageId: string; userName: string; level?: Level }>;
@@ -33,7 +35,7 @@ export function Chips({ ids, startOf, onJump }: { ids: string[]; startOf: (id: s
   );
 }
 
-export function Summary({ view, userName, onChanged, fail }: { view: View; userName: string; onChanged: () => void; fail: (m: string) => void }) {
+export function Summary({ view, userName, font, onFont, onChanged, fail }: { view: View; userName: string; font: string; onFont: (id: string) => void; onChanged: () => void; fail: (m: string) => void }) {
   const t = useTranslations("meetings.summary");
   const s = view.summary;
   const canEdit = view.level === "edit" || view.level === "full";
@@ -86,18 +88,26 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
       {!s && !latest && canWrite && status === "none" ? (
         <Button size="sm" variant="secondary" className="self-start" disabled={busy} onClick={() => void regenerate("regenerate")}>{t("write")}</Button>
       ) : null}
-      {s && canWrite && !pending ? (
+      {s ? (
         <div className="flex flex-wrap items-center gap-3">
-          <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
-            {t("regenerate")}
-          </Button>
+          {canWrite && !pending ? (
+            <Button size="sm" variant={changed ? "secondary" : "ghost"} icon={<IconRefresh size={14} />} disabled={busy} onClick={() => (view.notesEdited ? setConfirmRegen(true) : void regenerate("regenerate"))}>
+              {t("regenerate")}
+            </Button>
+          ) : null}
+          <NotesFont value={font} onPick={onFont} fail={fail} />
         </div>
       ) : null}
-      {s && view.bodyOpen ? <Editor key={s.id} pageId={view.id} userName={userName} level={level} /> : null}
-      {s && !view.bodyOpen ? (
-        <div className="flex flex-col gap-3 text-ink">
-          {s.overview ? <p>{s.overview}</p> : null}
-          {s.keyPoints.length ? <ul className="list-disc pl-5">{s.keyPoints.map((k, i) => <li key={i}>{k.text}</li>)}</ul> : null}
+      {s ? (
+        <div className="pbs-notes" style={notesStyle(font)}>
+          {view.bodyOpen ? (
+            <Editor key={s.id} pageId={view.id} userName={userName} level={level} />
+          ) : (
+            <div className="flex flex-col gap-3 text-ink" style={{ fontFamily: fontStack(font) ?? undefined }}>
+              {s.overview ? <p>{s.overview}</p> : null}
+              {s.keyPoints.length ? <ul className="list-disc pl-5">{s.keyPoints.map((k, i) => <li key={i}>{k.text}</li>)}</ul> : null}
+            </div>
+          )}
         </div>
       ) : null}
       <Dialog

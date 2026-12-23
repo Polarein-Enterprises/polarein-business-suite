@@ -20,7 +20,7 @@ export type ExportInput = {
     decisions: { text: string }[];
     openQuestions: { text: string }[];
     followUps: { text: string }[];
-    sections: { title: string; items: { text: string }[] }[];
+    sections: { title: string; items: { text: string; sub?: string[] }[] }[];
   } | null;
   actionItems: { text: string; owner: string | null; due: string | null; priority: string | null }[];
   notes: string | null;
@@ -42,7 +42,7 @@ export function buildExport(i: ExportInput): { title: string; meta: string[]; se
     add({ heading: "Decisions", bullets: s.decisions.map((p) => p.text) });
     add({ heading: "Open questions", bullets: s.openQuestions.map((p) => p.text) });
     add({ heading: "Follow-ups", bullets: s.followUps.map((p) => p.text) });
-    for (const x of s.sections) add({ heading: x.title, bullets: x.items.map((p) => p.text) });
+    for (const x of s.sections) add({ heading: x.title, bullets: x.items.flatMap((p) => [p.text, ...(p.sub ?? []).map((d) => `– ${d}`)]) });
   }
   if (i.scope.action_items) add({ heading: "Action items", bullets: i.actionItems.map((a) => [a.text, a.owner && `(${a.owner})`, a.due && `due ${a.due}`, a.priority && `${a.priority} priority`].filter(Boolean).join(" ")) });
   if (i.scope.notes && i.notes?.trim()) add({ heading: "Notes", paragraphs: i.notes.split(/\n+/).filter(Boolean) });

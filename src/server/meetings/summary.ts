@@ -238,9 +238,9 @@ export async function runSummary(summaryId: string, attempt: number, now: () => 
  */
 export async function writeNotesPage(meetingId: string, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseNotes>) {
   try {
-    const [row] = await db.select({ title: pages.title, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
+    const [row] = await db.select({ props: pages.props }).from(pages).where(eq(pages.id, meetingId));
     const { people, members } = await notesPeople(meetingId, ctx.m.workspaceId);
-    const blocks = notesBlocks({ ...parsed, actionItems: await notesActions(meetingId) }, { title: row?.title || parsed.title || "", heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, people, members, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
+    const blocks = notesBlocks({ ...parsed, actionItems: await notesActions(meetingId) }, { heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, people, members, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
     await db.execute(sql`insert into page_versions (page_id, state, editor_ids) select page_id, state, '{}'::uuid[] from page_docs where page_id = ${meetingId}`);
     await appendBlocks(meetingId, blocks, true);
     await db.update(pages).set({ props: { ...(row?.props ?? {}), notesAt: Date.now() } }).where(eq(pages.id, meetingId));
@@ -252,7 +252,7 @@ export async function writeNotesPage(meetingId: string, ctx: Awaited<ReturnType<
 /** The meeting's live action items as the notes page lists them: stored ids (the box is linked to the item), done ticks, owners. */
 export async function notesActions(meetingId: string) {
   const items = await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`);
-  return items.map((i) => ({ id: i.id, text: i.text, ownerName: i.ownerName, ownerUserId: i.ownerUserId, dueText: i.dueText, dueDate: i.dueDate, done: Boolean(i.doneAt), segmentIds: i.sourceSegmentIds }));
+  return items.map((i) => ({ id: i.id, text: i.text, detail: i.detail, ownerName: i.ownerName, ownerUserId: i.ownerUserId, dueText: i.dueText, dueDate: i.dueDate, done: Boolean(i.doneAt), segmentIds: i.sourceSegmentIds }));
 }
 
 /** People an @name in the notes may become a chip for: the attendees, then the workspace's active members. Nobody else. */
@@ -265,7 +265,7 @@ export async function notesPeople(meetingId: string, workspaceId: string) {
 /** Meetings summarised before the notes became a page: write their page from the stored summary (once; run at worker start). */
 export async function backfillNotesPages() {
   const rows = await db
-    .select({ s: meetingSummaries, title: pages.title, heldAt: meetings.heldAt, ws: meetings.workspaceId })
+    .select({ s: meetingSummaries, heldAt: meetings.heldAt, ws: meetings.workspaceId })
     .from(meetingSummaries)
     .innerJoin(meetings, eq(meetings.id, meetingSummaries.meetingId))
     .innerJoin(pages, eq(pages.id, meetings.id))
@@ -277,7 +277,7 @@ export async function backfillNotesPages() {
     const segs = await db.select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, r.s.meetingId));
     const starts = new Map(segs.map((x) => [x.id, x.startMs]));
     const topics = r.s.topics.length ? r.s.topics : [{ title: "Summary", points: r.s.keyPoints }];
-    const blocks = notesBlocks({ topics, decisions: r.s.decisions, sections, openQuestions: r.s.openQuestions, actionItems: await notesActions(r.s.meetingId) }, { title: r.title, heldAt: r.heldAt, timeZone, ...(await notesPeople(r.s.meetingId, r.ws)), link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
+    const blocks = notesBlocks({ topics, decisions: r.s.decisions, sections, openQuestions: r.s.openQuestions, actionItems: await notesActions(r.s.meetingId) }, { heldAt: r.heldAt, timeZone, ...(await notesPeople(r.s.meetingId, r.ws)), link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
     await appendBlocks(r.s.meetingId, blocks, true);
     await db.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || ${JSON.stringify({ notesAt: Date.now() })}::jsonb` }).where(eq(pages.id, r.s.meetingId));
   }

@@ -47,6 +47,7 @@ import { Notetaker } from "./Notetaker";
 import { useWide } from "./Panel";
 import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
+import { notesStyle } from "./NotesFont";
 import { Transcript } from "./Transcript";
 import { act, fmtDate, fmtTime, OFFLINE, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
 import { useCopy } from "@/lib/use-copy";
@@ -68,7 +69,7 @@ export function MeetingPage({ view, people, me, initial, teamspaces, consentText
   const live = view.meeting.status === "recording" || view.meeting.status === "paused";
   const header: HeaderRender = (o) => <Header view={view} me={me} teamspaces={teamspaces} consentText={consentText} notify={show} fail={fail} onChanged={() => router.refresh()} {...o} />;
   return (
-    <div className="mx-auto w-full max-w-[1200px]">
+    <div data-meeting-page className="mx-auto w-full max-w-[1200px]">
       {live ? <LiveMeeting view={view} header={header} fail={fail} /> : (<>{view.isOwner ? <RecoverRecording meetingId={view.id} recordingIds={view.recordings.filter((r) => r.kind !== "upload").map((r) => r.id)} /> : null}<Finished view={view} header={header} people={people} me={me} initial={initial} notify={show} fail={fail} /></>)}
       <UndoStatus status={toast} toast />
     </div>
@@ -312,6 +313,7 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   const t = useTranslations("meetings.page");
   const router = useRouter();
   const refresh = () => router.refresh();
+  const [notesFont, setNotesFont] = useState(me.notesFont);
   const canEdit = view.level === "edit" || view.level === "full";
   const planned = view.meeting.status === "scheduled" || view.meeting.status === "cancelled";
   const notRecorded = view.meeting.status === "not_recorded";
@@ -447,8 +449,12 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
         <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={-1} className="min-w-0 outline-none">
           {tab === "notes" ? (
             <div className="flex flex-col gap-8">
-              {!planned && !notRecorded && view.scope.summary ? <Summary view={view} userName={me.name} onChanged={refresh} fail={fail} /> : null}
-              {view.notepad || view.ownerNotes ? <NotesTab view={view} onJump={jumpTo} onChanged={refresh} fail={fail} /> : null}
+              {!planned && !notRecorded && view.scope.summary ? <Summary view={view} userName={me.name} font={notesFont} onFont={setNotesFont} onChanged={refresh} fail={fail} /> : null}
+              {view.notepad || view.ownerNotes ? (
+                <div className="pbs-notes" style={notesStyle(notesFont)}>
+                  <NotesTab view={view} onJump={jumpTo} onChanged={refresh} fail={fail} />
+                </div>
+              ) : null}
             </div>
           ) : null}
           {tab === "actions" ? <ActionItems view={view} isAdmin={me.isAdmin} people={people} startOf={startOf} onJump={jumpTo} notify={notify} fail={fail} /> : null}

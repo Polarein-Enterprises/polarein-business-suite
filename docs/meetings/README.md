@@ -147,11 +147,11 @@ With the key, each meeting gets:
 |---|---|
 | Title | Used only if you left the title blank |
 | Summary | One to three sentences |
-| Takeaways | Headings that state the result, with one or two bullets |
+| Key points | The result in bold, with one sentence |
 | Decisions | Only things agreed. A suggestion nobody accepted is not a decision. |
 | Action items | Each has an owner (if said), due date (if said) and priority (if stated) |
 | Open questions | Questions left unanswered |
-| Discussion | Everything else, grouped by subject. Each point has a clock time that opens the transcript at that line. |
+| Discussion | An outline by subject, with details as sub-points. Each point has a clock time that opens the transcript at that line. |
 
 The exact template: `NOTES-TEMPLATE.md`.
 

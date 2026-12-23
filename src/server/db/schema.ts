@@ -1014,7 +1014,7 @@ export type TemplateSection = { id: string; title: string; hint?: string; kind: 
 export type TemplateSnapshot = { name?: string; sections?: TemplateSection[]; summaryInstructions?: string | null; iconEmoji?: string | null };
 export type SummaryPoint = { id: string; text: string; segment_ids: string[]; manual?: boolean };
 export type NoteTopic = { id: string; title: string; points: SummaryPoint[] };
-export type NoteListItem = { id: string; text: string; segment_ids: string[]; by?: string | null; when?: string | null; manual?: boolean };
+export type NoteListItem = { id: string; text: string; segment_ids: string[]; by?: string | null; when?: string | null; manual?: boolean; /** The bold start of `text`. */ lead?: string; /** Its details, one level down. */ sub?: string[] };
 export type NoteSection = { id: string; title: string; items: NoteListItem[] };
 
 export const meetingTemplates = pgTable(

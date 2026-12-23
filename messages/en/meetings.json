@@ -333,7 +333,9 @@
     "unchanged": "Nothing changed since these notes were written.",
     "replaceTitle": "Replace the notes you edited?",
     "cancel": "Cancel",
-    "confirmRegenerate": "Regenerate"
+    "confirmRegenerate": "Regenerate",
+    "font": "Font",
+    "appFont": "Change the font of the whole app"
   },
   "attendees": {
     "rsvp": {
