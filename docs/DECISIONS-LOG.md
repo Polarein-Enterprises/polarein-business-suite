@@ -286,6 +286,7 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 ## Files and "Delete forever" (23 Dec 2026)
 
 - **"Delete forever" now deletes the page's files too,** also when the Trash empties itself. A file that anything else still uses stays. Files in Google Drive are never touched.
+- **The file itself stays on the server for 7 more days,** though nobody can open it. That's a safety net in case something still needs it. After that it's gone for good, except in backups.
 - **Copies have files of their own now,** so they keep them when the original is deleted.
 - **Files left over from earlier deletions stay** until Aman runs the clean-up command (`docs/general/ADMIN.md`). It counts first and deletes only when told to.
 - **For Aman to decide:** in copies made before this update, a file still opens only for people who can also open the original. Changing that means rewriting the links inside those copies. Not built.
