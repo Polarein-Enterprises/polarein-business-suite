@@ -148,10 +148,10 @@ test("every column type: the two-step read gives what reading every row gives", 
     await w.share(table.id, member.id, "full");
     await w.share(linked.id, member.id, "full");
     let pos = 0;
-    const column = (db_: { id: string }, name: string, type: string, config: object = {}) => w.prop(db_.id, name, type, { position: `a${String(++pos).padStart(4, "0")}`, config, ...(["select", "multi_select", "status"].includes(type) ? { options } : {}) });
+    const column = (db_: { id: string }, name: string, type: string, config: Record<string, unknown> = {}) => w.prop(db_.id, name, type, { position: `a${String(++pos).padStart(4, "0")}`, config, ...(["select", "multi_select", "status"].includes(type) ? { options: options as never } : {}) });
     const formula = async (on: { id: string }, name: string, text: string) => {
       const p = await column(on, name, "formula");
-      const made = compile(text, (await P(on.id)) as never, p.id);
+      const made = compile(text, (await P(on.id)) as never, { selfId: p.id });
       assert.deepEqual(made.errors, [], text);
       await db.update(schema.databaseProps).set({ config: { formula: made } as never }).where(eq(schema.databaseProps.id, p.id));
       return p;
@@ -243,7 +243,7 @@ test("a rollup read on the fly gives what the stored one gave, whatever it reads
     const linked = await w.mk({ title: "ZZ linked", kind: "database" });
     const table = await w.mk({ title: "ZZ rolls", kind: "database" });
     let pos = 0;
-    const column = (db_: { id: string }, name: string, type: string, config: object = {}) => w.prop(db_.id, name, type, { position: `a${String(++pos).padStart(4, "0")}`, config });
+    const column = (db_: { id: string }, name: string, type: string, config: Record<string, unknown> = {}) => w.prop(db_.id, name, type, { position: `a${String(++pos).padStart(4, "0")}`, config });
     await column(linked, "Name", "title");
     const num = await column(linked, "Num", "number"), done = await column(linked, "Done", "checkbox"), date = await column(linked, "Date", "date"), status = await column(linked, "State", "status");
     await db.update(schema.databaseProps).set({ options: [{ id: "o1", name: "Open", color: "gray", group: "todo" }] }).where(eq(schema.databaseProps.id, status.id));
@@ -258,7 +258,7 @@ test("a rollup read on the fly gives what the stored one gave, whatever it reads
     await column(table, "Name", "title");
     const title = (await load<typeof import("./databases")>("databases").getProps(linked.id)).find((p: { type: string }) => p.type === "title")!;
     const rel = await column(table, "Rel", "relation", { relation: { databaseId: linked.id, pairedPropId: null, limit: null } });
-    const rollups = [];
+    const rollups: { id: string; name: string }[] = [];
     for (const [name, p] of Object.entries(targets)) {
       const base = { relationPropId: rel.id, targetType: p.type };
       rollups.push(await column(table, `${name} counted`, "rollup", { rollup: { ...base, targetPropId: p.id, fn: "count_values" } }));
