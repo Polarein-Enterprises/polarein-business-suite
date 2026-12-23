@@ -95,6 +95,8 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 - **The Font button is gone from the meeting page** (Aman, 23 Dec). The font and "Export the transcript with the notes" are in Settings ▸ Organisation ▸ Meetings ▸ Your notes; ••• ▸ Meeting settings goes there.
 - **Notes in English or Hindi:** a choice beside Regenerate notes writes them again in that language, Hindi with Hindi headings. Without a choice the organisation's "Summary language" setting decides. Not tried with a real Claude call.
 - **No migration.** Both choices are in `users.settings` (`meetings.notesFont`, `meetings.exportTranscript`).
+- **The notetaker is back** (Aman, 23 Dec: "Make sure the note taker also joins"). Vexa runs again (`/Users/aman/vexa`, only the services the gateway needs) with a new key in `.env`. It only records; PBS transcribes after the call and deletes Vexa's copy (`collect` in `src/server/meetings/notetaker.ts`), because live transcription can't keep up on this Mac. Speakers are separated by voice, not by call name. "exec format error" from the bot: `docs/meetings/ADMIN.md`, Rosetta.
+- **Daily scrum 11:00 and Daily review 22:00** are planned with one Meet link for 23 (review only), 24, 25, 28, 29 and 30 Dec, everyone invited, no mails sent.
 - **Not proven:** a real email. It needs the sender's Google connection with Gmail. Links in mails use `APP_URL`, which is localhost for now, so other people cannot open them until the app has a public address.
 
 ### 4.0000000 23 Dec, afternoon: meeting notes, speakers and the Apex test

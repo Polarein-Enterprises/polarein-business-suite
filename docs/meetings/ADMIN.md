@@ -145,7 +145,7 @@ Limits: a line two people share goes to the louder one, and similar voices can m
 
 ### Polarein Notetaker (bot service)
 
-The notetaker is a bot that joins scheduled video meetings as "Polarein Notetaker". PBS decides when and where; the bot itself is the self-hosted open-source Vexa (Apache-2.0), which runs in Docker. PBS drives it through its REST API and answers its speech requests with the local Whisper. Design: decision D-NT in `DECISIONS.md`, behaviour: spec MT-23.
+The notetaker is a bot that joins scheduled video meetings as "Polarein Notetaker". PBS decides when and where; the bot itself is the self-hosted open-source Vexa (Apache-2.0), which runs in Docker. PBS drives it through its REST API. Without a live transcript (the default) the bot only records the call; when it has left, PBS takes the sound over, transcribes it like any recording and has Vexa delete its copy. With `MEETINGS_LIVE_TRANSCRIPT=1` it sends its speech requests to PBS's Whisper during the call instead. Design: decision D-NT in `DECISIONS.md`, behaviour: spec MT-23.
 
 **What you need:**
 
@@ -162,9 +162,13 @@ The notetaker is a bot that joins scheduled video meetings as "Polarein Notetake
 
 **The bot's Google account (Meet).** A bot that joins Meet without signing in has to knock and be admitted by the host, and meetings restricted to the organisation's accounts refuse it. For those, create a Google Workspace user named "Polarein Notetaker" (for example `notetaker@yourdomain`), sign the bot in once with Vexa's authenticated-bot flow (Vexa docs: "Authenticated bots", the saved bot account), and keep that account out of any other use. Calendar invitations are not needed: PBS sends the link. Teams meetings that only allow signed-in people need the same with a Microsoft account; Zoom needs the Meeting SDK app.
 
-**Resources per concurrent meeting.** Each bot is its own container with a headless Chromium: plan on about 1 vCPU and 1.5 to 2 GB of RAM per meeting at the same time, plus Vexa's own services (about 2 GB). Speech uses the Whisper process PBS already runs; a busy day with several bots at once makes live lines arrive a few seconds later, not wrong. The bot's audio recording stays in Vexa's storage: Vexa's own retention settings apply to it, and PBS's deletion of audio does not reach it. PBS keeps only the transcript.
+**Resources per concurrent meeting.** Each bot is its own container with a headless Chromium: plan on about 1 vCPU and 1.5 to 2 GB of RAM per meeting at the same time, plus Vexa's own services (about 2 GB). Speech uses the Whisper process PBS already runs; a busy day with several bots at once makes live lines arrive a few seconds later, not wrong. The bot's recording is in Vexa's storage until PBS has taken it over (seconds after the call; it is asked for up to 25 minutes), then PBS deletes it there. PBS keeps only the transcript.
 
 **Consent.** The bot's name in the participant list is the notice. Settings, Meetings, "Notetaker" sets the name (keep "Notetaker" or "Recorder" in it), and turns the notetaker off for the whole organisation; the switch on a meeting turns it off for that meeting. Tell clients and guests before the first call that a recording bot may join.
+
+**On an Apple chip Mac (colima).** The bot image is Intel-only and runs through Rosetta. When the bot container exits at once with "exec format error", Rosetta was not registered when the virtual machine started: run `colima ssh -- sudo systemctl restart systemd-binfmt`, then press Retry in PBS. The Mac must stay awake for the whole call and until the notes are ready.
+
+**When the call ends.** The bot leaves at once when the host ends the call for everyone or someone presses Stop in PBS, else after 10 minutes without sound. Only then does PBS transcribe the recording.
 
 **When it does not join:** the meeting page says why in plain words and has Retry. "The notetaker service isn't set up on this server" means `VEXA_API_URL` is missing; "doesn't answer" means the Vexa stack is down; "admission rejected" means the host did not let it in; a meeting that ended before it was let in fails 15 minutes after its planned end. The status of every bot is also in Vexa's own dashboard (`http://localhost:13000`).
 
