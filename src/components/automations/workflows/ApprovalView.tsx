@@ -47,18 +47,22 @@ export function ApprovalView({ approval }: { approval: Approval | null }) {
           {t("from", { workflow: approval.workflowName })} · {t("asked", { when: formatRelative(approval.askedAt, loc, Date.now()) })}
         </p>
       </div>
-      {approval.rowId ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-xs font-medium text-ink-3">{t("row")}</span>
-          <Link href={`/p/${approval.rowId}`} className="flex min-h-11 items-center rounded-sm text-base font-medium break-words text-ink underline decoration-line-strong underline-offset-4">
-            {approval.rowTitle || t("openRow")}
-          </Link>
+      {approval.rowId || approval.taskRowId ? (
+        <div className="flex min-w-0 flex-col">
+          {approval.rowId ? (
+            <>
+              <span className="text-xs font-medium text-ink-3">{t("row")}</span>
+              <Link href={`/p/${approval.rowId}`} className="flex min-h-11 items-center self-start rounded-sm text-base font-medium break-words text-ink underline decoration-line-strong underline-offset-4">
+                {approval.rowTitle || t("openRow")}
+              </Link>
+            </>
+          ) : null}
+          {approval.taskRowId && approval.taskRowId !== approval.rowId ? (
+            <Link href={`/p/${approval.taskRowId}`} className="flex min-h-11 items-center self-start text-sm text-ink-2 underline decoration-line-strong underline-offset-4">
+              {t("openTask")}
+            </Link>
+          ) : null}
         </div>
-      ) : null}
-      {approval.taskRowId ? (
-        <Link href={`/p/${approval.taskRowId}`} className="flex min-h-11 items-center self-start text-sm text-ink-2 underline decoration-line-strong underline-offset-4">
-          {t("openTask")}
-        </Link>
       ) : null}
       {approval.changed ? <p className="rounded-md bg-surface-sunken px-3 py-2 text-sm text-ink">{t("changed")}</p> : null}
       {error ? <p role="alert" className="text-sm text-danger-ink">{error}</p> : null}

@@ -41,7 +41,7 @@ const RECORDS = {
   bills: z.object({ id: text, party: text, ref: text, date: day, dueDate: day, amount }),
   receipts: z.object({ id: text, party: text, number: text.optional(), date: day, amount }),
 };
-const batch = z.object({ company: z.string().max(200), kind: z.enum(TALLY_KINDS), records: z.array(z.unknown()).max(500), open: z.array(z.string().max(1001)).max(20_000).optional(), parties: z.array(z.string().max(500)).max(5000).optional(), unreadable: z.number().int().min(0).max(1_000_000).optional() });
+const batch = z.object({ company: z.string().max(200), kind: z.enum(TALLY_KINDS), records: z.array(z.unknown()).max(500), open: z.array(z.string().max(1001)).max(20_000).optional(), parties: z.array(z.string().max(500)).max(5000).optional(), unreadable: z.number().int().min(0).max(1_000_000).optional(), cancelled: z.array(z.string().max(500)).max(5000).optional(), removed: z.number().int().min(0).max(1_000_000).optional() });
 
 type Item = { key: string; title: string; data: Record<string, unknown> };
 const PREFIX: Record<TallyKind, string> = { ledgers: "ledger:", bills: "bill:", receipts: "receipt:" };
@@ -78,7 +78,7 @@ async function receive(connection: Connection, request: Request): Promise<Respon
   }
   const parsed = batch.safeParse(body);
   if (!parsed.success || JSON.stringify(parsed.data).includes("\\u0000")) return answer(400, { ok: false, error: say("error.invalid") });
-  const { kind, records, open, parties, unreadable = 0 } = parsed.data;
+  const { kind, records, open, parties, unreadable = 0, cancelled = [], removed = 0 } = parsed.data;
 
   const refuse = async (sentence: string) => {
     await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: sentence });
@@ -115,7 +115,7 @@ async function receive(connection: Connection, request: Request): Promise<Respon
 
   const source = { kind: "connector" as const, id: connection.id, label: "Tally" };
   const base = { workspaceId: connection.workspaceId, tableId: target.tableId, actorId: user.id, source };
-  const count = { written: 0, unchanged: 0, skipped, failed: 0, settled: 0 };
+  const count = { written: 0, unchanged: 0, skipped, failed: 0, settled: 0, held: 0 };
   let problem: string | null = null;
   const attempt = async (input: Parameters<typeof writeRow>[0]) => {
     try {
@@ -129,6 +129,34 @@ async function receive(connection: Connection, request: Request): Promise<Respon
     }
   };
 
+  // The column that says money is still owed or was taken, and the rows where it isn't 0 yet.
+  const amountProp = target.fields[kind === "ledgers" ? "balance" : "amount"];
+  const money = amountProp && props.has(amountProp) ? amountProp : undefined;
+  const amountCell = sql<string | null>`${pages.props} ->> ${money ?? ""}::text`;
+  const live = money ? await db.select({ id: pages.id, key: cell }).from(pages).where(and(there, sql`${cell} like ${`${PREFIX[kind]}%`}`, sql`${amountCell} is not null and ${amountCell} <> '0'`)) : [];
+  // Rows set to 0 in the last day, by any route: paid, cancelled or sent as 0.
+  const [{ n: today }] = (await db
+    .select({ n: sql<number>`coalesce(sum(cardinality(${connectorEvents.rowIds})), 0)::int` })
+    .from(connectorEvents)
+    .where(and(eq(connectorEvents.connectionId, connection.id), like(connectorEvents.externalEventId, `tally-zero:${kind}:%`), gt(connectorEvents.at, new Date(Date.now() - 86_400_000))))) as [{ n: number }];
+  // More than half of a table's amounts in a day, however it is split, waits for an admin: a fault or a stolen token looks like this.
+  const allowed = Date.parse(config.allowSettleUntil ?? "") > Date.now();
+  const tooMany = (more: number) => !allowed && more > 0 && more + today > Math.max(5, (live.length + today) / 2);
+  const hold = async () => {
+    const sentence = say("log.settleHeld");
+    await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: sentence });
+    await markFailed(connection.id, sentence, { revoked: true });
+    return sentence;
+  };
+  const zeroed: string[] = [];
+  const nonZero = new Set(live.map((r) => r.id));
+  const toZero = [...items].filter(([lower, it]) => it.data[kind === "ledgers" ? "balance" : "amount"] === 0 && nonZero.has(byKey.get(lower)?.id ?? ""));
+  if (tooMany(toZero.length)) {
+    for (const [lower] of toZero) items.delete(lower);
+    count.held = toZero.length;
+    await hold();
+  }
+
   for (const [lower, it] of items) {
     const values = Object.fromEntries(fields.map(([name, propId]) => [propId, it.data[name] ?? null]));
     const row = byKey.get(lower);
@@ -136,33 +164,42 @@ async function receive(connection: Connection, request: Request): Promise<Respon
       count.unchanged++;
       continue;
     }
-    if (await attempt({ ...base, title: it.title, values, ...(row ? { rowId: row.id } : { key: { propId: target.keyPropId, value: it.key } }) })) count.written++;
+    if (await attempt({ ...base, title: it.title, values, ...(row ? { rowId: row.id } : { key: { propId: target.keyPropId, value: it.key } }) })) {
+      count.written++;
+      if (row && money && it.data[kind === "ledgers" ? "balance" : "amount"] === 0 && nonZero.has(row.id)) zeroed.push(row.id);
+    }
   }
+  const noteZeroed = async (ids: string[], sentence: string) => {
+    if (ids.length) await logEvent({ connectionId: connection.id, direction: "in", status: "ok", summary: sentence, rowIds: ids, externalEventId: `tally-zero:${kind}:${randomUUID()}` });
+  };
+  await noteZeroed(zeroed, say("log.tallyZeroed", { count: zeroed.length }));
 
   // Bills no longer outstanding have been paid: only those of the parties the agent says its answer covers in full, so a
-  // party it left out, or an answer it could not read, never makes a bill look paid.
-  const settling = kind === "bills" && open !== undefined && parties?.length ? target.fields.amount : undefined;
-  if (settling && props.has(settling)) {
-    const still = new Set(open!.map((id) => (PREFIX.bills + id).slice(0, 1000).trim().toLowerCase()));
-    const covered = new Set(parties!.map((p) => p.trim().toLowerCase()));
-    const amountCell = sql<string | null>`${pages.props} ->> ${settling}::text`;
-    const unpaid = await db.select({ id: pages.id, key: cell }).from(pages).where(and(there, sql`${cell} like 'bill:%|%'`, sql`${amountCell} is not null and ${amountCell} <> '0'`));
-    const paid = unpaid.filter((r) => !still.has(r.key) && covered.has(r.key.slice(PREFIX.bills.length, r.key.indexOf("|"))));
-    // More than half of the open bills in a day, however it is split, waits for an admin: a fault or a stolen token looks like this.
-    const [{ n: today }] = (await db
-      .select({ n: sql<number>`coalesce(sum(cardinality(${connectorEvents.rowIds})), 0)::int` })
-      .from(connectorEvents)
-      .where(and(eq(connectorEvents.connectionId, connection.id), like(connectorEvents.externalEventId, "tally-settle:%"), gt(connectorEvents.at, new Date(Date.now() - 86_400_000))))) as [{ n: number }];
-    if (paid.length + today > Math.max(5, (unpaid.length + today) / 2) && !(Date.parse(config.allowSettleUntil ?? "") > Date.now())) {
-      const sentence = say("log.settleHeld");
-      await logEvent({ connectionId: connection.id, direction: "in", status: "refused", summary: sentence });
-      await markFailed(connection.id, sentence, { revoked: true });
-      return answer(409, { ok: false, error: sentence });
+  // party it left out, or an answer it could not read, never makes a bill look paid. A cancelled receipt goes to 0 too.
+  const settling = kind === "bills" && open !== undefined && parties?.length ? money : undefined;
+  const cancelling = kind === "receipts" && cancelled.length ? money : undefined;
+  if (settling || cancelling) {
+    let gone: typeof live;
+    if (settling) {
+      const still = new Set(open!.map((id) => (PREFIX.bills + id).slice(0, 1000).trim().toLowerCase()));
+      const covered = new Set(parties!.map((p) => p.trim().toLowerCase()));
+      gone = live.filter((r) => !still.has(r.key) && r.key.includes("|") && covered.has(r.key.slice(PREFIX.bills.length, r.key.indexOf("|"))));
+    } else {
+      const off = new Set(cancelled.map((id) => (PREFIX.receipts + id).slice(0, 1000).trim().toLowerCase()));
+      gone = live.filter((r) => off.has(r.key));
     }
-    const done: string[] = [];
-    for (const r of paid) if (await attempt({ ...base, rowId: r.id, values: { [settling]: 0 } })) done.push(r.id);
-    count.settled = done.length;
-    if (done.length) await logEvent({ connectionId: connection.id, direction: "in", status: "ok", summary: say("log.tallySettled", { count: done.length }), rowIds: done, externalEventId: `tally-settle:${randomUUID()}` });
+    gone = gone.filter((r) => !zeroed.includes(r.id));
+    if (tooMany(zeroed.length + gone.length)) {
+      // A settle says only this, so it is refused outright; cancellations are counted as held.
+      const sentence = await hold();
+      if (settling) return answer(409, { ok: false, error: sentence });
+      count.held += gone.length;
+    } else {
+      const done: string[] = [];
+      for (const r of gone) if (await attempt({ ...base, rowId: r.id, values: { [(settling ?? cancelling)!]: 0 } })) done.push(r.id);
+      count.settled = done.length;
+      await noteZeroed(done, say(settling ? "log.tallySettled" : "log.tallyCancelled", { count: done.length }));
+    }
   }
 
   if (count.written || count.failed || count.skipped) {
@@ -170,9 +207,10 @@ async function receive(connection: Connection, request: Request): Promise<Respon
     await logEvent({ connectionId: connection.id, direction: "in", status: count.failed ? "failed" : "ok", summary });
   }
   if (unreadable) await logEvent({ connectionId: connection.id, direction: "in", status: "failed", summary: say("log.tallyUnreadable", { kind, count: unreadable }) });
+  if (removed) await logEvent({ connectionId: connection.id, direction: "in", status: "ok", summary: say("log.tallyRemoved", { count: removed }) });
   if (problem) await markFailed(connection.id, problem);
-  // Held-back payments stay flagged until a settle goes through or an admin saves the setup.
-  else if (settling || connection.lastError !== say("log.settleHeld")) await markOk(connection.id);
+  // What is held back stays flagged until an admin saves the setup.
+  else if (!count.held && (allowed || connection.lastError !== say("log.settleHeld"))) await markOk(connection.id);
   return answer(200, { ok: true, ...count });
 }
 

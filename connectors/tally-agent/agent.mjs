@@ -153,19 +153,57 @@ async function readBills(tally, company, parties) {
 async function readReceipts(tally, company, parties, now) {
   const xml = await askTally(
     tally,
-    exportRequest("PBSReceipts", company, "<TYPE>Voucher</TYPE><FETCH>GUID, Date, VoucherNumber, PartyLedgerName, Amount</FETCH><FILTER>PBSIsReceipt</FILTER>", {
+    exportRequest("PBSReceipts", company, "<TYPE>Voucher</TYPE><FETCH>GUID, Date, VoucherNumber, PartyLedgerName, Amount, IsCancelled</FETCH><FILTER>PBSIsReceipt</FILTER>", {
       from: tallyDate(new Date(now.getTime() - 90 * DAY)), to: tallyDate(now), formulas: `<SYSTEM TYPE="Formulae" NAME="PBSIsReceipt">$$IsReceipt:$VoucherTypeName</SYSTEM>`,
     }),
   );
   const records = [];
+  const cancelled = [];
   let unreadable = 0;
-  for (const v of objects(xml, "VOUCHER")) {
+  const vouchers = objects(xml, "VOUCHER");
+  // Every voucher there is, whoever's: what is missing from this list was deleted in Tally. Null when it can't be trusted.
+  const whole = vouchers.length === (xml.match(/<VOUCHER[\s>/]/g) ?? []).length && vouchers.every((v) => v.GUID);
+  const seen = whole ? new Set(vouchers.map((v) => v.GUID)) : null;
+  for (const v of vouchers) {
+    // A cancelled voucher keeps its id and little else; only the id is sent, and only a row already there changes.
+    if (v.GUID && v.ISCANCELLED === "Yes") {
+      cancelled.push(v.GUID);
+      continue;
+    }
     if (!v.GUID || !parties.has(v.PARTYLEDGERNAME) || !isoDate(v.DATE)) continue;
     const amount = parseAmount(v.AMOUNT);
     if (amount === null) unreadable++;
     else records.push({ id: v.GUID, party: v.PARTYLEDGERNAME, number: v.VOUCHERNUMBER || undefined, date: isoDate(v.DATE), amount: Math.abs(amount) });
   }
-  return { records, unreadable };
+  return { records, unreadable, cancelled, seen, from: new Date(now.getTime() - 90 * DAY).toISOString().slice(0, 10) };
+}
+
+/**
+ * Of receipts missing from the last 90 days, which are really gone: asked for by id, over all dates, since one moved to an
+ * older date is still a receipt. `control` is one that is certainly there: an answer without it says nothing. Null: Tally
+ * couldn't say.
+ */
+async function goneReceipts(tally, company, ids, control, now) {
+  const gone = [];
+  try {
+    for (let i = 0; i < ids.length; i += 50) {
+      const asked = [...ids.slice(i, i + 50), ...(control ? [control] : [])];
+      // An id is put into a formula: only one that can't change the formula is.
+      if (!asked.every((id) => /^[\w-]+$/.test(id))) return null;
+      const xml = await askTally(
+        tally,
+        exportRequest("PBSFindReceipts", company, "<TYPE>Voucher</TYPE><FETCH>GUID, Date, IsCancelled</FETCH><FILTER>PBSAsked</FILTER>", {
+          from: "19700101", to: tallyDate(new Date(now.getTime() + 366 * DAY)), formulas: `<SYSTEM TYPE="Formulae" NAME="PBSAsked">${asked.map((id) => `$GUID = "${id}"`).join(" OR ")}</SYSTEM>`,
+        }),
+      );
+      const found = new Map(objects(xml, "VOUCHER").map((v) => [v.GUID, v]));
+      if (control && !found.has(control)) return null;
+      gone.push(...ids.slice(i, i + 50).filter((id) => !found.has(id) || found.get(id).ISCANCELLED === "Yes"));
+    }
+  } catch {
+    return null;
+  }
+  return gone;
 }
 
 /** The settle messages: each covers some parties and every open bill of theirs, so each stands alone. */
@@ -240,7 +278,9 @@ export async function setup(config, log = console.log, ask) {
     log("Nothing was allowed.");
     return false;
   }
-  await writeFile(config.stateFile, JSON.stringify({ approval: { company, groups } }));
+  // What receipts were sent before is kept, so one deleted meanwhile is still noticed.
+  const kept = await readState(config);
+  await writeFile(config.stateFile, JSON.stringify({ approval: { company, groups }, receipts: kept.approval?.company === company ? kept.receipts : undefined }));
   log(`Allowed. In Polarein, list the same ledger groups: ${groups.join(", ")}.`);
   return true;
 }
@@ -287,20 +327,49 @@ export async function run(config, log = console.log, now = new Date()) {
           kind === "bills" ? await readBills(tally, company, parties)
           : kind === "receipts" ? await readReceipts(tally, company, parties, now)
           : { records: ledgers.filter((l) => l.balance !== null), unreadable: read.unreadable };
-        const total = { written: 0, unchanged: 0, skipped: 0, failed: 0, settled: 0 };
+        const total = { written: 0, unchanged: 0, skipped: 0, failed: 0, settled: 0, held: 0 };
         const post = async (body) => {
           const answer = await askServer(config, { company, kind, ...body });
           for (const k of Object.keys(total)) total[k] += answer[k] ?? 0;
+          return answer;
         };
         for (let i = 0; i < got.records.length; i += CHUNK) await post({ records: got.records.slice(i, i + CHUNK) });
         if (got.unreadable) {
           await post({ records: [], unreadable: got.unreadable });
           log(`${kind}: ${got.unreadable} amounts could not be read and were not sent; their rows keep the old amount.`);
         }
+        for (let i = 0; i < (got.cancelled?.length ?? 0); i += 5000) await post({ records: [], cancelled: got.cancelled.slice(i, i + 5000) });
+        // Ledgers that were here last time: their rows are left alone, and the log says so once.
+        if (kind === "ledgers") {
+          const ids = read.ledgers.map((l) => l.id).filter(Boolean);
+          const now = new Set(ids);
+          const removed = (state.ledgers ?? []).filter((id) => !now.has(id)).length;
+          if (removed) {
+            await post({ records: [], removed });
+            log(`${removed} ledgers are no longer in the ticked groups; their rows are left as they are.`);
+          }
+          state.ledgers = ids;
+          await writeFile(config.stateFile, JSON.stringify(state));
+        }
+        // Receipts sent before and no longer in Tally, within the days just read: as good as cancelled.
+        if (kind === "receipts" && got.seen) {
+          const known = Object.entries(state.receipts ?? {}).filter(([, date]) => date >= got.from);
+          const missing = known.filter(([id]) => !got.seen.has(id)).map(([id]) => id);
+          const checked = missing.length ? await goneReceipts(tally, company, missing, got.seen.values().next().value, now) : [];
+          if (!checked) log(`${missing.length} receipts are missing from the last 90 days and could not be checked in Tally; their amounts are left as they are.`);
+          const deleted = checked ?? [];
+          let held = 0;
+          for (let i = 0; i < deleted.length; i += 5000) held += (await post({ records: [], cancelled: deleted.slice(i, i + 5000) })).held ?? 0;
+          // While Polarein holds them back they are remembered, and asked again.
+          // Found again (an older date): no longer watched. Unchecked or held: asked again next time.
+          const wait = new Set(checked ? (held ? deleted : []) : missing);
+          state.receipts = Object.fromEntries([...known.filter(([id]) => got.seen.has(id) || wait.has(id)), ...got.records.map((r) => [r.id, r.date])]);
+          await writeFile(config.stateFile, JSON.stringify(state));
+        }
         // So that the bills paid since the last sync go to 0: only for parties this answer covers in full.
         if (kind === "bills") for (const part of settleParts(got, log)) await post(part);
         failed += total.failed;
-        log(`${kind}: ${got.records.length} read, ${total.written} written, ${total.unchanged} unchanged, ${total.skipped} skipped, ${total.settled} settled, ${total.failed} failed.`);
+        log(`${kind}: ${got.records.length} read, ${total.written} written, ${total.unchanged} unchanged, ${total.skipped} skipped, ${total.settled} settled, ${total.failed} failed${total.held ? `, ${total.held} held back (see Settings, Connectors)` : ""}.`);
       } catch (e) {
         failed++;
         log(`${kind} failed: ${String(e?.message ?? e).split(config.token).join("***")}`);

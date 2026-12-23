@@ -57,12 +57,15 @@
     "callManyRows": "Added a meeting from a call, without a client: more than one row has that number.",
     "messageManyRows": "A message was not stored: more than one row has that number.",
     "disconnected": "Dropped: the connection was removed before this was added.",
-    "settleHeld": "Held back: more than half of the open bills would be marked paid at once. If that is right, save the Tally setup; the next sync applies it.",
+    "settleHeld": "Held back: more than half of the amounts in a table would go to 0 at once (paid, cancelled or zero). If that is right, save the Tally setup; the next sync applies it.",
     "tallySettled": "{count, plural, one {Marked # bill paid.} other {Marked # bills paid.}}",
     "tallyUnreadable": "{count, plural, one {# amount} other {# amounts}} could not be read in Tally ({kind}); the old values were kept.",
     "notWriter": "Rows named only in a branch or title were not moved: the pull request's author could not be confirmed as having write access.",
     "tooManyRows": "A merge moves at most 5 rows; the rest were left.",
-    "callLimit": "Refused: more than {max} calls in a day, the limit. Later calls are not added until tomorrow."
+    "callLimit": "Refused: more than {max} calls in a day, the limit. Later calls are not added until tomorrow.",
+    "tallyZeroed": "{count, plural, one {# amount set to 0.} other {# amounts set to 0.}}",
+    "tallyCancelled": "{count, plural, one {# cancelled or deleted receipt set to 0.} other {# cancelled or deleted receipts set to 0.}}",
+    "tallyRemoved": "{count, plural, one {# ledger is no longer in the chosen groups in Tally; its row was left as it is.} other {# ledgers are no longer in the chosen groups in Tally; their rows were left as they are.}}"
   },
   "error": {
     "adminsOnly": "Only owners and admins can manage connectors.",

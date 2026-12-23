@@ -5,7 +5,7 @@
  * What a crash leaves behind: a firing is claimed (unique rule, row, fire_key) before anything is sent, and stays without
  * delivered_at until it is done, so the next tick takes it up again. Each person is recorded as they are told, and the
  * Inbox item's sourceId comes from the firing, so a repeat tells nobody twice; only a Slack message sent just before the
- * crash can go out again.
+ * crash can go out again (M8: the Inbox insert and the record of it are one transaction, deliver.ts).
  */
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
@@ -101,21 +101,21 @@ async function readers(rule: AlertRule, judge: Judge): Promise<Person[]> {
 
 type Claim = typeof alertRuleFires.$inferInsert;
 const claimOf = (rule: AlertRule, rowId: string, rowTitle: string, fireKey: string, subject: { before: RowSnapshot | null; after: RowSnapshot; actorId: string | null }): Claim => ({ workspaceId: rule.workspaceId, ruleId: rule.id, rowId, rowTitle, fireKey, subject });
-/** Many rules firing for one row share what was seen of it: one statement, one copy of the snapshot on the wire. */
+/** Many rules firing for one row share what was seen of it: one statement, each snapshot sent once. */
 async function claim(claims: Claim[]) {
-  const groups = new Map<string, Claim[]>();
-  for (const c of claims) {
-    const key = `${c.rowId} ${JSON.stringify(c.subject)}`;
-    (groups.get(key) ?? groups.set(key, []).get(key)!).push(c);
-  }
-  for (const [key, of] of groups) {
-    const { workspaceId, rowId, rowTitle } = of[0];
-    await db.$client`
-      insert into alert_rule_fires (workspace_id, rule_id, row_id, row_title, fire_key, subject)
-      select ${workspaceId}, x.rule_id, ${rowId}, ${rowTitle ?? ""}, x.fire_key, ${key.slice(key.indexOf(" ") + 1)}::text::jsonb
-      from unnest(${of.map((c) => c.ruleId)}::uuid[], ${of.map((c) => c.fireKey)}::text[]) as x(rule_id, fire_key)
-      on conflict do nothing`;
-  }
+  if (!claims.length) return;
+  const seen = new Map<string, number>(); // what was seen of a row, numbered from 1 as the subjects are listed
+  const of = claims.map((c) => {
+    const s = JSON.stringify(c.subject);
+    return seen.get(s) ?? seen.set(s, seen.size + 1).get(s)!;
+  });
+  await db.$client`
+    with s as (select t.subject::jsonb as subject, t.n from unnest(${[...seen.keys()]}::text[]) with ordinality as t(subject, n))
+    insert into alert_rule_fires (workspace_id, rule_id, row_id, row_title, fire_key, subject)
+    select ${claims[0].workspaceId}, x.rule_id, x.row_id, x.row_title, x.fire_key, s.subject
+    from unnest(${claims.map((c) => c.ruleId!)}::uuid[], ${claims.map((c) => c.rowId!)}::uuid[], ${claims.map((c) => c.rowTitle ?? "")}::text[], ${claims.map((c) => c.fireKey)}::text[], ${of}::int[]) as x(rule_id, row_id, row_title, fire_key, n)
+    join s on s.n = x.n
+    on conflict do nothing`;
 }
 
 export const valueOf = (s: RowSnapshot | null, propId: string): unknown => s?.computed?.[propId] ?? s?.props?.[propId];

@@ -39,6 +39,8 @@ test("TB-3: a number is compared with the previous period", () => {
   const avg = spec({ kind: "number", x: undefined, y: { fn: "average", propId: amount.id }, compare: { propId: when.id, period: "year" } }, "number");
   assert.deepEqual(comparisonOf(applyView(rows, props, chartApplySpec(avg, props), ctx), avg, props, ctx.now, ctx.timeZone), { current: 6.25, previous: null });
   assert.equal(comparisonOf(data, spec({ kind: "number" }, "number"), props, ctx.now, ctx.timeZone), null);
+  // Until the server's answer for the new setting arrives the rows are still grouped some other way: no figures, not "0 and 0".
+  assert.equal(comparisonOf(applyView(rows, props, chartApplySpec(spec({}), props), ctx), month, props, ctx.now, ctx.timeZone), null);
 });
 
 test("the comparison column is checked like any other and dropped alone when it is gone", () => {

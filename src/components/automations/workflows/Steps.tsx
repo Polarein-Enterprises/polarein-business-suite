@@ -4,10 +4,10 @@
  * 7.9 AU-13: the steps under the trigger, as a canvas or as a list. Both do the same things with the same buttons: open a
  * step, add one where the "+" is, and remove a link between two ways that meet. The list needs no mouse and fits a phone.
  */
-import { Background, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import { Background, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type Viewport } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconPlus } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/Button";
@@ -112,6 +112,9 @@ export function StepList({ graph, problems, summary, onOpen, onAdd, onUnlink }: 
 
 /* --------------------------------------------------------------- canvas */
 
+const WIDTH_OF_NODE = 220;
+const MARGIN = 24;
+
 type CardData = { card: ReactNode };
 type PlusData = { button: ReactNode };
 const hidden = "!pointer-events-none !opacity-0";
@@ -150,22 +153,35 @@ export function StepCanvas({ graph, problems, summary, onOpen, onAdd }: StepsPro
     edges.push({ id: `a${key}`, source: add.slot.from, target: key, style: line, type: "smoothstep", ...(add.slot.branch ? { label: t(`branch.${add.slot.branch}`) } : {}) });
     if (add.to && byId.has(add.to)) edges.push({ id: `b${key}`, source: key, target: add.to, style: line, type: "smoothstep" });
   }
-  // Wide enough to show one column at full size; the person drags to see the rest.
-  const columns = Math.max(1, ...[...at.values()].map((p) => p.x / WIDTH + 1));
-  const rows = Math.max(...[...at.values()].map((p) => p.y), 0);
+  // The whole flow with a margin round it, centred; shrunk only when it is wider than the canvas. Drag to move.
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const seen = new ResizeObserver(([e]) => setWidth(e!.contentRect.width));
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, []);
+  const left = Math.min(0, ...nodes.map((n) => n.position.x));
+  const wide = Math.max(...nodes.map((n) => n.position.x + WIDTH_OF_NODE)) - left;
+  const tall = Math.max(...nodes.map((n) => n.position.y + n.height!));
+  const zoom = Math.max(0.4, Math.min(1, (width - 2 * MARGIN) / wide));
+  const height = Math.max(360, tall * zoom + 2 * MARGIN);
+  const framed = { x: (width - wide * zoom) / 2 - left * zoom, y: (height - tall * zoom) / 2, zoom };
+  // Where the person dragged to, until a step is added or removed or the canvas changes size.
+  const shape = `${nodes.length}:${width}`;
+  const [moved, setMoved] = useState<{ shape: string; view: Viewport }>();
   return (
     <div
+      ref={box}
       className="min-w-0 overflow-hidden rounded-md border border-line bg-surface-sunken [--xy-edge-label-background-color:var(--surface-sunken)] [--xy-edge-label-color:var(--ink-2)] [--xy-background-color:transparent]"
-      style={{ height: Math.min(640, Math.max(360, rows + 200)) }}
+      style={{ height }}
     >
       <ReactFlow
-        // A step added or removed frames the whole graph again.
-        key={`${graph.nodes.length}:${columns}`}
+        viewport={moved?.shape === shape ? moved.view : framed}
+        onViewportChange={(view) => setMoved({ shape, view })}
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
-        fitView
-        fitViewOptions={{ maxZoom: 1, padding: 0.12 }}
         minZoom={0.4}
         maxZoom={1.25}
         nodesDraggable={false}

@@ -20,6 +20,7 @@ import { useUserLocale } from "@/i18n/user-locale";
 import type { Prop } from "@/lib/props/types";
 import { alertRuleLog, deleteAlertRule, listAlertRules, muteAlertRule, saveAlertRule, setAlertRuleStatus } from "@/server/alert-actions";
 import { conditionProblem } from "../ConditionPicker";
+import { conditionWords } from "@/lib/automations/condition-words";
 import { describeRule, type Named, type Words } from "./describe";
 import { blank, missing, NO_FILTER, NOBODY, readyMade, toInput, type RuleDraft } from "./draft";
 import { RuleForm } from "./RuleForm";
@@ -53,6 +54,7 @@ export function AlertsDialog({ tableId, props, people, views, activeViewId, open
 }) {
   const t = useTranslations("alerts");
   const words = t as unknown as Words;
+  const rules = useTranslations("databaseViews") as unknown as Words;
   const locale = useLocale();
   const userLocale = useUserLocale();
   const [data, setData] = useState<List | null>(null);
@@ -126,7 +128,7 @@ export function AlertsDialog({ tableId, props, people, views, activeViewId, open
 
   const title = screen.name === "form" ? t(draft?.id ? "dialog.edit" : "dialog.new") : screen.name === "log" ? t("dialog.log") : t("dialog.title");
   const sentence = (r: Rule) =>
-    r.config ? describeRule(words, { ...draftOf(r), conditions: draftOf(r).filter.children.length }, props, views, data!.people, [], locale) : null;
+    r.config ? describeRule(words, { ...draftOf(r), conditions: conditionWords(rules, draftOf(r).filter, props, data!.people, (count) => words("more", { count })) }, props, views, data!.people, [], locale) : null;
 
   return (
     <Dialog
@@ -135,6 +137,7 @@ export function AlertsDialog({ tableId, props, people, views, activeViewId, open
       beforeClose={mayLeave}
       title={title}
       className="max-w-2xl!"
+      pinned
       footer={
         screen.name === "form" ? (
           <>

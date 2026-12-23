@@ -136,6 +136,7 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
         assert.equal((await flow(id)).status, "draft");
       };
       await bad(chain(setNote("x")), /Add a trigger/);
+      await bad(chain(trigger(), node("if", "condition", { filter: { op: "and", children: [{ op: "or", children: [] }] } })), /Add a rule to this condition/);
       await bad(chain(trigger(), node("u", "update_row", { values: {} })), /Finish setting up/);
       await bad(chain(trigger({ kind: "field_changed_to", tableId: hidden.id, propId: titleProp.id, value: "x" }), addOther("x")), /full access/);
       await bad(chain(trigger(), node("c", "create_row", { tableId: hidden.id, title: "x", values: {} })), /full access.*Ask for it on 1 table you can't open\./);
@@ -697,6 +698,24 @@ test("7.9 workflows", { skip, timeout: 280_000 }, async (t) => {
       assert.equal(again.status, "waiting", again.error ?? "");
       assert.equal(again.assigneeId, w.member.id);
       assert.deepEqual([task.props![owns.id]].flat(), [w.member.id]);
+    });
+
+    await t.test("a workflow says when there is something new to publish", async () => {
+      const graph = chain(trigger(), setNote("x"));
+      const id = await save(graph);
+      const changed = async () => {
+        const got = await A.getWorkflow(id);
+        assert.ok(got.ok);
+        return got.data.changed;
+      };
+      assert.equal(await changed(), true);
+      assert.ok((await A.publishWorkflow(id)).ok);
+      assert.equal(await changed(), false);
+      // Only moved on the canvas: nothing new.
+      await A.saveWorkflow(id, { graph: { ...graph, nodes: graph.nodes.map((n) => ({ ...n, position: { x: 5, y: 9 } })) } });
+      assert.equal(await changed(), false);
+      await A.saveWorkflow(id, { graph: chain(trigger(), setNote("y")) });
+      assert.equal(await changed(), true);
     });
 
     await t.test("a trial with a row changes nothing", async () => {

@@ -106,10 +106,28 @@ export async function listWorkflows() {
   });
 }
 
+/** What a graph does, without where its boxes are drawn: the same text for the same workflow. */
+const meaning = (graph: unknown) => {
+  const got = workflowGraphSchema.safeParse(graph);
+  if (!got.success) return null;
+  const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, sorted(x)])) : v);
+  const nodes = got.data.nodes.map((n) => ({ id: n.id, type: n.type, config: n.config })).sort((a, b) => a.id.localeCompare(b.id));
+  const edges = got.data.edges.map((e) => `${e.from}>${e.branch ?? ""}>${e.to}`).sort();
+  return JSON.stringify(sorted({ nodes, edges }));
+};
+
+/** Is there anything Publish would change: an edited draft, or a version whose publisher can no longer run it. */
+async function hasNews(wf: Workflow) {
+  const [version] = wf.publishedVersionId ? await db.select().from(workflowVersions).where(eq(workflowVersions.id, wf.publishedVersionId)) : [];
+  if (!version || !(await actorFor(wf.workspaceId, version.publishedBy))) return true;
+  const draft = meaning(wf.draft);
+  return draft === null || draft !== meaning(version.graph);
+}
+
 export async function getWorkflow(workflowId: string) {
   return run(async () => {
     const wf = await mine(await requireManager(), workflowId);
-    return { ...(await summary(wf)), draft: wf.draft as unknown as DraftGraph };
+    return { ...(await summary(wf)), draft: wf.draft as unknown as DraftGraph, changed: await hasNews(wf) };
   });
 }
 

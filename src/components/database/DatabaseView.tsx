@@ -611,7 +611,7 @@ function DatabaseViewInner({
         </div>
         {VIEW_COMPONENTS[spec.type] ? null : <p className="border-b border-line py-2 text-sm text-ink-3">{tr("notBuilt", { type: vt(spec.type) })}</p>}
 
-        <ViewNotices blocked={active.clientsSeeNothing} unsaved={tempOn} onReset={() => setTemp(null)} onSave={maySave ? saveDraft : undefined} onSaveMine={editing && tempOn && JSON.stringify(temp.spec.filter) !== JSON.stringify(active.spec.filter) ? saveAsMine : undefined} broken={active.broken} onRemoveBroken={maySave ? removeBroken : undefined} />
+        <ViewNotices blocked={active.clientsSeeNothing} unsaved={tempOn} onReset={() => setTemp(null)} onSave={maySave ? saveDraft : undefined} onSaveMine={(editing || lvlRo) && tempOn && JSON.stringify(temp.spec.filter) !== JSON.stringify(active.spec.filter) ? saveAsMine : undefined} broken={active.broken} onRemoveBroken={maySave ? removeBroken : undefined} />
         {spec.type === "table" && phoneList.phone ? <PhoneLayout list={asList} onGrid={phoneList.setGrid} /> : null}
 
         <View

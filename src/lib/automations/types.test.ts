@@ -71,7 +71,7 @@ const at = { x: 0, y: 0 };
 const table = u();
 const CONFIGS: Record<NodeType, Record<string, unknown>> = {
   trigger: { kind: "enters_view", tableId: table, viewId: u() },
-  condition: { filter: { op: "and", children: [] } },
+  condition: { filter: { op: "and", children: [{ propId: u(), op: "empty" }] } },
   wait: { kind: "duration", amount: 2, unit: "hours" },
   approval: { assignee: { kind: "user", userId: u() }, title: "Approve", taskTableId: u() },
   update_row: { values: { [u()]: "x" } },

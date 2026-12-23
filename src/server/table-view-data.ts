@@ -10,7 +10,7 @@ import { getVisibleProps, rowCommentCounts, workspacePeople } from "./databases"
 import { openPageIds } from "./pages";
 import { listViews, runView } from "./views";
 import { tableUpdating } from "./table-work";
-import { newFromMeetingsToday, rowOrigins } from "./meetings/tasks";
+import { newFromMeetingsToday, rowOrigin, rowOrigins } from "./meetings/tasks";
 import { readRecent, RECENT_KEY } from "@/lib/sidebar-prefs";
 import type { Prop } from "@/lib/props/types";
 import type { CurrentUser } from "./session";
@@ -54,6 +54,12 @@ async function meetingStrip(user: CurrentUser, tableId: string) {
   const rows = await newFromMeetingsToday(user.workspaceId, tableId);
   const open = await openPageIds(user, rows.map((r) => r.meetingId).filter((x): x is string => Boolean(x)));
   return rows.map((r) => ({ ...r, meetingTitle: open.has(r.meetingId!) ? r.meetingTitle : null }));
+}
+
+/** The "From meeting" badge of a row, only for someone who may open that meeting. */
+export async function rowOriginFor(user: CurrentUser, rowId: string) {
+  const found = await rowOrigin(rowId);
+  return found?.meetingId && (await openPageIds(user, [found.meetingId])).has(found.meetingId) ? found : null;
 }
 
 /** The rows of this table my sidebar names (Favorites, Recent). The screen renders the sidebar again only when this changes. */

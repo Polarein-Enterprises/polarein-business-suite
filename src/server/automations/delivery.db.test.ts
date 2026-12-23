@@ -292,9 +292,9 @@ test("7.9 alert delivery", { skip, timeout: 280_000 }, async (t) => {
     await t.test("a bulk change bigger than one outbox tick is one message", async () => {
       await admin!`delete from outbox_events where workspace_id = ${ws.id}`;
       await rule();
-      for (let i = 0; i < 130; i++) await mk({ parentId: table.id, title: `Bulk ${i}`, props: { [note.id]: "go" } });
+      for (let i = 0; i < 600; i++) await mk({ parentId: table.id, title: `Bulk ${i}`, props: { [note.id]: "go" } });
       await run();
-      assert.deepEqual(await titles(ann.id), ["130 rows"]);
+      assert.deepEqual(await titles(ann.id), ["600 rows"]);
       await clear();
       await admin!`delete from outbox_events where workspace_id = ${ws.id}`;
     });
@@ -302,7 +302,7 @@ test("7.9 alert delivery", { skip, timeout: 280_000 }, async (t) => {
     await t.test("each rule is judged once for a tick, and not at all when its column didn't change", async () => {
       const other = await column("Other", "text");
       for (let i = 0; i < 10; i++) await rule({ name: `ZZ ${i}` });
-      const rows = [];
+      const rows: { id: string }[] = [];
       for (let i = 0; i < 20; i++) rows.push(await mk({ parentId: table.id, title: `Judge ${i}`, props: {} }));
       await run();
       const tick = async (propId: string, value: string) => {

@@ -21,15 +21,16 @@ export const TOUCHPOINTS: Record<string, string> = {
   "src/components/editor/InboxList.tsx": "AU-4: Mute this rule for me",
   "src/lib/inbox.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
   "src/server/notify.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
-  "server/email-send.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
-  "server/push-send.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links)",
+  "server/email-send.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links); AU-3: an alert mailed later follows the share and hidden columns as they are now",
+  "server/push-send.ts": "AU-13: a workflow notice opens its own screen (lib/automations/links); AU-3: the same check for a push",
+  "src/server/notify/visible.ts": "AU-3: an alert leaves the Inbox when a client's share ends, and loses text of a column hidden since",
 };
 
 /**
  * PENDING (the lead empties this before 7.9 is finished): touchpoints that need not import a 7.9 module yet. Once it is empty, an
  * entry of TOUCHPOINTS that imports none fails the test.
  */
-const MINE = ["server/collab.ts", "server/connector-inbox.ts", "src/server/relations.ts", "src/components/page-tools/HistoryPanel.tsx", "src/server/database-actions.ts", "src/server/view-actions.ts", "src/lib/inbox.ts", "src/server/notify.ts", "server/email-send.ts", "server/push-send.ts"]; // built
+const MINE = ["server/collab.ts", "server/connector-inbox.ts", "src/server/relations.ts", "src/components/page-tools/HistoryPanel.tsx", "src/server/database-actions.ts", "src/server/view-actions.ts", "src/lib/inbox.ts", "src/server/notify.ts", "server/email-send.ts", "server/push-send.ts", "src/server/notify/visible.ts"]; // built
 const PENDING = new Set<string>(Object.keys(TOUCHPOINTS).filter((f) => !MINE.includes(f)));
 
 test("only the allowlisted earlier-module files import a 7.9 module", () => {

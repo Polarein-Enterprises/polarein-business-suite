@@ -13,7 +13,7 @@ const { pages, users } = schema;
 
 export async function cantOpenRow(user: CurrentUser, rowId: string, userIds: string[]): Promise<{ id: string; name: string }[]> {
   const a = await pageAccess(user, rowId);
-  if (!a?.level || !a.canShare || !a.page.parentId || a.page.deletedAt || !userIds.length) return [];
+  if (user.role === "guest" || !a?.level || !a.canShare || !a.page.parentId || a.page.deletedAt || !userIds.length) return [];
   const [table] = await db.select({ kind: pages.kind }).from(pages).where(eq(pages.id, a.page.parentId));
   if (table?.kind !== "database") return [];
   const people = await db

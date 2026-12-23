@@ -195,6 +195,7 @@ T("a table takes 100 columns and 30 views; more are refused, what is there keeps
 
 T("a formula that is the title column keeps its results too", async (s) => {
   const { t, f } = await withFormula(s, 2);
+  await s.db.insert(databaseProps).values({ databasePageId: t, name: "Name", type: "title", position: "a0" } as never);
   ok(await s.A.setTitleColumn(f));
   ok(await s.A.changePropType(f, "number", true));
   assert.deepEqual((await s.rowsOf(t)).map((r) => (r.props as Record<string, unknown>)[f]), [2, 4]);

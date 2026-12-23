@@ -1,6 +1,5 @@
-import { rowOrigin } from "@/server/meetings/tasks";
 import Link from "next/link";
-import { tableViewData } from "@/server/table-view-data";
+import { tableViewData, rowOriginFor } from "@/server/table-view-data";
 import { and, eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, schema } from "@/server/db";
@@ -117,7 +116,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const [row, extras] = page.deletedAt ? [null, null] : await Promise.all([getRowContext(user, page), getPageExtras(user, page)]);
   const dbAccess = row ? await pageAccess(user, row.database.id) : null;
   const schemaEditable = Boolean(dbAccess?.level && atLeast(dbAccess.level, "edit") && atLeast(level, "edit") && !dbAccess.page.pageOptions?.dbLocked);
-  const origin = row ? await rowOrigin(page.id) : null;
+  const origin = row ? await rowOriginFor(user, page.id) : null;
   const rowMeetings = row ? { ...(await listMeetings(user, { linkedPageId: page.id, limit: 10 })), timeZone: (await workspaceMeta(user.workspaceId)).timeZone } : { items: [], nextCursor: null, timeZone: "UTC" };
   return (
     <PageView

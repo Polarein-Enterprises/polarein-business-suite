@@ -191,6 +191,7 @@ export const ACTION_CASES: Record<string, Case> = {
   ...server("client-view-actions", {
     listViewShares: id("view"),
     shareView: c((o) => [o.view2, { userId: o.guest }, clientScope(o)]),
+    everyRowCount: c((o) => [o.view2, clientScope(o)]),
     changeViewScope: c((o) => [o.viewShare, clientScope(o)]),
     unshareView: id("viewShare"),
     getClientView: c((o) => [o.viewShare], { as: "guest" }),
@@ -614,6 +615,7 @@ export const ACTION_CASES: Record<string, Case> = {
     enableSubItems: id("db2"),
     enableDependencies: id("db2"),
   }),
+  ...server("row-assign-actions", { peopleWhoCantOpen: c((o) => [o.row, [o.member]]) }),
   ...server("reminder-actions", {
     getDateReminder: c((o) => [o.row, o.pDate]),
     setDateReminder: c((o) => [o.row, o.pDate, 1440]),
@@ -804,6 +806,7 @@ export const ROUTE_CASES: Record<string, Case> = {
   ...route("api/google/calendar/notify/[workspaceId]", "POST", (o) => ({ path: `/api/google/calendar/notify/${o.ws}`, headers: { "x-goog-channel-id": "zz", "x-goog-resource-state": "exists", "x-goog-channel-token": "zz" } }), (o) => ({ workspaceId: o.ws }), { noControl: "needs the channel token Google was given" }),
   ...route("api/meetings/[id]/ics", "GET", get((o) => `/api/meetings/${o.meeting}/ics`), pid("meeting")),
   ...route("api/meetings/[id]/notes", "GET", get((o) => `/api/meetings/${o.meeting}/notes?format=md`), pid("meeting")),
+  ...route("api/meetings/[id]/state", "GET", get((o) => `/api/meetings/${o.meeting}/state`), pid("meeting")),
   ...route("api/meetings/prompts", "GET", get(() => "/api/meetings/prompts")),
   ...route("api/meetings/recordings/[id]/audio/[channel]", "GET", get((o) => `/api/meetings/recordings/${o.recording}/audio/mic`), (o) => ({ id: o.recording, channel: "mic" }), { noControl: "needs a finished audio file" }),
   ...route("api/meetings/recordings/[id]/chunks", "GET", get((o) => `/api/meetings/recordings/${o.recording}/chunks`), pid("recording")),

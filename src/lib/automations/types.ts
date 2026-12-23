@@ -207,6 +207,12 @@ function needsRow({ type, config }: DraftGraph["nodes"][number]) {
   return type === "notify" && (!!c.recipients?.rowClient || !!c.recipients?.personProps?.length);
 }
 
+/** A condition with no rule would let every row through. */
+const hasRule = (f: unknown): boolean => {
+  const children = (f as { children?: unknown[] }).children;
+  return children ? children.some(hasRule) : true;
+};
+
 /** Everything that stops a graph from being published. Each node has at most one next step (a condition or approval: one per branch). */
 export function graphProblems(graph: DraftGraph | WorkflowGraph): GraphProblem[] {
   const out: GraphProblem[] = [];
@@ -216,6 +222,7 @@ export function graphProblems(graph: DraftGraph | WorkflowGraph): GraphProblem[]
     if (nodes.has(n.id)) add(n.id, "Two steps have the same id.");
     nodes.set(n.id, n);
     if (!NODE_CONFIG_SCHEMAS[n.type].safeParse(n.config).success) add(n.id, "Finish setting up this step.");
+    else if (n.type === "condition" && !hasRule((n.config as { filter: unknown }).filter)) add(n.id, "Add a rule to this condition.");
   }
   if (graph.nodes.length > MAX_NODES) add("", `A workflow can have at most ${MAX_NODES} steps.`);
   const triggers = [...nodes.values()].filter((n) => n.type === "trigger");

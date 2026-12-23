@@ -153,14 +153,20 @@ test("staff words are whole words", async () => {
 });
 
 /** A Tally with these ledgers and bills under Sundry Debtors, and a PBS that answers as told. */
-async function world(o: { ledgers: string; bills?: string; receipts?: string; company?: string; answer?: (kind: string) => number }) {
-  const posted: { company: string; kind: string; records: Record<string, unknown>[]; open?: string[]; parties?: string[]; unreadable?: number }[] = [];
+async function world(o: { ledgers: string; bills?: string; receipts?: string; company?: string; answer?: (kind: string) => number; held?: () => number; find?: (asked: string[]) => string }) {
+  const posted: { company: string; kind: string; records: Record<string, unknown>[]; open?: string[]; parties?: string[]; unreadable?: number; cancelled?: string[]; removed?: number }[] = [];
   const tally = await serve((_, body) => {
     const id = /<ID>(\w+)<\/ID>/.exec(body)![1]!;
     const bodies: Record<string, string> = {
       PBSGroups: env(group("Sundry Debtors", "Current Assets")), PBSLedgers: env(o.ledgers), PBSBills: o.bills ?? env(""), PBSReceipts: env(o.receipts ?? ""),
       PBSCompany: env(o.company === "" ? "" : `<COMPANY NAME="${o.company ?? "ZZ Traders"}"></COMPANY>`),
     };
+    // Vouchers asked for by id: by default, those of the receipts that are among them.
+    if (id === "PBSFindReceipts") {
+      const asked = [...body.matchAll(/\$GUID = "([^"]+)"/g)].map((m) => m[1]!);
+      const there = (o.receipts ?? "").match(/<VOUCHER>.*?<\/VOUCHER>/g) ?? [];
+      return { body: o.find?.(asked) ?? env(there.filter((v) => asked.some((a) => v.includes(`<GUID>${a}</GUID>`))).join("")) };
+    }
     return { body: bodies[id]! };
   });
   const pbs = await serve((req, body) => {
@@ -168,7 +174,7 @@ async function world(o: { ledgers: string; bills?: string; receipts?: string; co
     const got = JSON.parse(body);
     posted.push(got);
     const status = o.answer?.(got.kind) ?? 200;
-    return { status, body: JSON.stringify(status === 200 ? { ok: true } : { error: "Refused." }) };
+    return { status, body: JSON.stringify(status === 200 ? { ok: true, held: got.cancelled ? (o.held?.() ?? 0) : 0 } : { error: "Refused." }) };
   });
   const dir = mkdtempSync(path.join(tmpdir(), "zz-tally-"));
   const config = { server: pbs.url, token: "t".repeat(43), tally: tally.url, stateFile: path.join(dir, "state.json") };
@@ -233,4 +239,104 @@ test("a config saved with a byte order mark is read", async () => {
   const file = path.join(mkdtempSync(path.join(tmpdir(), "zz-tally-")), "config.json");
   writeFileSync(file, "\uFEFF" + JSON.stringify({ server: "https://pbs.example.com", token: "x" }));
   assert.equal((await readConfig(file)).token, "x");
+});
+
+test("a cancelled receipt is reported by its id; a ledger that is gone is counted once", async () => {
+  const { run } = await load();
+  const receipt = (guid: string, cancelled: string, party: string, amount: string) =>
+    `<VOUCHER><GUID>${guid}</GUID><DATE>20260510</DATE><PARTYLEDGERNAME>${party}</PARTYLEDGERNAME><AMOUNT>${amount}</AMOUNT><ISCANCELLED>${cancelled}</ISCANCELLED></VOUCHER>`;
+  const o = {
+    ledgers: ledger("ZZ Buyer", "Sundry Debtors", "-1.00", "g1") + ledger("ZZ Gone", "Sundry Debtors", "-1.00", "g2"),
+    receipts: receipt("v1", "No", "ZZ Buyer", "100.00") + receipt("v2", "Yes", "", ""),
+  };
+  const w = await world(o);
+  try {
+    await run(w.config, w.log);
+    const receipts = w.posted.filter((p) => p.kind === "receipts");
+    assert.deepEqual(receipts.flatMap((p) => p.records.map((r) => r.id)), ["v1"]);
+    assert.deepEqual(receipts.flatMap((p) => p.cancelled ?? []), ["v2"]);
+    assert.ok(w.posted.every((p) => !p.removed));
+    o.ledgers = ledger("ZZ Buyer", "Sundry Debtors", "-1.00", "g1");
+    w.posted.length = 0;
+    await run(w.config, w.log);
+    assert.equal(w.posted.reduce((n, p) => n + (p.removed ?? 0), 0), 1);
+    assert.match(w.said.join("\n"), /1 ledgers? .*no longer/);
+    w.posted.length = 0;
+    await run(w.config, w.log);
+    assert.equal(w.posted.reduce((n, p) => n + (p.removed ?? 0), 0), 0);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a deleted receipt is reported like a cancelled one, only on a complete answer, again while it is held", async () => {
+  const { run } = await load();
+  const receipt = (guid: string, date: string, party = "ZZ Buyer") => `<VOUCHER><GUID>${guid}</GUID><DATE>${date}</DATE><PARTYLEDGERNAME>${party}</PARTYLEDGERNAME><AMOUNT>100.00</AMOUNT></VOUCHER>`;
+  let held = 0;
+  const all = receipt("v1", "20260510") + receipt("v2", "20260511") + receipt("v3", "20260301");
+  const o = { ledgers: ledger("ZZ Buyer", "Sundry Debtors", "-1.00", "g1"), receipts: all, held: () => held };
+  const w = await world(o);
+  const at = async (receipts: string, day = "2026-05-20") => {
+    o.receipts = receipts;
+    w.posted.length = 0;
+    await run(w.config, w.log, new Date(`${day}T00:00:00Z`));
+    return w.posted.filter((p) => p.kind === "receipts").flatMap((p) => p.cancelled ?? []);
+  };
+  try {
+    assert.deepEqual(await at(all), []);
+    // Cut short, or a voucher that can't be told apart: nothing is taken as deleted, and nothing is forgotten.
+    assert.deepEqual(await at(receipt("v1", "20260510") + "<VOUCHER><GUID>v2"), []);
+    assert.deepEqual(await at(receipt("v1", "20260510") + receipt("", "20260511")), []);
+    // A party that is no longer ticked: its voucher is still there, so it isn't deleted.
+    assert.deepEqual(await at(receipt("v1", "20260510") + receipt("v2", "20260511", "ZZ Elsewhere") + receipt("v3", "20260301")), []);
+    // v2 is gone; v3 is older than the 90 days now read.
+    held = 1;
+    assert.deepEqual(await at(receipt("v1", "20260510"), "2026-06-15"), ["v2"]);
+    held = 0;
+    assert.deepEqual(await at(receipt("v1", "20260510"), "2026-06-15"), ["v2"]);
+    assert.deepEqual(await at(receipt("v1", "20260510"), "2026-06-15"), []);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a receipt moved to an older date is found by its id and left; when Tally can't say, the amount stays", async () => {
+  const { run } = await load();
+  const receipt = (guid: string, date: string) => `<VOUCHER><GUID>${guid}</GUID><DATE>${date}</DATE><PARTYLEDGERNAME>ZZ Buyer</PARTYLEDGERNAME><AMOUNT>100.00</AMOUNT></VOUCHER>`;
+  const asked: string[][] = [];
+  let reply: string | undefined;
+  const o = { ledgers: ledger("ZZ Buyer", "Sundry Debtors", "-1.00", "g1"), receipts: receipt("v1", "20260510") + receipt("v2", "20260511"), find: (ids: string[]) => (asked.push(ids), reply!) };
+  const w = await world(o);
+  const at = async () => {
+    w.posted.length = 0;
+    w.said.length = 0;
+    await run(w.config, w.log, new Date("2026-05-20T00:00:00Z"));
+    return w.posted.filter((p) => p.kind === "receipts").flatMap((p) => p.cancelled ?? []);
+  };
+  try {
+    assert.deepEqual(await at(), []);
+    assert.equal(asked.length, 0, "nothing is missing, nothing is asked");
+    o.receipts = receipt("v1", "20260510");
+    // Cut short, an error, or an answer without the one that is certainly there: Tally can't say.
+    for (const bad of ["<ENVELOPE><BODY>", env("<LINEERROR>no</LINEERROR>"), env("")]) {
+      reply = bad;
+      assert.deepEqual(await at(), []);
+      assert.match(w.said.join("\n"), /1 receipts? .*could not be checked/);
+    }
+    assert.deepEqual(asked.at(-1)!.sort(), ["v1", "v2"]);
+    // Still there, under an older date.
+    reply = env(receipt("v1", "20260510") + receipt("v2", "20250101"));
+    assert.deepEqual(await at(), []);
+    const before = asked.length;
+    assert.deepEqual(await at(), []);
+    assert.equal(asked.length, before, "not asked again");
+    // Gone for good.
+    o.receipts = receipt("v1", "20260510") + receipt("v3", "20260512");
+    reply = undefined;
+    await at();
+    o.receipts = receipt("v1", "20260510");
+    assert.deepEqual(await at(), ["v3"]);
+  } finally {
+    await w.close();
+  }
 });

@@ -50,6 +50,7 @@ const draftOf = (w: Workflow): DraftGraph => (w.draft.nodes?.length ? w.draft : 
 
 export function WorkflowEditor({ first, options }: { first: Workflow; options: Options }) {
   const t = useTranslations("workflows");
+  const rules = useTranslations("databaseViews");
   const router = useRouter();
   const narrow = useNarrow();
   const [workflow, setWorkflow] = useState(first);
@@ -147,6 +148,8 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
     });
   };
 
+  // Something not yet published, or a stopped workflow that publishing again would put right.
+  const publishable = !workflow.published || dirty || workflow.changed || Boolean(workflow.stopped);
   const trigger = graph.nodes.find((n) => n.type === "trigger");
   const tableId = trigger?.config.kind === "schedule" ? undefined : (trigger?.config.tableId as string | undefined);
   const stepName = (id: string) => {
@@ -157,7 +160,7 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
   const steps = {
     graph,
     problems,
-    summary: (s: Step) => summaryOf(t as unknown as Words, s, options),
+    summary: (s: Step) => summaryOf(t as unknown as Words, s, options, rules as unknown as Words),
     onOpen: setEditing,
     onAdd: setAdding,
     onUnlink: (slot: Slot) => change(unlink(graph, slot)),
@@ -174,17 +177,17 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
           </Link>
         </Button>
         <span className="rounded-sm bg-hover px-1.5 py-0.5 text-xs font-medium text-ink-2">{t(`status.${workflow.status}`)}</span>
-        <span aria-live="polite" className="text-sm text-ink-3">{dirty ? t("editor.unsaved") : note}</span>
+        <span aria-live="polite" className="text-sm text-ink-3">{dirty ? t("editor.unsaved") : workflow.published && workflow.changed ? t("editor.unpublished") : note}</span>
       </div>
       <Input aria-label={t("editor.name")} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" className="max-sm:h-11" disabled={pending} onClick={onPublish}>{t("editor.publish")}</Button>
+      <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
+        <Button variant="primary" className="max-sm:h-11" disabled={pending || !publishable} onClick={onPublish}>{t("editor.publish")}</Button>
         <Button className="max-sm:h-11" disabled={pending || !dirty} onClick={onSave}>{t("editor.save")}</Button>
         <Button className="max-sm:h-11" disabled={pending} onClick={() => act(async () => void ((!dirty || (await save())) && setTesting(true)))}>{t("editor.test")}</Button>
         {workflow.published ? (
           <Button className="max-sm:h-11" disabled={pending} onClick={onStatus}>{workflow.status === "active" ? t("editor.pause") : t("editor.resume")}</Button>
         ) : null}
-        <Button variant="ghost" className="ml-auto max-sm:h-11" disabled={pending} onClick={onDelete}>{t("editor.delete")}</Button>
+        <Button variant="ghost" className="ml-auto max-sm:hidden" disabled={pending} onClick={onDelete}>{t("editor.delete")}</Button>
       </div>
       {workflow.stopped ? <p className="rounded-md bg-danger-soft px-3 py-2 text-sm break-words text-danger-ink">{t("editor.stopped", { reason: workflow.stopped })}</p> : null}
       {error ? <p role="alert" className="text-sm break-words text-danger-ink">{error}</p> : null}
@@ -199,6 +202,8 @@ export function WorkflowEditor({ first, options }: { first: Workflow; options: O
 
       <div className={cx(tab !== "steps" && "hidden")}>{narrow || view === "list" ? <StepList {...steps} /> : tab === "steps" ? <StepCanvas {...steps} /> : null}</div>
       {tab === "runs" ? <Runs workflowId={workflow.id} /> : null}
+      {/* On a phone it is the last thing on the page, away from the buttons used every day. */}
+      <Button variant="ghost" className="mt-4 h-11 self-start sm:hidden" disabled={pending} onClick={onDelete}>{t("editor.delete")}</Button>
 
       {adding ? (
         <AddDialog

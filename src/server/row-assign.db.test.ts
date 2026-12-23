@@ -49,6 +49,8 @@ test("TB-2 logic 9: only people who can't open the row, only for someone who may
     assert.deepEqual(await cantOpenRow(viewer, row.id, ids), [], "someone who can't share is told nothing");
     assert.deepEqual(await cantOpenRow(outside, row.id, [inside.id]), [], "nor someone who can't open the row");
     assert.deepEqual(await cantOpenRow(owner, plain.id, ids), [], "only table rows");
+    await db.insert(pageShares).values({ pageId: row.id, userId: guest.id, level: "edit", createdBy: owner.id });
+    assert.deepEqual(await cantOpenRow(guest, row.id, [outside.id]), [], "a guest is told nothing about members");
     await db.insert(pageShares).values({ pageId: row.id, userId: outside.id, level: "edit", createdBy: owner.id });
     assert.deepEqual(await cantOpenRow(owner, row.id, ids), [], "a row share is enough");
 

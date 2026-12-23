@@ -356,6 +356,40 @@ test("7.9 Tally", { skip, timeout: 120_000 }, async (t) => {
       assert.equal(await open(), 0);
     });
 
+    await t.test("zeros sent as records count towards the same hold; a cancelled receipt goes to 0; a removed ledger is only logged", async () => {
+      const receipts = await mk("ZZ receipts", [["key", "text"], ["party", "text"], ["amount", "number"]]);
+      as(w.owner);
+      const connectionId = (await A.tallySettings()).connection!.id;
+      await A.updateTally(connectionId, { ...input, tables: { ...input.tables, receipts: { tableId: receipts.id, keyPropId: receipts.p.key!, fields: { party: receipts.p.party!, amount: receipts.p.amount! } } } });
+      // As a day after the admin saved: nothing is let through any more.
+      const [saved] = await db.select().from(connections).where(eq(connections.id, connectionId));
+      await db.update(connections).set({ config: { ...(saved!.config as object), allowSettleUntil: undefined }, status: "active" }).where(eq(connections.id, connectionId));
+      const post = (kind: string, records: unknown[], more: Record<string, unknown> = {}) => call({ company: "ZZ Traders", kind, records, ...more });
+      const amounts = async () => (await rows(receipts.id)).map((r) => r.props[receipts.p.amount!]);
+      const paid = Array.from({ length: 8 }, (_, i) => ({ id: `R${i}`, party: "ZZ Buyer", amount: 100 }));
+      await post("receipts", paid);
+      const zeroed = await post("receipts", paid.map((r) => ({ ...r, amount: 0 })));
+      assert.deepEqual([zeroed.status, zeroed.json.held, (await amounts()).filter((n) => n === 100).length], [200, 8, 8]);
+      assert.equal((await db.select().from(connections).where(eq(connections.id, connectionId)))[0]!.status, "needs_attention");
+      const one = await post("receipts", [], { cancelled: ["R0", "never-sent"] });
+      assert.deepEqual([one.status, one.json.settled, (await amounts()).filter((n) => n === 0).length], [200, 1, 1]);
+      assert.equal((await post("receipts", [], { cancelled: paid.map((r) => r.id) })).json.held, 7);
+      assert.equal((await db.select().from(connections).where(eq(connections.id, connectionId)))[0]!.status, "needs_attention", "a good batch does not hide it");
+
+      await send(Array.from({ length: 12 }, (_, i) => bill(`Z${i}`, 10)));
+      const before = (await rows(bills.id)).filter((r) => r.props[bills.p.amount!] === 10).length;
+      assert.equal((await send(Array.from({ length: 12 }, (_, i) => bill(`Z${i}`, 0)))).json.held, 12);
+      assert.equal((await rows(bills.id)).filter((r) => r.props[bills.p.amount!] === 10).length, before);
+
+      assert.equal((await post("ledgers", [], { removed: 2 })).status, 200);
+      const log = JSON.stringify(await db.select().from(connectorEvents).where(eq(connectorEvents.connectionId, connectionId)));
+      assert.match(log, /1 cancelled or deleted receipt/);
+      assert.match(log, /2 ledgers are no longer/);
+      as(w.owner);
+      await A.updateTally(connectionId, input);
+      for (const r of await rows(bills.id)) if (r.title.includes(" · Z")) await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, r.id));
+    });
+
     await t.test("salary and staff ledgers are refused; only the ticked groups are taken", async () => {
       const res = await call({ company: "ZZ Traders", kind: "ledgers", unreadable: 3, records: [
         { id: "g1", name: "ZZ Buyer", group: "North", primaryGroup: "Sundry Debtors", balance: 10 },

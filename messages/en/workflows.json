@@ -8,7 +8,11 @@
     "empty": "No workflows yet.",
     "failed": "Workflows couldn't be loaded."
   },
-  "status": { "draft": "Draft", "active": "On", "paused": "Paused" },
+  "status": {
+    "draft": "Draft",
+    "active": "On",
+    "paused": "Paused"
+  },
   "trigger": {
     "enters_view": "A row enters a view",
     "date_reached": "A date is reached",
@@ -28,7 +32,13 @@
     "notify": "Notify",
     "connector": "Send out"
   },
-  "branch": { "yes": "Yes", "no": "No", "approved": "Approved", "rejected": "Rejected", "then": "Then" },
+  "branch": {
+    "yes": "Yes",
+    "no": "No",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "then": "Then"
+  },
   "editor": {
     "back": "Workflows",
     "name": "Workflow name",
@@ -60,7 +70,8 @@
     "stopped": "Stopped: {reason}",
     "unsaved": "Unsaved changes",
     "failed": "This workflow couldn't be loaded.",
-    "noTrigger": "Choose what starts it"
+    "noTrigger": "Choose what starts it",
+    "unpublished": "Unpublished changes"
   },
   "step": {
     "choose": "Choose…",
@@ -97,7 +108,6 @@
     "weekday": "Day of the week",
     "monthDay": "Day of the month",
     "conditions": "Only if",
-    "rules": "{count, plural, one {{count} rule} other {{count} rules}}",
     "waitFor": "Wait",
     "duration": "For a time",
     "until": "Until a date",
@@ -130,7 +140,8 @@
     "outgoing": "An outgoing webhook",
     "slackOff": "Slack isn't connected. An admin can connect it in Settings.",
     "noOutgoing": "No outgoing webhook covers this table.",
-    "needTable": "This needs a trigger that has a table."
+    "needTable": "This needs a trigger that has a table.",
+    "more": "and {count} more"
   },
   "test": {
     "title": "Test with a row",

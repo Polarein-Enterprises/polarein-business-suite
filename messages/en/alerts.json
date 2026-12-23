@@ -127,7 +127,8 @@
     "reaches": "{column} reaches {value}",
     "drops": "{column} drops to {value}"
   },
-  "onlyIf": "{count, plural, one {, and the condition holds} other {, and the conditions hold}}",
+  "onlyIf": ", and {condition}",
+  "more": "and {count} more",
   "who": {
     "you": "you",
     "column": "whoever is in {column}",

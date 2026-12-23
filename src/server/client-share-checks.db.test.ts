@@ -30,8 +30,13 @@ test("7.6 AC-10, AC-13", { skip: !process.env.DATABASE_URL }, async () => {
     assert.deepEqual(await V.everyRowCount(view!.id, { ...scope, extraFilter: { op: "and", children: [{ propId: status.id, op: "is", value: "x" }] } }), { ok: true, data: null });
     await db.update(databaseViews).set({ spec: { type: "table", filter: { op: "and", children: [{ propId: status.id, op: "is", value: "x" }] } } }).where(eq(databaseViews.id, view!.id));
     assert.deepEqual(await V.everyRowCount(view!.id, scope), { ok: true, data: null });
-    as(w.guest);
-    assert.equal((await V.everyRowCount(view!.id, scope)).ok, false);
+    await db.update(databaseViews).set({ spec: { type: "table", filter: { op: "and", children: [] } } }).where(eq(databaseViews.id, view!.id));
+    // Only someone who may share the view is told: not a client, not a member who can edit the table, not another organisation.
+    await w.share(table.id, w.member.id, "edit");
+    for (const u of [w.guest, w.member, w.bOwner]) {
+      as(u);
+      assert.equal((await V.everyRowCount(view!.id, scope)).ok, false, u.name);
+    }
 
     // Nothing is shared yet: every client can be picked, and "a client with nothing else shared".
     const page = await w.mk({ title: "ZZ proposal" });

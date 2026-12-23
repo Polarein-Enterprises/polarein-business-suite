@@ -72,7 +72,7 @@ export function Columns({ groups, height, series, labels = true, grid = false, f
         {grid ? [0.25, 0.5, 0.75, 1].map((f) => <span key={f} aria-hidden className="absolute inset-x-0 border-t border-line-faint" style={{ bottom: `${f * 100}%` }} />) : null}
         {groups.map((g, i) => (
           <div key={g.key} className="relative flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-            {labels ? <span className="num max-w-full truncate text-xs text-ink-2">{format(g.value)}</span> : null}
+            {labels ? <span className="num max-w-full shrink-0 truncate text-xs text-ink-2">{format(g.value)}</span> : null}
             {split ? <span className="flex min-h-0 w-full flex-1 items-end justify-center gap-px">{split.map((s, j) => bar(g.parts![j], partLabel(g, s, g.parts![j], format), colorOf(s, j), s.key))}</span> : bar(g.value, `${g.label}: ${format(g.value)}`, colorOf(g, i))}
           </div>
         ))}

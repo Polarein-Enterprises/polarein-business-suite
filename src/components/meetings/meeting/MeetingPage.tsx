@@ -351,11 +351,23 @@ function Finished({ view, header, people, me, initial, notify, fail }: { view: V
   }, [view.id, tx?.status, tx?.segmentCount, tx?.editedSegmentCount, hidden, view.attendees, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pending = m.status === "processing" || [m.summaryStatus, view.notepad?.enhanceStatus].some((s) => s === "queued" || s === "running") || view.recordings.some((r) => r.status === "finalizing");
+  // While something is being worked on, ask only whether anything moved; the page is rendered again when it has.
   useEffect(() => {
     if (!pending) return;
-    const i = setInterval(() => router.refresh(), 3000);
+    let asking = false;
+    const i = setInterval(() => {
+      if (asking) return;
+      asking = true;
+      fetch(`/api/meetings/${view.id}/state`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((r: { state: string } | null) => {
+          if (r?.state !== view.state) router.refresh(); // gone or closed to me: the page says so
+        })
+        .catch(() => {})
+        .finally(() => (asking = false));
+    }, 3000);
     return () => clearInterval(i);
-  }, [pending, router]);
+  }, [pending, view.id, view.state, router]);
 
   const starts = useMemo(() => new Map(segments.map((s) => [s.id, s.startMs])), [segments]);
   const startOf = (id: string) => starts.get(id);

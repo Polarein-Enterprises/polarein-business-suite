@@ -71,7 +71,7 @@ export async function updateTally(connectionId: string, value: z.input<typeof in
   const row = await requireTally(me.workspaceId, connectionId);
   const config = await checked(me, value);
   await db.transaction(async (tx) => {
-    // Saving also lets through, for a day, a large batch of paid bills that was held back.
+    // Saving also lets through, for a day, the amounts that were held back from going to 0.
     await tx.update(c).set({ name: config.company, config: { ...config, allowSettleUntil: new Date(Date.now() + 86_400_000).toISOString() }, reach: reach(config), createdBy: me.id, lastError: null, updatedAt: new Date() }).where(eq(c.id, row.id));
     await auditConnection(tx, row, "connector.tables_changed", me.id);
   });

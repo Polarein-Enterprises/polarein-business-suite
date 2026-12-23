@@ -9,7 +9,8 @@ export type Named = { id: string; name: string };
 export type Draft = {
   triggerKind: TriggerKind;
   trigger: { viewId?: string; propId?: string; offsetDays?: number; at?: string; value?: unknown; op?: ">=" | "<="; ofPropId?: string };
-  conditions: number;
+  /** The extra conditions in words (conditionWords); empty when there are none. */
+  conditions: string;
   scope: "table" | "personal";
   recipients: Recipients;
   channels: Channel[];
@@ -59,6 +60,6 @@ export function describeWho(t: Words, d: Pick<Draft, "scope" | "recipients">, pr
 
 export function describeRule(t: Words, d: Draft, props: Prop[], views: Named[], people: Named[], channelNames: Named[], locale: string): string {
   const how = d.channels.map((c) => (c === "slack" && d.slackTarget?.kind === "channel" && d.scope === "table" ? t("how.channel", { channel: channelNames.find((x) => x.id === (d.slackTarget as { channelId: string }).channelId)?.name ?? t("blank") }) : t(`how.${c}`)));
-  const when = describeWhen(t, d, props, views, people) + (d.conditions ? t("onlyIf", { count: d.conditions }) : "");
+  const when = describeWhen(t, d, props, views, people) + (d.conditions ? t("onlyIf", { condition: d.conditions }) : "");
   return t("sentence", { when, who: describeWho(t, d, props, people, locale), how: how.length ? list(how, locale) : t("blank") });
 }

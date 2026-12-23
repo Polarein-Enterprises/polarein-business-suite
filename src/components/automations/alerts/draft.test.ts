@@ -4,6 +4,7 @@ import { createTranslator } from "next-intl";
 import messages from "../../../../messages/en/alerts.json";
 import { READY_MADE_KEYS, alertRuleInputSchema } from "../../../lib/automations/types";
 import type { Prop } from "../../../lib/props/types";
+import { conditionWords } from "@/lib/automations/condition-words";
 import { describeRule, type Words } from "./describe";
 import { blank, missing, readyMade, toInput, type RuleDraft } from "./draft";
 
@@ -23,7 +24,7 @@ test("every ready-made rule becomes a saveable rule with a plain sentence", () =
     assert.equal(missing(d), key === "client_approved" ? "needWho" : null, key);
     if (key === "client_approved") d.recipients = { ...d.recipients, userIds: [me] };
     alertRuleInputSchema.parse(toInput(d, id(50), me));
-    return describeRule(t, { ...d, conditions: 0 }, props, views, [{ id: me, name: "Me" }], [], "en");
+    return describeRule(t, { ...d, conditions: "" }, props, views, [{ id: me, name: "Me" }], [], "en");
   });
   assert.deepEqual(said, [
     "When it is 1 day before Due (09:00), tell whoever is in Assignee in the Inbox.",
@@ -53,4 +54,11 @@ test("an unfinished form says what is missing; a personal rule tells only me", (
   const sent = toInput({ ...done, scope: "personal", channels: ["slack"], slackTarget: { kind: "channel", channelId: "C1" } }, id(50), me);
   assert.deepEqual(sent.recipients.userIds, [me]);
   assert.deepEqual(sent.slackTarget, { kind: "dm" });
+});
+
+test("conditions are said as they are, two and then how many more, long values cut", () => {
+  const rules: Words = (key) => ({ "op.is": "Is", "op.contains": "Contains", "filter.and": "And", "filter.deletedProperty": "A deleted column" })[key] ?? key;
+  const columns = [{ id: "s", name: "Status", options: [{ id: "a", name: "Approved" }] }, { id: "t", name: "Note", options: [] }] as never;
+  const filter = { op: "and", children: [{ propId: "s", op: "is", value: "a" }, { propId: "t", op: "contains", value: "x".repeat(60) }, { propId: "s", op: "is", value: "a" }] } as never;
+  assert.equal(conditionWords(rules, filter, columns, [], (n) => `and ${n} more`), `Status is Approved and Note contains ${"x".repeat(39)}… and 1 more`);
 });

@@ -91,6 +91,7 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
   let fetching = 0;
   let mostAtOnce = 0;
   let slow = 0;
+  let graphCalls = 0;
   const calls = new Map<string, Record<string, string>>();
   const fake = await fakeHttp(async (got: Got) => {
     const host = String(got.headers.host).split(":")[0]!;
@@ -102,7 +103,10 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
       const call = calls.get(sid);
       return call ? { body: { Call: { Sid: sid, RecordingUrl: recordingUrl, ...call } } } : { status: 404, body: {} };
     }
-    if (host === "graph.facebook.com") return got.headers.authorization === "Bearer zz-meta-token" ? { body: { id: NUMBER_ID } } : { status: 401, body: {} };
+    if (host === "graph.facebook.com") {
+      graphCalls++;
+      return got.headers.authorization === "Bearer zz-meta-token" ? { body: { id: NUMBER_ID } } : { status: 401, body: {} };
+    }
     if (redirect && !got.path.includes("moved")) return { status: 302, headers: { location: redirect }, body: "" };
     mostAtOnce = Math.max(mostAtOnce, ++fetching);
     if (slow) await new Promise((r) => setTimeout(r, slow));
@@ -474,7 +478,10 @@ test("7.9 phone and WhatsApp connectors", { skip, timeout: 300_000 }, async (t) 
 
     await t.test("only an opted-in client's messages are stored; nothing of the others, not even in the log", async () => {
       const body = payload([message("wamid.zz1", "919000000001", "ZZ hello"), message("wamid.zz2", "919000000002", "ZZ not opted in"), message("wamid.zz3", "919000000077", "ZZ stranger")]);
+      const used = graphCalls;
       assert.equal((await deliver(body)).status, 200);
+      // The access token is for the check at connect only: an expired one stops nothing.
+      assert.equal(graphCalls, used);
       assert.match(textOf(client.id), /<heading[^>]*>WhatsApp<\/heading>.*ZZ hello/);
       assert.equal(docs.has(silent.id), false);
       const log = JSON.stringify(await lines(waConn));

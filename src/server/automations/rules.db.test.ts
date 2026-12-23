@@ -3,10 +3,12 @@
  * run alone: pnpm exec tsx --env-file=.env --test src/server/automations/rules.db.test.ts
  */
 import assert from "node:assert/strict";
+import { createDecipheriv, createECDH, hkdfSync } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { alertRuleFires, alertRules, clientCompanies, databaseProps, databaseViews, notifications, pages, rowLinks, teamspaceMembers, teamspaces, users, workspaces } from "../db/schema";
+import postgres from "postgres";
+import { alertRuleFires, alertRules, clientCompanies, databaseProps, databaseViews, notificationPreferences, notifications, pages, pushSubscriptions, rowLinks, teamspaceMembers, teamspaces, users, workspaces } from "../db/schema";
 import { fakeHttp, type Got } from "../test-support/fake-http";
 
 process.env.APP_URL = "https://pbs.example.com";
@@ -395,9 +397,68 @@ test("7.9 alert rules", { skip, timeout: 280_000 }, async (t) => {
       await db.execute(sql`update view_shares set expires_at = null where workspace_id = ${ws.id}`);
       await db.update(databaseProps).set({ hiddenFrom: [] }).where(eq(databaseProps.id, spent.id));
     });
+
+    await t.test("push and e-mail check the share and hidden columns again when they are sent", async () => {
+      await clear();
+      const ua = createECDH("prime256v1");
+      ua.generateKeys();
+      const auth = Buffer.from("0123456789abcdef");
+      const seal = load<typeof import("../secret-box")>("secret-box").seal;
+      for (const u of [member, client]) {
+        await db.insert(pushSubscriptions).values({ workspaceId: ws.id, userId: u.id, endpoint: `https://fcm.googleapis.com/fcm/send/zz-${u.id}`, p256dh: ua.getPublicKey().toString("base64url"), authSealed: seal(auth.toString("base64url")), deviceLabel: "ZZ phone" });
+        await db.insert(notificationPreferences).values({ userId: u.id, categories: { reminder: { push: true, email: true } } }).onConflictDoNothing();
+      }
+      await db.update(databaseProps).set({ config: { title: { template: `{${title.id}} {${spent.id}}` } } }).where(eq(databaseProps.id, title.id));
+      await db.execute(sql`update workspaces set settings = settings || '{"email": {"mode": "log"}}'::jsonb where id = ${ws.id}`);
+      await save({ triggerKind: "field_changed_to", triggerConfig: { propId: status.id, value: "published" }, recipients: { userIds: [member.id], rowClient: true }, channels: ["inbox", "push", "email"] });
+      const r = await row("Later", { [spent.id]: 8642 }, true);
+      await tick();
+      await set(r.id, status.id, "published");
+      await tick();
+      const [theirs] = await items(client.id);
+      assert.deepEqual([theirs.pushState, theirs.emailState], ["pending", "pending"]);
+      // Before anything goes out: the client's share ends and the column in the title is hidden.
+      await db.execute(sql`update view_shares set expires_at = now() - interval '1 minute' where workspace_id = ${ws.id}`);
+      await db.update(databaseProps).set({ hiddenFrom: ["member", "guest"] }).where(eq(databaseProps.id, spent.id));
+
+      const bodies: Buffer[] = [];
+      const push = await fakeHttp((got: Got) => (bodies.push(got.raw), { status: 201 }));
+      const admin = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        const vapidKey = createECDH("prime256v1");
+        vapidKey.generateKeys();
+        const { sendDuePush } = req(`${process.cwd()}/server/push-send.ts`) as typeof import("../../../server/push-send");
+        const { emailSweep } = req(`${process.cwd()}/server/email-send.ts`) as typeof import("../../../server/email-send");
+        await db.execute(sql`update notifications set push_after = now() - interval '1 second', email_due_at = now() - interval '1 second' where workspace_id = ${ws.id}`);
+        await sendDuePush(admin as never, { vapid: { publicKey: vapidKey.getPublicKey().toString("base64url"), privateKey: vapidKey.getPrivateKey().toString("base64url"), subject: "mailto:a@example.com" }, pinned: push.deps });
+        await emailSweep(admin as never);
+        const [gone] = await items(client.id);
+        assert.deepEqual([gone.pushState, gone.emailState], ["skipped", "skipped"], "no push or mail after the share ended");
+        const said = bodies.map((body) => {
+          const salt = body.subarray(0, 16);
+          const from = body.subarray(21, 21 + body[20]);
+          const ikm = Buffer.from(hkdfSync("sha256", ua.computeSecret(from), auth, Buffer.concat([Buffer.from("WebPush: info\0"), ua.getPublicKey(), from]), 32));
+          const d = createDecipheriv("aes-128-gcm", Buffer.from(hkdfSync("sha256", ikm, salt, "Content-Encoding: aes128gcm\0", 16)), Buffer.from(hkdfSync("sha256", ikm, salt, "Content-Encoding: nonce\0", 12)));
+          const rest = body.subarray(21 + body[20]);
+          d.setAuthTag(rest.subarray(rest.length - 16));
+          return Buffer.concat([d.update(rest.subarray(0, rest.length - 16)), d.final()]).toString();
+        });
+        assert.equal(said.length, 1, "only the member's push");
+        assert.doesNotMatch(said[0], /8642/);
+        const mails = await db.execute<{ text: string }>(sql`select text from outbox where workspace_id = ${ws.id} and item_ref like 'alert:%' and sender_id = ${member.id}`);
+        assert.equal(mails.length, 1);
+        assert.doesNotMatch(mails[0].text, /8642/);
+      } finally {
+        await push.close();
+        await admin.end();
+        await db.execute(sql`update view_shares set expires_at = null where workspace_id = ${ws.id}`);
+        await db.update(databaseProps).set({ hiddenFrom: [], config: {} }).where(eq(databaseProps.id, spent.id));
+        await db.update(databaseProps).set({ config: {} }).where(eq(databaseProps.id, title.id));
+      }
+    });
   } finally {
     for (const id of made)
-      for (const table of ["audit_log", "outbox_events", "notifications", "alert_rules", "connections", "view_shares", "client_companies", "pages", "teamspaces", "users", "workspaces"]) {
+      for (const table of ["audit_log", "outbox_events", "notifications", "alert_rules", "connections", "outbox", "push_subscriptions", "view_shares", "client_companies", "pages", "teamspaces", "users", "workspaces"]) {
         await db.transaction(async (tx) => {
           if (table === "audit_log") await tx.execute(sql`set local session_replication_role = replica`);
           await tx.execute(table === "workspaces" ? sql`delete from workspaces where id = ${id}` : sql`delete from ${sql.identifier(table)} where workspace_id = ${id}`);

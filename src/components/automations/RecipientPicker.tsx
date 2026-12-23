@@ -74,7 +74,7 @@ export function RecipientPicker({ value, onChange, columns, people, client = tru
           </Chip>
         ) : null}
       </ChipGroup>
-      <div className="max-h-40 overflow-y-auto overscroll-contain p-0.5">
+      <div className="-m-0.5 max-h-40 overflow-y-auto overscroll-contain p-0.5">
         <ChipGroup label={t("people")}>
           {people.map((p) => (
             <Chip key={p.id} on={value.userIds.includes(p.id)} onClick={() => onChange({ ...value, userIds: flip(value.userIds, p.id) })}>

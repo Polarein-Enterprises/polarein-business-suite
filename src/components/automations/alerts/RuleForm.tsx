@@ -14,6 +14,7 @@ import type { Prop } from "@/lib/props/types";
 import { alertSlackChannels } from "@/server/alert-actions";
 import { ConditionPicker } from "../ConditionPicker";
 import { Chip, ChipGroup, RecipientPicker } from "../RecipientPicker";
+import { conditionWords } from "@/lib/automations/condition-words";
 import { describeRule, valueLabel, type Named, type Words } from "./describe";
 import { CHANGE_TYPES, NUMBER_TYPES, startTrigger, type RuleDraft } from "./draft";
 
@@ -54,6 +55,7 @@ export function RuleForm({ tableId, draft, onChange, props, views, people, value
 }) {
   const t = useTranslations("alerts.form");
   const words = useTranslations("alerts") as unknown as Words;
+  const rules = useTranslations("databaseViews") as unknown as Words;
   const locale = useLocale();
   const [channels, setChannels] = useState<Named[] | null>(null);
   const message = useRef<HTMLTextAreaElement>(null);
@@ -194,8 +196,8 @@ export function RuleForm({ tableId, draft, onChange, props, views, people, value
         </ChipGroup>
       </Row>
 
-      <p data-testid="alert-sentence" aria-live="polite" className="rounded-md bg-surface-sunken px-3 py-2 text-sm text-ink">
-        {describeRule(words, { ...draft, conditions: draft.filter.children.length }, props, views, people, (channels ?? []), locale)}
+      <p data-testid="alert-sentence" aria-live="polite" className="sticky bottom-0 z-10 rounded-md bg-surface-sunken px-3 py-2 text-sm text-ink">
+        {describeRule(words, { ...draft, conditions: conditionWords(rules, draft.filter, props, people, (count) => words("more", { count })) }, props, views, people, (channels ?? []), locale)}
       </p>
     </div>
   );

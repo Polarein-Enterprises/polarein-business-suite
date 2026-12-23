@@ -92,6 +92,9 @@ export function comparisonOf(
     const spec = { ...defaultSpec(), group: { propId: by.id, bucket: period, hideEmpty: true, order: "asc" as const, collapsed: [] } };
     return applyView([probe], [by], spec, { me: "", timeZone, weekStart: "monday", now }).groups[0].key;
   };
+  // Data not grouped by this period yet (the server's answer is still on its way).
+  const shape = period === "month" ? /^\d{4}-\d{2}$/ : period === "quarter" ? /^\d{4}-Q[1-4]$/ : period === "year" ? /^\d{4}$/ : /^\d{4}-\d{2}-\d{2}$/;
+  if (data.groups.some((g) => g.key !== "" && !shape.test(g.key))) return null;
   const calcId = chartCalcPropId(chart, props);
   // No rows in a period: a count or a sum is nothing; an average, median, lowest or highest has no value.
   const none = ["average", "median", "min", "max"].includes(chart.y.fn) ? null : 0;

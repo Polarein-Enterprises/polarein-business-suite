@@ -238,7 +238,7 @@ async function relabelSharedChannel(meetingId: string) {
   // Already numbered by one pass over the whole channel while it was transcribed: hearing it again would only double
   // the wait (separation takes about as long as the recording on a slow server).
   const gaps = await db.select({ startMs: recordingGaps.startMs }).from(recordingGaps).where(and(eq(recordingGaps.recordingId, rec.id), eq(recordingGaps.channel, channel)));
-  if (false && gaps.length === 1 && gaps[0].startMs === 0 && segs.every((x) => /^speaker_\d+$/.test(x.speakerLabel))) return;
+  if (!liveTranscriptOn() && gaps.length === 1 && gaps[0].startMs === 0 && segs.every((x) => /^speaker_\d+$/.test(x.speakerLabel))) return;
   const wav = path.join(recordingDir(row.m.workspaceId, rec.id), `diarize-${channel}.wav`);
   try {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);

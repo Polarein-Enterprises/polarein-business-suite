@@ -1209,10 +1209,24 @@ async function contextLabel(user: User, m: typeof meetings.$inferSelect) {
   return { type: m.contextType, id: m.contextId, access: m.contextAccess, teamspaceId: m.teamspaceId, name };
 }
 
+/** A fingerprint of what moves while a meeting is processed: statuses and progress only, hashed. Callers check access. */
+export async function meetingState(meetingId: string, userId: string): Promise<string> {
+  const [row] = await db.execute<{ state: string }>(sql`
+    select md5(concat_ws('|', m.status, m.summary_status, m.summary_progress, m.failure_reason,
+      (select concat_ws(',', t.status, t.segment_count, t.edited_segment_count, t.metrics->>'progress') from transcripts t where t.meeting_id = m.id),
+      (select string_agg(r.id::text || r.status, ',' order by r.id) from recordings r where r.meeting_id = m.id),
+      (select concat_ws(',', s.id, s.status) from meeting_summaries s where s.meeting_id = m.id order by s.version_no desc limit 1),
+      (select n.enhance_status from meeting_notes n where n.meeting_id = m.id and n.user_id = ${userId}))) as state
+    from meetings m where m.id = ${meetingId}`);
+  return row?.state ?? "";
+}
+
 /** Everything the meeting page shows, clipped to the person's scope on the server (spec Sharing logic 5). */
 export async function getMeeting(user: User, meetingId: string) {
   const a = await requireMeeting(user, meetingId, "view");
   const { scope, reveal, meeting: m } = a;
+  // Read first: something that changes while the rest loads is then seen by the page's next poll.
+  const state = await meetingState(meetingId, user.id);
   const [{ settings, timeZone }, attendees, recs, [transcript], [summary], owner] = await Promise.all([
     workspaceMeta(user.workspaceId),
     db.select({ id: meetingAttendees.id, userId: meetingAttendees.userId, name: meetingAttendees.displayName, email: meetingAttendees.email, isExternal: meetingAttendees.isExternal, speakerLabel: meetingAttendees.speakerLabel, role: meetingAttendees.role, rsvp: meetingAttendees.rsvp, guestUserId: meetingAttendees.guestUserId }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)).orderBy(asc(meetingAttendees.createdAt)),
@@ -1243,6 +1257,7 @@ export async function getMeeting(user: User, meetingId: string) {
       : null;
   return {
     id: m.id,
+    state,
     liveTranscript: liveTranscriptOn(),
     stats: stats && { views: stats.views, viewers: stats.viewers, lastEdit: stats.le ? { name: stats.le_name, at: new Date(stats.le).toISOString() } : null },
     title: a.title,
