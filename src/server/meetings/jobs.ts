@@ -15,7 +15,7 @@ import type { FinalFile, RecordingChannel } from "../db/schema";
 import { seal } from "../secret-box";
 import { enqueue, notify, recordingDir, storageKey, storagePath, workspaceMeta } from "./core";
 import { getSpeechProvider, knownProvider, SttError, type ProviderId, type SttSegment } from "./providers";
-import { appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, reportCaptureGap, stopMeeting } from "./service";
+import { appendSegmentsIn, appendTranscriptSegments, extFor, finalizeTranscript, queueAfterTranscript, reportCaptureGap, stopMeeting } from "./service";
 import { transcribeSides } from "./phone-sides";
 import { RetryLater } from "./summary";
 import { meetingVocabulary } from "./vocabulary";
@@ -244,7 +244,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
       const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, true, vocabulary, await invited(m.id), m.id);
       // Together: a process that stops in between must not leave lines on an open gap, to be written a second time.
       added += await db.transaction(async (tx) => {
-        const saved = await appendTranscriptSegments(m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs, q: tx });
+        const saved = await appendSegmentsIn(tx, m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
         await tx.update(recordingGaps).set({ status: "repaired", repairedAt: new Date(), updatedAt: new Date() }).where(eq(recordingGaps.id, g.id));
         return saved.length;
       });

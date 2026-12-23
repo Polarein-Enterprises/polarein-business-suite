@@ -740,8 +740,13 @@ async function retryRecording(user: User, rec: typeof recordings.$inferSelect) {
  * Stores final segments (spec Live logic 5): long ones split at sentence ends, idempotent on (recording, channel,
  * start_ms), counts and the live-text delay updated. Returns the stored rows (new ones only).
  */
-export async function appendTranscriptSegments(meetingId: string, recordingId: string, channel: RecordingChannel, segs: Seg[], source: "live" | "repair" | "upload", opts: { mode: string; offsetMs?: number; delays?: number[]; q?: Q }) {
-  const [t] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
+export async function appendTranscriptSegments(meetingId: string, recordingId: string, channel: RecordingChannel, segs: Seg[], source: "live" | "repair" | "upload", opts: { mode: string; offsetMs?: number; delays?: number[] }) {
+  return db.transaction((tx) => appendSegmentsIn(tx, meetingId, recordingId, channel, segs, source, opts));
+}
+
+/** The same inside a transaction of the caller. */
+export async function appendSegmentsIn(tx: Q, meetingId: string, recordingId: string, channel: RecordingChannel, segs: Seg[], source: "live" | "repair" | "upload", opts: { mode: string; offsetMs?: number; delays?: number[] }) {
+  const [t] = await tx.select().from(transcripts).where(eq(transcripts.meetingId, meetingId));
   if (!t) return [];
   const pieces = segs
     .filter((s) => s.text?.trim())
@@ -767,21 +772,18 @@ export async function appendTranscriptSegments(meetingId: string, recordingId: s
     at.set(r.startMs, r.text);
   }
   if (!rows.length) return [];
-  const save = async (tx: Q) => {
-    const saved = await tx.insert(transcriptSegments).values(rows).onConflictDoNothing().returning();
-    let metrics = opts.delays?.length ? { ...t.metrics, ...delayMetrics([...(t.metrics.samples ?? []), ...opts.delays]) } : t.metrics;
-    // The words the engine doubted, per stored line: the clean-up may correct only these to a name.
-    const doubted = Object.fromEntries(rows.flatMap((r, i) => (unsure[i].length ? [[`${r.recordingId}:${r.channel}:${r.startMs}`, unsure[i]]] : [])));
-    if (Object.keys(doubted).length) metrics = { ...metrics, unsure: { ...(metrics as { unsure?: object }).unsure, ...doubted } } as typeof metrics;
-    await tx
-      .update(transcripts)
-      .set({ segmentCount: sql`${transcripts.segmentCount} + ${saved.length}`, wordCount: sql`${transcripts.wordCount} + ${saved.reduce((n, s) => n + wordCount(s.text), 0)}`, metrics, updatedAt: new Date() })
-      .where(eq(transcripts.id, t.id));
-    // Echo lines only exist on online calls (us and them).
-    if (opts.mode === "online") await suppressEchoSegments(tx, t.id);
-    return saved;
-  };
-  return opts.q ? save(opts.q) : db.transaction(save);
+  const saved = await tx.insert(transcriptSegments).values(rows).onConflictDoNothing().returning();
+  let metrics = opts.delays?.length ? { ...t.metrics, ...delayMetrics([...(t.metrics.samples ?? []), ...opts.delays]) } : t.metrics;
+  // The words the engine doubted, per stored line: the clean-up may correct only these to a name.
+  const doubted = Object.fromEntries(rows.flatMap((r, i) => (unsure[i].length ? [[`${r.recordingId}:${r.channel}:${r.startMs}`, unsure[i]]] : [])));
+  if (Object.keys(doubted).length) metrics = { ...metrics, unsure: { ...(metrics as { unsure?: object }).unsure, ...doubted } } as typeof metrics;
+  await tx
+    .update(transcripts)
+    .set({ segmentCount: sql`${transcripts.segmentCount} + ${saved.length}`, wordCount: sql`${transcripts.wordCount} + ${saved.reduce((n, s) => n + wordCount(s.text), 0)}`, metrics, updatedAt: new Date() })
+    .where(eq(transcripts.id, t.id));
+  // Echo lines only exist on online calls (us and them).
+  if (opts.mode === "online") await suppressEchoSegments(tx, t.id);
+  return saved;
 }
 
 export async function suppressEchoSegments(q: Q, transcriptId: string) {
