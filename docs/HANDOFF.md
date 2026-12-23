@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-notes-focus`, cut from `main` on 23 Dec after PR 49 (`7f48361`); not pushed. |
+| Current branch | `7.3-notes-focus-i18aos`, which continues the Mac's `7.3-notes-focus` (cut from `main` on 23 Dec after PR 49, `7f48361`); pushed. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -90,7 +90,8 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.00000000 23 Dec, evening: handwritten notes, sharing by email, export (read first)
 
-- **Branch `7.3-notes-focus`, not pushed.** Notes are in handwriting by default, with headings and subheadings never in the same font; the same drawing goes into the email. Details: `docs/meetings/NOTES-TEMPLATE.md`, "On the page" to "Exports".
+- **Faster transcription, built, not live.** Up to 4 pieces of a recording are transcribed at once (`WHISPER_PARALLEL`, `docs/meetings/ADMIN.md`). In the cloud it took 28% less time with the same accuracy (`docs/meetings/SPEECH-BENCHMARK.md` §12); not timed on the Mac or with Apex. It goes live with the next rebuild of the Mac app (§8), together with the speaker names from the call (`ddbadf5`), which are also not live yet. Aman said yes to both.
+- **Branch `7.3-notes-focus-i18aos`, pushed with a draft PR** (Aman's yes, 23 Dec). It holds all of the Mac's `7.3-notes-focus` and continues it: pull this one on the Mac. Notes are in handwriting by default, with headings and subheadings never in the same font; the same drawing goes into the email. Details: `docs/meetings/NOTES-TEMPLATE.md`, "On the page" to "Exports".
 - **Share** follows Claude's dialog: Copy link in the title row, one field for people, groups, teamspaces and email addresses (a new address becomes a guest, under the organisation's guest rules), Email the notes with a preview, who has access, General access, Export. The meeting has no public link: a link opens only for people with access.
 - **The Font button is gone from the meeting page** (Aman, 23 Dec). The font and "Export the transcript with the notes" are in Settings ▸ Organisation ▸ Meetings ▸ Your notes; ••• ▸ Meeting settings goes there.
 - **Notes in English or Hindi:** a choice beside Regenerate notes writes them again in that language, Hindi with Hindi headings. Without a choice the organisation's "Summary language" setting decides. Not tried with a real Claude call.

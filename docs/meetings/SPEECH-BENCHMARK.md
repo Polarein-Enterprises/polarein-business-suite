@@ -102,3 +102,13 @@ Real meeting audio (far-field laptop mic, overlap, several speakers) is untested
 
 **Hint words.** Apex wrote "ZZ, Z," (ZZ from the meeting title) at the end of speech. A line of nothing but hint words, or pieces of them, is now decoded again without the hint: it stays if something like it is heard, other words heard there replace it, and otherwise it is dropped. A hint word inside a longer sentence is not checked. Test: `server/stt/stepped-over.test.ts`.
 
+## 12. Several pieces of one recording at once (23 Dec)
+Four TED talks joined to 26.4 minutes of English, turbo int8, beam 5, VAD on, on a cloud machine with 4 x86 cores and nothing else running. The threads are the total (`WHISPER_THREADS=4`). One run each.
+
+| `WHISPER_PARALLEL` | Time | Word error rate | Most memory used |
+|---|---|---|---|
+| 1 (as before) | 6 min 10 s | 4.10% | 2.7 GB |
+| 2 | 4 min 53 s | 4.14% | 2.8 GB |
+| 4 (default on 4 cores) | 4 min 26 s | 4.14% | 3.7 GB |
+
+4 at once took 28% less time, with the same accuracy. Not measured: the Mac, Apex, Hinglish, short recordings, real meetings, and speaker separation, which comes after this step and is not faster.
