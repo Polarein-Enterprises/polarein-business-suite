@@ -105,7 +105,7 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
       throw e;
     }
     const writes: [Prop, unknown][] = [[date, shape.range && next.end ? joinDate(next.start, next.end) : next.start]];
-    if (endField) writes.push([endField, next.end]);
+    if (endField) writes.push([endField, endValue(spanOfRow({ props: row.props ?? {}, computed: {} }, endField), current, next)]);
     const patch: Record<string, unknown> = {};
     for (const [prop, value] of writes) {
       try {
@@ -127,6 +127,16 @@ export async function moveRowDate(user: CalendarUser, ref: { sourceId: string; r
   });
   (await import("../analytics")).recordEdit(user.id, rowId);
   return saved;
+}
+
+/** What the end column gets. One holding a range keeps its first day, moved as far as the row's start moved (R39-4). */
+function endValue(held: { start: string; end: string | null } | null, current: Span | null, next: Span): string | null {
+  if (!next.end || !current || !held?.end) return next.end;
+  const moved = Date.parse(`${next.start.slice(0, 10)}T00:00:00Z`) - Date.parse(`${current.start.slice(0, 10)}T00:00:00Z`);
+  const day = new Date(Date.parse(`${held.start.slice(0, 10)}T00:00:00Z`) + moved).toISOString().slice(0, 10);
+  if (day >= next.end.slice(0, 10)) return next.end;
+  const time = held.start.slice(10);
+  return joinDate(`${day}${time}`, time ? `${next.end.slice(0, 10)}${next.end.slice(10) || time}` : next.end.slice(0, 10));
 }
 
 /** An undated row dropped on a day gets that day (and the time, when the field holds one and the drop has one). */

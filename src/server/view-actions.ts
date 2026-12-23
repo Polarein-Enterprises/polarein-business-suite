@@ -223,6 +223,6 @@ export async function previewView(databaseId: string, specInput: unknown, opts: 
     const props = await getProps(table.id);
     // A temporary view may name a column deleted since: drop that part rather than refuse the whole view.
     const spec = readViewSpec(z.record(z.string().max(40), z.unknown()).parse(specInput), props);
-    return runView(user, table.id, spec, opts, { props });
+    return runView(user, table.id, spec, { ...opts, screen: true }, { props });
   }, false);
 }

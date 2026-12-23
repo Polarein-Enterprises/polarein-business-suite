@@ -15,7 +15,7 @@ import type { Prop } from "@/lib/props/types";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formatDate } from "@/lib/format";
 import { addDays } from "@/lib/views/apply";
-import { dropDate, resizeDate, rowDateSpan, todayIn } from "@/lib/views/calendar";
+import { dropDate, resizeDate, rowDateSpan, todayIn, UNDATED } from "@/lib/views/calendar";
 import { visibleProps, type ViewSpec } from "@/lib/views/spec";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
@@ -92,6 +92,9 @@ export default function CalendarViewImpl(v: ViewProps) {
     return [...items, { id: TODAY_EMPTY, kind: "event", title: t("calendar.noRowsToday"), start: today, allDay: true, colour: "gray", editable: false }];
   }, [phone, items, today, t]);
   const unscheduled = dateProp ? rows.filter((r) => !rowDateSpan(r, dateProp, tz)) : rows;
+  // Only the first undated rows are sent; the count is of all of them.
+  const undated = state.data.undated;
+  const notSent = undated ? undated.total - undated.sent : 0;
 
   // M4: the server sends the rows of the range on screen; ask for another when it moves.
   const have = state.data.window;
@@ -239,10 +242,10 @@ export default function CalendarViewImpl(v: ViewProps) {
               />
             </div>
           )}
-          {unscheduled.length ? (
+          {unscheduled.length + notSent ? (
             <details className="mt-3 text-sm">
               <summary className="num w-fit cursor-pointer rounded-sm px-2 py-1 text-ink-3 hover:bg-hover hover:text-ink">
-                {t("calendar.unscheduled", { name: dateProp.name.toLowerCase(), count: unscheduled.length })}
+                {t("calendar.unscheduled", { name: dateProp.name.toLowerCase(), count: unscheduled.length + notSent })}
               </summary>
               <ul ref={setTray} className="mt-2 flex flex-wrap gap-2">
                 {unscheduled.map((r) => (
@@ -258,6 +261,11 @@ export default function CalendarViewImpl(v: ViewProps) {
                   </li>
                 ))}
               </ul>
+              {notSent ? (
+                <Button size="sm" variant="ghost" onClick={() => v.loadMore(UNDATED, undated!.sent)} className="mt-2 max-sm:h-11">
+                  {t("loadMore")} <span className="num text-ink-3">{t("moreCount", { count: notSent })}</span>
+                </Button>
+              ) : null}
             </details>
           ) : null}
         </>

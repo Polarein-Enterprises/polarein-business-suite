@@ -6,12 +6,14 @@ Answers segments with avg_logprob, no_speech_prob, compression_ratio and word ti
 Env: FW_MODEL (large-v3-turbo, or a model folder), FW_COMPUTE (int8), FW_THREADS (4), FW_BEAM (5), FW_VAD (1; per request: beam_size, vad_filter fields), FW_DIR (/models), PORT (8178).
 Beam 5 + VAD is what PBS runs: beam 1 on a whole file repeated lines (benchmark, 17 Dec 2026).
 PBS starts it like whisper-server (server/stt/whisper-server.ts): -m MODEL --host H --port N -t THREADS win over the env; other whisper.cpp flags are ignored."""
-import argparse, gc, io, json, os, re, threading, time
+import argparse, dataclasses, difflib, gc, io, json, os, re, threading, time, unicodedata
 from email.parser import BytesParser
 from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from faster_whisper import WhisperModel
+from faster_whisper.audio import decode_audio
+from faster_whisper.vad import VadOptions, get_speech_timestamps
 
 MAX_BODY = 200 * 1024 * 1024
 ap = argparse.ArgumentParser()
@@ -22,6 +24,7 @@ ap.add_argument("-t", type=int, default=int(os.environ.get("FW_THREADS", "4")))
 ARGS = ap.parse_known_args()[0]
 
 MAX_HINT_TOKENS = 200  # Whisper keeps at most 223 prompt tokens; faster-whisper would cut a longer hint mid-word
+STEPPED_OVER = 4.0  # seconds of voice without one word
 LOADED = {"path": None, "model": None}
 
 
@@ -66,6 +69,67 @@ load(ARGS.m)
 LOCK = threading.Lock()  # ponytail: one decode at a time, like PBS's own queue
 
 
+def unheard(start, end, words):
+    """The longest stretch of a voiced part that no word covers."""
+    at, gap = start, 0.0
+    for a, b in sorted(words):
+        if b > start and a < end:
+            gap, at = max(gap, a - at), max(at, b)
+    return max(gap, end - at)
+
+
+def moved(x, by):
+    return dataclasses.replace(x, start=x.start + by, end=x.end + by)
+
+
+def recover(model, audio, segs, opts):
+    """Speech the decoder stepped over (docs/meetings/SPEECH-BENCHMARK.md section 11): a voiced part with a long stretch
+    without a word is decoded again on its own, without the hint. It replaces what was there only if it says clearly more
+    and the engine is not unsure of it, so speech that was heard is never traded for less."""
+    count = lambda xs: sum(len(s.words or []) for s in xs)
+    words = [(w.start, w.end) for s in segs for w in (s.words or [])]
+    voice = VadOptions(**{**(opts.get("vad_parameters") or {}), "max_speech_duration_s": 28})
+    for part in get_speech_timestamps(audio, voice):
+        start, end = part["start"] / 16000, part["end"] / 16000
+        if unheard(start, end, words) < STEPPED_OVER:
+            continue
+        mine = [s for s in segs if s.end > start and s.start < end]
+        if any(s.start < start - 0.5 or s.end > end + 0.5 for s in mine):
+            continue  # a line that reaches into the next part would lose its words there
+        again, _ = model.transcribe(audio[part["start"]:part["end"]], **{**opts, "vad_filter": False, "hotwords": None, "initial_prompt": None})
+        again = [s for s in again if s.avg_logprob > -1.0]
+        if count(again) >= count(mine) + 3:
+            again = [dataclasses.replace(moved(s, start), words=[moved(w, start) for w in (s.words or [])]) for s in again]
+            segs = sorted([s for s in segs if s not in mine] + again, key=lambda s: s.start)
+    return segs
+
+
+def spoken(text):
+    return "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in text.lower()).split()
+
+
+def unprompted(model, audio, segs, hint, opts):
+    """The hint read back as speech (docs/meetings/SPEECH-BENCHMARK.md section 11): a line of nothing but hint words,
+    or pieces of them, is listened to again without the hint. It stands if the engine hears something like it; other
+    words heard there replace it; if nothing is heard, nobody said it."""
+    terms = set(spoken(hint))
+    out = []
+    for s in segs:
+        line = spoken(s.text)
+        if not line or not all(any(t.startswith(w) for t in terms) for w in line):
+            out.append(s)
+            continue
+        start = max(0.0, s.start - 0.2)
+        again, _ = model.transcribe(audio[int(start * 16000):int((s.end + 0.2) * 16000)], **{**opts, "vad_filter": False, "hotwords": None, "initial_prompt": None})
+        again = [a for a in again if a.avg_logprob > -1.0 and a.no_speech_prob < 0.6]
+        heard = [w for a in again for w in spoken(a.text)]
+        if any(difflib.SequenceMatcher(None, w, h).ratio() >= 0.6 for w in line for h in heard):
+            out.append(s)
+        else:
+            out += [dataclasses.replace(moved(a, start), words=[moved(w, start) for w in (a.words or [])]) for a in again]
+    return out
+
+
 def fields(headers, body):
     msg = BytesParser(policy=default).parsebytes(b"Content-Type: " + headers["Content-Type"].encode() + b"\r\n\r\n" + body)
     return {p.get_param("name", header="content-disposition"): p.get_payload(decode=True) for p in msg.iter_parts()}
@@ -99,7 +163,15 @@ class H(BaseHTTPRequestHandler):
                     hint = trim_hint(model, get(k, ""))
                     if hint:
                         opts[k] = hint
-                segs, info = model.transcribe(io.BytesIO(f["file"]), language=None if lang == "auto" else lang, temperature=temps, word_timestamps=True, **opts)
+                audio = decode_audio(io.BytesIO(f["file"]))
+                opts.update(language=None if lang == "auto" else lang, temperature=temps, word_timestamps=True)
+                segs, info = model.transcribe(audio, **opts)
+                segs = list(segs)
+                if opts["vad_filter"]:
+                    segs = recover(model, audio, segs, opts)
+                hint = ", ".join(opts.get(k, "") for k in ("hotwords", "initial_prompt"))
+                if spoken(hint):
+                    segs = unprompted(model, audio, segs, hint, opts)
                 out = [{"start": s.start, "end": s.end, "text": s.text, "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob,
                         "compression_ratio": s.compression_ratio, "words": [{"start": w.start, "end": w.end, "word": w.word, "probability": w.probability} for w in (s.words or [])]} for s in segs]
             self.reply(200, {"language": info.language, "duration": info.duration, "text": "".join(s["text"] for s in out), "segments": out})

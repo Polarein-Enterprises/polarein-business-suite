@@ -30,6 +30,7 @@ import type { DriveResult } from "@/server/google/drive-action";
 import type { FolderBlockResult, FolderCrumb } from "@/server/google/drive-folder-block";
 import { HostPageContext } from "../components/ComponentBlock";
 import { errorText } from "@/lib/refusal";
+import { useCopy } from "@/lib/use-copy";
 
 const DrivePicker = lazy(() => import("@/components/drive/DrivePicker").then((m) => ({ default: m.DrivePicker })));
 type Sort = "name" | "modified";
@@ -44,6 +45,7 @@ const small = "btn inline-flex size-8 items-center justify-center rounded-sm tex
 const inPlace = (i: DriveItem) => i.isFolder && !i.shortcut;
 
 function RowMenu({ item, canAdd, onAdd }: { item: DriveItem; canAdd: boolean; onAdd: (i: DriveItem) => void }) {
+  const copy = useCopy();
   const t = useTranslations("editor.driveFolder");
   const [open, setOpen] = useState(false);
   const url = openInGoogle(item.webViewLink, null);
@@ -54,7 +56,7 @@ function RowMenu({ item, canAdd, onAdd }: { item: DriveItem; canAdd: boolean; on
         <button type="button" className="flex h-9 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setOpen(false), onAdd(item))}>{t("addToPage")}</button>
       ) : null}
       {url ? (
-        <button type="button" className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setOpen(false), void navigator.clipboard?.writeText(url))}>
+        <button type="button" className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setOpen(false), void copy(url))}>
           <IconLink size={14} /> {t("copyLink")}
         </button>
       ) : null}

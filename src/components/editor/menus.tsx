@@ -56,6 +56,7 @@ import { DEFAULT_GRAPH } from "@/lib/calc/graph";
 import { calcBlocksOf } from "./calc/store";
 import { tableSeed, type SimpleTableContent } from "@/lib/simple-table";
 import { uuid } from "@/lib/uuid";
+import { useCopy } from "@/lib/use-copy";
 
 /* Icons, drawn on Reckon's 20 × 20 grid with a 1.6 stroke ------------------------------------------- */
 
@@ -710,6 +711,7 @@ function SaveComponentItem() {
 
 /** "Send this block…" (the Send dialog, src/components/share/SendDialog.tsx) and "Copy link to block" (/p/<id>#<block>). */
 function SendBlockItems() {
+  const copy = useCopy();
   const t = useTranslations("editor.blockMenu");
   const Components = useComponentsContext()!;
   const editor = useBlockNoteEditor<any, any, any>();
@@ -725,7 +727,7 @@ function SendBlockItems() {
       <Components.Generic.Menu.Item
         className="bn-menu-item"
         onClick={() => {
-          void navigator.clipboard.writeText(link());
+          void copy(link());
           history.replaceState(null, "", `#${block.id}`);
         }}
       >

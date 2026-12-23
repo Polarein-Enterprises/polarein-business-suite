@@ -3,6 +3,7 @@
  * Every function takes the acting person and checks access first (core.ts requireMeeting). No "server-only",
  * so the collab process (gateway, worker) and the db tests load it. Never logs audio or transcript text.
  */
+import { keepHiddenUnder } from "../hidden-props";
 import { filesOfDeleted } from "../file-rows";
 import { bodyShown } from "../../lib/meetings/access";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
@@ -972,6 +973,7 @@ export async function deleteMeetingForever(user: User, meetingId: string) {
   await db.transaction(async (tx) => {
     await meetingAudit(tx, user, meetingId, "deleted", { title: row.title });
     const dropFiles = await filesOfDeleted(tx, user.workspaceId, [meetingId]);
+    await keepHiddenUnder(tx, user.workspaceId, meetingId); // 7.6 AC-25
     await tx.delete(pages).where(eq(pages.id, meetingId));
     await dropFiles();
   });
@@ -1190,6 +1192,9 @@ export async function searchMeetings(user: User, q: string, limit = 20): Promise
     const from = Math.max(0, i - 60);
     return `${from > 0 ? "…" : ""}${text.slice(from, Math.max(i, 0) + query.length + 80).trim()}${text.length > i + query.length + 80 ? "…" : ""}`;
   };
+  // The transcript is part of the scope: asked for all the meetings a line could come from, at once.
+  const spoken = rows.filter((r) => !r.t_hit && !r.notes_hit && !r.sum_hit && (r.seg_id || r.spk_id)).map((r) => r.id);
+  const access = spoken.length ? await (await import("./core")).meetingAccessMany(user, spoken) : null;
   for (const r of rows) {
     if (hits.length >= limit) break;
     const base = { id: r.id, title: r.title, heldAt: new Date(r.held_at).toISOString(), atMs: null, segmentId: null };
@@ -1197,9 +1202,7 @@ export async function searchMeetings(user: User, q: string, limit = 20): Promise
     else if (r.notes_hit) hits.push({ ...base, where: "Notes", snippet: cut(r.notes_hit) });
     else if (r.sum_hit) hits.push({ ...base, where: "Summary", snippet: cut(r.sum_hit) });
     else if (r.seg_id || r.spk_id) {
-      // The transcript is part of the scope: check it per meeting before showing a line from it.
-      const { meetingAccess } = await import("./core");
-      const acc = await meetingAccess(user, r.id);
+      const acc = access!.get(r.id);
       if (!acc?.scope.transcript) continue;
       if (r.seg_id) hits.push({ ...base, where: "Transcript", snippet: cut(r.seg_text ?? ""), atMs: Number(r.seg_ms), segmentId: r.seg_id });
       else hits.push({ ...base, where: "Speaker", snippet: `${r.spk_name}: ${r.spk_text ?? ""}`.slice(0, 200), atMs: Number(r.spk_ms), segmentId: r.spk_id });

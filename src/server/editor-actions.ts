@@ -9,18 +9,18 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, schema } from "./db";
-import { getPage, getSidebar, openPageIds } from "./pages";
+import { allSidebarPages, getPage, getSidebar, openPageIds } from "./pages";
 import { getCurrentUser } from "./session";
 
 /**
  * Me, active workspace people, and the live pages I can see, for the @ picker, comment authors and page-chip titles.
- * ponytail: the whole list in one call (the sidebar already loads the same pages); search on the server past a few thousand pages.
+ * ponytail: the whole list in one call, after the page is up; search on the server past a few thousand pages.
  */
 export async function getEditorDirectory() {
   const user = await getCurrentUser();
   // 7.6 AC-14: a client gets only the people they already meet (who shared with them, comment authors), never the staff list.
   if (isClient(user)) return { me: { id: user.id, name: user.name }, people: (await clientPeople(user)).map((p) => ({ ...p, email: "" })), pages: [] };
-  const { people, pages } = await getSidebar(user);
+  const [{ people }, pages] = await Promise.all([getSidebar(user), allSidebarPages(user)]);
   return {
     me: { id: user.id, name: user.name },
     people: people.map((p) => ({ id: p.id, name: p.name, email: p.email })),

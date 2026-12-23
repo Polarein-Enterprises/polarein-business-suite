@@ -10,6 +10,7 @@ import ts from "typescript";
 
 /** Why each of these needs no wait. */
 const ALLOWED: Record<string, string> = {
+  "src/server/hidden-props.ts keepHidden": "who sees a column; changes no value",
   "src/server/table-engine.ts rollupsLostProp": "helper of deleteProp, which waits",
   "src/server/table-engine.ts setRollupsPaused": "pauses or resumes a rollup; changes no value of a column being converted",
   "src/server/table-versions.ts saveVersion": "refuses a table with work left itself",

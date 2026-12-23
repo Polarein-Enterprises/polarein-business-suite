@@ -65,7 +65,8 @@
       "push": "Browser notifications",
       "storage": "File storage",
       "database": "Database",
-      "worker": "Background worker"
+      "worker": "Background worker",
+      "backup": "Database backup"
     }
   },
   "teamspaces": {

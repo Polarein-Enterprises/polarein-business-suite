@@ -8,6 +8,7 @@ import { db, schema } from "./db";
 import type { PropConfig } from "@/lib/props/types";
 import { AppError, requirePage, requireUnlockedSchema } from "./pages";
 import { audienceOf, hiddenPropIds } from "./hidden-props";
+import { keepTitlesSafe } from "./prop-access";
 import { getCurrentUser, type CurrentUser } from "./session";
 import { loadProps, lockRows, recompute, tableNotify } from "./table-engine";
 import { requireColumnRoom } from "./table-limits";
@@ -42,11 +43,15 @@ async function requireTable(tableId: string) {
 /** Versions newest first, with who saved them. */
 export async function listTableVersions(tableId: string) {
   return run(async () => {
-    const { page } = await requireTable(tableId);
-    const rows = await db.select({ id: tableVersions.id, at: tableVersions.createdAt, field: sql<string | null>`${tableVersions.snapshot} -> 'field' ->> 'name'`, label: tableVersions.label, auto: tableVersions.auto, by: tableVersions.createdBy }).from(tableVersions).where(eq(tableVersions.databasePageId, page.id)).orderBy(desc(tableVersions.createdAt)).limit(200);
+    const { user, page } = await requireTable(tableId);
+    const audience = audienceOf(user.role);
+    const hidden = (await hiddenPropIds(user, page.id)).size > 0;
+    // Names of columns: not told to someone the version holds a hidden one from.
+    const secret = audience ? sql<boolean>`jsonb_path_exists(${tableVersions.snapshot}, '$.props[*].hiddenFrom[*] ? (@ == $a)', ${JSON.stringify({ a: audience })}::jsonb)` : sql<boolean>`false`;
+    const rows = await db.select({ secret,  id: tableVersions.id, at: tableVersions.createdAt, field: sql<string | null>`${tableVersions.snapshot} -> 'field' ->> 'name'`, label: tableVersions.label, auto: tableVersions.auto, by: tableVersions.createdBy }).from(tableVersions).where(eq(tableVersions.databasePageId, page.id)).orderBy(desc(tableVersions.createdAt)).limit(200);
     const ids = [...new Set(rows.flatMap((r) => (r.by ? [r.by] : [])))];
     const names = new Map(ids.length ? (await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, u.name]) : []);
-    return rows.map((r) => ({ id: r.id, at: r.at.toISOString(), label: r.label, field: r.field, auto: r.auto, by: r.by ? (names.get(r.by) ?? "Someone") : null }));
+    return rows.map((r) => ({ id: r.id, at: r.at.toISOString(), label: hidden || r.secret ? null : r.label, field: hidden || r.secret ? null : r.field, auto: r.auto, by: r.by ? (names.get(r.by) ?? "Someone") : null }));
   }, false);
 }
 
@@ -72,7 +77,10 @@ async function requireVersion(versionId: string) {
   if (!version) throw new AppError("NOT_FOUND", "That version no longer exists.");
   const t = await requireTable(version.databasePageId);
   // 7.6 AC-25: a version holds every column and value, so with hidden fields only owners and admins open or restore one.
-  if ((await hiddenPropIds(t.user, t.page.id)).size) throw new AppError("FORBIDDEN", "Only owners and admins can open this table's versions while it has hidden fields.");
+  // A column deleted since is still in the version, with who it was hidden from.
+  const audience = audienceOf(t.user.role);
+  const held = audience && (version.snapshot as unknown as TableSnapshot).props.some((p) => p.hiddenFrom?.includes(audience));
+  if (held || (await hiddenPropIds(t.user, t.page.id)).size) throw new AppError("FORBIDDEN", "Only owners and admins can open this table's versions while it has hidden fields.");
   return { ...t, version };
 }
 
@@ -92,7 +100,8 @@ export async function restoreTableVersion(versionId: string) {
     let left = 0;
     await changeColumns([page.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
-      ({ left } = await restoreSnapshot(tx, page, version.snapshot as unknown as TableSnapshot, user));
+      // A version's title template can name a column hidden since.
+      ({ left } = await keepTitlesSafe(tx, user.workspaceId, () => restoreSnapshot(tx, page, version.snapshot as unknown as TableSnapshot, user)));
     }, { discardStuck: true }); // a version from before a change that wouldn't finish is the way out of it
     return { left };
   });

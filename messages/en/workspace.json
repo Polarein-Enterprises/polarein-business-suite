@@ -437,7 +437,8 @@
     "savedTo": "Saved to",
     "untitled": "Untitled",
     "teamspace": "Teamspace",
-    "myPages": "My pages"
+    "myPages": "My pages",
+    "insecure": "The microphone only works over a secure address. Open PBS with https, or with localhost on the computer it runs on."
   },
   "dnd": {
     "item": "Item",

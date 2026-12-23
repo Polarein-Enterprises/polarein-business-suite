@@ -17,6 +17,7 @@ import { IconCheck, IconCopy, IconLink, IconLock } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
 import { fieldClass } from "@/components/ui/Input";
 import { HostPageContext } from "../components/ComponentBlock";
+import { useCopy } from "@/lib/use-copy";
 
 type InnerEditorProps = {
   pageId: string;
@@ -43,6 +44,7 @@ function SyncedBlockView({
   onSetSynced: (id: string, label?: string) => void;
   onUnsync: (blocks: GenericBlock[]) => void;
 }) {
+  const copy = useCopy();
   const t = useTranslations("editor.synced");
   const tp = useTranslations("page.view");
   const hostPageId = useContext(HostPageContext);
@@ -88,13 +90,9 @@ function SyncedBlockView({
   // "Copy & sync": the ref goes to the clipboard; pasting it into any page makes a synced block (Editor.tsx's paste handler).
   const copyRef = async () => {
     if (!syncedId) return;
-    try {
-      await navigator.clipboard.writeText(`#pbs-synced:${syncedId}`);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setError(t("copyFailed"));
-    }
+    if (!(await copy(`#pbs-synced:${syncedId}`))) return setError(t("copyFailed"));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
   };
 
   const openPicker = () => {

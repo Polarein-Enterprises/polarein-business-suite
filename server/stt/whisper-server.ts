@@ -8,6 +8,7 @@
 // Env: WHISPER_SERVER_BIN (default: whisper-server next to WHISPER_BIN / on PATH), WHISPER_SERVER_PORT (8178),
 // WHISPER_SERVER_URL, WHISPER_THREADS (4), WHISPER_AUDIO_CTX (640 = windows up to ~12 s; 1500 = full 30 s, slower).
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { accessSync, constants } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -55,6 +56,18 @@ async function alive(url = serverUrl()): Promise<boolean> {
   }
 }
 
+const MIN_MEMORY = 3 * 1024 ** 3;
+const NO_MEMORY = "not enough memory for the speech engine";
+
+/** The container's memory limit in bytes; Infinity outside a limited container. */
+export function memoryLimit(file = process.env.PBS_MEMORY_LIMIT_FILE || '/sys/fs/cgroup/memory.max'): number {
+  try {
+    return Number(readFileSync(file, 'utf8').trim()) || Infinity; // "max" is no limit
+  } catch {
+    return Infinity;
+  }
+}
+
 /** Resolves when a server answers; starts one first if needed. Concurrent callers share one start. */
 export function ensureServer(env = process.env): Promise<void> {
   if (starting) return starting;
@@ -63,6 +76,8 @@ export function ensureServer(env = process.env): Promise<void> {
     if (serverIsRemote(env)) throw new SttError('whisper_server_down', `The Whisper server at ${serverUrl(env)} does not answer.`, true);
     const bin = serverBin(env);
     if (!bin || !env.WHISPER_MODEL) throw new SttError('not_configured', 'whisper-server or the model is missing (WHISPER_SERVER_BIN, WHISPER_MODEL).', false);
+    const limit = memoryLimit();
+    if (limit < MIN_MEMORY) throw new SttError('not_enough_memory', NO_MEMORY, false);
     const t0 = Date.now();
     const port = Number(env.WHISPER_SERVER_PORT || 8178);
     const p = spawn(bin, buildServerArgs({ model: env.WHISPER_MODEL, port, threads: Number(env.WHISPER_THREADS) || 4, audioCtx: Number(env.WHISPER_AUDIO_CTX) || 640 }), { stdio: ['ignore', 'ignore', 'pipe'] });

@@ -1,14 +1,16 @@
 /*
  * 7.6 AC-25: fields hidden from guests and clients, or from the Member role. Owners and admins always see everything.
  * One function says which properties a person can't see; every reader of row data takes them out before anything
- * leaves the server. A formula or rollup that reads a hidden property is hidden too (hiddenClosure), so a value
- * can't come back through a calculation. No server-only import: the collab process (calendar push) loads this too. A table with nothing hidden costs one indexed existence check.
+ * leaves the server. A column that reads a hidden one (readsOf: formula, rollup, progress, SLA, status history) is hidden
+ * too (hiddenClosure), so a value can't come back through another column. No server-only import: the collab process (calendar push) loads this too. A table with nothing hidden costs one indexed existence check.
  */
 import { sql } from "drizzle-orm";
 import { canManageOrg, type OrgRole } from "../lib/org";
 import { MAX_CONDITIONS, MAX_DEPTH } from "../lib/views/spec";
 import { db } from "./db";
-import { crossReads, filterPropIds } from "./table-engine";
+import { READING_TYPES, readsOf } from "../lib/props/sources";
+import type { Prop } from "../lib/props/types";
+import { titleParts } from "../lib/title";
 import { unsettledColumns } from "./table-work";
 
 export type { Audience } from "../lib/hidden-audience";
@@ -19,27 +21,13 @@ export const AUDIENCES = ["guest", "member"] as const satisfies readonly Audienc
 export const audienceOf = (role: OrgRole | null | undefined): Audience | null => (canManageOrg(role) ? null : role === "guest" ? "guest" : "member");
 
 type Cand = { id: string; databaseId: string; type: string; config: Record<string, unknown> | null; hidden: boolean };
-type FormulaCfg = { deps?: string[]; ast?: unknown; error?: unknown };
-type RollupCfg = { relationPropId?: string; targetPropId?: string; filter?: unknown };
+export { readsOf };
 
-/** Property ids a formula or rollup column reads: its same-table deps, the columns it reads through a relation, a rollup's relation, target and filter. */
-export function readsOf(type: string, config: Record<string, unknown> | null | undefined): string[] {
-  if (type === "formula") {
-    const f = (config?.formula ?? {}) as FormulaCfg;
-    return [...(f.deps ?? []), ...crossReads(f.ast).flatMap(([rel, id]) => [rel, id])];
-  }
-  if (type === "rollup") {
-    const r = (config?.rollup ?? {}) as RollupCfg;
-    return [r.relationPropId, r.targetPropId, ...filterPropIds(r.filter)].filter((x): x is string => typeof x === "string");
-  }
-  return [];
-}
-
-/** The directly hidden ids plus every formula and rollup that reads one (any table, repeated until nothing new is caught). */
+/** The directly hidden ids plus every column that reads one (any table, repeated until nothing new is caught). */
 export function hiddenClosure(props: Cand[]): Set<string> {
   const hidden = new Set(props.filter((p) => p.hidden).map((p) => p.id));
   const reads = new Map<string, string[]>();
-  for (const p of props) if (p.type === "formula" || p.type === "rollup") reads.set(p.id, readsOf(p.type, p.config));
+  for (const p of props) reads.set(p.id, readsOf(p.type, p.config));
   for (let grew = true; grew; ) {
     grew = false;
     for (const [id, deps] of reads) if (!hidden.has(id) && deps.some((d) => hidden.has(d))) (hidden.add(id), (grew = true));
@@ -49,7 +37,7 @@ export function hiddenClosure(props: Cand[]): Set<string> {
 
 const none = new Set<string>();
 
-/** Property ids hidden from an audience in a workspace, directly or through a formula or rollup. */
+/** Property ids hidden from an audience in a workspace, directly or through a column that reads them. */
 export async function hiddenForAudience(audience: Audience | null, workspaceId: string, databaseId?: string): Promise<Set<string>> {
   if (!audience) return none;
   // Guests and clients also see nothing of a column whose values aren't final (table-work.ts): half of them may be wrong.
@@ -67,10 +55,54 @@ export async function hiddenForAudience(audience: Audience | null, workspaceId: 
   const rows = await db.execute<{ id: string; database_page_id: string; type: string; config: Record<string, unknown> | null; hidden: boolean }>(sql`
     select p.id, p.database_page_id, p.type, p.config, (${audience} = any(p.hidden_from)) as hidden
     from database_props p join pages d on d.id = p.database_page_id
-    where d.workspace_id = ${workspaceId} and (${audience} = any(p.hidden_from) or p.type in ('formula', 'rollup') ${also})`);
+    where d.workspace_id = ${workspaceId} and (${audience} = any(p.hidden_from) or p.type in (${sql.join(READING_TYPES.map((t) => sql`${t}`), sql`, `)}) ${also})`);
   const list = [...rows].map((r) => ({ id: r.id, databaseId: r.database_page_id, type: r.type, config: r.config, hidden: r.hidden || unsettled.includes(r.id) }));
   const all = hiddenClosure(list);
   return databaseId ? new Set(list.filter((p) => p.databaseId === databaseId && all.has(p.id)).map((p) => p.id)) : all;
+}
+
+/**
+ * Row titles are read by everyone, so no part of one may be hidden: the parts ("audience:table/column") that are, directly
+ * or through a column that reads a hidden one. A change that adds to these is refused (prop-access.ts keepTitlesSafe).
+ */
+export async function titleTells(q: { execute: (typeof db)["execute"] }, workspaceId: string): Promise<Set<string>> {
+  const rows = await q.execute<{ id: string; database_page_id: string; name: string; type: string; config: Record<string, unknown> | null; hidden_from: string[] | null }>(sql`
+    select p.id, p.database_page_id, p.name, p.type, p.config, p.hidden_from from database_props p join pages d on d.id = p.database_page_id
+    where d.workspace_id = ${workspaceId} and exists (select 1 from database_props h join pages t on t.id = h.database_page_id where t.workspace_id = ${workspaceId} and cardinality(h.hidden_from) > 0)`);
+  const list = [...rows];
+  const tables = Map.groupBy(list, (r) => r.database_page_id);
+  const out = new Set<string>();
+  for (const audience of AUDIENCES) {
+    const hidden = hiddenClosure(list.map((r) => ({ id: r.id, databaseId: r.database_page_id, type: r.type, config: r.config, hidden: Boolean(r.hidden_from?.includes(audience)) })));
+    for (const [table, props] of tables) for (const part of [...titleParts(props as unknown as Prop[]), ...props.filter((p) => p.type === "title").map((p) => p.id)]) if (hidden.has(part)) out.add(`${audience}:${table}/${part}`);
+  }
+  return out;
+}
+
+/**
+ * Before columns are removed for good: what was hidden only because it read one of them keeps the audience on itself, so
+ * values it still holds (a paused rollup, a status history, a big table not yet worked out again) don't come out.
+ */
+export async function keepHidden(q: { execute: (typeof db)["execute"] }, workspaceId: string, goneIds: string[]) {
+  if (!goneIds.length) return;
+  const rows = [...(await q.execute<{ id: string; database_page_id: string; type: string; config: Record<string, unknown> | null; hidden_from: string[] | null }>(sql`
+    select p.id, p.database_page_id, p.type, p.config, p.hidden_from from database_props p join pages d on d.id = p.database_page_id
+    where d.workspace_id = ${workspaceId} and exists (select 1 from database_props h join pages t on t.id = h.database_page_id where t.workspace_id = ${workspaceId} and cardinality(h.hidden_from) > 0)`))];
+  const gone = new Set(goneIds);
+  for (const audience of AUDIENCES) {
+    const list = rows.map((r) => ({ id: r.id, databaseId: r.database_page_id, type: r.type, config: r.config, hidden: Boolean(r.hidden_from?.includes(audience)) }));
+    const after = hiddenClosure(list.filter((p) => !gone.has(p.id)));
+    const lost = [...hiddenClosure(list)].filter((id) => !gone.has(id) && !after.has(id));
+    if (lost.length) await q.execute(sql`update database_props set hidden_from = array_append(hidden_from, ${audience}) where id in (${sql.join(lost.map((id) => sql`${id}::uuid`), sql`, `)}) and not (${audience} = any(hidden_from))`);
+  }
+}
+
+/** keepHidden for every table at or under a page that is about to be deleted for good. */
+export async function keepHiddenUnder(q: { execute: (typeof db)["execute"] }, workspaceId: string, pageId: string) {
+  const rows = await q.execute<{ id: string }>(sql`
+    with recursive s as (select id from pages where id = ${pageId} union all select p.id from pages p join s on p.parent_id = s.id) cycle id set is_cycle using path
+    select dp.id from database_props dp where dp.database_page_id in (select id from s where not is_cycle)`);
+  await keepHidden(q, workspaceId, [...rows].map((r) => r.id));
 }
 
 /** The property ids `user` can't see (in one table when `databaseId` is given, else the whole workspace). Empty for owners and admins. */

@@ -25,6 +25,7 @@ import { attachLinkHere, linkDriveFile, requestAccess, resolveLinks } from "@/se
 import type { DriveResult } from "@/server/google/drive-action";
 import type { PreviewAnswer } from "@/server/google/drive-preview";
 import type { AccessRequestResult } from "@/server/google/drive-links";
+import { useCopy } from "@/lib/use-copy";
 
 const DrivePicker = lazy(() => import("./DrivePicker").then((m) => ({ default: m.DrivePicker }))); // the picker loads when first opened
 
@@ -120,6 +121,7 @@ const shell = "flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-canv
 const act = "max-[767px]:h-11";
 
 export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: string; pageId: string | null; className?: string; canEdit?: boolean }) {
+  const copy = useCopy();
   const t = useTranslations("drive.card");
   const tKind = useTranslations("labels.drivePreview");
   const loc = useUserLocale();
@@ -176,7 +178,7 @@ export function DriveCardView({ linkId, pageId, className, canEdit }: { linkId: 
           ) : null}
           {o.openUrl ? (
             <Tooltip content={t("copyLink")}>
-              <button type="button" aria-label={t("copyLink")} className="btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11" onClick={() => void navigator.clipboard?.writeText(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
+              <button type="button" aria-label={t("copyLink")} className="btn inline-flex size-8 items-center justify-center rounded-sm text-ink-2 hover:bg-hover hover:text-ink max-[767px]:size-11" onClick={() => void copy(o.openUrl!.replace(/[?&]authuser=[^&]*/, ""))}>
                 <IconLink size={16} />
               </button>
             </Tooltip>

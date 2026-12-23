@@ -18,10 +18,12 @@ import { regenerateJoinLink, removeJoinLink, shareJoinLink } from "@/server/meet
 import { stateText, type PlatformState } from "../start/PlatformPicker";
 import { ShareLinkTo } from "./Attendees";
 import { act, type View } from "./shared";
+import { useCopy } from "@/lib/use-copy";
 
 export const JOIN_LINK_DRAG_TYPE = "application/x-pbs-join-link";
 
 export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdmin: boolean; onChanged: () => void; fail: (m: string) => void }) {
+  const copy = useCopy();
   const t = useTranslations("meetings.joinLink");
   const tp = useTranslations("meetings.platform");
   const m = view.meeting;
@@ -83,7 +85,7 @@ export function JoinLink({ view, isAdmin, onChanged, fail }: { view: View; isAdm
           <a href={url} target="_blank" rel="noopener noreferrer" className="num min-w-0 flex-1 truncate text-ink-2 hover:underline">
             {url.replace(/^https:\/\//, "")}
           </a>
-          <IconButton label={copied ? t("copied") : t("copy")} icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void navigator.clipboard.writeText(url).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))} />
+          <IconButton label={copied ? t("copied") : t("copy")} icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void copy(url).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 2000)))} />
         </div>
         {canEdit ? (
           <div role="toolbar" aria-label={t("actions")} className="-mx-1 flex flex-wrap items-center gap-1">

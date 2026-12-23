@@ -49,6 +49,7 @@ import type { NotesHandle } from "./Notes";
 import { Summary } from "./Summary";
 import { Transcript } from "./Transcript";
 import { act, fmtDate, fmtTime, OFFLINE, speakerNamer, type Gap, type Me, type Pause, type Person, type Segment, type View } from "./shared";
+import { useCopy } from "@/lib/use-copy";
 
 const loading = () => <SkeletonGroup><EditorSkeleton /></SkeletonGroup>;
 const MyNotes = dynamic(() => import("./Notes").then((m) => m.MyNotes), { ssr: false, loading }) as ComponentType<{ meetingId: string; version: number; content: Record<string, unknown>[]; sections: string[]; onSaved?: (v: number) => void; fail: (m: string) => void } & RefAttributes<NotesHandle>>;
@@ -81,6 +82,7 @@ export type HeaderRender = (o: HeaderOpts) => React.ReactNode;
 const menuItem = "flex min-h-8 w-full items-center rounded-sm px-2 text-left text-sm hover:bg-hover pointer-coarse:min-h-11";
 
 function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, badge, extra, onGuests }: HeaderOpts & { view: View; me: Me; teamspaces: Teamspaces; consentText: string; notify: (m: string) => void; fail: (m: string) => void; onChanged: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("meetings.page");
   const words = useWords();
   const loc = useUserLocale();
@@ -121,7 +123,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
             <Popover align="end" className="w-60 p-1" trigger={<IconButton label={t("more")} icon={<IconMore size={16} />} />}>
               {view.summary && view.bodyOpen ? (
                 <>
-                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => navigator.clipboard.writeText(md)).then(() => notify(t("copied")), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
+                  <button type="button" onClick={() => void fetch(`/api/meetings/${view.id}/notes?format=md`).then((r) => (r.ok ? r.text() : Promise.reject())).then((md) => copy(md)).then((ok) => (ok ? notify(t("copied")) : fail(t("copyFailed"))), () => fail(t("copyFailed")))} className={menuItem}>{t("copyMarkdown")}</button>
                   <a href={`/api/meetings/${view.id}/notes?format=file`} className={menuItem}>{t("exportMarkdown")}</a>
                   <a href={`/api/meetings/${view.id}/notes?format=doc`} className={menuItem}>{t("exportWord")}</a>
                 </>
@@ -130,7 +132,7 @@ function Header({ view, me, teamspaces, consentText, notify, fail, onChanged, ba
               {view.summary && view.scope.summary && (view.level === "full" || view.level === "edit") ? <button type="button" onClick={() => setDialog("history")} className={menuItem}>{t("history")}</button> : null}
               {view.summary && view.scope.summary && canEdit && view.linkedPage?.id ? <button type="button" onClick={() => void act(copySummaryToPage(view.id), fail).then((r) => r !== undefined && notify(t("addedTo", { title: view.linkedPage?.title || t("theProjectPage") })))} className={menuItem}>{t("addToProject")}</button> : null}
               {view.summary && view.scope.summary ? <button type="button" onClick={() => setDialog("ask")} className={menuItem}>{t("askMenu")}</button> : null}
-              {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void navigator.clipboard.writeText(t("recordingNotice"))} className={menuItem}>{t("copyNotice")}</button> : null}
+              {m.platform !== "none" && m.status !== "cancelled" ? <button type="button" onClick={() => void copy(t("recordingNotice"))} className={menuItem}>{t("copyNotice")}</button> : null}
               {planned ? <a href={`/api/meetings/${view.id}/ics`} className={menuItem}>{t("addIcs")}</a> : null}
               {planned && view.level === "full" ? (
                 <>

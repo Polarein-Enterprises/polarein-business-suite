@@ -349,6 +349,9 @@
     "searchSettings": "Search settings",
     "json": "JSON",
     "resetAll": "Reset all",
+    "resetAllTitle": "Reset all workspace defaults?",
+    "resetAllBody": "Every default on this page goes back to the built-in value for everyone, including the time zone and currency also shown in General. This can't be undone.",
+    "cancel": "Cancel",
     "settingsJson": "Settings JSON",
     "likeSettingsJsonOnly": "Like settings.json: only changed settings are listed. Families are inter, switzer, system, serif, mono, or a font-family list.",
     "saveJson": "Save JSON",
@@ -700,7 +703,8 @@
     "stopAfter": "Stop (after {seconds} s)",
     "stop": "Stop",
     "saving": "Saving…",
-    "saveVoiceProfile": "Save voice profile"
+    "saveVoiceProfile": "Save voice profile",
+    "insecure": "The microphone only works over a secure address. Open PBS with https, or with localhost on the computer it runs on."
   },
   "titles": {
     "global": {

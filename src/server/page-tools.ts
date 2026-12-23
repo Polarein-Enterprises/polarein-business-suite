@@ -19,7 +19,7 @@ import { followAsCreator } from "./notify/events";
 import { copyFileRows, linkedFiles, relinkDoc, relinkValue } from "./file-rows";
 import { db, schema } from "./db";
 import { changeLiveDoc, replaceBody } from "./live-doc";
-import { insertPages, moveTargets, pageSubtree, resolveHome, touch } from "./page-data";
+import { findMoveTargets, insertPages, moveTargets, pageSubtree, resolveHome, touch } from "./page-data";
 import { lockRows } from "./table-engine";
 import { AppError, requirePage, requireTemplateEditor } from "./pages";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
@@ -42,6 +42,7 @@ async function run<T>(fn: () => Promise<T>, refresh = true): Promise<Result<T>> 
 }
 
 const uuid = z.uuid();
+const moveSearch = z.object({ q: z.string().max(200), exclude: uuid.optional(), homes: z.array(uuid.nullable()).max(500).optional() });
 const b64 = (u: Uint8Array | null) => (u?.length ? Buffer.from(u).toString("base64") : null);
 
 async function editablePage(pageId: string) {
@@ -101,6 +102,12 @@ export async function setPageCover(pageId: string, input: { coverUrl?: string | 
 /** Destinations for "Move to…" and "Import". A read. */
 export async function listMoveTargets() {
   return moveTargets(await getCurrentUser());
+}
+
+/** A title search of the destinations, when there are too many to send at once. A read. */
+export async function searchMoveTargets(q: string, exclude?: string, homes?: (string | null)[]) {
+  const v = moveSearch.parse({ q, exclude, homes });
+  return findMoveTargets(await getCurrentUser(), v.q.trim(), v.exclude, v.homes);
 }
 
 /* Templates (WS-9) -------------------------------------------------------- */

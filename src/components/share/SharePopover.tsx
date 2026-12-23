@@ -25,6 +25,7 @@ import { setShareSettings, transferOwnership, resolveRequest } from "@/server/ac
 import { rankPeople } from "@/lib/people-search";
 import { explainAccess } from "@/server/access-summary-actions";
 import { getShareState, getShareSummary, invite, setGeneral, setRestricted, setShare, type ShareEntry, type ShareState } from "@/server/share-actions";
+import { useCopy } from "@/lib/use-copy";
 
 /** Opens the page history panel from the Share popover (PageMenu listens). */
 export const OPEN_HISTORY_EVENT = "pbs:open-history";
@@ -241,6 +242,7 @@ type Run = (f: () => Promise<{ ok: boolean; error?: string }>) => void;
 
 /** Restricted / Anyone in the workspace / Anyone with the link, each with its own role. They are one choice. */
 function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
+  const copy = useCopy();
   const t = useTranslations("share.general");
   const ts = useTranslations("share");
   const link = state.link;
@@ -283,7 +285,7 @@ function GeneralAccess({ state, run }: { state: ShareState; run: Run }) {
               variant="secondary"
               size="sm"
               onClick={async () => {
-                await navigator.clipboard.writeText(url);
+                if (!(await copy(url))) return;
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}
@@ -500,6 +502,7 @@ function Person({ e, state, run }: { e: ShareEntry; state: ShareState; run: Run 
 }
 
 function SharePanel({ pageId }: { pageId: string }) {
+  const copy = useCopy();
   const router = useRouter();
   const t = useTranslations("share.popover");
   const ts = useTranslations("share");
@@ -539,7 +542,7 @@ function SharePanel({ pageId }: { pageId: string }) {
       {state.isRow ? <p className="text-xs text-ink-3">{t("rowFollows")}</p> : null}
       <Requests state={state} run={run} />
       <section className="flex flex-col gap-1">
-        <h3 className="text-xs font-medium text-ink-3">{t("peopleWithAccess")}</h3>
+        {state.entries.length ? <h3 className="text-xs font-medium text-ink-3">{t("peopleWithAccess")}</h3> : null}
         <ul className="-mx-2 flex max-h-64 flex-col overflow-y-auto">
           {state.entries.map((e) => (
             <Person key={e.key} e={e} state={state} run={run} />
@@ -563,7 +566,7 @@ function SharePanel({ pageId }: { pageId: string }) {
           size="sm"
           className="max-[767px]:h-11"
           onClick={async () => {
-            await navigator.clipboard.writeText(`${window.location.origin}/p/${state.pageId}`);
+            if (!(await copy(`${window.location.origin}/p/${state.pageId}`))) return;
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           }}

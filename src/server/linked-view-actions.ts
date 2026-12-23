@@ -367,7 +367,7 @@ export async function loadLinkedView(input: { viewId?: string; databaseId?: stri
     const savedSpec = readViewSpec(view.spec, props);
     // A temporary view may name a column deleted since: drop that part rather than refuse the whole view.
     const effectiveSpec = v.specOverride ? readViewSpec({ ...savedSpec, ...v.specOverride }, props) : savedSpec;
-    const data = await runView(user, view.databasePageId, effectiveSpec, v.opts ?? {}, { props, people });
+    const data = await runView(user, view.databasePageId, effectiveSpec, { ...v.opts, screen: true }, { props, people });
     // The tabs: a database's own views (the same as on its full page), or for a linked view the ones on its block.
     const siblings = await db
       .select({ id: databaseViews.id, name: databaseViews.name, spec: databaseViews.spec })

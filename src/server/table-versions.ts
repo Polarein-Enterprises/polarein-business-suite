@@ -7,6 +7,7 @@
  * ponytail: row bodies (the row page's text) are not in a snapshot, and a restored hard-deleted row comes back without its
  * body; two-way relation partners in other tables are not re-synced. Add when someone needs them.
  */
+import { keepHidden } from "./hidden-props";
 import { and, eq, inArray, isNull, notInArray, sql, ne, or } from "drizzle-orm";
 import { readWorkspaceSettings } from "@/lib/appearance";
 import { AppError } from "./app-error";
@@ -128,7 +129,9 @@ export async function restoreSnapshot(tx: Tx, table: { id: string; workspaceId: 
 
   // Columns: those made since go (their cell values and links with them), the rest are put back as they were.
   const propIds = snap.props.map((p) => p.id);
-  await tx.delete(databaseProps).where(and(eq(databaseProps.databasePageId, table.id), propIds.length ? notInArray(databaseProps.id, propIds) : undefined));
+  const since = and(eq(databaseProps.databasePageId, table.id), propIds.length ? notInArray(databaseProps.id, propIds) : undefined);
+  await keepHidden(tx, table.workspaceId, (await tx.select({ id: databaseProps.id }).from(databaseProps).where(since)).map((p) => p.id));
+  await tx.delete(databaseProps).where(since);
   const live = new Map((await tx.select({ id: databaseProps.id, type: databaseProps.type }).from(databaseProps).where(eq(databaseProps.databasePageId, table.id))).map((p) => [p.id, p.type]));
   for (const p of snap.props) {
     const from = live.get(p.id);

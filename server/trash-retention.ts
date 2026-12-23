@@ -7,6 +7,7 @@
  * ponytail: at most BATCH Trash entries per organisation per hour; a big backlog drains over a few runs.
  * Runs in the collab process (phase 18a starts it): no "server-only" imports.
  */
+import { keepHiddenUnder } from "../src/server/hidden-props";
 import { sql } from "drizzle-orm";
 import { readGeneralSettings } from "../src/lib/general-settings";
 import { db, schema } from "../src/server/db";
@@ -46,6 +47,7 @@ function purgeWorkspace(workspaceId: string, now: Date) {
       if (!gone.length) continue; // already cascaded away with an earlier entry
       await rowsChanged(tx, [...gone].map((r) => r.id));
       const dropFiles = await filesOfDeleted(tx, workspaceId, [root.id]);
+      await keepHiddenUnder(tx, workspaceId, root.id); // 7.6 AC-25
       await tx.execute(sql`delete from pages where id = ${root.id}`);
       await dropFiles();
       pages += gone.length;

@@ -1,5 +1,5 @@
 /* 7.8 GP-3: setup checks, shared by the wizard and About and health. */
-export const SETUP_CHECK_IDS = ["google", "public_address", "realtime", "smtp", "push", "storage", "database", "worker"] as const;
+export const SETUP_CHECK_IDS = ["google", "public_address", "realtime", "smtp", "push", "storage", "database", "worker", "backup"] as const;
 export type SetupCheckId = (typeof SETUP_CHECK_IDS)[number];
 export type SetupCheckResult = { id: SetupCheckId; title: string; status: "passed" | "failed" | "skipped"; fix?: string };
 

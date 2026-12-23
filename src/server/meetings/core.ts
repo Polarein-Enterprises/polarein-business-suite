@@ -97,43 +97,100 @@ async function contextGrantFor(user: User, m: Meeting) {
   return contextGrant({ type: m.contextType, access: m.contextAccess, guest: false, teamspaceRole, memberLevel, pageLevel: pageLvl });
 }
 
-/** The person's level and scope on a meeting (live, or in Trash when `trashed`); null when they can't open it. */
-export async function meetingAccess(user: User, meetingId: string, opts: { trashed?: boolean } = {}) {
-  if (!/^[0-9a-f-]{36}$/.test(meetingId)) return null;
-  const [row] = await db
+/* One rule for one meeting and for a list of them: the facts are read one meeting or many at a time, and judged here. */
+
+/** The meeting with its page, in the person's workspace. */
+const meetingRows = (user: User, ids: string[]) =>
+  db
     .select({ meeting: meetings, deletedAt: pages.deletedAt, title: pages.title })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, user.workspaceId)));
-  if (!row || (row.deletedAt && !opts.trashed) || !user.active) return null;
+    .where(and(inArray(meetings.id, ids), eq(meetings.workspaceId, user.workspaceId)));
+type MeetingRow = Awaited<ReturnType<typeof meetingRows>>[number];
+const attendeeRows = (user: User, ids: string[]) =>
+  db.select({ meetingId: meetingAttendees.meetingId, role: meetingAttendees.role }).from(meetingAttendees).where(and(inArray(meetingAttendees.meetingId, ids), eq(meetingAttendees.userId, user.id)));
+/** The running shares that reach the person on these meetings, each with what it shows. */
+const shareRows = (user: User, ids: string[], tsIds: string[], teamIds: string[]) =>
+  db
+    .select({ pageId: pageShares.pageId, level: pageShares.level, scope: meetingShareScopes })
+    .from(pageShares)
+    .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
+    .where(and(inArray(pageShares.pageId, ids), or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), holdsShare(user.id, user.role === "guest", tsIds, teamIds)));
+/** An organisation caps what a guest (client) can be given (7.6 client_max_level). */
+const clientMax = async (user: User) => readSecurity((await workspaceMeta(user.workspaceId)).raw).clientMaxLevel;
+
+async function judgeMeeting(
+  user: User,
+  row: MeetingRow,
+  att: { role: string } | undefined,
+  shares: Awaited<ReturnType<typeof shareRows>>,
+  read: { context: (m: Meeting) => ReturnType<typeof contextGrantFor>; clientMax: () => ReturnType<typeof clientMax> },
+) {
   const guest = user.role === "guest";
   // A guest never counts as the owner (7.6): an admin takes such a meeting over.
   const isOwner = !guest && row.meeting.ownerUserId === user.id;
-  const [att] = await db.select({ id: meetingAttendees.id, role: meetingAttendees.role }).from(meetingAttendees).where(and(eq(meetingAttendees.meetingId, meetingId), eq(meetingAttendees.userId, user.id)));
   // A "viewer" attendee reads like a share at view with the member defaults; any other attendee edits.
-  const viewerOnly = Boolean(att) && !guest && att.role === "viewer";
+  const viewerOnly = Boolean(att) && !guest && att!.role === "viewer";
   const isAttendee = Boolean(att) && !guest && !viewerOnly;
-  const [tsIds, teamIds] = await Promise.all([teamspaceIdsOf(user.id), teamIdsOf(user.id)]);
-  const shares = await db
-    .select({ level: pageShares.level, scope: meetingShareScopes })
-    .from(pageShares)
-    .leftJoin(meetingShareScopes, eq(meetingShareScopes.shareId, pageShares.id))
-    .where(and(eq(pageShares.pageId, meetingId), or(isNull(pageShares.expiresAt), sql`${pageShares.expiresAt} > now()`), holdsShare(user.id, guest, tsIds, teamIds)));
   // A share with an end date stops at once when it passes. A guest gets nothing from a share that wasn't made for guests.
-  const live = shares.filter((s) => (!s.scope?.expiresAt || s.scope.expiresAt.getTime() > Date.now()) && (!guest || s.scope?.isGuest));
+  const live: { level: Level; scope: (typeof shares)[number]["scope"] }[] = shares.filter((s) => (!s.scope?.expiresAt || s.scope.expiresAt.getTime() > Date.now()) && (!guest || s.scope?.isGuest));
   if (viewerOnly) live.push({ level: "view", scope: null });
   let shareLevel = live.reduce<Level | null>((l, s) => maxLevel(l, s.level), null);
-  // An organisation caps what a guest (client) can be given (7.6 client_max_level).
-  if (guest && shareLevel) shareLevel = capLevel(shareLevel, readSecurity((await workspaceMeta(user.workspaceId)).raw).clientMaxLevel);
-  const ctx = isOwner ? null : await contextGrantFor(user, row.meeting);
+  if (guest && shareLevel) shareLevel = capLevel(shareLevel, await read.clientMax());
+  const ctx = isOwner ? null : await read.context(row.meeting);
   const level = meetingLevel({ isOwner, isAttendee, shareLevel, contextLevel: ctx?.level });
   if (!level) return null;
   const scope = meetingScope({ isOwner, isAttendee, guest, shares: live.map((s) => (s.scope ? scopeOf(s.scope) : null)), context: ctx?.scope })!;
   const reveal = meetingReveal({ isOwner, isAttendee, shares: live.map((s) => (s.scope ? revealOf(s.scope) : null)), context: Boolean(ctx) });
   return { meeting: row.meeting, title: row.title, deletedAt: row.deletedAt, level, scope, reveal, isOwner, isAttendee };
 }
-export type { Reveal };
+
+/** The person's level and scope on a meeting (live, or in Trash when `trashed`); null when they can't open it. */
+export async function meetingAccess(user: User, meetingId: string, opts: { trashed?: boolean } = {}) {
+  if (!/^[0-9a-f-]{36}$/.test(meetingId)) return null;
+  const [row] = await meetingRows(user, [meetingId]);
+  if (!row || (row.deletedAt && !opts.trashed) || !user.active) return null;
+  const [att] = await attendeeRows(user, [meetingId]);
+  const [tsIds, teamIds] = await Promise.all([teamspaceIdsOf(user.id), teamIdsOf(user.id)]);
+  return judgeMeeting(user, row, att, await shareRows(user, [meetingId], tsIds, teamIds), { context: (m) => contextGrantFor(user, m), clientMax: () => clientMax(user) });
+}
+
 export type MeetingAccess = NonNullable<Awaited<ReturnType<typeof meetingAccess>>>;
+
+/**
+ * meetingAccess for many meetings, read together: the same facts and the same judgement. `around` wraps the look at one
+ * meeting's context (closedMeetingPages marks that meeting as being asked about).
+ */
+export async function meetingAccessMany(user: User, meetingIds: string[], opts: { trashed?: boolean; around?: <T>(meetingId: string, look: () => Promise<T>) => Promise<T> } = {}) {
+  const out = new Map<string, MeetingAccess>();
+  const ids = [...new Set(meetingIds)].filter((id) => /^[0-9a-f-]{36}$/.test(id));
+  if (!ids.length || !user.active) return out;
+  const [rows, attending, tsIds, teamIds] = await Promise.all([meetingRows(user, ids), attendeeRows(user, ids), teamspaceIdsOf(user.id), teamIdsOf(user.id)]);
+  const att = new Map(attending.map((a) => [a.meetingId, a]));
+  const shares = new Map<string, Awaited<ReturnType<typeof shareRows>>>();
+  for (const s of await shareRows(user, ids, tsIds, teamIds)) (shares.get(s.pageId) ?? shares.set(s.pageId, []).get(s.pageId)!).push(s);
+  let max: ReturnType<typeof clientMax> | undefined;
+  // What a teamspace grants is the same for every meeting that follows it; a page is looked at for each.
+  const spaces = new Map<string, ReturnType<typeof contextGrantFor>>();
+  for (const row of rows) {
+    if (row.deletedAt && !opts.trashed) continue;
+    const look = (m: Meeting) => {
+      if (m.contextType !== "teamspace" || m.contextAccess !== "follow" || !m.teamspaceId) return opts.around ? opts.around(m.id, () => contextGrantFor(user, m)) : contextGrantFor(user, m);
+      return spaces.get(m.teamspaceId) ?? spaces.set(m.teamspaceId, contextGrantFor(user, m)).get(m.teamspaceId)!;
+    };
+    const a = await judgeMeeting(user, row, att.get(row.meeting.id), shares.get(row.meeting.id) ?? [], { context: look, clientMax: () => (max ??= clientMax(user)) });
+    if (a) out.set(row.meeting.id, a);
+  }
+  return out;
+}
+
+/** What a meeting's page gives someone who has the meeting. */
+const bodyLevel = (a: MeetingAccess, guest: boolean): Level | null => (!bodyShown(a.scope, a.reveal, guest) ? null : guest ? "view" : a.level);
+/** A share that names the person on a meeting they don't have (it ended, or shows them nothing) closes its page. */
+const namedOn = async (userId: string, ids: string[]) => {
+  const [tsIds, teamIds] = await Promise.all([teamspaceIdsOf(userId), teamIdsOf(userId)]);
+  return new Set((await db.select({ pageId: pageShares.pageId }).from(pageShares).where(and(inArray(pageShares.pageId, ids), holdsShare(userId, false, tsIds, teamIds)))).map((r) => r.pageId));
+};
 
 /**
  * The level of a meeting's page for every reader of the page itself (pageAccess, accessNow, tokens, search, files, API, MCP).
@@ -152,11 +209,34 @@ export async function meetingPageLevel(userId: string, pageId: string): Promise<
   if (!user?.active || user.removedAt) return null;
   const guest = user.role === "guest";
   const a = await meetingAccess(user, pageId, { trashed: true });
-  if (a) return !bodyShown(a.scope, a.reveal, guest) ? null : guest ? "view" : a.level;
+  if (a) return bodyLevel(a, guest);
   if (guest) return null;
-  const [tsIds, teamIds] = await Promise.all([teamspaceIdsOf(userId), teamIdsOf(userId)]);
-  const [named] = await db.select({ id: pageShares.id }).from(pageShares).where(and(eq(pageShares.pageId, pageId), holdsShare(userId, false, tsIds, teamIds))).limit(1);
-  return named ? null : undefined;
+  return (await namedOn(userId, [pageId])).has(pageId) ? null : undefined;
+}
+
+/** meetingPageLevel for many pages at once, for lists. Every id asked has an entry. */
+export async function meetingPageLevels(userId: string, pageIds: string[], around?: <T>(meetingId: string, look: () => Promise<T>) => Promise<T>): Promise<Map<string, Level | null | undefined>> {
+  const out = new Map<string, Level | null | undefined>(pageIds.map((id) => [id, undefined]));
+  const ids = [...out.keys()].filter((id) => /^[0-9a-f-]{36}$/.test(id));
+  if (!ids.length) return out;
+  const [found, [user]] = await Promise.all([db.select({ id: meetings.id }).from(meetings).where(inArray(meetings.id, ids)), db.select().from(users).where(eq(users.id, userId))]);
+  const real = found.map((m) => m.id);
+  const isReal = new Set(real);
+  if (user?.role === "guest") for (const id of ids) if (!isReal.has(id)) out.set(id, null);
+  if (!real.length) return out;
+  if (!user?.active || user.removedAt) {
+    for (const id of real) out.set(id, null);
+    return out;
+  }
+  const guest = user.role === "guest";
+  const access = await meetingAccessMany(user, real, { trashed: true, around });
+  const rest = real.filter((id) => !access.has(id));
+  const named = !guest && rest.length ? await namedOn(userId, rest) : new Set<string>();
+  for (const id of real) {
+    const a = access.get(id);
+    out.set(id, a ? bodyLevel(a, guest) : guest || named.has(id) ? null : undefined);
+  }
+  return out;
 }
 
 const asking = new AsyncLocalStorage<ReadonlySet<string>>();
@@ -169,8 +249,10 @@ export async function closedMeetingPages(userId: string, pageIds: string[]): Pro
   if (!pageIds.length) return new Set();
   const rows = await db.select({ id: meetings.id }).from(meetings).where(inArray(meetings.id, [...new Set(pageIds)]));
   const seen = asking.getStore() ?? new Set<string>();
-  const closed = new Set<string>();
-  for (const { id } of rows) if (seen.has(id) || (await asking.run(new Set([...seen, id]), () => meetingPageLevel(userId, id))) === null) closed.add(id);
+  const closed = new Set(rows.filter((r) => seen.has(r.id)).map((r) => r.id));
+  const ask = rows.filter((r) => !seen.has(r.id)).map((r) => r.id);
+  const levels = await meetingPageLevels(userId, ask, (id, look) => asking.run(new Set([...seen, id]), look));
+  for (const id of ask) if (levels.get(id) === null) closed.add(id);
   return closed;
 }
 

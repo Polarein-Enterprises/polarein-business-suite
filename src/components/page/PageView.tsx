@@ -476,7 +476,7 @@ function PageViewInner({
               autoFocus={!page.title && !locked && !titleLock}
               aria-label="Page title"
               style={{ fontFamily: "var(--font-headings, var(--font-editor, var(--font-global)))" }}
-              className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none placeholder:text-ink-4"
+              className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none max-sm:-my-1.5 max-sm:min-h-11 max-sm:py-1.5 placeholder:text-ink-4"
             />
             {at.menu}
             {titleAdornment ? <div className="flex h-[1lh] shrink-0 items-center text-page-title"><span className="text-base">{titleAdornment}</span></div> : null}

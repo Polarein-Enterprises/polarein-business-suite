@@ -31,11 +31,11 @@ import { pinViewDates } from "@/lib/views/workload";
 import { crossOrg, db, schema } from "./db";
 import { getDatabase, getProps, getVisibleProps, listTemplates, workspacePeople } from "./databases";
 import { AppError, lastSiblingPosition, myTeamspaceIds, requirePage, requireTeamspace, requireTemplateEditor, requireUnlockedSchema, openPageIds, pageAccess } from "./pages";
-import { propForCell, propForSchema, refuseHidden, refuseHiddenReads } from "./prop-access";
+import { keepTitlesSafe, propForCell, propForSchema, refuseHidden, refuseHiddenReads } from "./prop-access";
 import { withoutOutsiders } from "./outsiders";
 import { impactToken, propImpactFor, requireImpactConfirmed } from "./prop-impact";
 import { countMcpWriters, listApiConsumersForTable } from "./api/consumers";
-import { hiddenPropIds, withoutHidden } from "./hidden-props";
+import { AUDIENCES, hiddenForAudience, hiddenPropIds, keepHidden, withoutHidden } from "./hidden-props";
 import { followAsCreator } from "./notify/events";
 import { linkPayrollMonthRows, onlyViewable, shrinkToOneLink, viewableRowIds } from "./relations";
 import { dropTemplates, workspaceTemplates } from "./template-cache";
@@ -286,7 +286,7 @@ export async function createDatabase(input: { teamspaceId?: string | null; paren
         .returning({ id: pages.id });
       if (t.restricted) await tx.insert(pageShares).values({ pageId: page.id, userId: user.id, level: "full", createdBy: user.id });
       const keys = generateNKeysBetween(null, null, props.length);
-      await tx.insert(databaseProps).values(props.map((p, i) => ({ id: p.id, databasePageId: page.id, name: p.name, type: p.type, options: p.options, config: p.config, description: p.description, position: keys[i] })));
+      await tx.insert(databaseProps).values(props.map((p, i) => ({ id: p.id, databasePageId: page.id, name: p.name, type: p.type, options: p.options, config: p.config, description: p.description, hiddenFrom: p.hiddenFrom ?? [], position: keys[i] })));
       if (t.views.length) {
         const viewKeys = generateNKeysBetween(null, null, t.views.length);
         await tx.insert(databaseViews).values(
@@ -477,7 +477,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
     if (replace.size) v.options = v.options!.filter((o) => !replace.has(o.id));
     const optionsChanged = v.options !== undefined && JSON.stringify(v.options) !== JSON.stringify(prop.options);
     if (v.name !== undefined || v.config !== undefined || v.description !== undefined || v.icon !== undefined || optionsChanged) requireUnlockedSchema(database);
-    await changeColumns([database.id], user.workspaceId, async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
       await lockRows(tx, user.workspaceId);
       const all = await loadProps(tx, database.id);
       const set: Partial<typeof databaseProps.$inferInsert> = {};
@@ -551,7 +551,7 @@ export async function updateProp(propId: string, patch: { name?: string; options
         changed.push(r.id);
       }
       await recompute(tx, database, changed, [prop.id]);
-    });
+    }));
   });
 }
 
@@ -574,7 +574,7 @@ export async function duplicateProp(propId: string) {
       await lockRows(tx, user.workspaceId);
       await requireColumnRoom(tx, database.id);
       const last = (await tx.select({ p: databaseProps.position }).from(databaseProps).where(eq(databaseProps.databasePageId, database.id)).orderBy(sql`${databaseProps.position} collate "C" desc`).limit(1))[0]?.p;
-      await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: uniquePropName(`${prop.name} copy`, all.map((p) => p.name)), type: prop.type, options: prop.options, config: config as PropConfig, description: prop.description, position: generateKeyBetween(last ?? null, null) });
+      await tx.insert(databaseProps).values({ id, databasePageId: database.id, name: uniquePropName(`${prop.name} copy`, all.map((p) => p.name)), type: prop.type, options: prop.options, config: config as PropConfig, description: prop.description, hiddenFrom: prop.hiddenFrom, position: generateKeyBetween(last ?? null, null) });
       if (prop.type !== "relation" && REGISTRY[prop.type].editable) {
         await tx.execute(sql`update pages set props = props || jsonb_build_object(${id}::text, props->${prop.id}::text) where parent_id = ${database.id} and props ? ${prop.id}::text`);
       }
@@ -624,6 +624,9 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
     const early = (await isBigTable(db, database.id))
       ? await db.transaction(async (tx) => ({ version: await saveVersion(tx, database, user.id, before), rows: await read(tx) }), { isolationLevel: "repeatable read" })
       : null;
+    // 7.6 AC-25: a formula hidden because of what it reads stays hidden once its results are plain values.
+    const stillHidden = computed ? (await Promise.all(AUDIENCES.map(async (a) => ((await hiddenForAudience(a, user.workspaceId, database.id)).has(prop.id) ? a : null)))).filter((a) => a !== null) : [];
+    const hiddenFrom = [...new Set([...(prop.hiddenFrom ?? []), ...stillHidden])].sort();
     await changeColumns([database.id], user.workspaceId, async (tx) => {
       await lockRows(tx, user.workspaceId);
       if (!early) await saveVersion(tx, database, user.id, before);
@@ -649,7 +652,7 @@ export async function changePropType(propId: string, type: Prop["type"], confirm
       const keep = prop.config.icon ? { icon: prop.config.icon } : {};
       const config: PropConfig = to === "formula" && prop.config.number ? { ...keep, formula: { text: "", ast: null, deps: [], type: "empty", volatile: false, error: null, format: prop.config.number } } : keep;
       await keepFilterType(tx, database.id, prop.id, prop.type, to);
-      await tx.update(databaseProps).set({ type: to, options: out.options, config }).where(eq(databaseProps.id, prop.id));
+      await tx.update(databaseProps).set({ type: to, options: out.options, config, hiddenFrom }).where(eq(databaseProps.id, prop.id));
       const pairs = new Map(rows.flatMap((r, i) => (r.v == null ? [] : [[JSON.stringify(r.v), [r.v, out.values[i]] as [unknown, unknown]] as const])));
       const work = { kind: "retype" as const, prop: prop.id, to, pairs: [...pairs.values()], version: before.label };
       if (early) await addWork(tx, database, work);
@@ -668,7 +671,7 @@ async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropC
   if (!canBeTitle(to)) throw new AppError("VALIDATION", "The title column can be Text, Number, Date, Select, Email, URL, Phone, ID, Formula, Created time or Person.");
   if (prop.type !== "title") requireImpactConfirmed(await previewOf(user, prop, database, to), confirmed);
   const people = to === "person" ? await peopleOf(user.workspaceId) : [];
-  return changeColumns([database.id], user.workspaceId, async (tx) => {
+  return changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
     await lockRows(tx, user.workspaceId);
     const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props, computed: pages.computed }).from(pages).where(eq(pages.parentId, database.id)).for("update");
     const stored = (r: (typeof rows)[number]) => (isComputed(prop.type) ? r.computed?.[prop.id] : r.props?.[prop.id]) ?? null;
@@ -692,7 +695,7 @@ async function changePrimaryType(user: CurrentUser, prop: Prop & { config: PropC
     await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
     await recompute(tx, database, null, [prop.id]);
     return { undo };
-  });
+  }));
 }
 
 /** Puts the title column back as a snapshot from changePropType's `undo` left it (names, values, type, settings). */
@@ -706,7 +709,7 @@ export async function restoreTitleColumn(propId: string, snapshot: TitleSnapshot
     requireUnlockedSchema(database);
     const settings = z.object({ title: titleConfigSchema.optional() }).parse(v.config).title;
     const config = { ...parseConfig(v.type, v.config), ...(settings ? { title: settings } : {}) } as PropConfig;
-    await changeColumns([database.id], user.workspaceId, async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
       await lockRows(tx, user.workspaceId);
       await keepFilterType(tx, database.id, prop.id, prop.type, v.type);
       await tx.update(databaseProps).set({ type: v.type, options: v.options, config }).where(eq(databaseProps.id, prop.id));
@@ -720,7 +723,7 @@ export async function restoreTitleColumn(propId: string, snapshot: TitleSnapshot
       }
       await tx.execute(sql`update pages set computed = computed - ${prop.id}::text where parent_id = ${database.id} and computed ? ${prop.id}::text`);
       await recompute(tx, database, null, [prop.id]);
-    });
+    }));
   });
 }
 
@@ -735,7 +738,7 @@ export async function setTitleColumn(propId: string) {
     if ("error" in plan) throw new AppError("VALIDATION", plan.error);
     const old = all.find((p) => p.id === plan.oldId)!;
     const next = swapColumns(plan, old, prop);
-    await changeColumns([database.id], user.workspaceId, async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
       await lockRows(tx, user.workspaceId);
       const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(eq(pages.parentId, database.id)).for("update");
       await keepFilterType(tx, database.id, old.id, old.type, next.old.type);
@@ -748,7 +751,7 @@ export async function setTitleColumn(propId: string) {
       }
       await tx.execute(sql`update pages set computed = computed - ${old.id}::text - ${prop.id}::text where parent_id = ${database.id}`);
       await recompute(tx, database, null, [old.id, prop.id]);
-    });
+    }));
   });
 }
 
@@ -778,7 +781,7 @@ export async function updateTitleSettings(databaseId: string, input: { template:
       }
     }
     const clean = Object.fromEntries(Object.entries({ ...v.settings, ...(template ? { template } : {}) }).filter(([, x]) => x !== undefined && x !== "")) as TitleConfig;
-    await changeColumns([database.id], user.workspaceId, async (tx) => {
+    await changeColumns([database.id], user.workspaceId, (tx) => keepTitlesSafe(tx, user.workspaceId, async () => {
       await lockRows(tx, user.workspaceId);
       if (template && primary.type === "title" && !primary.config?.title?.template) {
         const rows = await tx.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt)));
@@ -794,7 +797,7 @@ export async function updateTitleSettings(databaseId: string, input: { template:
       await tx.update(databaseProps).set({ config }).where(eq(databaseProps.id, primary.id));
       await syncTitles(tx, database, await loadProps(tx, database.id), null, null, true);
       await tableNotify(tx, database.id);
-    });
+    }));
   });
 }
 
@@ -831,6 +834,7 @@ export async function deleteProp(propId: string, confirmed: boolean | string = f
       await lockRows(tx, user.workspaceId);
       if (!early) await saveVersion(tx, database, user.id, version);
       else await addLateCells(tx, early, database.id, prop.id);
+      await keepHidden(tx, user.workspaceId, [prop.id, ...(partner ? [partner.id] : [])]);
       if (partner) {
         await tx.delete(databaseProps).where(eq(databaseProps.id, partner.id));
         await tableNotify(tx, partner.databasePageId);
@@ -910,6 +914,18 @@ export async function retryTableWork(databaseId: string) {
     const user = await getCurrentUser();
     const database = await requireDatabase(user, databaseId);
     await retryWork({ id: database.id, workspaceId: user.workspaceId });
+  });
+}
+
+/** TB-15 "Recalculate all": every formula and rollup of the table is worked out again. A big table does it in pieces. */
+export async function recalculateAll(databaseId: string) {
+  return run(async () => {
+    const user = await getCurrentUser();
+    const database = await requireDatabase(user, databaseId);
+    await changeColumns([database.id], user.workspaceId, async (tx) => {
+      const ids = (await loadProps(tx, database.id)).filter((p) => isComputed(p.type)).map((p) => p.id);
+      if (ids.length) await recomputeColumns(tx, database, ids);
+    });
   });
 }
 
@@ -1071,13 +1087,16 @@ export async function saveDbTemplate(databaseId: string, input: { name: string; 
         .where(and(eq(databaseViews.databasePageId, database.id), isNull(databaseViews.hostPageId), isNull(databaseViews.ownerId)))
         .orderBy(sql`${databaseViews.position} collate "C"`),
     ]);
+    // 7.6 AC-25: a table made from the template hides the same columns from the same people.
+    const not = await Promise.all(AUDIENCES.map(async (a) => [a, await hiddenForAudience(a, user.workspaceId, database.id)] as const));
+    const hiddenFrom = (id: string) => not.flatMap(([a, hidden]) => (hidden.has(id) ? [a] : []));
     const rows = v.includeRows
       ? await db.select({ id: pages.id, title: pages.title, props: pages.props }).from(pages).where(and(eq(pages.parentId, database.id), isNull(pages.deletedAt))).orderBy(sql`${pages.position} collate "C"`)
       : [];
     const note = typeof database.props?.note === "string" ? database.props.note : undefined;
     const definition: Definition = {
       icon: database.iconEmoji,
-      props: props.map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: (p.config ?? {}) as DefConfig, description: p.description ?? null })),
+      props: props.map((p) => ({ id: p.id, name: p.name, type: p.type, options: p.options, config: (p.config ?? {}) as DefConfig, description: p.description ?? null, ...(hiddenFrom(p.id).length ? { hiddenFrom: hiddenFrom(p.id) } : {}) })),
       ...(views.length ? { views: views.map((x) => ({ name: x.name, spec: readViewSpec(x.spec, props) })) } : {}),
       ...(database.accessRestricted ? { restricted: true } : {}),
       ...(note ? { note } : {}),

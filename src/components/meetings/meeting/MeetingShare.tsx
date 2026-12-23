@@ -17,6 +17,7 @@ import { IconCheck, IconCopy, IconUsers, IconWorkspace } from "@/components/ui/i
 import { getPickerData, getShareTargets, getSharing, previewAsClient, removeShare, shareMeeting, updateShare } from "@/server/meeting-actions";
 import { rankPeople } from "@/lib/people-search";
 import { act, type View } from "./shared";
+import { useCopy } from "@/lib/use-copy";
 
 type Sharing = Extract<Awaited<ReturnType<typeof getSharing>>, { ok: true }>["data"];
 type Row = Sharing["shares"][number];
@@ -41,6 +42,7 @@ export function MeetingShare({ view, fail }: { view: View; fail: (m: string) => 
 }
 
 function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) => void; onClose: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("meetings.share");
   const [data, setData] = useState<Sharing | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -80,7 +82,7 @@ function ShareDialog({ view, fail, onClose }: { view: View; fail: (m: string) =>
             size="sm"
             variant="secondary"
             icon={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-            onClick={() => void navigator.clipboard.writeText(`${window.location.origin}/meetings/${view.id}`).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
+            onClick={() => void copy(`${window.location.origin}/meetings/${view.id}`).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
           >
             {copied ? t("copied") : t("copyLink")}
           </Button>

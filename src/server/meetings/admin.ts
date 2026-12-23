@@ -2,6 +2,7 @@
  * 7.3 MT-13/MT-14/MT-21: audio access and retention, share scopes, Settings ▸ Meetings, voice profiles.
  * Audio is never deleted by time alone: the daily pass marks it due and reminds; a person confirms (spec Audio logic 3).
  */
+import { keepHiddenUnder } from "../hidden-props";
 import { filesOfDeleted } from "../file-rows";
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, sql, or } from "drizzle-orm";
 import { stat } from "node:fs/promises";
@@ -152,6 +153,7 @@ export async function purgeMeetings(retentionDays = Number(process.env.PBS_TRASH
     for (const r of await db.select({ id: recordings.id }).from(recordings).where(eq(recordings.meetingId, m.id))) await removeAudioFiles(r.id).catch(() => undefined);
     await db.transaction(async (tx) => {
       const dropFiles = await filesOfDeleted(tx, m.workspaceId, [m.id]);
+      await keepHiddenUnder(tx, m.workspaceId, m.id); // 7.6 AC-25
       await tx.delete(pages).where(eq(pages.id, m.id));
       await dropFiles();
     });

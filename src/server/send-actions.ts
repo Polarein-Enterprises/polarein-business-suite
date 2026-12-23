@@ -340,7 +340,7 @@ const emailForm = z.object({
   mode: z.enum(["off", "smtp", "log"]),
   smtp: z.object({
     host: z.string().trim().max(253),
-    port: z.coerce.number().int("Port must be a whole number.").min(1, "Port must be 1 to 65535.").max(65535, "Port must be 1 to 65535."),
+    port: z.coerce.number({ error: "Port must be 1 to 65535." }).int("Port must be a whole number.").min(1, "Port must be 1 to 65535.").max(65535, "Port must be 1 to 65535."),
     secure: z.boolean(),
     user: z.string().trim().max(254),
     fromName: z.string().trim().max(100),

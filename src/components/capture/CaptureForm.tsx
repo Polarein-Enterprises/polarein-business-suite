@@ -87,7 +87,7 @@ export function CaptureForm({ groups }: { groups: Group[] }) {
     if (recorder) return recorder.stop();
     if (!dest) return setStatus({ kind: "error", msg: t("chooseFirst") });
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined")
-      return setStatus({ kind: "error", msg: t("noRecord") });
+      return setStatus({ kind: "error", msg: t(window.isSecureContext ? "noRecord" : "insecure") });
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });

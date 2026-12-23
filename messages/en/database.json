@@ -32,7 +32,8 @@
     "cantOpen": "{count, plural, one {{names} can't open this table. Share this row with them?} other {{names} can't open this table. Share this row with them?}}",
     "notNow": "Not now",
     "shareRow": "Share this row",
-    "rowShared": "Row shared"
+    "rowShared": "Row shared",
+    "badDuration": "Can't read that time. Type 1:30, 1h 30m, 90m or 1.5h."
   },
   "optionLibrary": {
     "createdBy": "Created by {name}{when}",
@@ -408,6 +409,8 @@
   },
   "propLabel": {
     "changedMeanwhile": "Things changed while you were looking. Review again.",
+    "confirmWord": "delete",
+    "typeToConfirm": "Type {word} to confirm",
     "changeIcon": "Change icon",
     "propertyIcon": "Property icon",
     "propertyName": "Property name",
@@ -905,7 +908,8 @@
     "firstVisible": "First visible column",
     "pin": "Pin the title column first and freeze it",
     "close": "Close",
-    "save": "Save title settings"
+    "save": "Save title settings",
+    "typedOff": "Off while the title is typed: these shape a title made from a template or another column."
   },
   "formulaEditor": {
     "fieldHelp": "{type} field",
@@ -1027,6 +1031,7 @@
     "lock": "Lock database",
     "subItems": "Enable sub-items",
     "dependencies": "Enable dependencies",
+    "recalculate": "Recalculate all",
     "trash": "Move to Trash",
     "addIcon": "Add icon",
     "changeIcon": "Change icon",

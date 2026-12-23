@@ -42,3 +42,17 @@ test("online capture asks for the microphone only (no picker); a denied micropho
   stub({ getUserMedia: () => Promise.reject(Object.assign(new Error("x"), { name: "NotAllowedError" })) });
   await assert.rejects(acquireCapture("online"), { message: BLOCKED_MIC });
 });
+
+test("over plain http the microphone message says to use https, not another browser", async () => {
+  const was = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  try {
+    Object.assign(globalThis, { isSecureContext: false });
+    await assert.rejects(acquireCapture("online"), /https/);
+    Object.assign(globalThis, { isSecureContext: true });
+    await assert.rejects(acquireCapture("online"), /This browser can't record/);
+  } finally {
+    Object.defineProperty(globalThis, "navigator", was);
+    delete (globalThis as { isSecureContext?: boolean }).isSecureContext;
+  }
+});

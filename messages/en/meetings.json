@@ -592,7 +592,7 @@
     "quoted": "“{text}”",
     "beforeMeeting": "Before the meeting",
     "openTask": "Open task",
-        "taskCreated": "Task created",
+    "taskCreated": "Task created",
     "removed": "Task removed",
     "restore": "Restore",
     "dismiss": "Dismiss",
@@ -782,7 +782,8 @@
     "micTimeout": "The microphone didn't respond. Allow it in the browser prompt (or the lock icon in the address bar) and try again, or take notes without recording.",
     "callCancelled": "Call audio was not added.",
     "callNoAudio": "No sound in that share. Pick the call's Chrome tab and tick Also share tab audio.",
-    "unsupported": "This browser can't record audio. Try Chrome, Edge or Safari."
+    "unsupported": "This browser can't record audio. Try Chrome, Edge or Safari.",
+    "insecure": "The microphone only works over a secure address. Open PBS with https, or with localhost on the computer it runs on."
   },
   "planned": {
     "reschedule": "Reschedule",

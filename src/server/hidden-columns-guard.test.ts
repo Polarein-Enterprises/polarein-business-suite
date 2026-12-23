@@ -26,6 +26,7 @@ why("src/server/connectors/tally.ts", "receiveTally", "the Tally agent's signed 
 why("src/server/connectors/inbound.ts", "clientByPhone", "finds the client row for an incoming call or message, in the column an admin chose");
 why("src/server/file-places.ts", "SEARCHED ALLOWED", "names of the columns searched for file links; no values are answered");
 why("src/server/file-repair.ts", "repairCopiedFiles", "maintenance; answers with counts");
+why("src/server/hidden-props.ts", "keepHidden keepHiddenUnder", "writes who sees a column before one is removed; answers nothing");
 why("src/server/orphans.ts", "sweepOrphans", "a sweep; answers with ids of what it removed");
 why("src/server/meetings/summary.ts", "writeNotesPage backfillNotesPages", "the meeting page's own properties, not table columns");
 why("src/server/workflows/engine.ts", "scheduleTick", "the collab process's timer");
@@ -61,7 +62,7 @@ why("src/server/workflows/approvals.ts", "readApproval decide approvalsFor", "th
 why("server/recurrence.ts", "recurrenceTick", "the collab process's timer");
 
 // Only page properties that are not table columns, titles, or counts.
-why("src/server/pages.ts", "getSidebar getTeamspaceOverview getPersonProfile", "page titles and the page's own flags (inline table), not table columns");
+why("src/server/pages.ts", "sidebarBranches getSidebar sharedWithMe allSidebarPages getTeamspaceOverview getPersonProfile", "page titles and the page's own flags (inline table), not table columns");
 why("src/server/search.ts", "searchPages", "titles only");
 why("src/server/object-links.ts", "searchObjects", "titles only");
 why("src/server/page-filters.ts", "notInlineTable", "a condition on the page's own flag");
@@ -80,6 +81,8 @@ why("src/server/webhook-actions.ts", "createIncomingWebhook updateIncomingWebhoo
 // What goes back to the person holds no column or value they may not see.
 why("src/server/actions.ts", "updatePageMeta", "only asks whether the row's title is computed; no column or value goes back");
 why("src/server/database-actions.ts", "createDatabase", "a new table: no column of it is hidden yet");
+why("src/server/database-actions.ts", "recalculateAll", "works the formulas out again and returns nothing");
+why("src/server/hidden-props.ts", "titleTells", "column settings only, to keep row titles free of hidden columns; answers ids to the server");
 why("src/server/dashboard-actions.ts", "addDashboardWidget updateDashboardWidget removeDashboardWidget", "stores the dashboard's own widgets and answers nothing; their data is read through the views, which hide");
 why("src/server/linked-view-actions.ts", "createLinkedView", "takes no spec from the sender and answers with ids; rows are read through runView");
 why("src/server/linked-view-actions.ts", "addBlockView", "stores a default view and answers its id; rows are read through runView");

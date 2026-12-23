@@ -8,7 +8,8 @@
 import { DropdownMenu as DM } from "radix-ui";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, useTransition, type ReactNode, useContext } from "react";
-import { movePage, trashPage } from "@/server/actions";
+import { movePage, restorePage, trashPage } from "@/server/actions";
+import { say } from "@/lib/say";
 import { listPageTemplates, savePageTemplate } from "@/server/page-tools";
 import { BASE_FONTS, MORE_FONTS, fontLabel } from "@/lib/page-fonts";
 import { UNDO_EVENT } from "@/components/editor/CommentsButton";
@@ -55,6 +56,7 @@ import { PageAnalytics, openPageAnalytics } from "./Analytics"; // 5B
 import { IconActivity, IconChevronDown, IconTable } from "@/components/ui/icons"; // 5B
 import { SwitchTrack } from "@/components/ui/Switch";
 import { useTrashConfirm } from "@/components/database/views/RowDialogs";
+import { useCopy } from "@/lib/use-copy";
 
 export type SetOption = <K extends PageOptionKey>(key: K, value: ResolvedPageOptions[K] | null) => void;
 type Notify = (text: string, undo?: () => void) => void;
@@ -140,19 +142,28 @@ const undoInEditor = () => window.dispatchEvent(new Event(UNDO_EVENT));
 
 /** Copy link, Move to Trash: shared with the sidebar row menu if it wants them. */
 export function usePageActions(pageId: string, homeHref: string, notify: Notify) {
+  const copy = useCopy();
   const t = useTranslations("page.menu");
   const router = useRouter();
   const [, start] = useTransition();
   return {
     copyLink: async () => {
-      await navigator.clipboard.writeText(new URL(`/p/${pageId}`, location.origin).href);
-      notify(t("linkCopied"));
+      if (await copy(new URL(`/p/${pageId}`, location.origin).href)) notify(t("linkCopied"));
     },
     trash: (withSubItems = false) =>
       start(async () => {
         const r = await trashPage(pageId, withSubItems);
         if (!r.ok) return notify(r.error);
         router.push(homeHref);
+        // The page menu goes away with the page, so the Undo is said by the shell.
+        say(t("movedToTrash"), () =>
+          start(async () => {
+            const u = await restorePage(pageId);
+            if (!u.ok) return say(u.error);
+            say(t("restored"));
+            router.push(`/p/${pageId}`);
+          }),
+        );
       }),
   };
 }

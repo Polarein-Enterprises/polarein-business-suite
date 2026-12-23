@@ -25,7 +25,7 @@ import { useLiveTitle } from "@/lib/live-page";
 import { wroteLocally } from "@/lib/local-writes";
 import type { TableViewData } from "@/server/table-view-data";
 import { updatePageOptions } from "@/server/page-tools";
-import { saveDbTemplate } from "@/server/database-actions";
+import { recalculateAll, saveDbTemplate } from "@/server/database-actions";
 import { enableDependencies, enableSubItems } from "@/server/relation-actions";
 import { addRowFrom } from "@/server/template-actions";
 import { filterDefaults } from "@/lib/row-templates";
@@ -43,7 +43,7 @@ import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { RepeatMenu } from "./RepeatMenu";
 import { AddSourceDialog } from "@/components/calendar/AddSourceDialog";
 import { TableHistoryPanel } from "@/components/page-tools/TableHistoryPanel";
-import { IconBell, IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconSearch, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
+import { IconBell, IconCalendar, IconClock, IconClose, IconLock, IconMore, IconPlus, IconRefresh, IconSearch, IconTable, IconTrash, IconUpload } from "@/components/ui/icons";
 import { FavStar } from "@/components/page/FavStar";
 import { useMotionTokens } from "@/lib/motion";
 import type { Prop } from "@/lib/props/types";
@@ -475,6 +475,7 @@ function DatabaseViewInner({
         }}
         onEnableSubItems={() => start(async () => void (await enableSubItems(page.id).then((r) => !r.ok && toast.show(r.error))))}
         onEnableDeps={() => start(async () => void (await enableDependencies(page.id).then((r) => !r.ok && toast.show(r.error))))}
+        onRecalculate={state.props.some((p) => p.type === "formula" || p.type === "rollup") ? () => start(async () => void (await recalculateAll(page.id).then((r) => (r.ok ? router.refresh() : toast.show(r.error))))) : undefined}
         hoverActions={
           descVisible && descEmpty ? (
             <Button variant="ghost" size="sm" className="text-ink-3! hover:text-ink!" onClick={() => document.querySelector<HTMLElement>(".pbs-desc .bn-editor")?.focus()}>
@@ -888,6 +889,7 @@ function Header({
   onToggleLock,
   onEnableSubItems,
   onEnableDeps,
+  onRecalculate,
   actions,
   hoverActions,
   onAlerts,
@@ -907,6 +909,7 @@ function Header({
   onToggleLock?: () => void;
   onEnableSubItems?: () => void;
   onEnableDeps?: () => void;
+  onRecalculate?: () => void;
   actions?: ReactNode;
   /** More buttons for the hover row above the title (Add description). */
   hoverActions?: ReactNode;
@@ -1025,6 +1028,11 @@ function Header({
                 {!readOnly ? (
                   <DM.Item className={itemClass} onSelect={() => setHistory(true)}>
                     <IconClock size={15} /> {tr("history")}
+                  </DM.Item>
+                ) : null}
+                {!readOnly && onRecalculate ? (
+                  <DM.Item className={itemClass} onSelect={onRecalculate}>
+                    <IconRefresh size={15} /> {tr("recalculate")}
                   </DM.Item>
                 ) : null}
                 {!readOnly ? (

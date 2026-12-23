@@ -200,3 +200,18 @@ T("a formula that is the title column keeps its results too", async (s) => {
   ok(await s.A.changePropType(f, "number", true));
   assert.deepEqual((await s.rowsOf(t)).map((r) => (r.props as Record<string, unknown>)[f]), [2, 4]);
 });
+
+T("Recalculate all works every formula out again, for those who can edit the table (TB-15)", async (s) => {
+  const { t, f } = await withFormula(s, 3);
+  const spoil = () => s.db.execute(sql`update pages set computed = jsonb_build_object(${f}::text, 0) where parent_id = ${t}`);
+  const results = async () => (await s.rowsOf(t)).map((r) => (r.computed as Record<string, unknown>)[f]);
+  await spoil();
+  ok(await s.A.recalculateAll(t));
+  assert.deepEqual(await results(), [2, 4, 6]);
+  await spoil();
+  const owner = me;
+  [me] = await s.db.insert(users).values({ workspaceId: s.ws.id, email: `zz-out-${Date.now()}@example.com`, name: "ZZ Out", role: "guest" }).returning();
+  assert.equal((await s.A.recalculateAll(t))!.ok, false);
+  me = owner;
+  assert.deepEqual(await results(), [0, 0, 0]);
+});

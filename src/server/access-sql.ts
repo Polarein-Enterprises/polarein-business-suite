@@ -21,8 +21,8 @@ export async function openPagesOf(sql: Sql, userId: string, ids: string[]): Prom
   if (!list.length) return new Set();
   // A meeting's page follows the meeting's own rule (ended and partial shares open nothing).
   const meetingIds = (await sql<{ id: string }[]>`select id from pages where id = any(${list}::uuid[]) and kind = 'meeting' and deleted_at is null`).map((r) => r.id);
-  const open: string[] = [];
-  for (const id of meetingIds) if (await (await import("./meetings/core")).meetingPageLevel(userId, id)) open.push(id);
+  const levels = meetingIds.length ? await (await import("./meetings/core")).meetingPageLevels(userId, meetingIds) : null;
+  const open = meetingIds.filter((id) => levels!.get(id));
   const rows = await sql<{ id: string }[]>`
     select p.id from pages p
     left join pages par on par.id = p.parent_id

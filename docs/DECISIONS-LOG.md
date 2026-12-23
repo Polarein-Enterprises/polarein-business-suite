@@ -199,6 +199,8 @@ A button went only where the other way to do the same thing is on screen at the 
 
 ## 7.9: phone and WhatsApp (23 Dec 2026)
 
+- **WhatsApp works in Meta's own message format:** Meta directly, or a provider that passes that format on. A provider with its own format (the PRD names Gupshup and Interakt) isn't supported.
+- **The old placeholder address for phone calls (`/api/meetings/phone`) is removed.** It only ever answered "not set up"; calls now come in through the Exotel and Knowlarity connectors.
 - **WhatsApp only receives.** The PRD asks for no sending, so there is none. Messages from clients who agreed to it appear under "WhatsApp" on the client's page.
 - **A phone call becomes a meeting** of the admin who connected the phone service, linked to the client when exactly one client has that number.
 - **Exotel and Knowlarity sign nothing,** so each organisation gets a long secret address, and with Exotel the facts of a call are read again from Exotel itself.
@@ -217,6 +219,8 @@ A button went only where the other way to do the same thing is on screen at the 
 ## Differences from the PRDs that stay (23 Dec 2026)
 
 - **Old `.xls` files can't be imported** (PRD 7.2 asks for them). The library in use reads only `.xlsx`, and reading the old format safely would need a new one. The app says "Save as .xlsx or CSV and try again."
+- **A table's menu has "Recalculate all"** when the table has a formula or rollup, as the PRD for tables asks. It was missing.
+- **Live table updates use one database channel** that carries the table's id, not one channel per workspace. Each open screen is still checked for access.
 - **Charts use Recharts and our own parts,** not ECharts as PRD 7.2 says. They do the same job.
 - **Deleted columns come back through the table's Page history,** not through a separate "Deleted fields" list. A short history setting for the workspace also shortens the time they can be brought back.
 - **No switch for languages and no language choice at sign-in** while English is the only language.
@@ -303,3 +307,11 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 ## Speed of large tables (23 Dec 2026)
 
 - **Search inside a table of 20,000 rows takes 0.5 to 1 second.** Making it faster would mean searching in the database, which could miss matches, for example dates or numbers written another way. Finding everything matters more here.
+
+## Hidden columns (23 Dec 2026)
+
+- **A column that reads a hidden column is hidden too:** formulas and rollups as before, and now also a progress bar, an SLA timer and a status history. Before, their values gave the hidden one away.
+- **A row's title can't be made from a hidden column, even through a formula,** because everyone reads titles. Hiding the column, or changing the title or formula, is refused.
+- **A hidden column stays hidden when it is copied, or when a hidden formula is turned into plain values.**
+- **Search entries are built again once** after the update, so old entries don't keep such values.
+

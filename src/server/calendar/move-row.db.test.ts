@@ -66,6 +66,13 @@ test("moveRowDate: access, shapes, length, conflicts, atomic two-field writes, h
     await mv.moveRowDate(f.editor, { sourceId: twoSrc, rowId: span.id }, { start: "2026-12-14T15:00:00+05:30", end: "2026-12-14T17:00:00+05:30", allDay: false, previous: prev("2026-12-14T15:00:00+05:30", null, false) });
     assert.equal(((await read(span.id)).props as Record<string, unknown>)[f.due.id], "2026-12-14");
 
+    // R39-4: an end column holding a range changes its last day on a resize, and moves whole on a drag.
+    const ranged = await f.row("Ranged end", { [f.start.id]: "2026-12-05", [f.due.id]: "2026-12-10/2026-12-12" });
+    await mv.moveRowDate(f.editor, { sourceId: twoSrc, rowId: ranged.id }, { start: "2026-12-05", end: "2026-12-14", allDay: true, previous: prev("2026-12-05", "2026-12-13", true) });
+    assert.equal(((await read(ranged.id)).props as Record<string, unknown>)[f.due.id], "2026-12-10/2026-12-13");
+    await mv.moveRowDate(f.editor, { sourceId: twoSrc, rowId: ranged.id }, { start: "2026-12-07", end: "2026-12-16", allDay: true, previous: prev("2026-12-05", "2026-12-14", true) });
+    assert.equal(((await read(ranged.id)).props as Record<string, unknown>)[f.due.id], "2026-12-12/2026-12-15");
+
     // Deleted row: NOT_FOUND ("This row was deleted").
     const gone = await f.row("Gone", { [f.due.id]: "2026-12-05" });
     await f.db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, gone.id));

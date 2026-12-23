@@ -20,6 +20,7 @@ import { completeSetup, getSetupChecks, saveSetupStep } from "@/server/setup-act
 import { backStep } from "./logic";
 import { Alert, CheckList, StepFrame, useAction } from "./parts";
 import { Actions } from "./SetupWizard";
+import { useCopy } from "@/lib/use-copy";
 
 export type AfterClaimData = { email: EmailSettings; teamspaces: { id: string; name: string }[] };
 type Admin = { name: string; email: string };
@@ -326,13 +327,13 @@ function PeopleStep({ teamspaces, onNext, onBack }: { teamspaces: AfterClaimData
 }
 
 function InviteLink({ link, email }: { link: string; email: string }) {
+  const copy = useCopy();
   const t = useTranslations("setup.people");
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex gap-2">
       <Input readOnly value={link} aria-label={t("link", { email })} onFocus={(e) => e.target.select()} />
-      {/* No clipboard on a plain-http address; the field above still selects the link. */}
-      <Button onClick={() => navigator.clipboard?.writeText(link).then(() => setCopied(true), () => {})} className="max-[767px]:h-11">
+      <Button onClick={() => copy(link).then((ok) => ok && setCopied(true))} className="max-[767px]:h-11">
         {copied ? t("copied") : t("copy")}
       </Button>
     </div>

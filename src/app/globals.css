@@ -2669,6 +2669,12 @@ html:is([data-theme="dark"], [data-theme="black"])[data-contrast="high"] {
 input:is([type="checkbox"], [type="radio"], [type="range"]) {
   accent-color: var(--accent-mark);
 }
+/* Phones: a box or dot in its label is tapped through the label, so the label is 44 px high. */
+@media (pointer: coarse) and (width < 768px) {
+  label:has(> input:is([type="checkbox"], [type="radio"])) {
+    min-height: 44px;
+  }
+}
 
 /* ui.density (§4.4). */
 html[data-density="compact"] {

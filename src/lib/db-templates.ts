@@ -18,7 +18,7 @@ export { CATEGORIES, type TemplateCategory };
 
 /** A formula in a template may be just its text; the rest is filled in when the table is made. */
 export type DefConfig = Omit<PropConfig, "formula"> & { formula?: Partial<NonNullable<PropConfig["formula"]>> & { text: string } };
-export type DefProp = { id: string; name: string; type: PropType; options?: PropOption[]; config?: DefConfig; description?: string | null };
+export type DefProp = { id: string; name: string; type: PropType; options?: PropOption[]; config?: DefConfig; description?: string | null; /** 7.6 AC-25: the new table's column is hidden from the same people. */ hiddenFrom?: ("guest" | "member")[] };
 /** `files`: ids of the uploaded files this row held when the template was saved; a new row gets its own rows for them. */
 export type DefRow = { title: string; props: Record<string, unknown>; files?: string[] };
 /** A saved view: a partial ViewSpec (missing fields take defaultSpec's values), property ids as in `props`. */

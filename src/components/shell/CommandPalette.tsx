@@ -36,6 +36,7 @@ import { IconButton } from "@/components/ui/Button";
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { IconCommand, IconDashboard, IconGear, IconInbox, IconLink, IconPage, IconPlay, IconPlus, IconShare, IconSliders, IconSun, IconTable, IconTemplate, IconTrash, IconArrowUpRight, IconCalendar, IconQuestion, IconSearch, IconStar, IconStarFilled } from "@/components/ui/icons";
+import { useCopy } from "@/lib/use-copy";
 
 /** `english` is what was always typed to find it; `label` is what is drawn. */
 type Command = { id: string; label: string; english?: string; icon: ReactNode; shortcut?: ShortcutId; run: () => void; keepOpen?: boolean };
@@ -46,6 +47,7 @@ const PAGE_RE = /^\/p\/([0-9a-f-]{36})(?:\/|$)/;
 const html = () => document.documentElement;
 
 export function CommandPalette() {
+  const copy = useCopy();
   const router = useRouter();
   const t = useTranslations("shell.palette");
   const loc = useUserLocale();
@@ -93,10 +95,7 @@ export function CommandPalette() {
     void setUi("ui.theme", list[(i + 1) % list.length][0]);
   };
   const copyLink = () =>
-    void navigator.clipboard.writeText(location.origin + location.pathname).then(
-      () => toast.show(t("linkCopied")),
-      () => toast.show(t("copyFailed")),
-    );
+    void copy(location.origin + location.pathname).then((ok) => toast.show(ok ? t("linkCopied") : t("copyFailed")));
   const parent = () => {
     const links = document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Breadcrumb"] a');
     const href = links[links.length - 1]?.getAttribute("href");

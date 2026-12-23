@@ -371,7 +371,11 @@ export async function relabelMic(meetingId: string) {
 /* meetings.transcribe_upload (MT-8, MT-22) ------------------------------------------------------------------- */
 
 /** What the meeting page says about a failed transcription. The engine's own words can hold server paths: they are logged only. */
-const why = (e: unknown) => (e instanceof SttError && e.code === "timeout" ? "The speech service took too long." : "The recording couldn't be transcribed.");
+const why = (e: unknown) => {
+  const code = (e as { code?: unknown }).code;
+  if (code === "not_enough_memory") return "This server doesn't have enough memory to transcribe.";
+  return code === "timeout" ? "The speech service took too long." : "The recording couldn't be transcribed.";
+};
 
 const SIX_HOURS = 6 * 3600_000;
 const UPLOAD_DELAYS = [60_000, 300_000, 900_000];

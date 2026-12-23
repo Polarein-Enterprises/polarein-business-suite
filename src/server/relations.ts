@@ -100,16 +100,18 @@ export async function withReadValues<R extends Row>(user: CurrentUser, databaseI
 /** Rows made by a form show "Form: <name>" in their Created by column (the origin is in page_origins). Skipped when the table has no such column. */
 async function attachFormOrigins<R extends Row>(rows: R[], props: Prop[]): Promise<R[]> {
   if (!rows.length || !props.some((p) => p.type === "created_by")) return rows;
+  // One array parameter, as in getApiAttribution: a narrow read asks about every row of the table.
+  const ids = sql`${`{${rows.map((r) => r.id).join(",")}}`}::uuid[]`;
   const found = await db
     .select({ id: pageOrigins.pageId, name: databaseForms.name })
     .from(pageOrigins)
     .innerJoin(databaseForms, eq(databaseForms.id, pageOrigins.sourceId))
-    .where(and(eq(pageOrigins.source, "form"), inArray(pageOrigins.pageId, rows.map((r) => r.id))));
+    .where(and(eq(pageOrigins.source, "form"), sql`${pageOrigins.pageId} = any(${ids})`));
   const via = new Map(found.map((f) => [f.id, `Form: ${f.name}`]));
   for (const [id, label] of await getApiAttribution(rows.map((r) => r.id))) via.set(id, label); // 7.7: rows an API token made
   // 7.9: rows a connector, webhook or workflow made.
   const { rowChangeLog } = schema;
-  for (const c of await db.select({ id: rowChangeLog.pageId, kind: rowChangeLog.kind, label: rowChangeLog.label }).from(rowChangeLog).where(and(eq(rowChangeLog.created, true), inArray(rowChangeLog.pageId, rows.map((r) => r.id)))))
+  for (const c of await db.select({ id: rowChangeLog.pageId, kind: rowChangeLog.kind, label: rowChangeLog.label }).from(rowChangeLog).where(and(eq(rowChangeLog.created, true), sql`${rowChangeLog.pageId} = any(${ids})`)))
     via.set(c.id, sourceLabel(c.kind, c.label));
   if (!via.size) return rows;
   return rows.map((r) => (via.has(r.id) ? { ...r, meta: { ...r.meta, createdVia: via.get(r.id)! } } : r));
@@ -395,7 +397,7 @@ export async function searchLinkableRows(
       )
     : undefined;
   const linked = exclude
-    ? sql`not exists (select 1 from ${rowLinks} l where l.prop_id = ${exclude.propId} and l.from_row_id = ${exclude.rowId} and l.to_row_id = ${pages.id})`
+    ? sql`${pages.id} <> ${exclude.rowId} and not exists (select 1 from ${rowLinks} l where l.prop_id = ${exclude.propId} and l.from_row_id = ${exclude.rowId} and l.to_row_id = ${pages.id})`
     : undefined;
   const raw = await db
     .select({ id: pages.id, title: pages.title, iconEmoji: pages.iconEmoji, parentId: pages.parentId, accessRestricted: pages.accessRestricted })

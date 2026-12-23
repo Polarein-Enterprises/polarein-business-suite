@@ -242,6 +242,8 @@
       "Mono": "Mono"
     },
     "noFont": "No font matches.",
+    "movedToTrash": "Moved to Trash",
+    "restored": "Restored",
     "linkCopied": "Link copied",
     "copyLink": "Copy link",
     "send": "Send…",

@@ -248,6 +248,34 @@ prepare_database() {
   migrate
 }
 
+# Collab holds the speech engine: one transcription needs about 3 GB there. 2.5 GB stays for database, web, proxy and Ubuntu.
+collab_memory() { # collab_memory <server MB>
+  local mb=$(($1 - 2560))
+  [ "$mb" -le 6144 ] || mb=6144
+  [ "$mb" -ge 1536 ] || mb=1536
+  printf '%sm' "$mb"
+}
+
+# Once; a value already in .env (the owner's own) is kept.
+set_collab_memory() {
+  [ -z "$(env_get PBS_COLLAB_MEMORY)" ] || return 0
+  local total
+  total=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+  echo "PBS_COLLAB_MEMORY=$(collab_memory "$total")" >> "$ENV_FILE"
+  [ "$total" -ge 5632 ] || say "Note: this server has $total MB of memory. Meeting transcription needs a server with 6 GB or more; recordings are kept but not transcribed."
+}
+
+# A daily database dump, and a restart of any part whose health check fails (Docker alone does not). Safe to repeat.
+install_timers() {
+  if [ ! -d /run/systemd/system ]; then say "No systemd here: no daily backup and no automatic restart were set up."; return 0; fi
+  local d=/etc/systemd/system
+  printf '[Unit]\nDescription=PBS daily database dump\n[Service]\nType=oneshot\nEnvironment="PBS_BACKUP_DIR=%s"\nExecStart="%s/deploy/polarein" backup --daily\n' "$BACKUPS" "$ROOT" > "$d/pbs-backup.service"
+  printf '[Unit]\nDescription=PBS daily database dump\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$d/pbs-backup.timer"
+  printf '[Unit]\nDescription=PBS restart unhealthy parts\n[Service]\nType=oneshot\nExecStart=/bin/sh -c "docker ps -q -f health=unhealthy -f label=com.docker.compose.project=pbs-dedicated | xargs -r docker restart"\n' > "$d/pbs-health.service"
+  printf '[Unit]\nDescription=PBS restart unhealthy parts\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=1min\n[Install]\nWantedBy=timers.target\n' > "$d/pbs-health.timer"
+  { systemctl daemon-reload && systemctl enable --now pbs-backup.timer pbs-health.timer; } || say "The timers could not be started. Run: sudo deploy/polarein timers"
+}
+
 require_root() { [ "$(id -u)" = 0 ] || die "Run this with sudo."; }
 
 backups_dir() { mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS" && chown root:root "$BACKUPS"; }
@@ -269,6 +297,7 @@ cmd_install() {
   require_docker
   if [ -f "$ENV_FILE" ]; then say "Keeping the existing .env."; else write_env; fi
   env_check
+  set_collab_memory
   db_up
   [ "$(workspace_count)" = 0 ] || die "Already installed. Use: sudo deploy/polarein update"
 
@@ -282,6 +311,8 @@ cmd_install() {
   push_keys
   dc up -d --no-build
   healthy || die "PBS did not become healthy. See: sudo deploy/polarein logs. Then run install.sh again."
+  dump_database daily || say "The first database dump failed. Check the free disk space."
+  install_timers
 
   local url
   url=$(env_get APP_URL)
@@ -299,13 +330,16 @@ cmd_install() {
 }
 
 # Writes a dump, reads all of it back, and only then gives it its name. Sets DUMP.
-dump_database() {
+# The app cannot see the backup folder, so the time of a good dump is noted in the database for About and health.
+dump_database() { # dump_database [daily]
   backups_dir || return 1
-  DUMP="$BACKUPS/pbs-$(date -u +%Y%m%d-%H%M%S).dump"
+  DUMP="$BACKUPS/pbs-${1:+$1-}$(date -u +%Y%m%d-%H%M%S).dump"
   if (umask 077 && dc exec -T db pg_dump -U pbs -d pbs -Fc </dev/null > "$DUMP.partial") &&
     [ -s "$DUMP.partial" ] &&
     dc exec -T db pg_restore -f /dev/null < "$DUMP.partial"; then
-    mv "$DUMP.partial" "$DUMP"
+    mv "$DUMP.partial" "$DUMP" || return 1
+    query "insert into service_heartbeats (name, at) values ('backup', now()) on conflict (name) do update set at = excluded.at" >/dev/null ||
+      say "Note: the time of this backup could not be noted for About and health."
   else
     rm -f "$DUMP.partial" # never left where it could be taken for a backup
     return 1
@@ -316,8 +350,15 @@ cmd_backup() {
   require_root
   env_check
   db_up
-  dump_database || die "The backup failed; no usable dump was written. Check the free disk space."
+  local daily=""
+  [ "${1:-}" != "--daily" ] || daily=daily
+  dump_database $daily || die "The backup failed; no usable dump was written. Check the free disk space."
   say "Database: $DUMP"
+  local keep="${BACKUP_KEEP:-$(env_get BACKUP_KEEP)}" old
+  keep="${keep:-7}"
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || die "BACKUP_KEEP must be a number, 1 or more."
+  # The timer's dumps are counted apart, so they never push out a full backup with files.
+  if [ -n "$daily" ]; then prune "$keep" "$BACKUPS"/pbs-daily-*.dump; return 0; fi
   local files="${DUMP%.dump}.files.tar.gz"
   # tar answers 1 when a file changed while it was read (PBS keeps running): the archive is whole. 2 and more is a failure.
   local rc=0
@@ -327,11 +368,14 @@ cmd_backup() {
   [ "$rc" = 0 ] || say "Note: some files changed while they were being copied. The archive holds them as they were at that moment."
   say "Files:    $files"
   say "Keep a private copy of .env with them, away from this server."
-  local keep="${BACKUP_KEEP:-$(env_get BACKUP_KEEP)}" old
-  keep="${keep:-7}"
-  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || die "BACKUP_KEEP must be a number, 1 or more."
-  # The names hold the time, so the list is oldest first.
-  local dumps=("$BACKUPS"/pbs-*.dump)
+  prune "$keep" "$BACKUPS"/pbs-[0-9]*.dump
+}
+
+# The names hold the time, so the list is oldest first.
+prune() { # prune keep dump...
+  local keep=$1 old
+  shift
+  local dumps=("$@")
   for old in "${dumps[@]:0:$((${#dumps[@]} > keep ? ${#dumps[@]} - keep : 0))}"; do
     rm -f "$old" "${old%.dump}.files.tar.gz"
     say "Removed an old backup (BACKUP_KEEP=$keep): $old"
@@ -412,6 +456,7 @@ cmd_update() {
     *) die "Usage: sudo deploy/polarein update [--no-pull]" ;;
   esac
   env_check
+  set_collab_memory
   db_up
   [ "$(workspace_count)" != 0 ] || die "PBS is not set up yet. Run: sudo deploy/install.sh"
 
@@ -449,6 +494,7 @@ Nothing was restored or deleted."
 
   if dc up -d --no-build --force-recreate web collab caddy </dev/null && healthy; then
     say "Updated and healthy. $database"
+    install_timers
     say "Backup from before the update: $DUMP"
     if speech_present; then add_hinglish_model; else add_speech_models; fi
     return 0
@@ -510,6 +556,7 @@ usage() {
   say "  speech-models           download the missing speech models (meeting transcription)"
   say "  setup-token             a new setup link while setup is not finished"
   say "  emergency-admin <email> a one-time sign-in link for an owner or admin"
+  say "  timers                  set up the daily database dump and the restart of unhealthy parts"
   say "  backup                  database dump and files into $BACKUPS"
   say "  restore <file.dump>     put a backup into an empty install"
   say "  import <export.tar.gz>  load a full export into an empty install"
@@ -531,7 +578,8 @@ main() {
     speech-models) require_root; require_docker; env_check; fetch_speech_models || die "The speech models are not complete. Run the command again to continue."; add_hinglish_model ;;
     setup-token) require_root; env_check; db_up; app_run pnpm exec tsx scripts/setup-token.ts "$@" ;;
     emergency-admin) require_root; env_check; db_up; app_run pnpm exec tsx scripts/emergency-admin.ts "$@" ;;
-    backup) cmd_backup ;;
+    backup) cmd_backup "$@" ;;
+    timers) require_root; env_check; db_up; install_timers; cmd_backup --daily ;;
     restore) cmd_restore "$@" ;;
     import) cmd_import "$@" ;;
     help | --help | -h) usage ;;

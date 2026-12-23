@@ -140,6 +140,32 @@ export function resizeDate(currentValue: unknown, edge: "start" | "end", day: st
   return from === to ? `${from}${startTime}` : `${from}${startTime}/${to}${endTime}`;
 }
 
+type DateColumn = { id: string; type: string };
+/** The separate end column of a bar, if it has one. */
+const ownEnd = <P extends DateColumn>(start: DateColumn, end: P | undefined): P | undefined => (end && end.id !== start.id ? end : undefined);
+
+/** TB-16: whether a bar has a handle on this edge. An end read from a Created or Edited time column can't be written. */
+export function canResizeBar(side: "start" | "end", start: DateColumn, end: DateColumn | undefined): boolean {
+  return start.type === "date" && (side === "start" || !ownEnd(start, end) || end!.type === "date");
+}
+
+/**
+ * TB-16: what an edge of a timeline bar dragged `days` days writes: one column and its value. `span` is the bar, `values`
+ * the row's cells. The right edge writes the end column when the bar has one, else the start column, which holds the range.
+ */
+export function resizeBar(values: Record<string, unknown>, start: DateColumn, end: DateColumn | undefined, span: { start: string; end: string }, side: "start" | "end", days: number): { propId: string; value: string } | null {
+  if (!canResizeBar(side, start, end)) return null;
+  const own = ownEnd(start, end);
+  let day = addDays(side === "start" ? span.start : span.end, days);
+  // With a separate end column, neither edge passes the other one.
+  if (own) day = side === "start" ? (day > span.end ? span.end : day) : day < span.start ? span.start : day;
+  const column = side === "end" && own ? own : start;
+  const current = values[column.id];
+  // A range in that column changes at the dragged edge; with two columns a single date is just moved.
+  const value = own && !parseDate(current)?.end ? rescheduleDate(current, day) : resizeDate(current, side, day);
+  return { propId: column.id, value };
+}
+
 /**
  * A calendar drop (M2): a card grabbed on `grabbedDay` (any day of its range) and dropped on `dropDay` moves the
  * whole value by dropDay - grabbedDay, keeping times and span. No grabbed day: its start lands on `dropDay`.
@@ -202,3 +228,15 @@ export function timelineSpan(row: Pick<Row, "props" | "computed" | "meta">, star
   const e = end ? rowDateSpan(row, end, tz) : null;
   return { start: s.start, end: e && e.end >= s.start ? e.end : s.end };
 }
+
+/** The timeline's dependency column: the chosen relation, else the "blocked by" one, as TimelineView draws its lines. */
+export function timelineDep<P extends Pick<Prop, "id" | "type" | "name" | "config">>(tl: { depPropId?: string } | undefined, props: P[]): P | undefined {
+  const rel = props.filter((p) => p.type === "relation");
+  return rel.find((p) => p.id === tl?.depPropId) ?? rel.find((p) => p.config?.relation?.blockedBy) ?? rel.find((p) => /block/i.test(p.name));
+}
+
+/** Rows a timeline asks for at a time, and undated rows a table's calendar does (both "Load more" from there). */
+export const TIMELINE_PAGE = 100;
+export const UNDATED_PAGE = 50;
+/** The `shown` key that pages a calendar's undated rows. */
+export const UNDATED = "undated";

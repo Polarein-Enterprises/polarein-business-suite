@@ -10,7 +10,7 @@ import { askRequest, askTerms, NOT_FOUND_ANSWER, parseAnswer, termScore, type Pa
 import { clock } from "../../lib/meetings/transcript";
 import { db } from "../db";
 import { aiConfigured, callTool, ClaudeError } from "./ai";
-import { MeetingError, meetingAccess, pageLevel, visibilityOf, visibleSql, workspaceMeta, type User } from "./core";
+import { MeetingError, meetingAccessMany, pageLevel, visibilityOf, visibleSql, workspaceMeta, type User } from "./core";
 
 export const askSchema = z.object({ question: z.string().trim().min(3, "Ask a question of at least a few words.").max(300), from: z.iso.date().optional(), to: z.iso.date().optional(), meetingId: z.uuid().optional() });
 
@@ -55,11 +55,12 @@ export async function askMeetings(user: User, raw: unknown, fetchImpl?: typeof f
   // Per meeting: the person's transcript scope, and no restricted linked page (salary tables never go to a prompt).
   const ok = new Map<string, { transcript: boolean; blocked: boolean }>();
   const passages: Passage[] = [];
+  const access = await meetingAccessMany(user, cands.map((c) => c.meetingId));
   for (const c of cands) {
     if (passages.length >= MAX_PASSAGES) break;
     let g = ok.get(c.meetingId);
     if (!g) {
-      const a = await meetingAccess(user, c.meetingId);
+      const a = access.get(c.meetingId);
       const linked = a?.meeting.linkedPageId ? await pageLevel(user, a.meeting.linkedPageId) : null;
       g = { transcript: Boolean(a?.scope.transcript), blocked: !a || Boolean(linked?.restricted) };
       ok.set(c.meetingId, g);

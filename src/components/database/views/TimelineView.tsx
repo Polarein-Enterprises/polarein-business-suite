@@ -12,8 +12,8 @@ import { setCell } from "@/server/database-actions";
 import { setCells } from "@/server/template-actions";
 import type { TableRow } from "@/server/views";
 import type { Prop } from "@/lib/props/types";
-import { addDays } from "@/lib/views/apply";
-import { rescheduleDate, daysBetween, resizeDate, shiftDateValue, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
+import { addDays, ALL } from "@/lib/views/apply";
+import { canResizeBar, daysBetween, resizeBar, shiftDateValue, timelineDep, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
 import type { ViewSpec } from "@/lib/views/spec";
 import { Button, IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
@@ -60,10 +60,7 @@ export function TimelineView(v: ViewProps) {
       endPropId: picked.end?.id,
       zoom: spec.timeline?.zoom ?? "month",
       showTable: spec.timeline?.showTable ?? true,
-      depPropId:
-        spec.timeline?.depPropId && relationProps.some((p) => p.id === spec.timeline!.depPropId)
-          ? spec.timeline.depPropId
-          : (relationProps.find((p) => p.config?.relation?.blockedBy) ?? relationProps.find((p) => /block/i.test(p.name)))?.id,
+      depPropId: timelineDep(spec.timeline, relationProps)?.id,
     }),
     [spec.timeline, relationProps, picked],
   );
@@ -152,19 +149,9 @@ export function TimelineView(v: ViewProps) {
   const resize = (row: TableRow, side: "start" | "end", days: number) => {
     const span = spans.get(row.id);
     if (!writable || !startProp || !span || !days) return;
-    const own = side === "end" && endProp && endProp.type === "date" && endProp.id !== startProp.id ? endProp : null;
-    let prop = startProp.id;
-    let value: string;
-    if (own) {
-      const day = addDays(span.end, days);
-      prop = own.id;
-      value = rescheduleDate(row.props[own.id], day < span.start ? span.start : day);
-    } else {
-      const last = endProp && endProp.id !== startProp.id ? span.end : undefined;
-      // With a separate end column, the left edge stops at that column's day.
-      const day = addDays(side === "start" ? span.start : span.end, days);
-      value = resizeDate(row.props[startProp.id], side, last && day > last ? last : day);
-    }
+    const next = resizeBar(row.props, startProp, endProp, span, side, days);
+    if (!next) return;
+    const { propId: prop, value } = next;
     void act(mapRow(row.id, (r) => ({ ...r, props: { ...r.props, [prop]: value } })), () => setCell(row.id, prop, value, true));
   };
   const beginResize = (e: React.PointerEvent, row: TableRow, side: "start" | "end") => {
@@ -187,20 +174,45 @@ export function TimelineView(v: ViewProps) {
     window.addEventListener("pointerup", up, { once: true });
   };
 
+  // A long timeline arrives a page at a time: the next one is asked for as its end comes near the screen.
+  const sent = state.data.timeline;
+  const more = Boolean(sent && sent.total > rows.length);
+  const end = useRef<HTMLDivElement>(null);
+  const { loadMore } = v;
+  useEffect(() => {
+    if (!more || !end.current) return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        seen.disconnect();
+        loadMore(ALL, rows.length);
+      },
+      { rootMargin: "0px 0px 1500px 0px" },
+    );
+    seen.observe(end.current);
+    return () => seen.disconnect();
+  }, [more, rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Dependency arrows (from 3C relation ids stored in row.props[depPropId] or row.relations if attached).
   const rowIndex = useMemo(() => new Map(rows.map((r, i) => [r.id, i])), [rows]);
   const arrows = useMemo(() => {
     if (!tl.depPropId) return [];
     const out: { fromX: number; fromY: number; toX: number; toY: number }[] = [];
-    for (const r of rows) {
-      const raw = r.props[tl.depPropId];
-      const deps = Array.isArray(raw) ? raw.map((x) => (typeof x === "string" ? x : (x as { id?: string })?.id)).filter((x): x is string => Boolean(x)) : [];
-      const toSpan = spans.get(r.id);
-      const toIdx = rowIndex.get(r.id);
+    // Lines that reach a row not sent yet end at its place further down.
+    const ghosts = new Map((sent?.ghosts ?? []).filter((g) => !rowIndex.has(g.id)).map((g) => [g.id, g]));
+    const spanOf = (id: string) => spans.get(id) ?? ghosts.get(id);
+    const indexOf = (id: string) => rowIndex.get(id) ?? ghosts.get(id)?.index;
+    const linked = (r: TableRow) => {
+      const raw = r.props[tl.depPropId!];
+      return Array.isArray(raw) ? raw.map((x) => (typeof x === "string" ? x : (x as { id?: string })?.id)).filter((x): x is string => Boolean(x)) : [];
+    };
+    for (const { id, deps } of [...rows.map((r) => ({ id: r.id, deps: linked(r) })), ...ghosts.values()]) {
+      const toSpan = spanOf(id);
+      const toIdx = indexOf(id);
       if (!toSpan || toIdx === undefined) continue;
       for (const depId of deps) {
-        const fromSpan = spans.get(depId);
-        const fromIdx = rowIndex.get(depId);
+        const fromSpan = spanOf(depId);
+        const fromIdx = indexOf(depId);
         if (!fromSpan || fromIdx === undefined) continue;
         const fromX = (daysBetween(axisStart, fromSpan.end) + 1) * pxDay;
         const fromY = HEADER_H + fromIdx * ROW_H + ROW_H / 2;
@@ -210,7 +222,7 @@ export function TimelineView(v: ViewProps) {
       }
     }
     return out;
-  }, [tl.depPropId, rows, spans, rowIndex, axisStart, pxDay]);
+  }, [tl.depPropId, rows, spans, rowIndex, sent, axisStart, pxDay]);
 
   const setTl = (patch: Partial<TlSpec>) => setSpec({ timeline: { ...tl, ...patch } });
 
@@ -322,7 +334,7 @@ export function TimelineView(v: ViewProps) {
                       >
                         {inside ? <RowLink row={r} link={link(r)} className="truncate text-xs font-medium" /> : null}
                         {writable
-                          ? (["start", "end"] as const).map((side) => (
+                          ? (["start", "end"] as const).filter((side) => canResizeBar(side, startProp!, endProp)).map((side) => (
                               <span
                                 key={side}
                                 role="slider"
@@ -360,6 +372,13 @@ export function TimelineView(v: ViewProps) {
           </div>
         </div>
       )}
+      {startProp && more ? (
+        <div ref={end} className="py-2">
+          <Button size="sm" variant="ghost" onClick={() => loadMore(ALL, rows.length)} className="max-sm:h-11">
+            {t("loadMore")} <span className="num text-ink-3">{t("moreCount", { count: sent!.total - rows.length })}</span>
+          </Button>
+        </div>
+      ) : null}
       {peek}
     </div>
   );

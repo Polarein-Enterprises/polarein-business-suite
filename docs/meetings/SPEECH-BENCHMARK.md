@@ -95,3 +95,10 @@ Real meeting audio (far-field laptop mic, overlap, several speakers) is untested
 
 ## Rerun
 `scripts/get_data.sh`, `venv/bin/python -I scripts/prep.py`, `scripts/get_models.sh`, then `venv/bin/python -I scripts/run.py MODEL CONFIG SET [split[:langs]]`, `scripts/case.py`, `scripts/score.py test`, `scripts/terms.py`. Raw outputs: `out/<model>/<config>.json` (`base` = VAD on, `novad` = VAD off), `out/case90/`. `queue2.sh` runs lines of `out/queue.txt` one at a time.
+
+## 11. Speech stepped over, and hint words read back (23 Dec)
+**Stepped over.** One 23 s Hinglish clip, Apex, temperature 0: 5 runs of 5 wrote nothing for the first 11 s of dictation, only "type karen". No threshold dropped it: that decode never produced the lines. With the temperature fallback the words came back in most runs, not all. Without VAD the whole clip became "type karen". Decoding the voiced part alone got them. So `server.py` decodes again, alone and without the hint, any voiced part with 4 s or more without a word, and takes it only if it has at least 3 words more and the engine is not unsure of it.
+22 Hinglish test clips with Apex: the second decode ran on none, so the figures in section 1 are unchanged (16.5 loose). It ran on the failing clip, which got its line back (+22 s on a loaded machine). Not measured with turbo or on long recordings.
+
+**Hint words.** Apex wrote "ZZ, Z," (ZZ from the meeting title) at the end of speech. A line of nothing but hint words, or pieces of them, is now decoded again without the hint: it stays if something like it is heard, other words heard there replace it, and otherwise it is dropped. A hint word inside a longer sentence is not checked. Test: `server/stt/stepped-over.test.ts`.
+

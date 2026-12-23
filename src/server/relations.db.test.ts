@@ -191,6 +191,11 @@ test("relations (TB-5): shrink to one, trash and restore, hidden titles, create 
     const [selfRel] = await db.select().from(databaseProps).where(eq(databaseProps.id, selfId));
     assert.equal((await db.select().from(databaseProps).where(eq(databaseProps.id, (selfRel.config as C).relation!.pairedPropId!)))[0].databasePageId, tasks.id);
     assert.equal((await R.setRelationLinks(t1.id, selfId, [t1.id])).ok, false);
+    // The picker of that cell never offers the row itself, neither among the table's rows nor among "any object".
+    const offered = (await R.searchRelationTargets(tasks.id, "", 0, { rowId: t1.id, propId: selfId })).rows.map((r) => r.id);
+    assert.ok(!offered.includes(t1.id) && offered.includes(t2.id), "the row itself is not offered");
+    const anyOffered = (await R.searchLinkObjects(["row"], "", 0, { rowId: t1.id, propId: selfId })).items.map((i) => i.id);
+    assert.ok(!anyOffered.includes(t1.id) && anyOffered.includes(t2.id), "nor by the any-object picker");
     assert.ok((await R.setRelationLinks(t1.id, selfId, [t2.id])).ok);
     assert.deepEqual(await links((selfRel.config as C).relation!.pairedPropId!, t2.id), [t1.id]);
 

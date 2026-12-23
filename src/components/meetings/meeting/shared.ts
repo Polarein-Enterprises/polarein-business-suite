@@ -30,7 +30,7 @@ export const OFFLINE = "Couldn't reach the server. Check your connection and try
 export async function act<T>(p: Promise<{ ok: true; data: T } | { ok: false; error: string }>, fail: (msg: string) => void): Promise<T | undefined> {
   try {
     const r = await p;
-    if (r.ok) return r.data;
+    if (r.ok) return r.data ?? (null as T); // many actions have no data: undefined is kept for failure
     fail(r.error);
   } catch {
     fail(OFFLINE);

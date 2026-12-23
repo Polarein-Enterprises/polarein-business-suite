@@ -219,6 +219,8 @@ export const pages = pgTable(
     // Whole-organisation reads (sidebar, search, pickers) and the big-table work queue (table-work.ts).
     index("pages_workspace").on(t.workspaceId).where(sql`${t.deletedAt} is null`),
     index("pages_pending").on(t.workspaceId).where(sql`${t.pageOptions} ? 'pending'`),
+    index("pages_recent").on(t.workspaceId, t.lastEditedAt.desc()).where(sql`${t.deletedAt} is null`),
+    index("pages_tables").on(t.workspaceId, t.id).where(sql`${t.kind} = 'database'`),
     /* 1D: table engine */
     uniqueIndex("pages_row_number").on(t.parentId, t.rowNumber),
     index("pages_rows").on(t.parentId, t.position).where(sql`${t.deletedAt} is null`),

@@ -18,7 +18,7 @@ import { principalLevels, type Level } from "@/lib/access";
 import { compile, evaluate, formulaConfig } from "@/lib/formula";
 import type { DefConfig } from "@/lib/db-templates";
 import { REGISTRY, rollupCalcFn, textOf, valueOf } from "@/lib/props/registry";
-import { withSources } from "@/lib/props/sources";
+import { crossReads, filterPropIds, withSources } from "@/lib/props/sources";
 import type { Prop, PropConfig, Row } from "@/lib/props/types";
 import { deriveTitle, isDerived, parseTemplate, primaryOf } from "@/lib/title";
 import { calculate, compileFilter, type ViewCtx } from "@/lib/views/apply";
@@ -26,6 +26,8 @@ import type { FilterGroup } from "@/lib/views/spec";
 import { AppError } from "./app-error";
 import { autoSnapshot } from "./table-versions";
 import { db, schema } from "./db";
+
+export { crossReads, filterPropIds };
 
 const { pages, databaseProps, users, rowLinks, objectLinks, teamspaces, pageShares, workspaces } = schema;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
@@ -399,20 +401,6 @@ export async function tableNotify(tx: Tx, tableId: string) {
   await autoSnapshot(tx, tableId); // table history: at most one version per 5 minutes
 }
 
-/** Ids of the cells' related-table columns a formula reads through a relation: [relationId, columnId] pairs. */
-export function crossReads(ast: unknown): [string, string][] {
-  const out: [string, string][] = [];
-  const walk = (n: unknown) => {
-    if (!n || typeof n !== "object") return;
-    if (Array.isArray(n)) return n.forEach(walk);
-    const o = n as { k?: string; rel?: string; id?: string };
-    if (o.k === "prop" && o.rel && o.id) out.push([o.rel, o.id]);
-    for (const v of Object.values(n)) if (v && typeof v === "object") walk(v);
-  };
-  walk(ast);
-  return out;
-}
-
 /**
  * Columns in other tables (or this one, through a self-relation) that read this table's `dirty` columns (null:
  * any) through a relation pointing here: rollups and relation formulas, grouped by the relation they read through.
@@ -665,10 +653,6 @@ const isErr = (v: unknown) => typeof v === "object" && v !== null && "error" in 
 
 export type TableProps = Map<string, Prop[]>;
 /** Every column a rollup's filter reads (TB-6 item 1: they belong in depends_on). */
-export function filterPropIds(g: unknown): string[] {
-  const kids = (g as { children?: unknown[] } | undefined)?.children;
-  return kids ? kids.flatMap((c) => ((c as { children?: unknown }).children ? filterPropIds(c) : [(c as { propId: string }).propId])) : [];
-}
 /**
  * A path from `start` back to itself through formulas, rollups and relation formulas, across tables: nodes are
  * "tableId/propId". `tables` holds the columns of every table reachable from the start (see reachableProps).

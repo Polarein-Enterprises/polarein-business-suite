@@ -400,10 +400,6 @@
   "Meeting notes",
   "Not found"
  ],
- "src/app/api/meetings/phone/route.ts": [
-  "Payload too large.",
-  "Too many requests."
- ],
  "src/app/api/meetings/recordings/[id]/audio/[channel]/route.ts": [
   "This audio doesn't exist or you can't play it."
  ],
@@ -9829,10 +9825,6 @@
   "Yes",
   "You already own this meeting.",
   "You aren't on this meeting's attendee list."
- ],
- "src/server/meetings/phone.ts": [
-  "Phone connector not set up. Upload the call's recording instead (Upload recording, Phone call).",
-  "The call details are incomplete."
  ],
  "src/server/meetings/platforms.ts": [
   "Add your Microsoft Teams key in Settings ▸ Keys & connections",

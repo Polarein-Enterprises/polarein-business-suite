@@ -158,6 +158,10 @@ The server needs Ubuntu, a domain name whose A record points at the server, and 
 
 After the link, the installer downloads the speech models for meeting transcription (about 3.3 GB, from Hugging Face, GitHub and, for the converter it throws away, PyPI and pytorch.org; 5 GB of extra free disk while the Hinglish model is converted) into `/var/lib/pbs-models` (or `PBS_MODELS_DIR` in `.env`). PBS can be used meanwhile. If the download fails the install still succeeds; run `sudo deploy/polarein speech-models` to continue it.
 
+**Backups and health.** The installer sets two timers (`sudo deploy/polarein timers` sets them again; a server updating from an older version gets them on its second update or with that command). One dumps the database every day into `/var/lib/pbs-backups` (`pbs-daily-*.dump`, the last `BACKUP_KEEP`, default 7); files are only in `sudo deploy/polarein backup`. Settings > About and health shows the age of the newest dump and warns past 2 days. The dumps are on the same server as the data, so **the host's own backup must still be switched on**. The other timer restarts web or collab when its health check has failed for about 2 minutes.
+
+**Memory.** One transcription needs about 3 GB in the collab container. The installer sets `PBS_COLLAB_MEMORY` from the server's memory (all but 2.5 GB, at most 6 GB). Under 3 GB, which includes a 4 GB server, recordings are kept and the meeting says the server doesn't have enough memory to transcribe. Use 8 GB for meeting transcription.
+
 On 22 Dec the whole path (install, speech models, backup, restore, update, falling back from a broken update, import, restart) passed in an Ubuntu 24.04 container (arm64) with a local certificate. A rented server with a public domain, a firewall and an x86_64 processor has not been tried.
 
 ## 3. Commands on a dedicated server

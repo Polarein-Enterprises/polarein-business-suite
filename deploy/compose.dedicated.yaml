@@ -64,11 +64,25 @@ services:
         NEXT_PUBLIC_COLLAB_URL: wss://${PBS_DOMAIN:?set PBS_DOMAIN in .env}/collab
         NEXT_PUBLIC_REALTIME_URL: wss://${PBS_DOMAIN:?set PBS_DOMAIN in .env}
     command: ["pnpm", "exec", "next", "start", "-p", "3100"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 120s
     environment: *env
 
   collab:
     <<: *app
     command: ["pnpm", "exec", "tsx", "server/collab.ts"]
+    # The speech engine runs in here, one at a time (about 3 GB with voice separation). install.sh sets this from the server's memory.
+    mem_limit: ${PBS_COLLAB_MEMORY:-4g}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1235/rt/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 120s
     environment:
       <<: *env
       COLLAB_HOST: 0.0.0.0

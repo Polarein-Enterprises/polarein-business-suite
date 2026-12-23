@@ -306,7 +306,8 @@ async function onConnection(ws: WebSocket, req: IncomingMessage) {
 }
 
 export function startRealtime(port = Number(process.env.REALTIME_PORT ?? 1235), host = process.env.COLLAB_HOST ?? "127.0.0.1") {
-  const server = createServer((_, res) => res.writeHead(404).end());
+  // /rt/health: the container's health check (the collab process answers, so its event loop is alive).
+  const server = createServer((req, res) => res.writeHead(req.url === "/rt/health" ? 200 : 404).end());
   const wss = new WebSocketServer({ server, maxPayload: 1 << 20 });
   wss.on("connection", (ws, req) => void onConnection(ws, req).catch((e) => (Sentry.captureException(e, { tags: { service: "realtime" } }), ws.close(1011, "Server error"))));
   setInterval(checkSilence, 1000).unref();

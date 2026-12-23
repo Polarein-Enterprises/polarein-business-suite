@@ -3,6 +3,7 @@
  * Server actions for 7.1. Each one: who is asking, validate with zod, check access, change in one
  * transaction, refresh the app shell. Errors come back as { error } with a plain message.
  */
+import { keepHiddenUnder } from "./hidden-props";
 import { settleTable } from "./table-work";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
@@ -463,6 +464,7 @@ export async function deletePageForever(pageId: string) {
         with recursive sub as (select id from pages where id = ${page.id} union select p.id from pages p join sub on p.parent_id = sub.id) select id from sub`);
       await rowsChanged(tx, [...gone].map((r) => r.id));
       const dropFiles = await filesOfDeleted(tx, user.workspaceId, [page.id]); // R34-6
+      await keepHiddenUnder(tx, user.workspaceId, page.id); // 7.6 AC-25
       await tx.delete(pages).where(eq(pages.id, page.id)); // subpages and page_docs cascade
       await dropFiles();
       return [...gone].map((r) => r.id);

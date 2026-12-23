@@ -25,11 +25,13 @@ export async function countMcpWriters(workspaceId: string): Promise<number> {
 /** "API token: <name>" for pages a token made (page_origins source 'api'), and "Created by Claude (for <person>)" for the connector (source 'mcp'), keyed by page id. Other pages are absent. */
 export async function getApiAttribution(pageIds: string[]): Promise<Map<string, string>> {
   if (!pageIds.length) return new Map();
+  // One array parameter: a whole table's ids as separate parameters take longer to send than the query takes.
+  const these = sql`${pageOrigins.pageId} = any(${`{${pageIds.join(",")}}`}::uuid[])`;
   const rows = await db
     .select({ id: pageOrigins.pageId, name: apiTokens.name })
     .from(pageOrigins)
     .innerJoin(apiTokens, eq(apiTokens.id, pageOrigins.sourceId))
-    .where(and(sql`${pageOrigins.source} = 'api'`, inArray(pageOrigins.pageId, pageIds)));
+    .where(and(sql`${pageOrigins.source} = 'api'`, these));
   const out = new Map(rows.map((r) => [r.id, `API token: ${r.name}`]));
   // Pages Claude made through the connector (source 'mcp', source_id = the grant): "Created by Claude (for <person>)".
   const viaMcp = await db
@@ -37,7 +39,7 @@ export async function getApiAttribution(pageIds: string[]): Promise<Map<string, 
     .from(pageOrigins)
     .innerJoin(mcpGrants, eq(mcpGrants.id, pageOrigins.sourceId))
     .innerJoin(users, eq(users.id, mcpGrants.userId))
-    .where(and(sql`${pageOrigins.source} = 'mcp'`, inArray(pageOrigins.pageId, pageIds)));
+    .where(and(sql`${pageOrigins.source} = 'mcp'`, these));
   for (const r of viaMcp) out.set(r.id, `Created by Claude (for ${r.name})`);
   return out;
 }

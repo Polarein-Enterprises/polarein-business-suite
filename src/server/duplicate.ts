@@ -9,7 +9,7 @@ import { generateKeyBetween } from "fractional-indexing";
 import { remapViewSpec } from "@/lib/db-templates";
 import { remapDocRefs, stripComments } from "@/lib/doc-refs";
 import { remapIds } from "@/lib/props/registry";
-import { hiddenPropIds } from "./hidden-props";
+import { AUDIENCES, hiddenForAudience, hiddenPropIds } from "./hidden-props";
 import type { db as Db } from "./db";
 import { schema } from "./db";
 import { lockRows, nextRowNumbers, rowsChanged, tableNotify } from "./table-engine";
@@ -93,8 +93,12 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
       const rel = c.type === "relation" ? (c.config as PropConfig).relation : undefined;
       return rel?.databaseId ? newId.has(rel.databaseId) && (!rel.pairedPropId || newCol.has(rel.pairedPropId)) : true;
     };
+    // 7.6 AC-25: a copy may stop reading what hid a column (a rollup turned plain, a formula whose relation became
+    // Text), so whoever can't see the original gets that on the copy itself.
+    const not = await Promise.all(AUDIENCES.map(async (a) => [a, await hiddenForAudience(a, root.workspaceId)] as const));
     await tx.insert(schema.databaseProps).values(
-      cols.map((c) => {
+      cols.map((col) => {
+        const c = { ...col, hiddenFrom: not.flatMap(([a, hidden]) => (hidden.has(col.id) ? [a] : [])) };
         const base = { ...c, id: newCol.get(c.id)!, databasePageId: newId.get(c.databasePageId)!, createdAt: undefined };
         if (c.type === "relation" && !inCopy(c)) return { ...base, type: "text" as const, options: [], config: (c.config as PropConfig).icon ? { icon: (c.config as PropConfig).icon } : {} };
         const config = remapIds(c.config as PropConfig, newCol);

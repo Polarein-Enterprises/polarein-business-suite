@@ -112,6 +112,12 @@ export function ImpactDialog({ prompt: given, onClose }: { prompt: ImpactPrompt 
   const t = useTranslations("database.propLabel");
   const { prompt, confirm } = useFreshImpact(given, onClose);
   const action = prompt ? t(ACTION_KEY[prompt.actionLabel]) : null;
+  // TB-13: a delete that affects more than 10 items asks for the word first.
+  const [typed, setTyped] = useState("");
+  const [typedFor, setTypedFor] = useState(given);
+  if (typedFor !== given) { setTypedFor(given); setTyped(""); }
+  const word = t("confirmWord");
+  const held = Boolean(prompt?.actionLabel.startsWith("Delete") && prompt.impact.total > 10 && typed.trim().toLowerCase() !== word.toLowerCase());
   return (
     <Dialog open={Boolean(prompt)} onOpenChange={(o) => !o && onClose()} title={action ?? t("dependents")} description={prompt?.description}>
       {prompt ? (
@@ -123,9 +129,15 @@ export function ImpactDialog({ prompt: given, onClose }: { prompt: ImpactPrompt 
             <ApiTokenNotice impact={prompt.impact} />
           </ul>
           {prompt.changed ? <p role="alert" className="text-sm text-danger-ink">{t("changedMeanwhile")}</p> : null}
+          {prompt.actionLabel.startsWith("Delete") && prompt.impact.total > 10 ? (
+            <label className="flex flex-col gap-1 text-sm text-ink-2">
+              {t("typeToConfirm", { word })}
+              <input className="rounded-md border border-line bg-transparent px-2 py-1 text-ink" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+            </label>
+          ) : null}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>
-            <Button variant={prompt.actionLabel.startsWith("Delete") ? "danger" : "primary"} onClick={() => void confirm()}>{action}</Button>
+            <Button disabled={held} variant={prompt.actionLabel.startsWith("Delete") ? "danger" : "primary"} onClick={() => void confirm()}>{action}</Button>
           </div>
         </div>
       ) : null}

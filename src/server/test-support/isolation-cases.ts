@@ -228,6 +228,7 @@ export const ACTION_CASES: Record<string, Case> = {
   }),
   ...server("database-actions", {
     retryTableWork: id("db"),
+    recalculateAll: id("db"),
     listDbTemplates: none,
     createDatabase: c((o) => [{ teamspaceId: o.ts, parentId: o.page, template: o.dbTemplate }]),
     addRow: id("db"),
@@ -570,6 +571,7 @@ export const ACTION_CASES: Record<string, Case> = {
     getPageLock: id("page"),
     setPageCover: c((o) => [o.page, { coverUrl: o.fileUrl }]),
     listMoveTargets: none,
+    searchMoveTargets: c((o, t) => [t.M, o.page, [o.ts]]),
     listPageTemplates: none,
     savePageTemplate: c((o) => [o.page, { name: "ZZ t", includeSubpages: true, replaceId: o.pageTemplate }]),
     renamePageTemplate: c((o) => [o.pageTemplate, "ZZ renamed"]),
@@ -674,6 +676,7 @@ export const ACTION_CASES: Record<string, Case> = {
     visitorComment: c((o) => [o.linkToken, { name: "ZZ visitor", text: "hello" }], { link: true, noControl: "public links are view only (AC-12)" }),
   }),
   ...server("shortcut-actions", { getShortcuts: none, saveShortcuts: c(() => [{}]) }),
+  ...server("sidebar-branch-actions", { loadSidebarBranches: c((o) => [[o.page, o.db, o.myPage], o.child]) }),
   ...server("sidebar-actions", {
     pageLastEdited: id("page"),
     openedPage: id("page"),
@@ -918,7 +921,6 @@ export const EXCEPTIONS: Record<string, string> = {
   "src/app/oauth/register/route#POST": SIGN_IN,
   "src/app/oauth/revoke/route#POST": SIGN_IN,
   "src/app/oauth/token/route#POST": SIGN_IN,
-  "src/app/api/meetings/phone/route#POST": "open stub that answers 'not set up' and reads no data",
   "src/app/api/oembed/route#GET": URL_ONLY,
   "src/app/api/thumb/route#GET": URL_ONLY,
   "src/app/api/unfurl/route#GET": URL_ONLY,

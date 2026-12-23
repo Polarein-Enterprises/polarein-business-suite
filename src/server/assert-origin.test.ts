@@ -22,5 +22,5 @@ test("mutating session routes call the check; webhooks and machine routes do not
   const { readFileSync } = await import("node:fs");
   const used = ["databases/import", "files", "meetings/voice", "drive/upload", "pages/import", "meetings/recordings/[id]/chunks"];
   for (const r of used) assert.match(readFileSync(`src/app/api/${r}/route.ts`, "utf8"), /assertSameOrigin\(request\)/, r);
-  for (const r of ["google/calendar/notify/[workspaceId]", "forms/[token]/submit", "meetings/phone"]) assert.doesNotMatch(readFileSync(`src/app/api/${r}/route.ts`, "utf8"), /assertSameOrigin/, r);
+  for (const r of ["google/calendar/notify/[workspaceId]", "forms/[token]/submit"]) assert.doesNotMatch(readFileSync(`src/app/api/${r}/route.ts`, "utf8"), /assertSameOrigin/, r);
 });

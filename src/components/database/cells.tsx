@@ -16,6 +16,7 @@ import "katex/dist/katex.min.css";
 import { formulaToLatex } from "@/lib/formula/latex";
 import type { FormulaAst } from "@/lib/formula";
 import { fillOf, formatDuration, formatNumber, parseDuration, parseNumber } from "@/lib/number-format";
+import { say } from "@/lib/say";
 import { ServiceLogo } from "@/components/ui/ServiceLogo";
 import { uploadFile } from "@/lib/upload-client";
 import {
@@ -114,13 +115,14 @@ function DraftInput({
   value,
   onCommit,
   parse,
+  invalid,
   onDone,
   slashRow,
   slashProp,
   mention,
   className,
   ...rest
-}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string; /** Title and Text cells: "@" offers people. With the row's page and the field, a picked person is notified once the text is saved. */ mention?: { pageId?: string; field: string } } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+}: { value: string; onCommit: (v: string) => void; parse?: (v: string) => boolean; /** With `parse`: what to say about text it can't read. The text then stays in the field (Escape puts the saved value back); without it the saved value returns. */ invalid?: string; onDone?: () => void; /** The row and column of a Title or Text cell: "/" opens the row's command menu (SubtableCell.tsx). */ slashRow?: string; slashProp?: string; /** Title and Text cells: "@" offers people. With the row's page and the field, a picked person is notified once the text is saved. */ mention?: { pageId?: string; field: string } } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
   const ref = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
   const [focused, setFocused] = useState(false);
@@ -130,12 +132,19 @@ function DraftInput({
     if (document.activeElement !== ref.current) setDraft(value);
   }, [value]);
   const slash = useSlash({ rowId: slashRow, propId: slashProp, readOnly: rest.readOnly, inputRef: ref, reset: () => setDraft(value) });
+  const unreadable = draft !== value && !!parse && !parse(draft);
+  /** False when the text stays in the field, unsaved. */
   const commit = () => {
-    if (draft === value) return;
-    if (parse && !parse(draft)) return setDraft(value);
+    if (draft === value) return true;
+    if (unreadable) {
+      if (!invalid) return setDraft(value), true;
+      say(invalid);
+      return false;
+    }
     onCommit(draft);
     const userIds = at.taken(draft);
     if (mention?.pageId && userIds.length) void notifyTextMentions({ pageId: mention.pageId, field: mention.field, userIds, text: draft }).catch(() => {});
+    return true;
   };
   const input = (
     <>
@@ -144,10 +153,14 @@ function DraftInput({
         value={draft}
         onChange={(e) => (slash.change(e.target.value, draft), at.change(e.target.value), setDraft(e.target.value))}
         onFocus={() => setFocused(true)}
-        onBlur={() => (setFocused(false), at.close(), commit(), onDone?.())}
+        onBlur={() => {
+          setFocused(false);
+          at.close();
+          if (commit()) onDone?.();
+        }}
         onKeyDown={(e) => {
           if (slash.key(e) || at.key(e)) return e.preventDefault();
-          if (e.key === "Enter") ref.current?.blur();
+          if (e.key === "Enter") unreadable && invalid ? (e.preventDefault(), say(invalid)) : ref.current?.blur();
           if (e.key === "Escape") {
             setDraft(value);
             requestAnimationFrame(() => ref.current?.blur());
@@ -156,6 +169,7 @@ function DraftInput({
         className={className ?? inputClass}
         {...rest}
         {...at.aria}
+        aria-invalid={(invalid && unreadable) || undefined}
         style={chips && !focused ? { ...rest.style, color: "transparent" } : rest.style}
       />
       {slash.menu}
@@ -225,6 +239,7 @@ export function NumberDisplay({ prop, value }: { prop: Prop; value: unknown }) {
 /** Number or duration: shows the formatted value, edits the raw one. */
 function NumberCell({ prop, value, label, onChange }: { prop: Prop; value: unknown; label: string; onChange: (v: unknown) => void }) {
   const [edit, setEdit] = useState(false);
+  const t = useTranslations("database.cells");
   const duration = prop.type === "duration";
   const n = typeof value === "number" ? value : null;
   if (edit)
@@ -238,6 +253,7 @@ function NumberCell({ prop, value, label, onChange }: { prop: Prop; value: unkno
         className={cx(inputClass, "num text-right")}
         value={n === null ? "" : duration ? formatDuration(n) : String(n)}
         parse={(v) => !v.trim() || (duration ? parseDuration(v) : parseNumber(v)) !== null}
+        invalid={duration ? t("badDuration") : undefined}
         onCommit={(v) => onChange(v.trim() ? (duration ? parseDuration(v) : parseNumber(v)) : null)}
         onDone={() => setEdit(false)}
       />
@@ -291,8 +307,11 @@ export const Cell = memo(function Cell({
       return <DateCell prop={prop} value={value} label={label} onChange={onChange} rowId={row?.id} />;
     case "checkbox":
       return (
-        <span className="flex h-9 items-center px-2">
-          <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
+        <span className="flex h-9 items-center px-2 max-sm:h-11">
+          {/* Phones: the label makes the 16 px box a 44 px target. */}
+          <label className="grid place-items-center max-sm:-mx-3.5 max-sm:size-11">
+            <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
+          </label>
         </span>
       );
     case "select":

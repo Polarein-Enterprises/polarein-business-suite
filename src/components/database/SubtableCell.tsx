@@ -225,7 +225,7 @@ export function SubtableExpand({ databaseId, title, onClose, onChanged }: { data
   }, [databaseId]);
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation(); // the outer grid's keys and paste are not for this table
   return (
-    <div data-sub onKeyDown={stop} onPaste={stop} className="sticky left-0 my-1 ml-7 w-[min(calc(100%-2rem),56rem)] rounded-md border border-line bg-surface p-2">
+    <div data-sub onKeyDown={stop} onPaste={stop} className="sticky left-8 my-1 ml-8 w-[min(calc(100%-2rem),56rem)] rounded-md border border-line bg-surface p-2">
       <div className="mb-1 flex items-center justify-between gap-2 px-1">
         <span className="truncate text-sm font-medium text-ink-2">{title}</span>
         <button type="button" onClick={onClose} className="rounded-xs px-1.5 py-0.5 text-xs text-ink-3 hover:bg-hover hover:text-ink">

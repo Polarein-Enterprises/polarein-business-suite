@@ -15,6 +15,7 @@ import { checkClass, inputClass, moveItem, selectClass } from "./toolbar/styles"
 import { IconCheck, IconCopy, IconDocument, IconPlus, IconRefresh, IconTrash } from "@/components/ui/icons";
 import { isFormEligibleProp, optionValue, type FormFieldConfig } from "@/lib/forms";
 import type { Prop } from "@/lib/props/types";
+import { useCopy } from "@/lib/use-copy";
 
 const toLocalInput = (iso: string) => {
   const d = new Date(iso);
@@ -64,6 +65,7 @@ export function FormsDialog({
   props: Prop[];
   readOnly: boolean;
 }) {
+  const copy = useCopy();
   const t = useTranslations("database.forms");
   const [open, setOpen] = useState(false);
   const [forms, setForms] = useState<DatabaseForm[]>([]);
@@ -170,9 +172,11 @@ export function FormsDialog({
 
   const copyShareUrl = (token: string) => {
     const url = `${window.location.origin}/f/${token}`;
-    void navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    void copy(url).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    });
   };
 
   return (

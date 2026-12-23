@@ -31,7 +31,7 @@ export async function tableViewData(user: CurrentUser, tableId: string, sp: Reco
   );
   const day = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "");
   const window = day(one(sp.from)) && day(one(sp.to)) ? { start: one(sp.from), end: one(sp.to) } : undefined; // calendar days (M4)
-  const data = await runView(user, tableId, active.spec, { search, shown, window }, { props, people });
+  const data = await runView(user, tableId, active.spec, { search, shown, window, screen: true }, { props, people });
   const rowIds = data.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((s) => s.rows)]).map((r) => r.id);
   return {
     props,

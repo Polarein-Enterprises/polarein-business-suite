@@ -16,6 +16,7 @@ import { uploadDir } from "../upload-paths";
 export const CHECK_TIMEOUT_MS = 8000;
 const MIN_FREE_BYTES = 2 * 1024 ** 3;
 const WORKER_STALE_MS = 3 * 60_000;
+const BACKUP_STALE_MS = 2 * 86_400_000;
 
 const TITLES: Record<SetupCheckId, string> = {
   google: "Google sign-in",
@@ -26,6 +27,7 @@ const TITLES: Record<SetupCheckId, string> = {
   storage: "File storage",
   database: "Database",
   worker: "Background worker",
+  backup: "Database backup",
 };
 
 export type CheckDeps = {
@@ -103,6 +105,15 @@ const CHECKS: Record<SetupCheckId, (d: Required<Omit<CheckDeps, "workspaceId">> 
     const [b] = await db.select({ at: schema.serviceHeartbeats.at }).from(schema.serviceHeartbeats).where(eq(schema.serviceHeartbeats.name, "worker"));
     return b && Date.now() - b.at.getTime() < WORKER_STALE_MS ? passed : failed("The background worker is not running. Restart the collab service.");
   },
+  // deploy/polarein notes the time of each good dump here; the app never sees the backup folder.
+  backup: async () => {
+    const [b] = await db.select({ at: schema.serviceHeartbeats.at }).from(schema.serviceHeartbeats).where(eq(schema.serviceHeartbeats.name, "backup"));
+    if (!b) return failed("No database backup yet. On the server run: sudo deploy/polarein timers");
+    const age = Date.now() - b.at.getTime();
+    const hours = Math.floor(age / 3_600_000);
+    const text = `Newest database dump: ${hours < 48 ? `${hours} hours` : `${Math.floor(hours / 24)} days`} old.`;
+    return age < BACKUP_STALE_MS ? { status: "passed", fix: text } : failed(`${text} On the server run: sudo deploy/polarein timers`);
+  },
 };
 
 export async function runCheck(id: SetupCheckId, deps: CheckDeps = {}): Promise<SetupCheckResult> {
@@ -115,4 +126,6 @@ export async function runCheck(id: SetupCheckId, deps: CheckDeps = {}): Promise<
   return { id, title: TITLES[id], ...outcome };
 }
 
-export const runChecks = (deps: CheckDeps = {}) => Promise.all(SETUP_CHECK_IDS.map((id) => runCheck(id, deps)));
+// The backup timer exists only on a dedicated server (deploy/polarein).
+export const runChecks = (deps: CheckDeps = {}) =>
+  Promise.all(SETUP_CHECK_IDS.filter((id) => id !== "backup" || (deps.env ?? process.env).DEPLOYMENT === "dedicated").map((id) => runCheck(id, deps)));

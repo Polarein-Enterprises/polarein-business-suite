@@ -8,6 +8,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input, selectClass } from "@/components/ui/Input";
 import { IconCheck, IconCopy } from "@/components/ui/icons";
 import { errorText } from "@/lib/refusal";
+import { useCopy } from "@/lib/use-copy";
 
 export const touch = "max-sm:h-11";
 export const check = "flex min-h-8 items-center gap-2 text-sm text-ink max-sm:min-h-11";
@@ -85,17 +86,9 @@ export function Text({ label, value, onChange, secret, ...rest }: { label: strin
 
 export type Once = { label: "secret" | "address" | "token" | "verifyToken" | "serverAddress"; value: string }[];
 
-/** Over plain http there is no navigator.clipboard: the shown text is selected and copied the old way. */
-async function copy(id: string, value: string): Promise<boolean> {
-  if (navigator.clipboard) return navigator.clipboard.writeText(value).then(() => true, () => false);
-  const node = document.getElementById(id);
-  if (!node) return false;
-  getSelection()?.selectAllChildren(node);
-  return document.execCommand("copy");
-}
-
 /** Values that exist only now: each with Copy. */
 export function ShownOnce({ values, onClose }: { values: Once; onClose: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("connectors.ui");
   const [copied, setCopied] = useState<number[]>([]);
   // Esc or a click outside before every value was copied asks first: they can't be shown again.
@@ -107,7 +100,7 @@ export function ShownOnce({ values, onClose }: { values: Once; onClose: () => vo
           <span className="text-sm font-medium text-ink-2">{t(v.label)}</span>
           <div className="flex items-start gap-2">
             <code id={`once-${i}`} className="min-w-0 flex-1 rounded-sm bg-hover px-2 py-1.5 text-sm break-all select-all">{v.value}</code>
-            <Button className={touch} icon={copied.includes(i) ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void copy(`once-${i}`, v.value).then((ok) => ok && setCopied((c) => [...c, i]))}>
+            <Button className={touch} icon={copied.includes(i) ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={() => void copy(v.value).then((ok) => ok && setCopied((c) => [...c, i]))}>
               {copied.includes(i) ? t("copied") : t("copy")}
             </Button>
           </div>

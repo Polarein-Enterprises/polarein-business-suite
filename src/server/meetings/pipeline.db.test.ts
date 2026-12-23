@@ -264,7 +264,8 @@ for (const type of ["webm", "mp4"]) {
     const m = await x.svc.startRecordingUpload(who, { title: `ZZ upload ${type}`, language: "en", consent: true, sourceName: file.name, sizeBytes: data.length, heldAt: new Date() });
     await x.svc.uploadRecordingChunk(who, m.recordingId!, { channel: "upload", seq: 0, startMs: 0, durationMs: 0, mime: `audio/${type}`, sha256: sha(data), bytes: data });
     await x.svc.completeRecordingUpload(who, m.recordingId!);
-    await drainAll();
+    // The test before this one can still have a transcription running: one at a time, so this one waits its turn.
+    for (const end = Date.now() + 60_000; Date.now() < end && (await meeting(m.meetingId)).status !== "ready"; await new Promise((r) => setTimeout(r, 200))) await drainAll();
     assert.equal((await meeting(m.meetingId)).status, "ready");
     assert.ok((await lines(m.meetingId)).length > 0);
   });

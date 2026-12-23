@@ -55,6 +55,12 @@ services:
         NEXT_PUBLIC_COLLAB_URL: ${NEXT_PUBLIC_COLLAB_URL:-ws://127.0.0.1:1234}
         NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
     command: ["pnpm", "exec", "next", "start", "-p", "3100"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 120s
     ports: ["${PBS_BIND:-127.0.0.1}:${PBS_WEB_PORT:-3100}:3100"]
     environment:
       <<: *stt
@@ -73,6 +79,12 @@ services:
   collab:
     <<: *app
     command: ["pnpm", "exec", "tsx", "server/collab.ts"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1235/rt/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 15s
+      retries: 4
+      start_period: 120s
     # The speech model runs in this container, one at a time: room for it, the voice separation and the collab server,
     # and a ceiling so that it can never take the database down with it.
     mem_limit: ${PBS_COLLAB_MEMORY:-6g}

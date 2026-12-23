@@ -120,3 +120,8 @@ alter table removed_files enable row level security;
 drop policy if exists pbs_org on removed_files;
 create policy pbs_org on removed_files to pbs_app using (workspace_id = (select pbs_ws()))
   with check (workspace_id = (select pbs_ws()));
+
+-- Counting and listing an organisation's pages leaves out table rows by looking its tables up once (page-filters.ts notARowIn).
+create index if not exists pages_tables on pages (workspace_id, id) where kind = 'database';
+-- Home's "Recently edited" reads the newest pages from here (desc puts nulls first, as the query orders).
+create index if not exists pages_recent on pages (workspace_id, last_edited_at desc) where deleted_at is null;

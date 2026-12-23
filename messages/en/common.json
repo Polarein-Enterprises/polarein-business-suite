@@ -79,5 +79,8 @@
   },
   "refusal": {
     "failed": "Something went wrong."
+  },
+  "copy": {
+    "byHand": "Couldn't copy. The text is selected: press Ctrl+C or ⌘C."
   }
 }

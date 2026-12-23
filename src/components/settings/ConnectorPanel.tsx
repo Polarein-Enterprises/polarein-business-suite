@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/Switch";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { setConnectorSwitch, type ConnectorState } from "@/server/mcp-grant-actions";
 import { McpGrants, type McpGrantItem } from "./McpGrants";
+import { useCopy } from "@/lib/use-copy";
 
 export type ConnectorPanelProps = {
   /** Owner or admin: shows the controls. Members see the list only. */
@@ -30,6 +31,7 @@ const STEPS = [
 ];
 
 function Copy({ text }: { text: string }) {
+  const copy = useCopy();
   const t = useTranslations("settings.connector");
   const [done, setDone] = useState(false);
   return (
@@ -40,9 +42,11 @@ function Copy({ text }: { text: string }) {
         variant="secondary"
         aria-label={t("copyAddress")}
         onClick={() => {
-          void navigator.clipboard?.writeText(text);
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
+          void copy(text).then((ok) => {
+            if (!ok) return;
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          });
         }}
       >
         {done ? t("copied") : t("copy")}

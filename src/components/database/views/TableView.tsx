@@ -64,6 +64,7 @@ import { fitWidth, MAX_COL, MIN_COL, startColumnResize } from "./useColumnResize
 import { groupLabel } from "./labels";
 import { NestRow, OutsideParent, SubItemGrip, useNesting } from "./SubItems";
 import { orderSubItems } from "@/lib/views/sub-items";
+import { useCopy } from "@/lib/use-copy";
 
 type CellProp = Parameters<typeof Cell>[0]["prop"];
 /** What a column change that affects other things is called; a message key under `table`. */
@@ -201,6 +202,7 @@ export function TableView(view: ViewProps) {
 
   /* Column drag (@dnd-kit/sortable) */
   const table = useRef<HTMLTableElement>(null);
+  const copy = useCopy();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [colDrag, setColDrag] = useState<string | null>(null);
   const mine = (d: unknown): d is DragData => (d as DragData | undefined)?.kind === "column" && (d as DragData).scope === databaseId;
@@ -443,7 +445,7 @@ export function TableView(view: ViewProps) {
       }
       rows.push(line);
     }
-    void navigator.clipboard?.writeText(toTSV(rows));
+    void copy(toTSV(rows));
   };
 
   const fillDownSelection = () => {
@@ -937,6 +939,12 @@ export function TableView(view: ViewProps) {
     );
   };
   const clickIn = (sel: string) => wrapRef.current?.querySelector<HTMLElement>(sel)?.click();
+  // A menu trigger (Radix) ignores click(): press Enter on it, once the menu that asked for it has closed.
+  const openMenuIn = (sel: string) => setTimeout(() => {
+    const el = wrapRef.current?.querySelector<HTMLElement>(sel);
+    el?.focus();
+    el?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  }, 50);
   const setTitleCol = (p: Prop) =>
     void act((s) => s, async () => {
       const r = await setTitleColumn(p.id);
@@ -984,7 +992,7 @@ export function TableView(view: ViewProps) {
         actions: [
           ...(bulk.rows.length === 1 ? [A("open", t("table.open"), <IconArrowUpRight size={14} />, () => openRow(one), { shortcut: "Space" })] : []),
           A("dup", t("table.duplicate"), <IconCopy size={14} />, () => void bulk.duplicate()),
-          ...(bulk.rows.length === 1 ? [A("link", t("table.copyLink"), <IconLink size={14} />, () => (void navigator.clipboard?.writeText(`${window.location.origin}/p/${one.id}`), say(t("table.linkCopied"))))] : []),
+          ...(bulk.rows.length === 1 ? [A("link", t("table.copyLink"), <IconLink size={14} />, () => void copy(`${window.location.origin}/p/${one.id}`).then((ok) => ok && say(t("table.linkCopied"))))] : []),
           A("move", t("bulk.move"), <IconArrowUpRight size={14} />, bulk.move),
           A("del", t("table.delete"), <IconTrash size={14} />, bulk.trash, { danger: true }),
           A("clear", t("table.clearSelection"), <IconClose size={14} />, rowSel.clear, { shortcut: "Esc" }),
@@ -1008,7 +1016,7 @@ export function TableView(view: ViewProps) {
           ...(schemaLocked || title ? [] : [A("dupcol", t("table.duplicate"), <IconCopy size={14} />, () => duplicateColumn(selProp))]),
           ...(specReadOnly ? [] : [A("hide", t("table.hide"), <IconEyeOff size={14} />, () => setSpec({ props: spec.props.map((v) => (v.id === selProp.id ? { ...v, visible: false } : v)) }))]),
           ...(specReadOnly ? [] : [A("freeze", t("table.freeze"), <IconLock size={14} />, () => setSpec({ frozen: spec.frozen === selIdx + 1 ? 0 : selIdx + 1 }), { on: spec.frozen === selIdx + 1 }), A("wrap", wrapOf(selProp) ? t("table.unwrap") : t("table.wrap"), <IconText size={14} />, () => toggleColWrap(selProp.id), { on: wrapOf(selProp) })]),
-          ...(specReadOnly ? [] : [A("calc", t("table.calculate"), <IconNumber size={14} />, () => clickIn(`:scope > table > tfoot tr td:nth-child(${selIdx + 2}) button`))]),
+          ...(specReadOnly ? [] : [A("calc", t("table.calculate"), <IconNumber size={14} />, () => openMenuIn(`:scope > table > tfoot tr td:nth-child(${selIdx + 2}) button`))]),
           ...(schemaLocked ? [] : [A("delcol", t("table.delete"), <IconTrash size={14} />, () => colAction(selProp.id, "delete"), { danger: true })]),
         ],
       };

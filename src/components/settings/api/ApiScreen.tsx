@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/Switch";
 import { IconCheck, IconCopy } from "@/components/ui/icons";
 import { apiPickerData, apiTokenActivity, saveApiSwitches } from "./api-screen-actions";
 import { errorText } from "@/lib/refusal";
+import { useCopy } from "@/lib/use-copy";
 
 type Tok = Omit<ApiTokenView, "expiresAt" | "lastUsedAt" | "revokedAt" | "createdAt"> & { expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null; createdAt: string };
 type Picker = Awaited<ReturnType<typeof apiPickerData>>;
@@ -187,13 +188,14 @@ function TokenForm({ edit, picker, defaultDays, onClose, onSaved }: { edit?: Tok
 }
 
 function SecretDialog({ name, token, onClose }: { name: string; token: string; onClose: () => void }) {
+  const copy = useCopy();
   const t = useTranslations("settings.api");
   const [copied, setCopied] = useState(false);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={t("nameCreated", { name })} footer={<Button variant="primary" onClick={onClose}>{t("done")}</Button>}>
       <div className="flex items-center gap-2">
         <code data-testid="api-secret" className="min-w-0 flex-1 rounded-sm bg-hover p-2 text-xs break-all text-ink">{token}</code>
-        <Button aria-label={t("copyToken")} className="max-sm:h-11" onClick={async () => { await navigator.clipboard?.writeText(token); setCopied(true); }}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</Button>
+        <Button aria-label={t("copyToken")} className="max-sm:h-11" onClick={async () => { if (await copy(token)) setCopied(true); }}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</Button>
       </div>
       <p className="text-sm font-medium text-ink">{t("copyItNowIt")}</p>
     </Dialog>

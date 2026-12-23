@@ -143,7 +143,7 @@ function Enrol({ consentText, onDone, onCancel }: { consentText: string; onDone:
 
   async function begin() {
     setError(undefined);
-    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) return setError(t("cantRecord"));
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) return setError(t(window.isSecureContext ? "cantRecord" : "insecure"));
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });

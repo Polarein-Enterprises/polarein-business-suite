@@ -14,7 +14,7 @@ import { DEFAULTS, readWorkspaceSettings } from "@/lib/appearance";
 import { withSources } from "@/lib/props/sources";
 import type { Prop, Row } from "@/lib/props/types";
 import { ALL, applyView, groupPath, sliceGroups, type ViewCtx, type ViewGroup, type ViewResult } from "@/lib/views/apply";
-import { monthGrid, monthOf, rowDateSpan, timelineProps, timelineSpan, timelineWindow, todayIn } from "@/lib/views/calendar";
+import { monthGrid, monthOf, rowDateSpan, TIMELINE_PAGE, timelineDep, timelineProps, timelineSpan, timelineWindow, todayIn, UNDATED, UNDATED_PAGE } from "@/lib/views/calendar";
 import { chartApplySpec, resolveChartConfig } from "@/lib/views/charts";
 import { brokenConditions, sharedChanged, mergeChanged } from "@/lib/views/draft";
 import { STOPPED } from "@/lib/recurrence";
@@ -25,7 +25,7 @@ import { addsHiddenRule, filterFits, hasHiddenPart, hiddenPropIds, mergeHiddenRu
 import { AppError, pageAccess, requireNotTrashed } from "./pages";
 import { attachLinks, withReadValues } from "./relations";
 import { INDEX_FROM_ROWS, noteViewFields, viewPlan } from "./views-sql";
-import { onReadIds } from "./table-engine";
+import { crossRels, onReadIds } from "./table-engine";
 import { isClient } from "@/lib/access";
 import type { CurrentUser } from "./session";
 
@@ -44,7 +44,9 @@ export type ViewTab = { id: string | null; name: string; personal: boolean; spec
 export type TableRow = Row & { iconEmoji: string | null; coverUrl?: string | null; coverPosition?: number; repeat?: string };
 /** What a client needs to draw one view: the result with rows cut per group. */
 type DataGroup = Omit<ViewGroup, "rows" | "sub"> & { rows: TableRow[]; sub?: DataGroup[] };
-export type ViewData = Omit<ViewResult, "groups"> & { groups: DataGroup[]; all: number; window?: DateWindow; /** The workspace's, for the views that work out days on screen. */ timeZone: string };
+/** A row not sent whose dependency line reaches one that was: its place among all the rows and the days of its bar. */
+export type TimelineGhost = { id: string; index: number; start: string; end: string; deps: string[] };
+export type ViewData = Omit<ViewResult, "groups"> & { groups: DataGroup[]; all: number; window?: DateWindow; /** Timeline on screen: every row there is, sent or not. */ timeline?: { total: number; ghosts: TimelineGhost[] }; /** Calendar on screen: rows without a date, and how many of them were sent. */ undated?: { total: number; sent: number }; /** The workspace's, for the views that work out days on screen. */ timeZone: string };
 /** First and last day ("YYYY-MM-DD") a calendar shows. */
 export type DateWindow = { start: string; end: string };
 
@@ -176,6 +178,8 @@ export type QueryOpts = {
   offset?: number;
   /** Calendar and timeline: the days on screen (M4); default the month grid (calendar) or zoom window (timeline) around today. */
   window?: DateWindow;
+  /** A view being drawn on screen: a timeline gets its first rows and a calendar its first undated ones, each with a count. */
+  screen?: boolean;
   /** The API's row cursor: gets the filtered rows, the values they were filtered with and every row (computed values filled in). */
   ordered?: (rows: ViewResult["groups"][number]["rows"], ctx: ViewCtx, all: ViewResult["groups"][number]["rows"]) => void;
 };
@@ -266,14 +270,20 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
         : spec;
   // Where the view is filtered, sorted, grouped, totalled and searched on values the database holds, every row is read
   // with just those values, and only the rows on screen are then read in full. The same applyView decides both ways.
-  const used = opts.ordered || spec.type === "calendar" || spec.type === "timeline" || spec.subItems === "top" ? null : await storedColumns(databaseId, effective, props, search);
+  const dated = spec.type === "calendar" || spec.type === "timeline";
+  const calProp = spec.type === "calendar" ? calendarProp(spec, props) : undefined;
+  const tl = spec.type === "timeline" ? timelineProps(spec.timeline, props) : undefined;
+  const dep = spec.type === "timeline" ? timelineDep(spec.timeline, props) : undefined;
+  const onDays = [calProp, tl?.start, tl?.end, dep].filter((p): p is Prop => Boolean(p));
+  const used = opts.ordered || (dated && !opts.screen) || spec.subItems === "top" ? null : await storedColumns(databaseId, effective, props, search, onDays);
   const [storedAll, people] = await Promise.all([used ? loadValues(databaseId, used) : loadRows(databaseId, { covers: needsCovers }), have?.people ?? workspacePeople(user)]);
   const stored = stripHidden(storedAll, hidden);
   const rowTitles = await attachLinks(user, used ?? props, stored);
   const ctx: ViewCtx = { me: user.id, databaseId, timeZone, weekStart: WEEK_START, now: new Date(), people: new Map(people.map((p) => [p.id, p.name])), rowTitles };
   // Volatile formulas (now/today) and values read across tables some viewers can't open (C1) aren't stored:
   // the table engine evaluates them here, on read, for this viewer.
-  let rows = used ? stored : await withReadValues(user, databaseId, stored, props, people, ctx.now);
+  // Of the values put together on read, a narrow read works out only those of the columns it looks at.
+  let rows = await withReadValues(user, databaseId, stored, used ?? props, people, ctx.now);
   /** The rows about to be sent, read in full. */
   const inFull = async (result: ViewData): Promise<ViewData> => {
     if (!used) return result;
@@ -287,7 +297,6 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
   };
   // M4: a calendar gets the rows on its days (plus undated ones), all of them, instead of the first 500.
   let window: DateWindow | undefined;
-  const calProp = spec.type === "calendar" ? calendarProp(spec, props) : undefined;
   if (calProp) {
     const w = opts.window && DAY.test(opts.window.start) && DAY.test(opts.window.end) ? opts.window : null;
     const grid = w ? null : monthGrid(monthOf(todayIn(timeZone)), spec.calendar?.start ?? "monday").days;
@@ -298,7 +307,6 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
     });
   }
   // M4 for the timeline: only bars that touch the window (plus undated rows, listed as "No date").
-  const tl = spec.type === "timeline" ? timelineProps(spec.timeline, props) : undefined;
   if (tl?.start) {
     const w = opts.window && DAY.test(opts.window.start) && DAY.test(opts.window.end) ? opts.window : null;
     window = w ?? timelineWindow(spec.timeline?.zoom ?? "month", todayIn(timeZone));
@@ -321,22 +329,79 @@ export async function runView(user: CurrentUser, databaseId: string, spec: ViewS
       : spec.type === "chart" || spec.type === "number"
         ? { ...effective, loadLimit: 0 as never }
         : effective;
-  return inFull({ ...sliceGroups(full, slicedSpec, opts.shown), all: rows.length, window, timeZone } as ViewData);
+  const sliced = { ...sliceGroups(full, slicedSpec, dated ? {} : opts.shown), all: rows.length, window, timeZone } as ViewData;
+  // On screen, the rows are counted in the order they are drawn: group by group, each group's sub-groups after its own.
+  if (opts.screen && tl?.start) {
+    const limit = Math.max(TIMELINE_PAGE, opts.shown?.[ALL] ?? 0);
+    const order = drawn(sliced);
+    const index = new Map(order.map((r, i) => [r.id, i]));
+    const ghosts = new Map<string, TimelineGhost>();
+    const ghost = (id: string, i: number) => {
+      const had = ghosts.get(id);
+      if (had) return had;
+      const span = timelineSpan(order[i], tl.start!, tl.end, timeZone);
+      if (!span) return undefined;
+      const g = { id, index: i, ...span, deps: [] as string[] };
+      ghosts.set(id, g);
+      return g;
+    };
+    if (dep) {
+      // Rows not sent have no links yet: theirs are read to find the lines that reach a sent row.
+      order.forEach((r, i) => {
+        const raw = (r.props as Record<string, unknown>)[dep.id];
+        if (!Array.isArray(raw)) return;
+        for (const x of raw) {
+          const from = typeof x === "string" ? x : (x as { id?: string })?.id;
+          const j = from ? index.get(from) : undefined;
+          if (j === undefined || (i < limit) === (j < limit)) continue;
+          if (i < limit) ghost(from!, j);
+          else ghost(r.id, i)?.deps.push(from!);
+        }
+      });
+    }
+    let n = 0;
+    return inFull({ ...keepRows(sliced, () => n++ < limit), timeline: { total: order.length, ghosts: [...ghosts.values()] } });
+  }
+  if (opts.screen && calProp) {
+    const limit = Math.max(UNDATED_PAGE, opts.shown?.[UNDATED] ?? 0);
+    let total = 0;
+    const kept = keepRows(sliced, (r) => Boolean(rowDateSpan(r, calProp, timeZone)) || total++ < limit);
+    return inFull({ ...kept, undated: { total, sent: Math.min(total, limit) } });
+  }
+  return inFull(sliced);
+}
+
+/** The rows of a result in the order a client lists them (cards.tsx allRows). */
+const drawn = (res: ViewData) => res.groups.flatMap((g) => [...g.rows, ...(g.sub ?? []).flatMap((s) => s.rows)]);
+
+/** `keep` is asked about each row in that order. */
+function keepRows(res: ViewData, keep: (row: DataGroup["rows"][number]) => boolean): ViewData {
+  return { ...res, groups: res.groups.map((g) => ({ ...g, rows: g.rows.filter(keep), ...(g.sub ? { sub: g.sub.map((s) => ({ ...s, rows: s.rows.filter(keep) })) } : {}) })) };
 }
 
 /** The columns this view filters, sorts, groups, totals or searches, and those their values come from, when all are stored; else null. */
-async function storedColumns(databaseId: string, spec: ViewSpec, props: Prop[], search: string): Promise<Prop[] | null> {
+async function storedColumns(databaseId: string, spec: ViewSpec, props: Prop[], search: string, also: Prop[]): Promise<Prop[] | null> {
   const ids = new Set<string>();
   const walk = (g: ViewSpec["filter"]) => g.children.forEach((c) => ("children" in c ? walk(c) : ids.add(c.propId)));
   walk(spec.filter);
   for (const s of spec.sorts) ids.add(s.propId);
   for (const id of [spec.group?.propId, spec.subGroup?.propId, spec.columnTotal?.propId, ...Object.keys(spec.calcs)]) if (id) ids.add(id);
+  for (const p of also) ids.add(p.id);
   if (search) for (const p of props) ids.add(p.id);
-  const needed = withSources(ids, props);
+  // A formula worked out on reading needs the columns it reads, and theirs (a progress column's source too).
+  for (const id of ids) {
+    const p = props.find((x) => x.id === id);
+    if (p?.type === "formula" || p?.type === "rollup") for (const d of [...(p.config?.formula?.deps ?? []), ...crossRels(p, props)]) ids.add(d);
+    const source = p?.type === "progress" ? p.config?.progress?.source : undefined;
+    if (source) ids.add(source);
+  }
+  // Created by is read from tables of who made which row, which this view's narrow read asks (withReadValues).
+  const needed = withSources(ids, props, "created_by");
   if (!needed) return null;
   const used = props.filter((p) => needed.has(p.id));
   const onRead = used.some((p) => p.type === "formula" || p.type === "rollup") ? await onReadIds(db, databaseId, props) : new Set<string>();
-  return used.some((p) => onRead.has(p.id)) ? null : used;
+  // One that reads rows of another table would read them for every row: those are read in full.
+  return used.some((p) => onRead.has(p.id) && (p.type !== "formula" || crossRels(p, props).length)) ? null : used;
 }
 
 /** Every live row with the values of `columns` alone (and its title, number and who changed it when), in table order. */
@@ -370,3 +435,4 @@ export async function queryView(user: CurrentUser, viewId: string, opts: QueryOp
   const props = (await getProps(view.databasePageId)) as Prop[];
   return runView(user, view.databasePageId, readViewSpec(view.spec, props), opts, { props });
 }
+
