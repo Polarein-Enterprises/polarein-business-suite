@@ -176,8 +176,10 @@ A button went only where the other way to do the same thing is on screen at the 
 
 ## 7.9: GitHub and Tally (23 Dec 2026)
 
-- **GitHub:** PBS stores no GitHub token. It only reads the signed messages GitHub sends when a pull request is merged. A row moves once per pull request.
-- **Tally only reads.** Nothing is ever written back to Tally. Only ledgers of customers and suppliers, open bills and receipts go out. Salary and staff names are refused on the PC and again on the server.
+- **GitHub:** PBS stores no GitHub token. It reads the signed messages GitHub sends when a pull request is merged, and asks GitHub, with a key that lasts minutes, whether the author may write to the repository. If not, only a row that holds the pull request's address moves. At most 5 rows move per merge, each once per pull request.
+- **Only an administrator of the GitHub account can connect it.** For a company account this needs one more permission in the GitHub app: Organisation, Members, read.
+- **Tally only reads.** Nothing is ever written back to Tally. Only ledgers of customers and suppliers, open bills and receipts go out. Salary and staff names are refused on the PC and again on the server. Nothing leaves the PC until an admin has ticked the ledger groups there, seen a preview with names only, and typed SEND.
+- **An amount that can't be read is left out,** never sent as 0. If more than half of the open bills would be marked paid within a day, that is held and the admins are told.
 - **A paid bill gets the amount 0** instead of disappearing. An empty answer from Tally changes nothing.
 - **The small Tally program doesn't update itself.** It only says when a newer one exists.
 - **TallyPrime has no public documentation for the exact fields,** so this part must be tried with a real Tally before anyone relies on the amounts.
