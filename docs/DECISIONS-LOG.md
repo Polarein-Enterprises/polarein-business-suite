@@ -173,6 +173,8 @@ A button went only where the other way to do the same thing is on screen at the 
 - **A personal rule only ever tells the person who made it.**
 - **When the condition, column or view of a rule is gone,** the rule never matches, and its maker is told once (the Admins if the maker is gone).
 - **If Slack fails, the alert goes to the Inbox too,** with a note. A Slack message may arrive twice after a crash; it is never lost.
+- **Whoever saves a table's alert last becomes its maker,** as with webhooks and workflows: the alert then follows that person's access.
+- **After a large change an alert may come up to 5 minutes later,** because it waits for the rest, so that it's one message.
 
 ## 7.9: GitHub and Tally (23 Dec 2026)
 
