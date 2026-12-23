@@ -7,6 +7,7 @@
  * Env: VEXA_API_URL (the gateway, e.g. http://127.0.0.1:18056), VEXA_API_KEY, VEXA_ZOOM=1 / VEXA_JITSI=1 (platforms the
  * deployment can join; see botPlatforms).
  */
+import type { NamedTurn } from "../../lib/meetings/call-names";
 import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
 
 export type BotJoin = { meetingUrl: string; platform: string; name: string; language: "en" | "hi" | "hinglish" };
@@ -24,6 +25,8 @@ export interface BotAdapter {
   leave(ref: BotRef): Promise<void>;
   /** The sound of a call the bot has left; null: not there (yet). `unfinished` takes one the bot never closed (it crashed). */
   audio?(audioId: number, unfinished: boolean): Promise<ReadableStream<Uint8Array> | null>;
+  /** Who spoke when in that call, by the names it showed (wall clock). */
+  spoke?(audioId: number, botName: string): Promise<NamedTurn[]>;
   /** Deletes what the service recorded of that call. Throws when it couldn't. */
   forgetAudio?(audioId: number): Promise<void>;
 }
@@ -87,8 +90,9 @@ export function vexaAdapter(env: Record<string, string | undefined> = process.en
       const platform = VEXA_PLATFORM[j.platform];
       if (!platform) throw new BotUnavailable("The notetaker can't join this kind of link.");
       const live = liveTranscriptOn(env);
-      // Vexa works out the call's id from the link; it comes back on the meeting record.
-      const r = await call("POST", "/bots", { platform, meeting_url: j.meetingUrl, bot_name: j.name, language: LANG[j.language], transcribe_enabled: live, recording_enabled: !live });
+      // Vexa works out the call's id from the link; it comes back on the meeting record. It only follows who speaks while
+      // it transcribes, so that is always on: without a live transcript PBS's speech door answers with a placeholder (bot-stt.ts).
+      const r = await call("POST", "/bots", { platform, meeting_url: j.meetingUrl, bot_name: j.name, language: LANG[j.language], transcribe_enabled: true, recording_enabled: !live });
       const body = (await r.json().catch(() => ({}))) as { id?: number; native_meeting_id?: string; platform?: string; detail?: unknown };
       if (r.status === 409) throw new Error("A notetaker is already in this call.");
       if (!r.ok || !body.native_meeting_id) throw new Error(`The notetaker service refused the join (${r.status}${typeof body.detail === "string" ? `: ${body.detail.slice(0, 160)}` : ""}).`);
@@ -114,6 +118,15 @@ export function vexaAdapter(env: Record<string, string | undefined> = process.en
       // Hours of sound take longer than call()'s limit.
       const r = await f(`${base}${url}`, { headers: { "X-API-Key": env.VEXA_API_KEY ?? "" }, signal: AbortSignal.timeout(10 * 60_000) });
       return r.ok ? r.body : null;
+    },
+    async spoke(audioId, botName) {
+      const r = await call("GET", `/transcripts/by-id/${audioId}`);
+      if (!r.ok) throw new Error(`The notetaker service answered ${r.status}.`);
+      const segments = ((await r.json()) as { segments?: { source?: string }[] }).segments;
+      // "provisional-cluster-id": the service knows that someone spoke, not who.
+      return vexaLines(Array.isArray(segments) ? segments.filter((s) => s.source !== "provisional-cluster-id") : [], botName)
+        .filter((l) => l.speaker && l.startMs > 1e12)
+        .map((l) => ({ startMs: l.startMs, endMs: l.endMs, name: l.speaker.slice(0, 80) }));
     },
     async forgetAudio(audioId) {
       for (const rec of await recordingsOf(audioId)) {

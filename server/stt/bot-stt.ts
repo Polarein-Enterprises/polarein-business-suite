@@ -4,6 +4,8 @@
  * Whisper (whisper-server.ts), so the notetaker's words come from the same engine as everything else.
  * Off unless NOTETAKER_STT_TOKEN is set (the bot service sends it as "Authorization: Bearer ..."). Listens on
  * NOTETAKER_STT_HOST (default 0.0.0.0, because the bot runs in a container) : NOTETAKER_STT_PORT (default 8179).
+ * Without a live transcript nothing is transcribed here: the bot only needs an answer to keep track of who speaks when, so
+ * every window gets a placeholder (a different one each time, or the bot takes it for a repeat).
  * Never logs audio or text.
  */
 import { spawn } from 'node:child_process';
@@ -11,6 +13,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
 import { cappedForm, isTooLarge } from '../../src/lib/capped-body';
+import { liveTranscriptOn } from '../../src/lib/meetings/capture-rules';
 import type { Language } from './types';
 import { serverTranscribe } from './whisper-server';
 
@@ -58,6 +61,8 @@ const bearerOk = (req: IncomingMessage, token: string) => {
   return got.length === want.length && timingSafeEqual(got, want);
 };
 
+let heard = 0;
+
 export async function handle(req: IncomingMessage, token: string): Promise<{ status: number; body: unknown }> {
   if (!bearerOk(req, token)) return { status: 401, body: { error: 'unauthorized' } };
   const url = new URL(req.url ?? '/', 'http://x');
@@ -69,6 +74,7 @@ export async function handle(req: IncomingMessage, token: string): Promise<{ sta
     const form = await cappedForm(new Request('http://x/', { method: 'POST', headers: { 'content-type': String(req.headers['content-type'] ?? '') }, body: Readable.toWeb(req) as ReadableStream, duplex: 'half' } as RequestInit), MAX_BYTES + 1024 * 1024);
     const file = form.get('file');
     if (!(file instanceof Blob)) return { status: 400, body: { error: 'file is required' } };
+    if (!liveTranscriptOn()) return { status: 200, body: { text: `voice ${++heard}`, language: null, duration: 0, segments: [] } };
     const wav = await toWav(Buffer.from(await file.arrayBuffer()));
     const segs = await serverTranscribe(wav, langOf(form.get('language')));
     return {

@@ -13,6 +13,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { mergeTurns, nameLines, shiftOnto, type NamedTurn } from "../../lib/meetings/call-names";
 import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
 import { coverageHoles } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
@@ -91,7 +92,7 @@ export async function finalizeRecording(recordingId: string) {
  * The sound of a call the Polarein Notetaker recorded, as one piece of the meeting's recording on the "tab" channel (everyone
  * in the call), so finalize, transcription, speakers and the deletion of the audio run as for a browser's recording.
  */
-export async function storeBotAudio(meetingId: string, startMs: number, body: ReadableStream<Uint8Array>) {
+export async function storeBotAudio(meetingId: string, startMs: number, body: ReadableStream<Uint8Array>, spoke: NamedTurn[] = []) {
   const [row] = await db.select({ rec: recordings, workspaceId: meetings.workspaceId }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).where(and(eq(recordings.meetingId, meetingId), sql`${recordings.kind} <> 'upload'`, inArray(recordings.status, ["open", "finalizing"]))).limit(1);
   if (!row) return;
   const { rec, workspaceId } = row;
@@ -103,15 +104,39 @@ export async function storeBotAudio(meetingId: string, startMs: number, body: Re
   try {
     await pipeline(Readable.fromWeb(body as NodeStream<Uint8Array>), createWriteStream(raw));
     // One format whatever the bot recorded, with a length and a header joinPieces knows.
-    await ffmpeg(["-i", raw, "-vn", "-ac", "1", "-c:a", "libopus", "-b:a", "48k", "-f", "webm", file]);
+    // aresample fills the holes a call leaves in it: without them every line after a hole would be timed too early.
+    await ffmpeg(["-i", raw, "-vn", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-c:a", "libopus", "-b:a", "48k", "-f", "webm", file]);
   } finally {
     await rm(raw, { force: true });
   }
   const hash = createHash("sha256");
   await pipeline(createReadStream(file), hash);
   const { durationMs } = await probe(file);
-  await db.update(recordings).set({ channels: ["tab"], updatedAt: new Date() }).where(eq(recordings.id, rec.id));
+  const named = await onRecording(spoke, rec.startedAt.getTime() + startMs, startMs, file).catch((e) => (console.warn("[meetings] names from the call:", (e as Error).message.slice(0, 200)), []));
+  const clientInfo = named.length ? { ...rec.clientInfo, spoke: [...((rec.clientInfo.spoke as NamedTurn[] | undefined) ?? []), ...named] } : rec.clientInfo;
+  await db.update(recordings).set({ channels: ["tab"], clientInfo, updatedAt: new Date() }).where(eq(recordings.id, rec.id));
   await db.insert(recordingChunks).values({ recordingId: rec.id, channel: "tab", seq, startMs, durationMs, mime: "audio/webm", sizeBytes: (await stat(file)).size, sha256: hash.digest("hex"), storageKey: storageKey(file) });
+}
+
+/** Turns on the wall clock -> on the recording's clock. The bot's clock and the start of its sound differ by some seconds, so they are matched by ear. */
+async function onRecording(spoke: NamedTurn[], wallStart: number, startMs: number, file: string): Promise<NamedTurn[]> {
+  if (!spoke.length) return [];
+  const pcm = `${file}.level`;
+  try {
+    await ffmpeg(["-i", file, "-ac", "1", "-ar", "2000", "-f", "s16le", pcm]);
+    const b = await readFile(pcm);
+    const level: number[] = [];
+    for (let o = 0; o + 400 <= b.length; o += 400) {
+      let sum = 0;
+      for (let i = o; i < o + 400; i += 2) sum += Math.abs(b.readInt16LE(i));
+      level.push(Math.log10(1 + sum / 200)); // 100 ms
+    }
+    const turns = spoke.map((t) => ({ ...t, startMs: t.startMs - wallStart, endMs: t.endMs - wallStart }));
+    const shift = shiftOnto(turns, level) + startMs;
+    return mergeTurns(turns.map((t) => ({ ...t, startMs: Math.round(t.startMs + shift), endMs: Math.round(t.endMs + shift) })));
+  } finally {
+    await rm(pcm, { force: true });
+  }
 }
 
 /** The first bytes of a new recorder stream: WebM's EBML header, Ogg's first page, MP4's file type box. */
@@ -290,6 +315,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
     }
   }
   await relabelSpeakers(m.id).catch((e) => console.warn("[meetings] speaker separation failed:", (e as Error).message.slice(0, 200)));
+  await nameFromCall(m.id).catch((e) => console.warn("[meetings] names from the call failed:", (e as Error).message.slice(0, 200)));
   await suggestSpeakers(m.id).catch((e) => console.warn("[meetings] voice matching failed:", (e as Error).message.slice(0, 200)));
   if (failure !== null) return giveUp(rec.id, `${failure} The audio is kept, so you can try again.`);
   // Nothing heard at all: that may be the engine's fault, so the audio stays and the gaps stay open for "Try again".
@@ -317,6 +343,24 @@ export async function repairGaps(recordingId: string, attempt: number) {
 export async function relabelSpeakers(meetingId: string) {
   await relabelSharedChannel(meetingId);
   await relabelMic(meetingId);
+}
+
+/** MT-23: the notetaker's call: each line gets the person the call showed speaking. Lines it showed nobody for keep their voice's number. */
+export async function nameFromCall(meetingId: string) {
+  const [row] = await db.select({ m: meetings, rec: recordings, t: transcripts }).from(meetings).innerJoin(recordings, eq(recordings.meetingId, meetings.id)).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId)).limit(1);
+  const spoke = row?.rec.clientInfo.spoke as NamedTurn[] | undefined;
+  if (!row || !spoke?.length) return;
+  const seg = schema.transcriptSegments;
+  const all = await db.select().from(seg).where(and(eq(seg.transcriptId, row.t.id), eq(seg.channel, "tab"))).orderBy(asc(seg.startMs));
+  const segs = all.filter((s) => !s.editedBy); // a person's own correction stays
+  const names = nameLines(segs.map((s) => ({ startMs: s.startMs, endMs: s.endMs, voice: s.speakerLabel })), spoke);
+  const { labelSpeaker } = await import("./notetaker");
+  let n = Math.max(0, ...all.map((s) => Number(/^speaker_(\d+)$/.exec(s.speakerLabel)?.[1] ?? 0)));
+  for (const name of new Set(names)) {
+    if (!name) continue;
+    const label = await labelSpeaker(row.m, name, `speaker_${++n}`);
+    await db.update(seg).set({ speakerLabel: label }).where(inArray(seg.id, segs.filter((_, i) => names[i] === name).map((s) => s.id)));
+  }
 }
 
 async function relabelSharedChannel(meetingId: string) {

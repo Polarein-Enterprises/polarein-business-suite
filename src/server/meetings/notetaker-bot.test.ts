@@ -25,7 +25,7 @@ test("the Vexa adapter sends the link and the bot's name, and says plainly when 
   const ref = await a.join({ meetingUrl: "https://meet.google.com/abc-defg-hij", platform: "google_meet", name: "Polarein Notetaker", language: "hinglish" });
   assert.deepEqual(ref, { platform: "google_meet", nativeId: "abc-defg-hij" });
   assert.equal(calls[0].url, "http://127.0.0.1:18056/bots");
-  assert.deepEqual(JSON.parse(calls[0].body), { platform: "google_meet", meeting_url: "https://meet.google.com/abc-defg-hij", bot_name: "Polarein Notetaker", language: "auto", transcribe_enabled: false, recording_enabled: true });
+  assert.deepEqual(JSON.parse(calls[0].body), { platform: "google_meet", meeting_url: "https://meet.google.com/abc-defg-hij", bot_name: "Polarein Notetaker", language: "auto", transcribe_enabled: true, recording_enabled: true });
   const p = await a.poll(ref, 0, "Polarein Notetaker");
   assert.equal(p.bot.state, "active");
   assert.equal(p.lines.length, 1);
@@ -44,6 +44,7 @@ test("without a live transcript the bot records: its sound is taken once complet
     if (at === "/bots") return (body = String(init?.body)), Response.json({ id: 7, native_meeting_id: "abc", platform: "google_meet" });
     if (at === "/recordings?meeting_id=7") return Response.json({ recordings: [{ id: 70, status }] });
     if (at.startsWith("/recordings/70/master")) return Response.json({ raw_url: "/recordings/70/media/1/raw?type=audio" });
+    if (at === "/transcripts/by-id/7") return Response.json({ segments: [{ speaker: "Ana", text: "voice 1", start: 1798043445.6, end: 1798043447, completed: true, source: "glow-bound" }, { speaker: "Speaker", text: "voice 2", start: 1798043448, end: 1798043449, completed: true, source: "provisional-cluster-id" }] });
     return new Response("sound");
   }) as unknown as typeof fetch;
   const j = { meetingUrl: "https://meet.google.com/abc", platform: "google_meet", name: "n", language: "en" as const };
@@ -53,6 +54,7 @@ test("without a live transcript the bot records: its sound is taken once complet
   assert.ok(await a.audio!(7, true), "a crashed bot's recording is taken as it is");
   status = "completed";
   assert.equal(await new Response(await a.audio!(7, false)).text(), "sound");
+  assert.deepEqual(await a.spoke!(7, "n"), [{ name: "Ana", startMs: 1798043445600, endMs: 1798043447000 }], "only what it could name");
   await a.forgetAudio!(7);
   assert.equal(calls.at(-1), "DELETE /recordings/70");
   assert.deepEqual(await vexaAdapter({ VEXA_API_URL: "http://v", MEETINGS_LIVE_TRANSCRIPT: "1" }, f).join(j), { platform: "google_meet", nativeId: "abc" });

@@ -155,7 +155,7 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
   let cur = nt;
   if (bot.state === "active" || lines.length || nt.state === "in_call") {
     cur = await enterCall(m, nt, now);
-    await ingest(m, cur, lines);
+    if (cur.ref?.audioId === undefined) await ingest(m, cur, lines); // a bot that records has placeholders here, not words
     await heartbeatMeeting(m.id);
   }
   if (bot.state === "active") return;
@@ -194,7 +194,9 @@ async function collect(m: MeetingRow, nt: Nt, trashed: boolean, now: Date): Prom
       try {
         // A bot that crashed never closes its recording: after three minutes what there is, is taken.
         const got = await botAdapter().audio?.(a.id, waited > 3 * 60_000);
-        if (got) await storeBotAudio(m.id, a.offsetMs, got);
+        // Without the names the voices are only numbered; the sound is worth having either way.
+        const spoke = got ? await (botAdapter().spoke?.(a.id, nt.name ?? "") ?? Promise.resolve([])).catch(() => []) : [];
+        if (got) await storeBotAudio(m.id, a.offsetMs, got, spoke);
         else if (waited < AUDIO_WAIT_MS) continue;
         else lost = true;
       } catch (e) {
@@ -322,7 +324,7 @@ async function unstored(meetingId: string, recordingId: string, offsetMs: number
 }
 
 /** Gives a call speaker a transcript label and an attendee to carry it (an existing one with that name, else a new outside one). */
-async function labelSpeaker(m: Pick<MeetingRow, "id" | "ownerUserId">, name: string, label: string) {
+export async function labelSpeaker(m: Pick<MeetingRow, "id" | "ownerUserId">, name: string, label: string) {
   const people = await db.select({ id: meetingAttendees.id, name: meetingAttendees.displayName, label: meetingAttendees.speakerLabel }).from(meetingAttendees).where(eq(meetingAttendees.meetingId, m.id));
   const hit = people.find((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase());
   if (hit?.label) return hit.label; // already named (by a person or an earlier session)

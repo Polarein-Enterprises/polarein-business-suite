@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 const skip = !process.env.DATABASE_URL;
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
@@ -42,6 +42,7 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     down: false,
     audioId: undefined as number | undefined, // set: the service records the call, there are no live lines
     sound: null as Uint8Array | null,
+    spoke: [] as { name: string; startMs: number; endMs: number }[],
     forgotten: [] as number[],
   };
   bot.setBotAdapter({
@@ -60,11 +61,14 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     async audio() {
       return fake.sound && new Response(fake.sound.slice()).body;
     },
+    async spoke() {
+      return fake.spoke;
+    },
     async forgetAudio(id) {
       fake.forgotten.push(id);
     },
   });
-  const reset = () => ((fake.joins.length = 0), (fake.leaves = 0), (fake.status = { state: "joining" }), (fake.lines = []), (fake.joinError = null), (fake.down = false), (fake.audioId = undefined), (fake.sound = null), (fake.forgotten = []));
+  const reset = () => ((fake.joins.length = 0), (fake.leaves = 0), (fake.status = { state: "joining" }), (fake.lines = []), (fake.joinError = null), (fake.down = false), (fake.audioId = undefined), (fake.sound = null), (fake.spoke = []), (fake.forgotten = []));
 
   try {
     delete process.env.VEXA_API_URL;
@@ -408,6 +412,8 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     const only = await recorded("records only", 41);
     assert.ok((await only.job()).runAt.getTime() > Date.now() + 60_000, "finalize waits for the sound");
     fake.sound = new Uint8Array(readFileSync(wav));
+    // The whole call, by a name nobody invited: it becomes an outside attendee and carries the lines.
+    fake.spoke = [{ name: "ZZ Ana", startMs: only.rec.startedAt.getTime(), endMs: only.rec.startedAt.getTime() + 12_000 }];
     await nt.notetakerTick(closeTo(40_000), ws.id);
     assert.deepEqual(fake.forgotten, [41], "the service's copy is deleted");
     assert.equal((await state(only.mid))?.audio?.length, 0);
@@ -423,6 +429,10 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     const [ot] = await db.select().from(transcripts).where(eq(transcripts.meetingId, only.mid));
     assert.equal(ot.status, "ready");
     assert.ok((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, ot.id))).length > 0, "there is a transcript");
+    const [shown] = await db.select().from(schema.meetingAttendees).where(and(eq(schema.meetingAttendees.meetingId, only.mid), eq(schema.meetingAttendees.displayName, "ZZ Ana")));
+    assert.ok(shown?.speakerLabel, "the name the call showed is on the transcript");
+    const hers = await db.select().from(transcriptSegments).where(and(eq(transcriptSegments.transcriptId, ot.id), eq(transcriptSegments.speakerLabel, shown.speakerLabel!)));
+    assert.ok(hers.length > 0, "her lines carry her label");
     const [or] = await db.select().from(recordings).where(eq(recordings.id, only.rec.id));
     assert.deepEqual(or.finalFiles, {}, "no audio is kept");
 
