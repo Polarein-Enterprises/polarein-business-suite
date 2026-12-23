@@ -507,7 +507,7 @@ test("general regression (database): invitations, sign-in, organisations, export
     eq_(await lifecycle(owner, () => L.leaveOrganisation()), { ok: false, error: "Make someone else an owner first." }, "the last owner can't leave");
     eq_(await lifecycle(mem, () => L.leaveOrganisation()), "REDIRECT /", "leave with another organisation");
     const left = await fresh(mem);
-    eq_([left.active, left.removedAt, await workspacesOf("mem")], [false, null, ["C"]], "inactive, not removed");
+    eq_([left.active, left.removedAt !== null, await workspacesOf("mem")], [false, true, ["C"]], "leaving counts as removal (R33-6)");
     eq_(await spacesOf(mail("mem")), ["ZZ Made:owner"], "out of the teamspaces, except where they are the only owner");
     eq_(await lifecycle(mem2, () => L.leaveOrganisation()), "REDIRECT /login?m=You've%20left%20ZZ%20general-reg%20A.", "leave with nowhere to go");
     eq_(await lifecycle(admin, () => L.deleteOrganisation("ZZ general-reg A")), { ok: false, error: "Only organisation owners can change this." }, "admin can't delete");

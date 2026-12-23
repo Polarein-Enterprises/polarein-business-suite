@@ -100,7 +100,7 @@ function golden() {
       reg.formatDate("2026-12-01T17:30", { time: "24h" }),
       reg.formatDate("2026-12-01T17:30", { time: "none" }),
       ...(["dmy", "mdy", "ymd", "month"] as const).map((format) => reg.formatDate("2026-12-01", { format })),
-      ...["2026-12-22", "2026-12-23", "2026-12-18", "2026-11-01"].map((d) => reg.formatDate(d, { format: "relative" })),
+      ...["2026-12-22", "2026-12-23", "2026-12-18", "2026-11-01"].map((d) => reg.formatDate(d, { format: "relative" }, NOW, "Asia/Kolkata")),
       reg.formatDate("nonsense"),
       reg.formatTimestamp(T),
       reg.formatTimestamp(T, { time: "24h" }),
