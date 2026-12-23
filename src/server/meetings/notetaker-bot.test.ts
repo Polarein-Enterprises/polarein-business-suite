@@ -25,11 +25,36 @@ test("the Vexa adapter sends the link and the bot's name, and says plainly when 
   const ref = await a.join({ meetingUrl: "https://meet.google.com/abc-defg-hij", platform: "google_meet", name: "Polarein Notetaker", language: "hinglish" });
   assert.deepEqual(ref, { platform: "google_meet", nativeId: "abc-defg-hij" });
   assert.equal(calls[0].url, "http://127.0.0.1:18056/bots");
-  assert.deepEqual(JSON.parse(calls[0].body), { platform: "google_meet", meeting_url: "https://meet.google.com/abc-defg-hij", bot_name: "Polarein Notetaker", language: "auto", transcribe_enabled: true });
+  assert.deepEqual(JSON.parse(calls[0].body), { platform: "google_meet", meeting_url: "https://meet.google.com/abc-defg-hij", bot_name: "Polarein Notetaker", language: "auto", transcribe_enabled: false, recording_enabled: true });
   const p = await a.poll(ref, 0, "Polarein Notetaker");
   assert.equal(p.bot.state, "active");
   assert.equal(p.lines.length, 1);
   await a.leave(ref);
   assert.equal(calls[2].method, "DELETE");
   await assert.rejects(() => vexaAdapter({}, f).join({ meetingUrl: "https://meet.google.com/x", platform: "google_meet", name: "n", language: "en" }), BotUnavailable);
+});
+
+test("without a live transcript the bot records: its sound is taken once complete, then deleted there; with one it only sends lines", async () => {
+  const calls: string[] = [];
+  let body = "";
+  let status = "in_progress";
+  const f = (async (url: string, init?: RequestInit) => {
+    const at = url.replace("http://v", "");
+    calls.push(`${init?.method ?? "GET"} ${at}`);
+    if (at === "/bots") return (body = String(init?.body)), Response.json({ id: 7, native_meeting_id: "abc", platform: "google_meet" });
+    if (at === "/recordings?meeting_id=7") return Response.json({ recordings: [{ id: 70, status }] });
+    if (at.startsWith("/recordings/70/master")) return Response.json({ raw_url: "/recordings/70/media/1/raw?type=audio" });
+    return new Response("sound");
+  }) as unknown as typeof fetch;
+  const j = { meetingUrl: "https://meet.google.com/abc", platform: "google_meet", name: "n", language: "en" as const };
+  const a = vexaAdapter({ VEXA_API_URL: "http://v" }, f);
+  assert.deepEqual(await a.join(j), { platform: "google_meet", nativeId: "abc", audioId: 7 });
+  assert.equal(await a.audio!(7, false), null, "still being recorded");
+  assert.ok(await a.audio!(7, true), "a crashed bot's recording is taken as it is");
+  status = "completed";
+  assert.equal(await new Response(await a.audio!(7, false)).text(), "sound");
+  await a.forgetAudio!(7);
+  assert.equal(calls.at(-1), "DELETE /recordings/70");
+  assert.deepEqual(await vexaAdapter({ VEXA_API_URL: "http://v", MEETINGS_LIVE_TRANSCRIPT: "1" }, f).join(j), { platform: "google_meet", nativeId: "abc" });
+  assert.deepEqual([JSON.parse(body).transcribe_enabled, JSON.parse(body).recording_enabled], [true, false]);
 });

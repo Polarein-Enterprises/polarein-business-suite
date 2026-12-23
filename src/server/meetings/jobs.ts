@@ -4,8 +4,13 @@
  * Never logs audio or transcript text.
  */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
@@ -80,6 +85,33 @@ async function transcribeFileWith(workspaceId: string, provider: ProviderId, fil
  */
 export async function finalizeRecording(recordingId: string) {
   while (!(await joinPieces(recordingId)));
+}
+
+/**
+ * The sound of a call the Polarein Notetaker recorded, as one piece of the meeting's recording on the "tab" channel (everyone
+ * in the call), so finalize, transcription, speakers and the deletion of the audio run as for a browser's recording.
+ */
+export async function storeBotAudio(meetingId: string, startMs: number, body: ReadableStream<Uint8Array>) {
+  const [row] = await db.select({ rec: recordings, workspaceId: meetings.workspaceId }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).where(and(eq(recordings.meetingId, meetingId), sql`${recordings.kind} <> 'upload'`, inArray(recordings.status, ["open", "finalizing"]))).limit(1);
+  if (!row) return;
+  const { rec, workspaceId } = row;
+  const dir = path.join(recordingDir(workspaceId, rec.id), "tab");
+  await mkdir(dir, { recursive: true });
+  const [{ seq }] = await db.select({ seq: sql<number>`coalesce(max(${recordingChunks.seq}) + 1, 0)::int` }).from(recordingChunks).where(eq(recordingChunks.recordingId, rec.id));
+  const raw = path.join(dir, `bot-${seq}`);
+  const file = path.join(dir, String(seq).padStart(6, "0"));
+  try {
+    await pipeline(Readable.fromWeb(body as NodeStream<Uint8Array>), createWriteStream(raw));
+    // One format whatever the bot recorded, with a length and a header joinPieces knows.
+    await ffmpeg(["-i", raw, "-vn", "-ac", "1", "-c:a", "libopus", "-b:a", "48k", "-f", "webm", file]);
+  } finally {
+    await rm(raw, { force: true });
+  }
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(file), hash);
+  const { durationMs } = await probe(file);
+  await db.update(recordings).set({ channels: ["tab"], updatedAt: new Date() }).where(eq(recordings.id, rec.id));
+  await db.insert(recordingChunks).values({ recordingId: rec.id, channel: "tab", seq, startMs, durationMs, mime: "audio/webm", sizeBytes: (await stat(file)).size, sha256: hash.digest("hex"), storageKey: storageKey(file) });
 }
 
 /** The first bytes of a new recorder stream: WebM's EBML header, Ogg's first page, MP4's file type box. */

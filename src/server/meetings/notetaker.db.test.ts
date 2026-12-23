@@ -4,7 +4,8 @@
  * DATABASE_URL; run: pnpm exec tsx --env-file=.env --test src/server/meetings/notetaker.db.test.ts
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
@@ -39,12 +40,15 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     lines: [] as import("./notetaker-bot").BotLine[],
     joinError: null as Error | null,
     down: false,
+    audioId: undefined as number | undefined, // set: the service records the call, there are no live lines
+    sound: null as Uint8Array | null,
+    forgotten: [] as number[],
   };
   bot.setBotAdapter({
     async join(j) {
       fake.joins.push({ meetingUrl: j.meetingUrl, name: j.name, platform: j.platform });
       if (fake.joinError) throw fake.joinError;
-      return { platform: j.platform, nativeId: `zz-${fake.joins.length}` };
+      return { platform: j.platform, nativeId: `zz-${fake.joins.length}`, ...(fake.audioId ? { audioId: fake.audioId } : {}) };
     },
     async poll(_ref, after) {
       return { bot: fake.status, lines: fake.lines.filter((l) => l.startMs >= after) };
@@ -53,8 +57,14 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
       fake.leaves++;
       if (fake.down) throw new Error("The notetaker service doesn't answer. Is it running?");
     },
+    async audio() {
+      return fake.sound && new Response(fake.sound.slice()).body;
+    },
+    async forgetAudio(id) {
+      fake.forgotten.push(id);
+    },
   });
-  const reset = () => ((fake.joins.length = 0), (fake.leaves = 0), (fake.status = { state: "joining" }), (fake.lines = []), (fake.joinError = null), (fake.down = false));
+  const reset = () => ((fake.joins.length = 0), (fake.leaves = 0), (fake.status = { state: "joining" }), (fake.lines = []), (fake.joinError = null), (fake.down = false), (fake.audioId = undefined), (fake.sound = null), (fake.forgotten = []));
 
   try {
     delete process.env.VEXA_API_URL;
@@ -372,6 +382,56 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
     fake.leaves = 0;
     await nt.notetakerTick(closeTo(2000 + 62 * 60_000), ws.id);
     assert.equal(fake.leaves, 0, "given up");
+
+    // No live transcript: the bot only records. Its sound is taken over after the call, transcribed, and deleted on both sides.
+    const jobs = await import("./jobs");
+    const { recordings, recordingChunks, meetingJobs } = schema;
+    const wav = path.join(tmp, "call.wav");
+    execFileSync(process.env.FFMPEG_PATH ?? "ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=12", "-ac", "1", "-ar", "16000", wav]);
+    const recorded = async (title: string, id: number) => {
+      const mid = await plan({ title });
+      reset();
+      fake.audioId = id;
+      await nt.notetakerTick(closeTo(0), ws.id);
+      fake.status = { state: "active" };
+      await nt.notetakerTick(closeTo(1000), ws.id);
+      assert.equal((await row(mid)).status, "recording");
+      fake.status = { state: "left" };
+      await nt.notetakerTick(closeTo(13_000), ws.id);
+      assert.equal((await row(mid)).status, "processing", "not taken for an empty meeting: the sound is still to come");
+      await nt.notetakerTick(closeTo(20_000), ws.id);
+      assert.deepEqual(fake.forgotten, [], "not ready yet: asked again later");
+      const [rec] = await db.select().from(recordings).where(eq(recordings.meetingId, mid));
+      const job = async () => (await db.select().from(meetingJobs).where(eq(meetingJobs.dedupeKey, `finalize:${rec.id}`)))[0];
+      return { mid, rec, job };
+    };
+    const only = await recorded("records only", 41);
+    assert.ok((await only.job()).runAt.getTime() > Date.now() + 60_000, "finalize waits for the sound");
+    fake.sound = new Uint8Array(readFileSync(wav));
+    await nt.notetakerTick(closeTo(40_000), ws.id);
+    assert.deepEqual(fake.forgotten, [41], "the service's copy is deleted");
+    assert.equal((await state(only.mid))?.audio?.length, 0);
+    assert.ok((await only.job()).runAt.getTime() <= Date.now() + 1000, "finalize runs now");
+    await nt.notetakerTick(closeTo(60_000), ws.id);
+    const pieces = await db.select().from(recordingChunks).where(eq(recordingChunks.recordingId, only.rec.id));
+    assert.equal(pieces.length, 1, "taken once");
+    assert.equal(pieces[0].channel, "tab");
+    assert.ok(Math.abs(pieces[0].durationMs - 12_000) < 500);
+    await db.update(transcripts).set({ provider: "dev-fake" }).where(eq(transcripts.meetingId, only.mid)); // no speech engine in this test
+    await jobs.finalizeRecording(only.rec.id);
+    await jobs.repairGaps(only.rec.id, 0);
+    const [ot] = await db.select().from(transcripts).where(eq(transcripts.meetingId, only.mid));
+    assert.equal(ot.status, "ready");
+    assert.ok((await db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, ot.id))).length > 0, "there is a transcript");
+    const [or] = await db.select().from(recordings).where(eq(recordings.id, only.rec.id));
+    assert.deepEqual(or.finalFiles, {}, "no audio is kept");
+
+    // The sound never comes: the meeting says so instead of waiting for ever.
+    const never = await recorded("sound lost", 42);
+    await nt.notetakerTick(closeTo(20_000 + 26 * 60_000), ws.id);
+    assert.equal((await row(never.mid)).status, "failed");
+    assert.match((await row(never.mid)).failureReason ?? "", /couldn't be read/);
+    assert.equal(await never.job(), undefined, "nothing is left to run");
 
     // Guard: a tick scoped to another workspace never touches this workspace's due meeting.
     reset();

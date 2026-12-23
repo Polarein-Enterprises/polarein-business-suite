@@ -2,12 +2,16 @@
  * 7.3 MT-23: the one seam to the bot service. PBS only needs four things from it: send a bot to a link, ask how it is
  * doing (with the lines it has heard), and tell it to leave. The default is a self-hosted Vexa (Apache-2.0,
  * github.com/Vexa-ai/vexa) driven over its REST API; Vexa's own speech requests go to PBS's Whisper (server/stt/bot-stt.ts),
- * so the transcriber stays PBS's. Tests use a fake adapter; nothing here is called without VEXA_API_URL.
+ * so the transcriber stays PBS's. Without a live transcript (capture-rules.ts) the bot only records: PBS takes the sound
+ * over after the call, transcribes it like any other recording and has the service delete it. Tests use a fake adapter; nothing here is called without VEXA_API_URL.
  * Env: VEXA_API_URL (the gateway, e.g. http://127.0.0.1:18056), VEXA_API_KEY, VEXA_ZOOM=1 / VEXA_JITSI=1 (platforms the
  * deployment can join; see botPlatforms).
  */
+import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
+
 export type BotJoin = { meetingUrl: string; platform: string; name: string; language: "en" | "hi" | "hinglish" };
-export type BotRef = { platform: string; nativeId: string };
+/** audioId: the service records this call (no live transcript); its sound is asked for with it afterwards. */
+export type BotRef = { platform: string; nativeId: string; audioId?: number };
 export type BotStatus = { state: "joining" | "lobby" | "active" | "left" | "failed"; reason?: string };
 export type BotLine = { speaker: string; text: string; startMs: number; endMs: number; language?: string };
 export type BotPoll = { bot: BotStatus; lines: BotLine[] };
@@ -18,6 +22,10 @@ export interface BotAdapter {
   join(j: BotJoin): Promise<BotRef>;
   poll(ref: BotRef, afterMs: number, botName: string): Promise<BotPoll>;
   leave(ref: BotRef): Promise<void>;
+  /** The sound of a call the bot has left; null: not there (yet). `unfinished` takes one the bot never closed (it crashed). */
+  audio?(audioId: number, unfinished: boolean): Promise<ReadableStream<Uint8Array> | null>;
+  /** Deletes what the service recorded of that call. Throws when it couldn't. */
+  forgetAudio?(audioId: number): Promise<void>;
 }
 
 const VEXA_PLATFORM: Record<string, string> = { google_meet: "google_meet", teams: "teams", zoom: "zoom", jitsi: "jitsi" };
@@ -69,16 +77,22 @@ export function vexaAdapter(env: Record<string, string | undefined> = process.en
     }
     return r;
   };
+  const recordingsOf = async (audioId: number) => {
+    const r = await call("GET", `/recordings?meeting_id=${audioId}`);
+    if (!r.ok) throw new Error(`The notetaker service answered ${r.status}.`);
+    return ((await r.json()) as { recordings?: { id: number; status?: string }[] }).recordings ?? [];
+  };
   return {
     async join(j) {
       const platform = VEXA_PLATFORM[j.platform];
       if (!platform) throw new BotUnavailable("The notetaker can't join this kind of link.");
+      const live = liveTranscriptOn(env);
       // Vexa works out the call's id from the link; it comes back on the meeting record.
-      const r = await call("POST", "/bots", { platform, meeting_url: j.meetingUrl, bot_name: j.name, language: LANG[j.language], transcribe_enabled: true });
-      const body = (await r.json().catch(() => ({}))) as { native_meeting_id?: string; platform?: string; detail?: unknown };
+      const r = await call("POST", "/bots", { platform, meeting_url: j.meetingUrl, bot_name: j.name, language: LANG[j.language], transcribe_enabled: live, recording_enabled: !live });
+      const body = (await r.json().catch(() => ({}))) as { id?: number; native_meeting_id?: string; platform?: string; detail?: unknown };
       if (r.status === 409) throw new Error("A notetaker is already in this call.");
       if (!r.ok || !body.native_meeting_id) throw new Error(`The notetaker service refused the join (${r.status}${typeof body.detail === "string" ? `: ${body.detail.slice(0, 160)}` : ""}).`);
-      return { platform: body.platform ?? platform, nativeId: body.native_meeting_id };
+      return { platform: body.platform ?? platform, nativeId: body.native_meeting_id, ...(!live && typeof body.id === "number" ? { audioId: body.id } : {}) };
     },
     async poll(ref, afterMs, botName) {
       const r = await call("GET", `/transcripts/${encodeURIComponent(ref.platform)}/${encodeURIComponent(ref.nativeId)}`);
@@ -90,6 +104,22 @@ export function vexaAdapter(env: Record<string, string | undefined> = process.en
     async leave(ref) {
       const r = await call("DELETE", `/bots/${encodeURIComponent(ref.platform)}/${encodeURIComponent(ref.nativeId)}`);
       if (!r.ok && r.status !== 404 && r.status !== 409) throw new Error(`The notetaker service answered ${r.status}.`);
+    },
+    async audio(audioId, unfinished) {
+      const rec = (await recordingsOf(audioId)).find((x) => unfinished || x.status === "completed");
+      if (!rec) return null;
+      const master = await call("GET", `/recordings/${rec.id}/master?type=audio`); // joins the pieces the bot sent
+      const url = master.ok ? ((await master.json()) as { raw_url?: string | null }).raw_url : null;
+      if (!base || !url?.startsWith("/recordings/")) return null;
+      // Hours of sound take longer than call()'s limit.
+      const r = await f(`${base}${url}`, { headers: { "X-API-Key": env.VEXA_API_KEY ?? "" }, signal: AbortSignal.timeout(10 * 60_000) });
+      return r.ok ? r.body : null;
+    },
+    async forgetAudio(audioId) {
+      for (const rec of await recordingsOf(audioId)) {
+        const r = await call("DELETE", `/recordings/${rec.id}`);
+        if (!r.ok && r.status !== 404) throw new Error(`The notetaker service answered ${r.status}.`);
+      }
     },
   };
 }

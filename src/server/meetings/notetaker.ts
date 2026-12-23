@@ -2,13 +2,14 @@
  * 7.3 MT-23 Polarein Notetaker, server side: the scheduler tick (run by server/meetings-worker.ts every 15 s), the
  * bot's lines into the meeting's transcript, and the person's actions (switch, Retry, Remove). The bot service is behind
  * notetaker-bot.ts. Spec: docs/spec/7.3.md "MT-23". State is meetings.options.nt (lib/meetings/notetaker.ts).
- * A meeting the bot took from "scheduled" is recorded by the bot (no audio pieces; its recording row has no channels);
+ * A meeting the bot took from "scheduled" is recorded by the bot: with a live transcript PBS gets its lines, without one its
+ * sound after the call (collect);
  * a meeting someone already records in the browser only gets the bot's presence, never a second transcript.
  * Never logs transcript text.
  */
 import { and, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { labelFor, splitLong, wordCount } from "../../lib/meetings/transcript";
-import { botConfigured, botConsentText, dueForDispatch, LEAVE_FOR_MS, LOOKBACK_MS, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
+import { AUDIO_WAIT_MS, botConfigured, botConsentText, dueForDispatch, LEAVE_FOR_MS, LOOKBACK_MS, MAX_AUTO_TRIES, noBotReason, overdue, readNt, RETRY_MS, type Nt, type NtState } from "../../lib/meetings/notetaker";
 import { db, schema } from "../db";
 import { MeetingError, notify, orgStaying, requireMeeting, workspaceMeta } from "./core";
 import { vexaBlocking, vexaTick } from "./vexa-manager";
@@ -64,7 +65,7 @@ export async function notetakerTick(now = new Date(), workspaceId?: string) {
     .select({ m: meetings, gone: sql<boolean>`${pages.deletedAt} is not null or not ${orgStaying}` })
     .from(meetings)
     .innerJoin(pages, eq(pages.id, meetings.id))
-    .where(and(sql`${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call')`, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
+    .where(and(sql`(${meetings.options} #>> '{nt,state}' in ('requested', 'lobby', 'in_call') or ${meetings.options} #> '{nt,audio,0}' is not null)`, workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
   for (const { m, gone } of active) {
     await follow(m, Boolean(gone), (await settingsOf(m.workspaceId)).notetakerName, now).catch((e) => console.error("[notetaker]", m.id, e instanceof Error ? e.message : e));
     out.polled++;
@@ -78,7 +79,7 @@ export async function dispatch(m: MeetingRow, name: string, now = new Date(), op
     if (nt && !["failed", "left", "removed", "skipped"].includes(nt.state)) return undefined; // already on its way
     if (!opts.manual && cur.status !== "scheduled") return undefined;
     // The notice: the bot's name in the participant list. PBS keeps the time it was announced.
-    return { state: "requested", since: now.toISOString(), attempts: opts.manual ? 1 : (nt?.attempts ?? 0) + 1, announcedAt: now.toISOString(), name, capture: nt?.capture, speakers: nt?.speakers };
+    return { state: "requested", since: now.toISOString(), attempts: opts.manual ? 1 : (nt?.attempts ?? 0) + 1, announcedAt: now.toISOString(), name, capture: nt?.capture, speakers: nt?.speakers, audio: nt?.audio };
   });
   if (!claimed) return false;
   await audit(m, null, "notetaker.join", { name, manual: Boolean(opts.manual) });
@@ -114,8 +115,10 @@ export async function lastLines(meetingId: string) {
 
 /** Looks after one bot: its state, the meeting it belongs to, the lines it has heard. */
 async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) {
-  const nt = readNt(m.options);
+  let nt = readNt(m.options);
   if (!nt) return;
+  if (nt.audio?.length) nt = await collect(m, nt, trashed, now);
+  if (!["requested", "lobby", "in_call"].includes(nt.state)) return;
   const live = ["scheduled", "recording", "paused"].includes(m.status) && !trashed;
   if (!nt.ref) {
     // The join call never came back (the process stopped between claiming and calling): start over.
@@ -170,6 +173,52 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
   await mutate(m.id, (_c, c) => (c ? { ...c, state: "failed", error: bot.reason ?? "The notetaker couldn't join.", since: nowIso(), retryAt: c.state === "in_call" || c.capture ? undefined : c.attempts < MAX_AUTO_TRIES ? new Date(now.getTime() + RETRY_MS).toISOString() : undefined } : undefined));
 }
 
+/**
+ * Takes over the sound of calls the bot has left (no live transcript): it becomes the meeting's recording, the bot
+ * service deletes its copy, and the recording is closed as soon as nothing is owed any more.
+ */
+async function collect(m: MeetingRow, nt: Nt, trashed: boolean, now: Date): Promise<Nt> {
+  const { storeBotAudio, giveUp } = await import("./jobs");
+  let audio = nt.audio!;
+  const save = async (next: typeof audio) => {
+    audio = next;
+    await mutate(m.id, (_c, cur) => (cur ? { ...cur, audio: next } : undefined));
+  };
+  const set = (id: number, v: Partial<(typeof audio)[number]>) => save(audio.map((x) => (x.id === id ? { ...x, ...v } : x)));
+  let lost = false;
+  for (const a of nt.audio!) {
+    if (a.id === nt.ref?.audioId && ["requested", "lobby", "in_call"].includes(nt.state)) continue; // still in that call
+    const waited = now.getTime() - Date.parse(a.askedAt ?? now.toISOString());
+    if (!a.askedAt) await set(a.id, { askedAt: now.toISOString() });
+    if (!a.stored && !trashed) {
+      try {
+        // A bot that crashed never closes its recording: after three minutes what there is, is taken.
+        const got = await botAdapter().audio?.(a.id, waited > 3 * 60_000);
+        if (got) await storeBotAudio(m.id, a.offsetMs, got);
+        else if (waited < AUDIO_WAIT_MS) continue;
+        else lost = true;
+      } catch (e) {
+        console.warn("[notetaker] sound:", m.id, e instanceof Error ? e.message.slice(0, 300) : e);
+        if (waited < AUDIO_WAIT_MS) continue;
+        lost = true;
+      }
+      await set(a.id, { stored: true });
+    }
+    const gone = await (botAdapter().forgetAudio?.(a.id) ?? Promise.resolve()).then(() => true, () => false);
+    if (gone || waited > 24 * 3600_000) await save(audio.filter((x) => x.id !== a.id));
+  }
+  if (audio.every((a) => a.stored) && nt.audio!.some((a) => !a.stored) && !trashed) {
+    const [rec] = await db.select({ id: recordings.id, pieces: sql<number>`(select count(*)::int from recording_chunks c where c.recording_id = ${recordings.id})` }).from(recordings).where(and(eq(recordings.meetingId, m.id), eq(recordings.status, "finalizing"))).limit(1);
+    // The meeting is over and nothing is owed: no more waiting.
+    const job = rec && and(eq(schema.meetingJobs.dedupeKey, `finalize:${rec.id}`), eq(schema.meetingJobs.status, "queued"));
+    if (rec && lost && !rec.pieces) {
+      await db.delete(schema.meetingJobs).where(job);
+      await giveUp(rec.id, "The notetaker's recording of the call couldn't be read.");
+    } else if (rec) await db.update(schema.meetingJobs).set({ runAt: new Date() }).where(job);
+  }
+  return { ...nt, audio };
+}
+
 /** The bot is in the call: first time, it takes the meeting from "scheduled" and opens the transcript. */
 async function enterCall(m: MeetingRow, nt: Nt, now: Date): Promise<Nt> {
   if (nt.state === "in_call") return nt;
@@ -196,7 +245,9 @@ async function enterCall(m: MeetingRow, nt: Nt, now: Date): Promise<Nt> {
     const [rec] = await db.select({ startedAt: recordings.startedAt }).from(recordings).where(eq(recordings.meetingId, m.id)).limit(1);
     offsetMs = rec ? Math.max(0, now.getTime() - rec.startedAt.getTime()) : 0;
   }
-  const next: Nt = { ...nt, state: "in_call", capture, offsetMs, cursorMs: nt.cursorMs ?? 0, since: nowIso(), error: undefined, retryAt: undefined };
+  // A bot that is only present (someone else records) has its sound deleted, never used.
+  const audio = nt.ref?.audioId === undefined ? nt.audio : [...(nt.audio ?? []), { id: nt.ref.audioId, offsetMs: offsetMs ?? 0, stored: !capture }];
+  const next: Nt = { ...nt, audio, state: "in_call", capture, offsetMs, cursorMs: nt.cursorMs ?? 0, since: nowIso(), error: undefined, retryAt: undefined };
   await mutate(m.id, (_c, cur) => (cur ? next : undefined));
   return next;
 }
@@ -293,7 +344,7 @@ async function editable(user: Parameters<typeof requireMeeting>[0], id: string) 
 export async function setMeetingNotetaker(user: Parameters<typeof requireMeeting>[0], id: string, on: boolean) {
   const m = await editable(user, id);
   if (!on) await leaveNow(m);
-  await mutate(id, (_c, nt) => (on && nt && ["removed", "skipped"].includes(nt.state) ? null : !on && nt && ["requested", "lobby", "in_call"].includes(nt.state) ? { ...nt, state: "removed", since: nowIso() } : undefined), { options: (o) => ({ ...o, notetaker: on }) });
+  await mutate(id, (_c, nt) => (on && nt && !nt.audio?.length && ["removed", "skipped"].includes(nt.state) ? null : !on && nt && ["requested", "lobby", "in_call"].includes(nt.state) ? { ...nt, state: "removed", since: nowIso() } : undefined), { options: (o) => ({ ...o, notetaker: on }) });
   await audit(m, user.id, on ? "notetaker.on" : "notetaker.off");
 }
 

@@ -22,7 +22,7 @@ import { withoutOutsideMentions } from "../outsiders";
 import { rehome } from "../page-tree";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
 import { PLATFORM_IDS } from "../../lib/integrations";
-import { notetakerView } from "../../lib/meetings/notetaker";
+import { notetakerView, readNt } from "../../lib/meetings/notetaker";
 import { occurrenceStarts, optionsSchema, recurrenceSchema } from "../../lib/meetings/options";
 import { zonedToUtc } from "../../lib/reminders";
 import { attachLink } from "./link";
@@ -533,14 +533,17 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
     // Nothing was captured (no safety-copy piece, no transcript line): "Not recorded", not a fake "ready". The join link stays.
     const [{ chunks }] = await tx.select({ chunks: sql<number>`count(*)::int` }).from(recordingChunks).innerJoin(recordings, eq(recordings.id, recordingChunks.recordingId)).where(eq(recordings.meetingId, meetingId));
     const [{ lines }] = await tx.select({ lines: sql<number>`count(*)::int` }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, meetingId));
-    if (!chunks && !lines && !opts.pending) {
+    // The Notetaker's sound arrives after the bot has left (notetaker.ts collect): finalize waits for it as for a slow device.
+    const nt = readNt(m.options);
+    const botAudio = Boolean(nt?.audio?.some((x) => !x.stored));
+    if (!chunks && !lines && !opts.pending && !botAudio) {
       await tx.delete(recordings).where(eq(recordings.meetingId, meetingId));
       await tx.delete(transcripts).where(eq(transcripts.meetingId, meetingId));
       await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
       return { m, empty: true };
     }
     // Silent device with nothing received yet: "Not recorded", but the recording stays open for what it may still hold.
-    if (!chunks && !lines) {
+    if (!chunks && !lines && !botAudio) {
       await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
       return { m, empty: true };
     }
@@ -549,7 +552,7 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
     await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: abandoned ? "none" : "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
     if (rec) await tx.update(recordings).set({ status: "finalizing", endedAt: now, pauses, durationMs: ms, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, rec.id));
     await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
-    if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + (opts.pending ? PIECES_GRACE_MS : 4000)) });
+    if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + ((opts.pending && !nt?.capture) || botAudio ? PIECES_GRACE_MS : 4000)) });
     return { m, empty: false, abandoned };
   });
   if (!stopped) return { already: true };
