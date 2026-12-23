@@ -42,7 +42,7 @@ test("a hidden column is gone for every action that takes a column", { skip, tim
     const owes = await w.prop(table.id, "Owes", "person", { position: "a5", ...gone });
     const link = await w.prop(table.id, "Secret link", "relation", { position: "a6", config: { relation: { databaseId: other.id, pairedPropId: null, limit: null } }, ...gone });
     const sub = await w.prop(table.id, "Secret tables", "subtable", { position: "a7", ...gone });
-    const one = await w.mk({ title: "ZZ one", parentId: table.id, rowNumber: 1, props: { [stage.id]: "new", [fee.id]: 700, [due.id]: { start: "2027-01-01" } } });
+    const one = await w.mk({ title: "ZZ one", parentId: table.id, rowNumber: 1, props: { [stage.id]: "new", [fee.id]: 918273645, [due.id]: { start: "2027-01-01" } } });
     await db.insert(schema.rowLinks).values({ propId: link.id, fromRowId: one.id, toRowId: target.id, position: "a0", createdBy: member.id });
     await w.share(table.id, member.id, "full");
     await w.share(other.id, member.id, "full");
@@ -73,16 +73,16 @@ test("a hidden column is gone for every action that takes a column", { skip, tim
 
     await check("formulaPreview", async () => {
       const got = await D.formulaPreview(one.id, stage.id, 'prop("Fee") + 1');
-      assert.ok(!JSON.stringify(got).includes("701"), JSON.stringify(got));
+      assert.ok(!JSON.stringify(got).includes("918273646"), JSON.stringify(got));
     });
     // Through a relation the person does see, to a column of the other table they don't.
     const cost = await w.prop(other.id, "Cost", "number", { position: "a1", ...gone });
     const plain = await w.prop(table.id, "Link", "relation", { position: "a8", config: { relation: { databaseId: other.id, pairedPropId: null, limit: null } } });
-    await db.update(pages).set({ props: { [cost.id]: 4321 } }).where(eq(pages.id, target.id));
+    await db.update(pages).set({ props: { [cost.id]: 564738291 } }).where(eq(pages.id, target.id));
     await db.insert(schema.rowLinks).values({ propId: plain.id, fromRowId: one.id, toRowId: target.id, position: "a0", createdBy: member.id });
     await check("formulaPreview through a relation", async () => {
       const got = await D.formulaPreview(one.id, stage.id, "{Link}.map(current.{Cost}).sum()");
-      assert.ok(!JSON.stringify(got).includes("4321"), JSON.stringify(got));
+      assert.ok(!JSON.stringify(got).includes("564738291"), JSON.stringify(got));
     });
     await check("rollupRows", async () => {
       const roll = await w.prop(table.id, "Total", "rollup", { position: "a9", config: { rollup: { relationPropId: plain.id, targetPropId: cost.id, fn: "sum" } } });
@@ -90,7 +90,7 @@ test("a hidden column is gone for every action that takes a column", { skip, tim
     });
     await check("updateTitleSettings", async () => {
       await refused(D.updateTitleSettings(table.id, { template: `Fee {${fee.id}}`, settings: {} }));
-      assert.ok(!(await row(one.id)).title.includes("700"), (await row(one.id)).title);
+      assert.ok(!(await row(one.id)).title.includes("918273645"), (await row(one.id)).title);
     });
     await check("bulkAddOptions", async () => {
       const got = await D.bulkAddOptions(table.id);
@@ -111,7 +111,7 @@ test("a hidden column is gone for every action that takes a column", { skip, tim
     });
     await check("setCells", async () => {
       await T.setCells(table.id, { cells: [{ rowId: one.id, propId: fee.id, value: 1 }], titles: [] });
-      assert.equal((await row(one.id)).props![fee.id], 700);
+      assert.equal((await row(one.id)).props![fee.id], 918273645);
     });
 
     await check("setDateReminder", () => refused(M.setDateReminder(one.id, due.id, 0)));
@@ -153,7 +153,7 @@ test("a hidden column is gone for every action that takes a column", { skip, tim
 
     await check("previewView", async () => {
       const got = await V.previewView(table.id, { type: "table", filter: { op: "and", children: [{ propId: fee.id, op: "equals", value: "1" }] } });
-      assert.ok(got.ok && got.data.total === 1 && !JSON.stringify(got.data).includes("700"), JSON.stringify(got));
+      assert.ok(got.ok && got.data.total === 1 && !JSON.stringify(got.data).includes("918273645"), JSON.stringify(got));
     });
 
     assert.deepEqual(failed, []);
