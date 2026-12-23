@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-meeting-notes`, cut from `main` on 23 Dec after PR 48 (`767e736`); not pushed. |
+| Current branch | `7.3-meeting-notes`, cut from `main` on 23 Dec after PR 48 (`767e736`). |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,12 +88,15 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.0000000 23 Dec, afternoon: meeting notes and speakers (read first)
+### 4.0000000 23 Dec, afternoon: meeting notes, speakers and the Apex test (read first)
 
-- `main` is at `767e736` (PR 48 merged). Branch `7.3-meeting-notes`, not pushed: the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-8`) and the speaker fix.
+- **Branch `7.3-meeting-notes`** (cut from `767e736`): the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-8`), notes that state the content instead of "X said", the speaker fix, and Regenerate that says when nothing changed and reloads a tab from before an update. Aman asked for the push, the PR and the merge on 23 Dec.
 - **Why one person became 12 speakers:** the who-spoke model (`wespeaker_en_voxceleb_resnet34_LM.onnx`) was not on this Mac, and the fallback split voices. The file is installed now, with Aman's yes. The live update to 7.9 needs no other step for it.
-- **The app on :3100 runs on the test database** `pbs_test` (7.9 schema), not on the live one, which is still at 7.7.
-- **Not proven:** a new real recording with the new model and the new notes.
+- **The app on :3100 runs on the test database** `pbs_test` (7.9 schema), not on the live one, which is still at 7.7. It is started with the override `~/.local/share/pbs/test/compose.test.yaml`.
+- **Apex test (Aman, 23 Dec):** the local app transcribes every language with Oriserve's Apex (`~/.local/share/pbs/faster-whisper/hinglish`), to compare it with large-v3-turbo, which stays installed and is not run. The switch is only four `WHISPER_MODEL*` lines in that override; the repository's defaults are unchanged. Remove those lines and run the compose `up` again to go back. Aman decides which one stays.
+- **Measured on this Mac (turbo, in-person):** transcript and speakers took 4 min 41 s for 6.9 minutes and 4 min 1 s for 6.1 minutes, about 0.67 of the recording's length.
+- **Docker on this Mac holds only `pbs-app` and `postgres:14`.** Aman had the Vexa images, containers and data deleted on 23 Dec, so the notetaker bot needs a fresh setup (`/Users/aman/vexa` is still there).
+- **Not proven:** the new notes on a real meeting with his key.
 
 ### 4.000000 23 Dec: 7.9 built and the whole app reviewed, not live
 
