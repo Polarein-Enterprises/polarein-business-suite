@@ -53,3 +53,43 @@ By Oriserve, https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex, revisi
 Licence: Apache License 2.0 (as stated on its model card), based on openai/whisper-large-v3-turbo (MIT). PBS does not ship
 the weights: the install step downloads them and converts them to CTranslate2 (float16) on the customer's server, which
 is the only change made to them. The model card says its training data mixes open and proprietary sources.
+
+## Libraries under other licences than MIT, Apache, BSD or ISC
+
+| What | Licence | Where it is used |
+|---|---|---|
+| @blocknote/core, react, mantine, code-block, server-util | MPL-2.0 | The page editor. Used unchanged; source: https://github.com/TypeCellOS/BlockNote |
+| libheif-js (through heic-convert) | LGPL-3.0 | Turning HEIC photos into JPEG (WebAssembly). Source: https://github.com/catdad-experiments/libheif-js |
+| libvips (through sharp, installed with Next.js) | LGPL-3.0-or-later | Next.js image handling. Source: https://github.com/libvips/libvips |
+| jszip (through exceljs) | MIT or GPL-3.0, used under MIT | Excel import and export |
+| caniuse-lite (through Next.js) | CC-BY-4.0 | Browser support data used while building. https://caniuse.com |
+| sentry command line (through @sentry/nextjs) | FSL-1.1-Apache-2.0 | Build step only |
+| lightningcss (through Tailwind) | MPL-2.0 | Build step only |
+
+## Programs and libraries in the server images
+
+| What | Licence | Where it is used |
+|---|---|---|
+| FFmpeg (Debian package) | GPL build | Audio conversion, run as a separate program |
+| FFmpeg libraries bundled in PyAV, with libx264 and libx265 | LGPL-3.0; libx264 and libx265 are GPL-2.0-or-later | Reading audio in the speech engine |
+| PostgreSQL | PostgreSQL Licence | The database, its own container |
+| Caddy | Apache-2.0 | HTTPS in the dedicated install |
+
+## Speech models (downloaded at install, not in this repository)
+
+| Model | Licence |
+|---|---|
+| Whisper large-v3-turbo (OpenAI), converted | MIT |
+| Silero voice activity detection | MIT |
+| pyannote segmentation 3.0 (sherpa-onnx export) | MIT |
+| 3D-Speaker ERes2Net speaker embeddings (sherpa-onnx export) | Apache-2.0, as the 3D-Speaker project states |
+
+## Fonts
+
+| Fonts | Licence | Where |
+|---|---|---|
+| Switzer, Satoshi, General Sans, Clash Display, Cabinet Grotesk (Indian Type Foundry) | ITF Free Font License, `src/app/fonts/*/FFL.txt`. Files must not be passed on: the repository stays private | Font choices |
+| Inter, DM Sans, Fraunces, Geist, IBM Plex Mono, JetBrains Mono, Lora, Manrope, Newsreader, Plus Jakarta Sans, Source Serif 4 | SIL Open Font License 1.1 | Font choices, fetched by the build |
+
+Service logos and their licences: `docs/BRAND-ASSETS.md`.
+

@@ -229,3 +229,10 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 - **A cell edit no longer reloads the whole page for everyone looking at the table.** Only the table reloads. A row someone moves out of a table shows in other people's sidebars the next time they open a page.
 - **Meeting search** looks through the 400 newest meetings a person may open.
 - **Proposed, not built:** loading the sidebar level by level, and searching for the place in "Move to" instead of listing every page. Both would change how the app loads its pages.
+
+## For Aman to decide: what the app is built from (23 Dec 2026)
+
+- **PostgreSQL 14, which holds the live data, has had no security updates since 12 November 2026.** Proposal: move to 16 as a step of its own, after this update has settled, with a backup.
+- **Rule 12 says no GPL.** The app's image has contained GPL programs since recording was built: `ffmpeg` (converts audio), and parts of the audio reader that comes with the speech engine. They run as separate programs on our own server. Two more libraries (iPhone photos, image resizing) are LGPL. Keep them as an exception, or have them replaced?
+- **BlockNote, the page editor, is MPL-2.0,** which is also outside the list in rule 12. Some fonts and small packages have licences of their own. All are listed in `THIRD_PARTY_NOTICES.md`.
+- **One helper (`transformers`) has known weaknesses.** It runs once, when the Hinglish model is installed, on files that are checked first. Fixing it means a larger version step.
