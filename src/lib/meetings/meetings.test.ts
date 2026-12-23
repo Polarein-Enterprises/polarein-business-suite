@@ -141,7 +141,7 @@ test("prompts: cached transcript block, both tools on both calls, forced tool; p
       headlines: [{ heading: "Work is on track", bullets: Array.from({ length: 5 }, (_, i) => ({ text: `Point ${i}`, segment_ids: ["t1", "t9"] })) }, { heading: "", bullets: [{ text: "dropped", segment_ids: [] }] }],
       decisions: [{ text: "Ship Monday", segment_ids: ["[t2]"] }],
       action_items: [{ text: "Fix login bug", owner_name: "Priya", due_text: "tomorrow", due_date: "2026-12-02", segment_ids: ["t1"] }, { text: "", segment_ids: [] }, { text: "Bad date", due_date: "Friday", segment_ids: [] }],
-      key_facts: [],
+      discussion: [],
     },
     refs,
   );

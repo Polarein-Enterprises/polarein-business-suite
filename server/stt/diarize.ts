@@ -1,5 +1,5 @@
 // Free local speaker diarization (sherpa-onnx, Apache-2.0; pyannote segmentation-3.0, MIT; 3D-Speaker embeddings, Apache-2.0).
-// Config (env only): SHERPA_SEGMENTATION_MODEL (model.onnx), SHERPA_EMBEDDING_MODEL (.onnx). Optional SHERPA_CLUSTER_THRESHOLD (default 0.5; higher = fewer speakers).
+// Config (env only): SHERPA_SEGMENTATION_MODEL (model.onnx), SHERPA_EMBEDDING_MODEL (.onnx). Optional SHERPA_CLUSTER_THRESHOLD (higher = fewer speakers).
 import { execFile } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
@@ -22,11 +22,11 @@ export const diarizationAvailable = (env = process.env) => readable(env.SHERPA_S
 /**
  * The model that tells voices apart: WeSpeaker ResNet34 (SHERPA_DIARIZE_MODEL) when its file is there, else the voice
  * profiles' own (SHERPA_EMBEDDING_MODEL, whose stored profiles it must keep matching). Each has its own threshold:
- * 0.8 and 0.5, the first tuned on public 2 to 4 person recordings.
+ * 0.8, tuned on public 2 to 4 person recordings, and 0.85 (0.5 heard one person near one microphone as many).
  */
 export function separation(env = process.env) {
   const own = readable(env.SHERPA_DIARIZE_MODEL);
-  return { model: own ? env.SHERPA_DIARIZE_MODEL! : env.SHERPA_EMBEDDING_MODEL!, threshold: env.SHERPA_CLUSTER_THRESHOLD ?? (own ? '0.8' : '0.5') };
+  return { model: own ? env.SHERPA_DIARIZE_MODEL! : env.SHERPA_EMBEDDING_MODEL!, threshold: env.SHERPA_CLUSTER_THRESHOLD ?? (own ? '0.8' : '0.85') };
 }
 
 /** Speaker turns for a 16 kHz mono WAV. `numSpeakers` -1 (default): the clustering threshold decides. */

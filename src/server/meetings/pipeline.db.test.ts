@@ -65,7 +65,7 @@ const ai = createServer((req, res) => {
       input = { lines: [...user.matchAll(/^\[(L\d+)\] [^:]*: (.*)$/gm)].map((m) => ({ ref: m[1], text: m[2].startsWith("um so") ? "So we will send the file to Kasif on Friday." : "We will pay 4000 rupees." })) };
     } else {
       const refs = [...String(j.system.at(-1).text).matchAll(/\[(t\d+)\]/g)].map((m) => m[1]);
-      input = { title: "ZZ notes", headlines: [{ heading: "File", bullets: [{ text: "File goes on Friday", segment_ids: refs.slice(0, 1) }] }], decisions: [{ text: "Do not pay", segment_ids: refs.slice(1, 2) }, { text: "Invented", segment_ids: [] }], action_items: [], key_facts: [] };
+      input = { title: "ZZ notes", headlines: [{ heading: "File", bullets: [{ text: "File goes on Friday", segment_ids: refs.slice(0, 1) }] }], decisions: [{ text: "Do not pay", segment_ids: refs.slice(1, 2) }, { text: "Invented", segment_ids: [] }], action_items: [], discussion: [] };
     }
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: tool, input }], usage: { input_tokens: 10, output_tokens: 5 } }));
   });

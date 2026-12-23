@@ -46,7 +46,8 @@ export function Summary({ view, userName, onChanged, fail }: { view: View; userN
     setConfirmRegen(false);
     if (!view.aiConfigured) return setNeedKey(true);
     setBusy(true);
-    await act(requestSummary(view.id, trigger), fail);
+    const r = await act(requestSummary(view.id, trigger), fail);
+    if (r?.status === "unchanged") fail(t("unchanged"));
     setBusy(false);
     onChanged();
   };

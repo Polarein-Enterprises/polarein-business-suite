@@ -28,6 +28,7 @@ test("template selection: override, pinned kind, words, client, else general", (
 const refs = new Map([["t1", "seg-1"], ["t2", "seg-2"]]);
 const fake = {
   title: "Login bug and Monday release",
+  summary: "Sign-in is broken for some people. The release still ships on Monday.",
   language: "hi",
   headlines: [
     { heading: "Login bug blocks sign-in", bullets: [{ text: "@Priya found it on Monday", segment_ids: ["t1", "t99"] }, { text: "", segment_ids: [] }, { text: "third bullet is cut", segment_ids: [] }] },
@@ -40,7 +41,10 @@ const fake = {
     { text: "Send banner", due_date: "Friday", priority: "asap", segment_ids: [] },
     { text: "", segment_ids: [] },
   ],
-  key_facts: [{ text: "Priya (name unclear) said the key expired", segment_ids: ["t1"] }, { text: "", segment_ids: [] }],
+  discussion: [
+    { topic: "The key expired", points: [{ text: "Priya (name unclear) said the key expired", segment_ids: ["t1"] }, { text: "", segment_ids: [] }] },
+    { topic: "Nothing here", points: [{ text: "", segment_ids: [] }] },
+  ],
   open_questions: [{ text: "Who owns QA?", segment_ids: ["t2"] }],
 };
 
@@ -53,7 +57,8 @@ test("notes schema: a fake model response is cleaned to the stored shape", () =>
   assert.deepEqual(n.topics[1].points[0].segment_ids, ["seg-2"]);
   assert.deepEqual(n.keyPoints.map((k) => k.text), ["@Priya found it on Monday", "@Aman confirmed the date"]);
   assert.equal(n.tldr, "Login bug blocks sign-in");
-  assert.equal(n.overview, "Login bug blocks sign-in. Release ships Monday");
+  assert.equal(n.overview, "Sign-in is broken for some people. The release still ships on Monday.");
+  assert.equal(parseNotes({ ...fake, summary: undefined }, refs).overview, "Login bug blocks sign-in. Release ships Monday", "no summary: the headlines stand in");
   assert.equal(n.decisions[0].text, "Ship on Monday");
   assert.equal(n.actionItems.length, 2);
   assert.equal(n.actionItems[0].ownerName, "Priya", "the @ is stripped");
@@ -63,12 +68,24 @@ test("notes schema: a fake model response is cleaned to the stored shape", () =>
   assert.equal(n.actionItems[1].dueDate, null);
   assert.equal(n.actionItems[1].priority, null);
   assert.deepEqual(n.openQuestions.map((q) => q.text), ["Who owns QA?"]);
-  assert.deepEqual(n.keyFacts.map((f) => f.text), ["Priya (name unclear) said the key expired"]);
-  assert.deepEqual(n.sections.map((s) => s.title), ["Key facts"]);
+  assert.deepEqual(n.sections.map((s) => [s.title, s.items.map((f) => f.text)]), [["The key expired", ["Priya (name unclear) said the key expired"]]], "a topic with no points is dropped");
   assert.equal(parseNotes({ ...fake, headlines: Array.from({ length: 20 }, (_, i) => ({ heading: `T${i}`, bullets: [{ text: "p", segment_ids: [] }] })) }, refs).topics.length, MAX_HEADLINES);
   assert.throws(() => parseNotes({ headlines: [] }, refs), /missing parts/);
   assert.throws(() => parseNotes({ ...fake, headlines: [] }, refs), /no summary/);
   assert.throws(() => parseNotes(null, refs));
+});
+
+test("a machine's speaker label never reaches the notes", () => {
+  const n = parseNotes(
+    {
+      ...fake,
+      summary: "Speaker 7 opened. Then Client speaker 2 asked Speaker 1 about prices.",
+      action_items: [{ text: "Send Speaker 2 the file", owner_name: "Speaker 2", segment_ids: [] }, { text: "Call", owner_name: "@Priya, Speaker 3", segment_ids: [] }, { text: "Pay", owner_name: "Unknown speaker", segment_ids: [] }],
+    },
+    refs,
+  );
+  assert.equal(n.overview, "Someone opened. Then someone asked someone about prices.");
+  assert.deepEqual(n.actionItems.map((a) => [a.text, a.ownerName]), [["Send someone the file", null], ["Call", "Priya"], ["Pay", null]]);
 });
 
 test("notes request: one tool call, the Claude-style parts, tools identical across calls for caching", () => {
@@ -77,21 +94,22 @@ test("notes request: one tool call, the Claude-style parts, tools identical acro
   const text = system[0].text + system.at(-1)!.text;
   assert.match(text, /ZZ team A/);
   assert.match(text, /headlines/);
-  assert.match(text, /key_facts/);
-  assert.match(text, /0\.7 facts per minute/);
+  assert.match(text, /discussion/);
+  assert.match(text, /0\.7 points a minute/);
+  assert.match(text, /Never write such a label/);
   assert.match(text, /Tentative:/);
-  assert.match(text, /### Open questions/);
+  assert.match(text, /## Open questions/);
   assert.equal(JSON.stringify(NOTES_TOOL).includes("maxItems\":4"), false);
-  for (const k of ["action_items", "decisions", "key_facts", "open_questions"] as const) assert.equal("maxItems" in NOTES_TOOL.input_schema.properties[k], false, `${k} is not capped`);
+  for (const k of ["action_items", "decisions", "discussion", "open_questions"] as const) assert.equal("maxItems" in NOTES_TOOL.input_schema.properties[k], false, `${k} is not capped`);
   const r = notesRequest("claude-opus-5-5", system, false);
   assert.equal(r.tool, NOTES_TOOL.name);
   assert.equal(r.model, "claude-opus-5-5");
-  assert.match(r.messages[0].content, /3 to 6 headlines/);
+  assert.match(r.messages[0].content, /grouped by subject/);
   assert.equal(r.max_tokens, 32000);
   assert.equal(r.stream, true);
   assert.ok(NOTES_TOOL.input_schema.properties.action_items.items.properties.priority.enum.includes("urgent"));
-  assert.deepEqual(NOTES_TOOL.input_schema.required, ["headlines", "action_items", "decisions", "key_facts"]);
-  assert.deepEqual(Object.keys(NOTES_TOOL.input_schema.properties), ["title", "headlines", "action_items", "decisions", "key_facts", "open_questions", "language"]);
+  assert.deepEqual(NOTES_TOOL.input_schema.required, ["summary", "headlines", "action_items", "decisions", "open_questions", "discussion"]);
+  assert.deepEqual(Object.keys(NOTES_TOOL.input_schema.properties), ["title", "summary", "headlines", "action_items", "decisions", "discussion", "open_questions", "language"]);
 });
 
 const A = { id: "a", name: "ZZ team A" };
@@ -137,7 +155,7 @@ test("notes page: Claude's layout, top five as Next steps, the rest and the fact
   const n = parseNotes({ ...fake, action_items: ["A", "B", "C", "D", "E", "F", "G"].map((t, i) => ({ text: `Task ${t}`, owner_name: i ? "Priya" : null, due_date: i === 1 ? "2026-12-16" : null, due_text: i === 2 ? "tonight" : null, segment_ids: [] })) }, refs);
   const b = notesBlocks(n, { title: "Weekly sync", heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata", link: { meetingId: "m1", startOf: (id) => (id === "seg-1" ? 42_000 : undefined) } });
   assert.deepEqual(b[0], { type: "heading", level: 1, text: "Weekly sync Meeting Notes - Dec 16, 2026" });
-  assert.deepEqual(b.slice(1, 4), [{ type: "heading", level: 3, text: "Login bug blocks sign-in" }, { type: "bulletListItem", text: "@Priya found it on Monday", suffix: { text: "0:42", href: "/meetings/m1?seg=seg-1" } }, { type: "heading", level: 3, text: "Release ships Monday" }]);
+  assert.deepEqual(b.slice(1, 5), [{ type: "paragraph", text: "Sign-in is broken for some people. The release still ships on Monday." }, { type: "heading", level: 3, text: "Login bug blocks sign-in" }, { type: "bulletListItem", text: "@Priya found it on Monday", suffix: { text: "0:42", href: "/meetings/m1?seg=seg-1" } }, { type: "heading", level: 3, text: "Release ships Monday" }]);
   const i = b.findIndex((x) => x.type === "heading" && x.text === "Next steps");
   assert.deepEqual(b.slice(i + 1, i + 6).map((x) => (x as { text: string }).text), ["Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya"]);
   assert.ok(b.slice(i + 1, i + 6).every((x) => x.type === "checkListItem"));
@@ -145,7 +163,7 @@ test("notes page: Claude's layout, top five as Next steps, the rest and the fact
   const toggle = b[i + 7] as { type: string; text: string; children: { type: string; text?: string }[] };
   assert.equal(toggle.type, "toggleListItem");
   assert.equal(toggle.text, "Full notes");
-  assert.deepEqual(toggle.children.map((x) => x.text), ["Action items", "Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya", "Task F · @Priya", "Task G · @Priya", "Detailed notes", "Decisions", "Ship on Monday", "Key facts", "Priya (name unclear) said the key expired", "Open questions", "Who owns QA?"]);
+  assert.deepEqual(toggle.children.map((x) => x.text), ["Action items", "Task A", "Task B · @Priya · Dec 16, 2026", "Task C · @Priya · tonight", "Task D · @Priya", "Task E · @Priya", "Task F · @Priya", "Task G · @Priya", "Decisions", "Ship on Monday", "Open questions", "Who owns QA?", "Discussion", "The key expired", "Priya (name unclear) said the key expired"]);
   const fact = toggle.children.find((x) => (x as { text?: string }).text?.startsWith("Priya (name")) as { suffix?: { text: string; href: string } };
   assert.deepEqual(fact.suffix, { text: "0:42", href: "/meetings/m1?seg=seg-1" });
   const def = notesBlocks(n, { title: "Meeting, 16 Dec", heldAt: new Date("2026-12-16T05:00:00Z"), timeZone: "Asia/Kolkata" });

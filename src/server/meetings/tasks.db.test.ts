@@ -41,7 +41,7 @@ const fake = createServer((req, res) => {
       headlines: [{ heading: "The demo landed", bullets: [{ text: "Demo landed", segment_ids: refs.slice(0, 1) }] }],
       decisions: [{ text: "Try pairing on reviews", segment_ids: refs.slice(0, 1) }],
       action_items: [{ text: "Set up review pairing", owner_name: "Bob", priority: "high", project_hint: "ZZ team B", due_date: "2026-12-20", segment_ids: refs.slice(0, 1) }],
-      key_facts: [{ text: "What went well: the demo", segment_ids: [] }],
+      discussion: [{ topic: "What went well", points: [{ text: "The demo", segment_ids: [] }] }],
     };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: "submit_meeting_notes", input }], usage: { input_tokens: 10, output_tokens: 5 } }));
   });
@@ -109,7 +109,7 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     assert.equal(cur.noteKind, "retro");
     assert.equal(cur.tldr, "The demo landed");
     assert.equal(cur.topics[0].title, "The demo landed");
-    assert.equal(cur.sections[0].title, "Key facts");
+    assert.equal(cur.sections[0].title, "What went well");
     assert.deepEqual(cur.decisions.map((d) => d.text), ["Try pairing on reviews", "Use pairing on reviews"], "AI decision, then the manual one carried over");
     assert.ok(cur.keyPoints.some((k) => k.manual && k.text === "Sprint felt long"));
     assert.match(calls[0], /submit_meeting_notes/);

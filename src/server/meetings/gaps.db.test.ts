@@ -25,7 +25,7 @@ const claude = createServer((req, res) => {
   req.on("end", () => {
     const j = JSON.parse(body);
     asked.push(String(j.messages[0].content));
-    const input = { title: "Notes only", headlines: [{ heading: "Ship on Monday", bullets: [{ text: "Banner first", segment_ids: [] }] }], open_questions: [], key_facts: [], decisions: [], action_items: [{ text: "Send the banner", owner_name: null, due_text: null, due_date: null, segment_ids: [] }] };
+    const input = { title: "Notes only", headlines: [{ heading: "Ship on Monday", bullets: [{ text: "Banner first", segment_ids: [] }] }], open_questions: [], discussion: [], decisions: [], action_items: [{ text: "Send the banner", owner_name: null, due_text: null, due_date: null, segment_ids: [] }] };
     const json = JSON.stringify(input);
     const ev = (type: string, d: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
     res.writeHead(200, { "content-type": "text/event-stream" }).end(

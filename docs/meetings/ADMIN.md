@@ -132,7 +132,7 @@ A call recorded on two channels takes roughly double for speech to text. The mea
 | `SHERPA_SEGMENTATION_MODEL`, `SHERPA_EMBEDDING_MODEL`, `SHERPA_VAD_MODEL` | Voice separation, voice profiles, pause detection |
 | `SPEAKER_LIVE_THRESHOLD`, `VOICE_MATCH_THRESHOLD` | 0.5 and 0.55 |
 | `SHERPA_DIARIZE_MODEL` | The model that decides who spoke (WeSpeaker ResNet34). Missing file: `SHERPA_EMBEDDING_MODEL` is used. Voice profiles always use `SHERPA_EMBEDDING_MODEL`, so existing profiles stay valid. On an installed server run `polarein speech-models` (or `scripts/setup-transcription.sh`) once after updating |
-| `SHERPA_CLUSTER_THRESHOLD` | Higher means fewer speakers. Default 0.8 with the model above, 0.5 without |
+| `SHERPA_CLUSTER_THRESHOLD` | Higher means fewer speakers. Default 0.8 with the model above, 0.85 without |
 | `PBS_COLLAB_MEMORY` | Memory limit of the collab container |
 
 **If it fails** the meeting shows as failed with the reason, the audio is kept, and Try again transcribes it. Kept audio is in the owner's and admins' reminder with its age and size. PBS never deletes it by itself.

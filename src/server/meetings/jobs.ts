@@ -326,7 +326,7 @@ async function relabelSharedChannel(meetingId: string) {
  * One voice only: nothing changes. Safe to run again (it starts from "us" and mic_N lines).
  */
 export async function relabelMic(meetingId: string) {
-  const { diarizationAvailable, diarize, separation, speakerTurns, assignSpeakers } = await import("../../../server/stt/diarize");
+  const { diarizationAvailable, diarize, speakerTurns, assignSpeakers } = await import("../../../server/stt/diarize");
   if (!diarizationAvailable()) return;
   const [row] = await db.select({ m: meetings, t: transcripts }).from(meetings).innerJoin(transcripts, eq(transcripts.meetingId, meetings.id)).where(eq(meetings.id, meetingId));
   if (!row || row.m.mode !== "online") return;
@@ -342,7 +342,7 @@ export async function relabelMic(meetingId: string) {
   try {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
     // One mic in a room is noisy: a high threshold keeps one person one voice, and tiny voices fold into the big ones.
-    const turns = await speakerTurns(wav, rec.durationMs ?? row.m.recordedMs, { expected: await invited(meetingId) }, (w, d, n, _t, signal) => diarize(w, d, n, process.env.SHERPA_MIC_CLUSTER_THRESHOLD ?? (separation().model === process.env.SHERPA_DIARIZE_MODEL ? undefined : "0.85"), signal));
+    const turns = await speakerTurns(wav, rec.durationMs ?? row.m.recordedMs, { expected: await invited(meetingId) }, (w, d, n, _t, signal) => diarize(w, d, n, process.env.SHERPA_MIC_CLUSTER_THRESHOLD, signal));
     const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
     const cluster = segs.map((_, i) => out[i].speaker!);
     let label = new Map<string, string>(); // cluster -> final label

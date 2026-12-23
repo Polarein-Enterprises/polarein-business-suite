@@ -35,7 +35,7 @@ const fake = createServer((req, res) => {
       headlines: [{ heading: "Release plan", bullets: [{ text: "@Priya Sharma owns the release and @Zed Unknown reviews it", segment_ids: refs.slice(0, 1) }] }],
       decisions: [{ text: "Ship on Monday", segment_ids: [] }],
       action_items: answer.map((a) => ({ ...(a as object), segment_ids: refs.slice(0, 1) })),
-      key_facts: [{ text: "Bob confirmed the date", segment_ids: [] }],
+      discussion: [{ topic: "Dates", points: [{ text: "Bob confirmed the date", segment_ids: [] }] }],
     };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: "submit_meeting_notes", input }], usage: { input_tokens: 1, output_tokens: 1 } }));
   });
@@ -92,7 +92,7 @@ test("notes: shared action list, regenerate keeps ticks, chips only for known pe
     // The notes page: boxes carry the item ids, owners are chips only for known people, the chips are silent.
     const page = async () => {
       const { people, members } = await sum.notesPeople(meetingId, ws.id);
-      return notesBlocks({ title: "ZZ sync", topics: [{ title: "Release plan", points: [{ text: "@Priya Sharma owns the release and @Zed Unknown reviews it" }] }], decisions: [], keyFacts: [], actionItems: await sum.notesActions(meetingId) }, { title: "ZZ sync", heldAt: new Date(), timeZone: "UTC", people, members });
+      return notesBlocks({ title: "ZZ sync", topics: [{ title: "Release plan", points: [{ text: "@Priya Sharma owns the release and @Zed Unknown reviews it" }] }], decisions: [], sections: [], actionItems: await sum.notesActions(meetingId) }, { title: "ZZ sync", heldAt: new Date(), timeZone: "UTC", people, members });
     };
     const doc = new Y.Doc();
     appendToDoc(doc, await page());

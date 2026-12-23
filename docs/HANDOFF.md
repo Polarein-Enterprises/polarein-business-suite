@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.9-nwewno`. PR 47 was merged into `main` on 23 Dec (`814cdcb`); fixes made after that need a new PR. |
+| Current branch | `7.3-meeting-notes`, cut from `main` on 23 Dec after PR 48 (`767e736`); not pushed. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,7 +88,14 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.000000 23 Dec: 7.9 built and the whole app reviewed, not live (read first)
+### 4.0000000 23 Dec, afternoon: meeting notes and speakers (read first)
+
+- `main` is at `767e736` (PR 48 merged). Branch `7.3-meeting-notes`, not pushed: the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-7`) and the speaker fix.
+- **Why one person became 12 speakers:** the who-spoke model (`wespeaker_en_voxceleb_resnet34_LM.onnx`) was not on this Mac, and the fallback split voices. The file is installed now, with Aman's yes. The live update to 7.9 needs no other step for it.
+- **The app on :3100 runs on the test database** `pbs_test` (7.9 schema), not on the live one, which is still at 7.7.
+- **Not proven:** a new real recording with the new model and the new notes.
+
+### 4.000000 23 Dec: 7.9 built and the whole app reviewed, not live
 
 - **Branch `7.9-nwewno`, PR 47: merged into `main` on 23 Dec (`814cdcb`), not live.** Fixes found after that are in PR 48, from the same branch. One-page overview: `docs/OVERVIEW.md`. The live database has none of the 7.8 or 7.9 migrations.
 - **What is in it:** 7.9 (alerts, workflows, Slack, GitHub, TallyPrime, webhooks, phone calls, WhatsApp; a new transcriber run by PBS itself), the leftovers of 7.5 and 7.8, and fixes to 7.1 to 7.8 from the test of the whole app (access and security, hidden columns, speed for large firms, files of copies and deleted pages, table views, double buttons, daily backup and health checks).

@@ -32,7 +32,7 @@ const notes = (tag: string, action: string, decision: string) =>
       headlines: [{ heading: `Heading ${tag}`, bullets: [{ text: `Bullet ${tag}`, segment_ids: ["t1"] }] }],
       decisions: [{ text: decision, segment_ids: ["t1"] }, { text: "Ship Friday", segment_ids: [] }],
       action_items: [{ text: action, owner_name: "Asha", segment_ids: ["t1"] }],
-      key_facts: [{ text: `Fact ${tag}`, segment_ids: ["t1"] }],
+      discussion: [{ topic: "Costs", points: [{ text: `Fact ${tag}`, segment_ids: ["t1"] }, { text: "Same in both", segment_ids: [] }] }],
       open_questions: [],
     },
     new Map([["t1", `seg-${tag}`]]),
@@ -46,7 +46,8 @@ test("merging keeps every part's headlines, renumbers, drops repeated decisions 
   assert.deepEqual(m.decisions.map((d) => d.id), ["d1", "d2", "d3"]);
   assert.equal(m.actionItems.length, 1);
   assert.deepEqual(m.keyPoints.map((k) => k.id), ["k1", "k2"]);
-  assert.deepEqual(m.keyFacts[1].segment_ids, ["seg-b"]);
+  assert.deepEqual(m.sections.map((s) => [s.id, s.title, s.items.map((x) => x.text)]), [["s1", "Costs", ["Fact a", "Same in both", "Fact b"]]], "one subject in two parts is one topic");
+  assert.deepEqual(m.sections[0].items[2].segment_ids, ["seg-b"]);
   assert.equal(mergeNotes([notes("a", "x", "y")]).topics.length, 1);
 });
 
