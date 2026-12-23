@@ -282,3 +282,11 @@ Measured with 100 people, 50,000 pages and a table of 20,000 rows, on a busy tes
 
 - **The sidebar will load branch by branch once a firm has more than about 1,000 pages.** Smaller firms get everything at once, as before.
 - **"Move to" will search on the server when there are many pages.** The rights stay the same in both.
+
+## Files and "Delete forever" (23 Dec 2026)
+
+- **"Delete forever" now deletes the page's files too,** also when the Trash empties itself. A file that anything else still uses stays. Files in Google Drive are never touched.
+- **Copies have files of their own now,** so they keep them when the original is deleted.
+- **Files left over from earlier deletions stay** until Aman runs the clean-up command (`docs/general/ADMIN.md`). It counts first and deletes only when told to.
+- **For Aman to decide:** in copies made before this update, a file still opens only for people who can also open the original. Changing that means rewriting the links inside those copies. Not built.
+- **How fast the history of row changes grows** (estimate): about 64 MB a year with 500 automatic changes a day, about 640 MB with 5,000.
