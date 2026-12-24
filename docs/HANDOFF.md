@@ -88,11 +88,21 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.000000000000 24 Dec, evening: formulas and the other logic, made easier (read first)
+### 4.0000000000000 24 Dec, night: our own notetaker in place of Vexa (read first)
+
+- **Aman's words:** replace Vexa completely, "end to end from ourselves", memory in MB. His own Google account for now, no Zoom or Teams for now, chat lines must be used.
+- **Built** for Google Meet: `server/notetaker` (container `notetaker`, `docker/notetaker/Dockerfile`), used by PBS when `NOTETAKER_TOKEN` is set, else Vexa as before. Results, limits and what is left: `docs/meetings/NOTETAKER-PLAN.md`. Setup: `docs/meetings/ADMIN.md`, "Polarein Notetaker". No migration, no npm package. Notes prompt `meeting-notes-12`.
+- **Tried only in a test room** with one speaker: joins in 6 s, about 350 MB, names and chat right, through PBS to the transcript on a test database. **Not tried:** a real meeting, several speakers, a call hosted by others, the waiting room, notes with Claude.
+- **Its Google sign-in** (Aman's account, 24 Dec) is in the Docker volume `zz-bot-profile` on the Mac. To use it, copy it into the volume `pbs_notetaker-profile` or sign in again. Never copy it anywhere else.
+- **Next:** rebuild with it (only on Aman's word), one real meeting, then two more; after that Vexa's code and `/Users/aman/vexa` can go, with his yes.
+
+### 4.000000000000 24 Dec, evening: formulas and the other logic, made easier
 
 - **Aman's words:** "test formula builder and a column which can contain formula as well, it wasnt easy for users to use and also not clear to view, find it and fix it", then "all the logical things, test it and rebuild it to the best possible way". Read as three parts: formulas; rollups, totals, Calculation and Graph blocks; filters, sorts, form and automation conditions. Each part is committed and pushed by itself on `7.3-instant-notes`. No migration, no new package, not in any image.
 - **Part 1, formulas, done.** The editor colours columns, functions, text and numbers, keeps Save in view, and shows the result the way the cell will. Errors are plain sentences, most with a button that puts it right (`qty * unit price` becomes `{Qty} * {Unit price}`). Functions work in any case; `×`, `÷`, `≤`, `<>`, `;` and a leading `=` are understood. Examples use the table's own columns. Formula columns have an ƒx icon, their formula as a tooltip, "Add formula" when empty, and Yes or No instead of a dimmed tick box.
 - **Part 2, rollups, totals, Calculation and Graph blocks, done.** A rollup without a relation offers "Add a Relation column"; it names itself ("Sum of Total") and keeps ₹ or % of the column it reads. Totals in the footer are grouped (Calculate, Dates, Count, Percent) and always show their value. Page formulas have the colours, suggestions and one-click fixes of the table's editor (`formula-ink.tsx`, `ExprInput.tsx`), and graph choices have labels. Rollups saved earlier keep their plain number until someone picks the column or calculation again.
+- **Part 3, filters, sorts, groups, colour rules, alert and workflow conditions, done.** They share one condition row (`ConditionRow` in `toolbar/FilterEditor.tsx`). A linked row is picked by its title instead of an internal id. New from the PRD: "is any of", "is none of", "contains any of", "contains all of", and exactly N days ago or from now. Numbers read "is at least" and so on; a condition without a value says so, does nothing and isn't counted; order words follow the column ("Oldest first"). Colour rules pick real values, so a Status rule works, and they tint the whole row. In a client share's filter, an empty list or a deleted option shows the client nothing. Forms have no conditions, so nothing changed there. Saved filters give the same rows. Which column has which operator: `opsFor` in `src/lib/views/spec.ts`.
+- **If `automations/rules.db.test.ts` fails while other work runs on the same Postgres,** run it alone: it failed once that way on 24 Dec and passed alone.
 - Existing formulas are stored and worked out as before. Suggestions, examples and colours: `src/lib/formula/assist.ts`; fixes: `src/lib/formula/index.ts`.
 
 ### 4.00000000000 24 Dec, afternoon: notes sooner after Stop

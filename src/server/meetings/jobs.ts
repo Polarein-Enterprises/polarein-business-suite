@@ -13,7 +13,8 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
-import { mergeTurns, nameLines, shiftOnto, type NamedTurn } from "../../lib/meetings/call-names";
+import type { BotChat } from "./notetaker-bot";
+import { CHAT_MARK, mergeTurns, nameLines, shiftOnto, type NamedTurn } from "../../lib/meetings/call-names";
 import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
 import { readNt } from "../../lib/meetings/notetaker";
 import { coverageHoles } from "../../lib/meetings/transcript";
@@ -94,7 +95,7 @@ export async function finalizeRecording(recordingId: string) {
  * The sound of a call the Polarein Notetaker recorded, as one piece of the meeting's recording on the "tab" channel (everyone
  * in the call), so finalize, transcription, speakers and the deletion of the audio run as for a browser's recording.
  */
-export async function storeBotAudio(meetingId: string, startMs: number, body: ReadableStream<Uint8Array>, spoke: NamedTurn[] = []) {
+export async function storeBotAudio(meetingId: string, startMs: number, body: ReadableStream<Uint8Array>, spoke: NamedTurn[] = [], chat: BotChat[] = []) {
   const [row] = await db.select({ rec: recordings, workspaceId: meetings.workspaceId }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).where(and(eq(recordings.meetingId, meetingId), sql`${recordings.kind} <> 'upload'`, inArray(recordings.status, ["open", "finalizing"]))).limit(1);
   if (!row) return;
   const { rec, workspaceId } = row;
@@ -115,7 +116,11 @@ export async function storeBotAudio(meetingId: string, startMs: number, body: Re
   await pipeline(createReadStream(file), hash);
   const { durationMs } = await probe(file);
   const named = await onRecording(spoke, rec.startedAt.getTime() + startMs, startMs, file).catch((e) => (console.warn("[meetings] names from the call:", (e as Error).message.slice(0, 200)), []));
-  const clientInfo = named.length ? { ...rec.clientInfo, spoke: [...((rec.clientInfo.spoke as NamedTurn[] | undefined) ?? []), ...named] } : rec.clientInfo;
+  const clientInfo = {
+    ...rec.clientInfo,
+    ...(named.length ? { spoke: [...((rec.clientInfo.spoke as NamedTurn[] | undefined) ?? []), ...named] } : {}),
+    ...(chat.length ? { chat: [...((rec.clientInfo.chat as BotChat[] | undefined) ?? []), ...chat] } : {}),
+  };
   await db.update(recordings).set({ channels: ["tab"], clientInfo, updatedAt: new Date() }).where(eq(recordings.id, rec.id));
   await db.insert(recordingChunks).values({ recordingId: rec.id, channel: "tab", seq, startMs, durationMs, mime: "audio/webm", sizeBytes: (await stat(file)).size, sha256: hash.digest("hex"), storageKey: storageKey(file) });
 }
@@ -235,7 +240,7 @@ async function joinPieces(recordingId: string): Promise<boolean> {
     if (real && Math.abs(real.durationMs - sum) > 1000) console.warn(`[meetings] recording ${rec.id} ${channel}: joined length differs from the pieces by ${Math.abs(real.durationMs - sum)} ms`);
     files[channel] = { storage_key: storageKey(out), mime: chunks[0].mime.split(";")[0], size_bytes: size };
     // No live transcript: the whole channel is one gap, so repair_gaps transcribes all of it from the joined file.
-    if (!liveTranscriptOn() && length > 0) await reportCaptureGap(null, rec.id, { channel, startMs: 0, endMs: length, reason: "unknown" });
+    if ((!liveTranscriptOn() || rec.clientInfo.source === "notetaker") && length > 0) await reportCaptureGap(null, rec.id, { channel, startMs: 0, endMs: length, reason: "unknown" });
     // Noted before the pieces go, so a failure in the next channel can't lose this one.
     await db.update(recordings).set({ finalFiles: files }).where(eq(recordings.id, rec.id));
   }
@@ -404,6 +409,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
   await relabelSpeakers(m.id).catch((e) => console.warn("[meetings] speaker separation failed:", (e as Error).message.slice(0, 200)));
   await nameFromCall(m.id).catch((e) => console.warn("[meetings] names from the call failed:", (e as Error).message.slice(0, 200)));
   await suggestSpeakers(m.id).catch((e) => console.warn("[meetings] voice matching failed:", (e as Error).message.slice(0, 200)));
+  await addChat(m.id).catch((e) => console.warn("[meetings] the call's chat:", (e as Error).message.slice(0, 200)));
   if (failure !== null) return giveUp(rec.id, `${failure} The audio is kept, so you can try again.`);
   // Nothing heard at all: that may be the engine's fault, so the audio stays and the gaps stay open for "Try again".
   // Someone who knows the meeting was silent removes the audio or the meeting as usual.
@@ -448,6 +454,31 @@ export async function nameFromCall(meetingId: string) {
     const label = await labelSpeaker(row.m, name, `speaker_${++n}`);
     await db.update(seg).set({ speakerLabel: label }).where(inArray(seg.id, segs.filter((_, i) => names[i] === name).map((s) => s.id)));
   }
+}
+
+/** MT-23: what was written in the call's chat joins the transcript at its time, under its writer's name, so notes and tasks use it. */
+export async function addChat(meetingId: string) {
+  const [row] = await db.select({ m: meetings, rec: recordings }).from(meetings).innerJoin(recordings, eq(recordings.meetingId, meetings.id)).where(and(eq(meetings.id, meetingId), sql`${recordings.clientInfo} ? 'chat'`)).limit(1);
+  if (!row) return;
+  const { labelSpeaker } = await import("./notetaker");
+  const { appendSegmentsIn } = await import("./service");
+  const seg = schema.transcriptSegments;
+  const taken = await db.select({ startMs: seg.startMs, label: seg.speakerLabel }).from(seg).where(eq(seg.recordingId, row.rec.id));
+  const starts = new Set(taken.map((s) => s.startMs));
+  let n = Math.max(0, ...taken.map((s) => Number(/^speaker_(\d+)$/.exec(s.label)?.[1] ?? 0)));
+  const labels = new Map<string, string>();
+  const lines: { startMs: number; endMs: number; text: string; speaker?: string }[] = [];
+  for (const c of row.rec.clientInfo.chat as BotChat[]) {
+    if (c.name && !labels.has(c.name)) labels.set(c.name, await labelSpeaker(row.m, c.name, `speaker_${++n}`));
+    let startMs = Math.min(Math.max(0, c.at - row.rec.startedAt.getTime()), row.rec.durationMs ?? Infinity);
+    while (starts.has(startMs)) startMs++; // one start holds one line
+    starts.add(startMs);
+    lines.push({ startMs, endMs: startMs + 1, text: `${CHAT_MARK}${c.text}`, speaker: labels.get(c.name) });
+  }
+  await db.transaction(async (tx) => {
+    await appendSegmentsIn(tx, meetingId, row.rec.id, "tab", lines, "repair", { mode: row.m.mode });
+    await tx.update(recordings).set({ clientInfo: sql`${recordings.clientInfo} - 'chat'` }).where(eq(recordings.id, row.rec.id)); // once only
+  });
 }
 
 async function relabelSharedChannel(meetingId: string) {

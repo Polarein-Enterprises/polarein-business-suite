@@ -1,6 +1,25 @@
-# Our own notetaker, without Vexa: the plan (24 Dec 2026)
+# Our own notetaker, without Vexa (24 Dec 2026)
 
-Aman, 24 Dec: replace Vexa completely, build it ourselves from scratch, "it must be in MBs, not in GBs". Apex (speech) and Claude (notes) stay. Nothing below is built yet. A figure is called measured only where somebody measured it.
+Aman, 24 Dec: replace Vexa completely, build it ourselves from scratch, "it must be in MBs, not in GBs". Apex (speech) and Claude (notes) stay. A figure is called measured only where somebody measured it.
+
+## Where it stands (24 Dec 2026)
+
+**The Meet notetaker is built** (`server/notetaker`; how to run it: `ADMIN.md`). Tried in our own test room with a second browser that played a recorded meeting:
+
+| Question of the trial | Answer |
+|---|---|
+| Does Google let it in? | As a guest: no, 5 of 5 refused before it could knock. Signed in: yes, about 6 seconds after it was sent |
+| Memory of one call | About 350 MB for the whole container, 560 MB at most while joining. Two people in the call, one with video |
+| Sound | Apex hears the same words as in the original, but for single words |
+| Who speaks | Right, from Meet's own data. Tried with one speaker |
+| Chat | Read with name and time, and written |
+| PBS | Planned meeting, join, recording, transcript, deletion: went through by itself, on a test database |
+
+**Not tried:** a real meeting, several people speaking, calls hosted by others, the waiting room, a long call, notes from a chat line with Claude.
+
+**Aman, 24 Dec:** his own Google account for now, one of its own later. No Zoom and Teams for now. What people write in the chat must be used.
+
+**Different from the plan below:** Meet decodes the voices itself, so the sound is taken where Meet plays it. The browser is driven through a pipe, not a port. One browser serves several calls, a tab each. It runs in a container of its own, away from PBS's data and keys. Meet's "Audio Only" setting is not used yet; it would save memory in calls with many cameras. When it breaks off, PBS offers Retry; it does not come back by itself.
 
 ## In short
 
@@ -84,9 +103,8 @@ The page of Meet itself is most of it, and we can't make that smaller. "100 time
 
 Our own code throughout. Vexa is Apache-2.0: parts could be used with its notice. Attendee is under the [Elastic License 2.0](https://github.com/attendee-labs/attendee/blob/main/LICENSE), which forbids offering it as a service: read it for ideas, take no code.
 
-## What Aman has to do or decide
+## What Aman has to do
 
-1. Allow the small Chromium in Docker on this Mac. Rule 13 in `docs/HANDOFF.md` forbids automated browsers there. It uses neither Playwright nor Puppeteer.
-2. Create the Google account for the notetaker (a Workspace user, which can cost a seat) and sign it in once himself.
-3. Say whether Zoom and Teams are used at all. If not, steps 3 and 4 fall away and Vexa can go right after Meet.
-4. Say yes or no to the chat commands.
+1. One real meeting with several people, then two more, one of them hosted by somebody else.
+2. Later: a Google account for the notetaker, before clients use it.
+3. Say when Vexa may go (`/Users/aman/vexa`, its images and its code in PBS).

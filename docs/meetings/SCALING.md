@@ -15,7 +15,7 @@ What one meeting costs, what a server can carry, and what to add for 100 or 1,00
 |---|---|---|
 | Speech to text (Apex, processors only) | about 2 processor cores | measured on the Mac (M2): 0.48 of the sound's length on 4 cores |
 | Voices | about 0.7 core | measured on the Mac: 0.19 of the length on 4 threads |
-| Notetaker bot | 1 core, 2 GB | Vexa's own default per bot |
+| Notetaker bot | about 0.1 core, 350 to 560 MB | Measured 24 Dec with our own bot, two people in the call. Larger calls: not measured |
 | PBS itself, database | little | |
 
 So a server with 4 cores and 8 GB carries **one or two meetings at once** at full speed. More than that are finished one after the other.
@@ -29,11 +29,11 @@ No single server does this. Three things grow, each on its own:
 | Speech engine on graphics cards (RTX 3070 Ti class) | 4 to 9 cards | 35 to 85 cards |
 | or on processors only | about 200 cores | about 2,000 cores |
 | Voices (`worker` processes) | about 70 cores | about 700 cores |
-| Notetaker bots | 100 cores, 200 GB | 1,000 cores, 2 TB |
+| Notetaker bots (worked out from calls of two people) | 10 to 30 cores, about 50 GB | 100 to 300 cores, about 500 GB |
 | Claude (20-minute meetings that all end together) | about 3 million output tokens | about 30 million |
 
 - The cards are an estimate: the engine's makers measured 1 min 3 s for 13 minutes of sound with a larger model on that card ([faster-whisper](https://github.com/SYSTRAN/faster-whisper)); smaller models like ours are said to be up to 2.7 times quicker ([issue 1030](https://github.com/SYSTRAN/faster-whisper/issues/1030)). Measure on the real card before buying.
-- Bots at this number need Vexa on Kubernetes ([Vexa, scaling](https://docs.vexa.ai/scaling)).
+- PBS sends all bots to one notetaker service (`NOTETAKER_URL`), and that one takes `NOTETAKER_CALLS` at once. Spreading bots over several servers is not built. How many calls Google lets one account join at once is not known either.
 - Claude's limit per minute belongs to each organisation's own key. Above it requests are tried again later, so the notes come later.
 
 ## How to grow

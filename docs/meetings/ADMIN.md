@@ -137,7 +137,35 @@ Free and on this server: nothing leaves the machine unless you switch Groq on. f
 
 Limits: a line two people share goes to the louder one, and similar voices can merge.
 
-### Polarein Notetaker (bot service)
+### Polarein Notetaker (our own, Google Meet)
+
+The notetaker joins planned Google Meet calls, records the sound, and notes who speaks and what is written in the chat. It is PBS's own small service: `server/notetaker` in the container `notetaker` (Node and Debian's small Chromium). PBS transcribes with its own engine and deletes the recording. Zoom and Teams: not yet.
+
+**Switch it on, once:**
+
+1. In `.env`: `COMPOSE_PROFILES=notetaker` and `NOTETAKER_TOKEN=<a long random text>` (`openssl rand -hex 24`).
+2. Sign it in to Google. Google Meet refuses it as a guest. This opens a page on this computer that shows Google's own sign-in:
+
+   ```bash
+   docker compose run --rm -p 127.0.0.1:8190:8190 notetaker node signin.ts /profile
+   ```
+
+   Open the address it prints, sign in, and wait for "Signed in". Not while the notetaker is in a call. The page closes after 15 minutes.
+3. `docker compose up -d --no-build web collab notetaker` (on a new server without `--no-build`).
+
+**The Google account.** The notetaker appears in the call under this account's name. Best is a Workspace user of its own called "Polarein Notetaker" that is used for nothing else. With a person's own account it appears as that person a second time, and only its chat message tells the others that it records. Whoever has the Docker volume `notetaker-profile` has that account: don't copy it, and end the session in the Google account (Security, Your devices) when a server is given up.
+
+**In the call.** It writes "Polarein Notetaker is recording this call to write the notes." into the chat, has no microphone and no camera, and receives nothing it keeps but sound, names and chat. Chat lines are in the transcript as "In the chat: …" and count for the notes and tasks. It never presses "Switch here", which would move a person's own call.
+
+**It leaves** when PBS says so (Stop, Remove), the host ends the call, everyone else has been gone for a minute, nobody came for 15 minutes, nobody spoke for 15 minutes, or after 4 hours. Settings in minutes: `NOTETAKER_ALONE_MINUTES`, `NOTETAKER_NOBODY_MINUTES`, `NOTETAKER_SILENT_MINUTES`, `NOTETAKER_LONGEST_MINUTES`, `NOTETAKER_LOBBY_MINUTES`.
+
+**What it needs.** Measured on 24 Dec 2026 on the Mac, with two people in the call: about 350 MB and a tenth of a processor core, up to 560 MB while joining. No browser runs when there is no call. Calls at once: `NOTETAKER_CALLS` (default 3), ceiling `NOTETAKER_MEMORY` (default 1500m).
+
+**When it does not join,** the meeting page says why and has Retry. "Signed out": do step 2 again. "Google Meet refused": the link is wrong, or the host has to let it in. "Couldn't find its way into the call": Google changed the page; the buttons are in `server/notetaker/meet.ts` and `page.js`, the messages for names and chat in `wire.ts`. Until it is repaired, use "Add call audio". Log: `docker compose logs notetaker` (states only, never what was said).
+
+### Vexa (the notetaker before, to be removed)
+
+Used only while `NOTETAKER_TOKEN` is empty.
 
 The notetaker is a bot that joins scheduled video meetings as "Polarein Notetaker". PBS decides when and where; the bot itself is the self-hosted open-source Vexa (Apache-2.0), which runs in Docker. PBS drives it through its REST API. Without a live transcript (the default) the bot only records the call; when it has left, PBS takes the sound over, transcribes it like any recording and has Vexa delete its copy. With `MEETINGS_LIVE_TRANSCRIPT=1` it sends its speech requests to PBS's Whisper during the call instead. Design: decision D-NT in `DECISIONS.md`, behaviour: spec MT-23.
 

@@ -355,3 +355,13 @@ Aman asked for notes that are ready at once, less load on the hardware, the same
 - **The clean-up sends up to 6 requests to Claude at once** instead of one after the other. Same requests, same cost.
 - **The engine's quicker batch mode was not taken:** it left out more speech in the test.
 - **More workers, workers on other servers and an engine on a graphics card are possible now, but off.** One process does everything unless the settings in `docs/meetings/SCALING.md` say otherwise. The figures for 100 and 1,000 meetings there are worked out, not tried.
+
+## Our own notetaker (24 Dec 2026)
+
+Aman asked for Vexa to be replaced from scratch. His answers are in `docs/INSTRUCTIONS.md`; these are Claude's choices:
+
+- **It doesn't pretend to be a person.** No hidden automation and no faked mouse. If Google ever refuses it for that, the way out is a Chrome extension of our own, not a disguise.
+- **It tells the call that it records,** with one line in the chat. With Aman's own account its name in the list doesn't say so.
+- **It runs in a container of its own,** because its browser is signed in to a Google account and opens a page from outside. It can't reach PBS's database or keys, and opens only Google Meet links.
+- **Chat lines go into the transcript** as "In the chat: …" with their writer's name, word for word; the clean-up leaves them alone. The notes prompt (`meeting-notes-12`) counts a task written there like one said aloud. Not tried with a real Claude call.
+- **Off until switched on** (`COMPOSE_PROFILES`, `NOTETAKER_TOKEN`). Without them PBS uses Vexa as before.

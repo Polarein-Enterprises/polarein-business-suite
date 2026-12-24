@@ -3,8 +3,9 @@
  * just before the notes are written. The engine's text stays in original_text, so "Show edits" and Undo work; a line a
  * person edited or reverted is never touched again. No key, or any failure: the notes are written from the text as it is.
  */
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { cleanupRequest, CLEANUP_BATCH, parseCleaned, rejectReason } from "../../lib/meetings/cleanup";
+import { CHAT_MARK } from "../../lib/meetings/call-names";
 import { speakerName, wordCount } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
 import { aiConfigured, callTool } from "./ai";
@@ -30,7 +31,7 @@ export async function cleanTranscript(meetingId: string): Promise<Done | null> {
   const rows = await db
     .select({ id: transcriptSegments.id, text: transcriptSegments.text, label: transcriptSegments.speakerLabel, recordingId: transcriptSegments.recordingId, channel: transcriptSegments.channel, startMs: transcriptSegments.startMs })
     .from(transcriptSegments)
-    .where(and(eq(transcriptSegments.transcriptId, t.id), eq(transcriptSegments.isSuppressed, false), isNull(transcriptSegments.originalText), isNull(transcriptSegments.editedBy), isNull(transcriptSegments.editedAt), last ? gt(transcriptSegments.createdAt, new Date(last.at)) : undefined))
+    .where(and(eq(transcriptSegments.transcriptId, t.id), eq(transcriptSegments.isSuppressed, false), isNull(transcriptSegments.originalText), isNull(transcriptSegments.editedBy), isNull(transcriptSegments.editedAt), sql`not starts_with(${transcriptSegments.text}, ${CHAT_MARK})`, last ? gt(transcriptSegments.createdAt, new Date(last.at)) : undefined))
     .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id));
   if (!rows.length) return last ?? null;
   const [{ settings }, vocabulary, attendees] = await Promise.all([

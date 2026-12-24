@@ -237,7 +237,8 @@ test("a call the notetaker is in: its sound so far is transcribed, and still fit
     assert.ok(JSON.parse(readFileSync(path.join(tmp, "ws", ws.id, m.recordingId!, "ahead-tab.json"), "utf8")).pieces.length >= 1);
     // The call is over: what collect() does.
     sound = whole;
-    await x.jobs.storeBotAudio(m.meetingId, 0, new Response(new Uint8Array(whole)).body!);
+    const chat = [{ name: "ZZ Asha", text: "task: send the price list, https://example.com/a", at: Date.now() - 20_000 }, { name: "ZZ Asha", text: "by Friday", at: Date.now() - 20_000 }];
+    await x.jobs.storeBotAudio(m.meetingId, 0, new Response(new Uint8Array(whole)).body!, [], chat);
     await x.db.execute(sql`update meetings set options = options - 'nt' where id = ${m.meetingId}`);
     const before = asked.engine.length;
     await x.svc.stopMeeting(owner, m.meetingId);
@@ -245,7 +246,10 @@ test("a call the notetaker is in: its sound so far is transcribed, and still fit
     const after = asked.engine.slice(before).reduce((n, b) => n + b.length, 0) / 32_000;
     assert.ok(after > 0 && after < 22, `only the end is sent after the call: ${after} s`);
     assert.equal((await meeting(m.meetingId)).status, "ready");
-    assert.ok((await lines(m.meetingId)).length > 0);
+    const all = await lines(m.meetingId);
+    const typed = all.filter((l) => l.text.startsWith("In the chat: "));
+    assert.ok(all.length > typed.length);
+    assert.deepEqual(typed.map((l) => l.text).sort(), ["In the chat: by Friday", "In the chat: task: send the price list, https://example.com/a"], "what was typed is in the transcript, word for word");
     assert.equal(audio(m.recordingId!), false);
   } finally {
     setBotAdapter(null);

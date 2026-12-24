@@ -203,7 +203,8 @@ async function collect(m: MeetingRow, nt: Nt, trashed: boolean, now: Date): Prom
         const got = await botAdapter().audio?.(a.id, waited > 3 * 60_000);
         // Without the names the voices are only numbered; the sound is worth having either way.
         const spoke = got ? await (botAdapter().spoke?.(a.id, nt.name ?? "") ?? Promise.resolve([])).catch(() => []) : [];
-        if (got) await storeBotAudio(m.id, a.offsetMs, got, spoke);
+        const chat = got ? await (botAdapter().chat?.(a.id) ?? Promise.resolve([])).catch(() => []) : [];
+        if (got) await storeBotAudio(m.id, a.offsetMs, got, spoke, chat);
         else if (waited < AUDIO_WAIT_MS) continue;
         else lost = true;
       } catch (e) {

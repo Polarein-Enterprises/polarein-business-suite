@@ -372,7 +372,8 @@ As recorded in `docs/DECISIONS-LOG.md` and `docs/HANDOFF.md`.
 - **23 Dec (night work):** "this was for google workspace and note taker part, youll be working only on these two modules tonight, test everything e2e and fix if any erros once all done, push all the commits to github". What was decided on the way: `docs/DECISIONS-LOG.md`, "Notetaker and Google Workspace, overnight".
 - **24 Dec (design):** "improve the ui as far as you can, best ui for it", for the notetaker and Google Workspace screens. No existing button or option may go (rule 2 of `docs/HANDOFF.md`).
 - **24 Dec (meeting cards):** asked why every meeting starts with a blue line. It was a colour code for where a meeting belongs that nothing explained; it is gone from the meeting cards. Calendar keeps its colours.
-- **24 Dec (notetaker):** "I wanna replace Vixa completely ... build ... end to end from ourselves", with a memory need "in MBs and not in GBs"; Apex and Claude stay. Plan: `docs/meetings/NOTETAKER-PLAN.md`. Not built yet.
+- **24 Dec (notetaker):** "I wanna replace Vixa completely ... build ... end to end from ourselves", with a memory need "in MBs and not in GBs"; Apex and Claude stay. Built for Google Meet, not yet tried in a real meeting: `docs/meetings/NOTETAKER-PLAN.md`.
+- **24 Dec (notetaker, answers):** use his own Google account for now, one of its own later; Zoom and Teams are not used and come later; what people write in the call's chat must be used, "like the Claude note taker". The small Chromium runs in Docker on the Mac for this (an exception to rule 13).
 - **24 Dec (logic features):** "work on the formula builder and other things that is there in the PBS, all the logical things, test it and rebuild it to the best possible way".
 
 ## 14. What was not captured
