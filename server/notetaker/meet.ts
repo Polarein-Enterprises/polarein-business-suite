@@ -37,6 +37,8 @@ export class Call {
   private lastVoice = Date.now();
   private soundAt = 0;
   private deaf = 0;
+  /** The first and the last piece of sound: the clock, and the sound's own time. They run apart in a real call (placeOnto in lib/meetings/call-names.ts). */
+  private pieces: [number, number][] = [];
   onChange?: () => void;
 
   constructor(browser: Browser, o: { dir: string; url: string; name: string; notice?: string }) {
@@ -60,9 +62,10 @@ export class Call {
 
   /** What the page tells. */
   private hear(payload: string) {
-    const e = JSON.parse(payload) as { type: string; at: number; data?: string; label?: string; on?: number[]; loud?: boolean };
+    const e = JSON.parse(payload) as { type: string; at: number; data?: string; label?: string; on?: number[]; loud?: boolean; sec?: number };
     if (e.type === 'sound') {
       this.soundAt = Date.now();
+      this.pieces[this.pieces.length ? 1 : 0] = [e.at / 1000, e.sec ?? 0];
       appendFileSync(path.join(this.dir, 'audio.webm'), Buffer.from(e.data!, 'base64'), { mode: 0o600 });
     } else if (e.type === 'started') this.note({ type: 'started', at: e.at });
     else if (e.type === 'voice') {
@@ -100,6 +103,12 @@ export class Call {
       await this.page?.close().catch(() => undefined);
     }
     return this.status;
+  }
+
+  /** For the log. */
+  get clocks() {
+    const [a, b] = this.pieces;
+    return b ? `${(b[0] - a[0]).toFixed(1)} s by the clock, ${(b[1] - a[1]).toFixed(1)} s of sound` : '';
   }
 
   look() {

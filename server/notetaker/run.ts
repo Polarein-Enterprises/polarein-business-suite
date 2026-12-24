@@ -50,7 +50,7 @@ export function service(o: { token: string; data: string; profile: string; calls
     save(id, url, call.status);
     call.onChange = () => {
       if (existsSync(dir(id))) save(id, url, call.status);
-      console.log(`call ${id}: ${call.status.state}${call.status.reason ? ` (${call.status.reason})` : ''}`);
+      console.log(`call ${id}: ${call.status.state}${call.status.reason ? ` (${call.status.reason})` : ''}${over(call.status) && call.clocks ? `, ${call.clocks}` : ''}`);
     };
     calls.set(id, call);
     void call.run().finally(async () => {

@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-instant-notes`, cut from `7.3-real-meeting` on 24 Dec; pushed on 24 Dec, no PR yet. `7.3-real-meeting` (cut from `main` after PR 50, `b920227`) is pushed, no PR yet. |
+| Current branch | `7.3-notetaker-clock`, cut from `main` (`f1cd5eb`) on 24 Dec, not pushed. `7.3-instant-notes` and `7.3-real-meeting` are in `main` (PR 51). |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,7 +88,16 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.0000000000000 24 Dec, night: our own notetaker in place of Vexa (read first)
+### 4.00000000000000 24 Dec, 22:00: first real meeting with our own notetaker (read first)
+
+- **PR 51 is merged** (`f1cd5eb`): notetaker, faster notes, formulas, filters. The Mac runs it on :3100 with the test override (database `pbs_test`); the live database is untouched, still at 7.7. `.env` now has `NOTETAKER_TOKEN` and `COMPOSE_PROFILES=notetaker`, and the Google sign-in is copied into `pbs_notetaker-profile`.
+- **Daily review, 16 minutes, six people named:** joined 15 s after it was sent, up to about 950 MB of memory, ready 3 min 31 s after Stop, notes complete a minute later (22 min in the morning). The sound was deleted by itself.
+- **Wrong: a third of the lines had the wrong person** (67 of 193), so the notes gave some points to the wrong one. Cause: the sound ran about 1.3% longer than the call's clock, up to 7.6 s apart at the end, and one fixed shift was used. Fixed on branch `7.3-notetaker-clock` (`placeOnto` in `src/lib/meetings/call-names.ts`), with a test. **Why** the two run apart is not known (a synthetic minute, also under load, shows nothing); the notetaker now logs both lengths when it leaves, so look there after the next call.
+- **Not checked yet:** chat lines (none arrived in that call), a call hosted by someone else, the waiting room.
+- **Still misheard:** "GB" as "jagah", "Polarein" as "Polarine".
+- **Next:** the 11:00 scrum on 25 Dec with it, then one more; after three good ones and Aman's yes, Vexa goes.
+
+### 4.0000000000000 24 Dec, night: our own notetaker in place of Vexa
 
 - **Aman's words:** replace Vexa completely, "end to end from ourselves", memory in MB. His own Google account for now, no Zoom or Teams for now, chat lines must be used.
 - **Built** for Google Meet: `server/notetaker` (container `notetaker`, `docker/notetaker/Dockerfile`), used by PBS when `NOTETAKER_TOKEN` is set, else Vexa as before. Results, limits and what is left: `docs/meetings/NOTETAKER-PLAN.md`. Setup: `docs/meetings/ADMIN.md`, "Polarein Notetaker". No migration, no npm package. Notes prompt `meeting-notes-12`.
@@ -506,7 +515,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 24 Dec), in this order
 
-1. Read the first section of §4, then `git status` and `git log --oneline -20`. Rebuild (§8) from `7.3-instant-notes` with the test override `~/.local/share/pbs/test/compose.test.yaml`, then check one more bot call that ends with Stop in PBS, and the parts listed there as not checked.
+1. Read the first section of §4, then `git status` and `git log --oneline -20`. The app runs with the test override `~/.local/share/pbs/test/compose.test.yaml`; check the next notetaker call: speakers, the two lengths in its log, chat lines, and the parts listed there as not checked.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.

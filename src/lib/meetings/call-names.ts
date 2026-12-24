@@ -23,21 +23,33 @@ export function mergeTurns(turns: NamedTurn[]): NamedTurn[] {
 }
 
 /**
- * Where the named turns sit on the recording: the shift (ms, added to every turn) that puts them on its loud stretches.
- * `level`: loudness per `stepMs`. Searched within `within` ms of 0; 0 when there is nothing to go by.
+ * Where the named turns sit on the recording. The call's clock and the sound start some seconds apart and do not run
+ * equally fast (24 Dec 2026: 11 s apart over 15 minutes), so a time t belongs at t * rate + shift: the pair that puts the
+ * turns on the loud stretches. `level`: loudness per `stepMs`. Searched within `within` ms and 3%.
  */
-export function shiftOnto(turns: NamedTurn[], level: number[], stepMs = 100, within = 20_000): number {
-  if (!turns.length || !level.length) return 0;
+export function placeOnto(turns: NamedTurn[], level: number[], stepMs = 100, within = 20_000): { shift: number; rate: number } {
+  let best = { shift: 0, rate: 1 };
+  if (!turns.length || !level.length) return best;
   const mean = level.reduce((a, b) => a + b, 0) / level.length;
   const sum = [0]; // running total of loudness above the mean: a turn's score is one subtraction
   for (const v of level) sum.push(sum.at(-1)! + v - mean);
   const at = (ms: number) => sum[Math.min(level.length, Math.max(0, Math.round(ms / stepMs)))];
-  let best = 0;
+  const length = Math.max(...turns.map((t) => t.endMs), 1);
   let top = -Infinity;
-  for (let shift = -within; shift <= within; shift += stepMs) {
-    const score = turns.reduce((n, t) => n + at(t.endMs + shift) - at(t.startMs + shift), 0);
-    if (score > top || (score === top && Math.abs(shift) < Math.abs(best))) [top, best] = [score, shift];
-  }
+  /** Tries every pair around the best one so far; `ms` is how far one step moves the start, and the end. */
+  const search = (ms: number, shifts: number, rates: number) => {
+    const mid = best;
+    const near = (n: number) => Array.from({ length: 2 * n + 1 }, (_, i) => i - n).sort((a, b) => Math.abs(a) - Math.abs(b)); // nothing to choose between: the smallest move
+    for (const r of near(Math.ceil(rates / ms)))
+      for (const s of near(Math.ceil(shifts / ms))) {
+        const rate = mid.rate + (r * ms) / length;
+        const shift = mid.shift + s * ms;
+        const score = turns.reduce((n, t) => n + at(t.endMs * rate + shift) - at(t.startMs * rate + shift), 0);
+        if (score > top + 1e-9) [top, best] = [score, { shift, rate }];
+      }
+  };
+  search(500, within, length * 0.03);
+  search(stepMs, 500, 500);
   return best;
 }
 

@@ -152,7 +152,7 @@
       outputs.forEach(tap);
       recorder = new MediaRecorder(out.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 32000 });
       let queue = Promise.resolve();
-      recorder.ondataavailable = (e) => (queue = queue.then(async () => emit('sound', { data: base64(new Uint8Array(await e.data.arrayBuffer())) })));
+      recorder.ondataavailable = (e) => (queue = queue.then(async () => emit('sound', { sec: ctx.currentTime, data: base64(new Uint8Array(await e.data.arrayBuffer())) })));
       recorder.onstart = () => emit('started', {});
       recorder.start(1000);
       const wave = new Float32Array(meter.fftSize);
