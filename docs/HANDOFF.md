@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-notes-focus-i18aos`, which continues the Mac's `7.3-notes-focus` (cut from `main` on 23 Dec after PR 49, `7f48361`); pushed. |
+| Current branch | `7.3-real-meeting`, cut from `main` on 24 Dec after PR 50 (`b920227`); local, not pushed. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,9 +88,21 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.000000000 24 Dec, night: notetaker and Google Workspace tested end to end (read first)
+### 4.0000000000 24 Dec, midday: main on the Mac, first real meeting (read first)
 
-- **Same branch, `7.3-notes-focus-i18aos`, draft PR 50.** Built and tested on the cloud machine only. Nothing is live, no migration, no new package. Aman's words and Claude's choices: `docs/INSTRUCTIONS.md` §18, `docs/DECISIONS-LOG.md` ("Notetaker and Google Workspace, overnight").
+- **PR 50 is merged** (`b920227`). The Mac runs that commit on :3100 since 10:46, as image `pbs-app:b920227`, with the test override (database `pbs_test`, Apex for every language). The live database is untouched, still at 7.7. **There is no older image:** Aman had them deleted; `5ab43e9` is what ran before.
+- **The build ran out of memory** in the type check (Node's default is 2 GB on an 8 GB machine). `Dockerfile` now gives it 4 GB. A server with 8 GB needs that line too.
+- **First real call with the notetaker** (Google Meet, 20 min 24 s, 9 speakers, Hinglish): the bot joined in about a minute, recorded, and left on Stop. Transcript and speakers took 17 min 55 s (**0.88 of the length**, not faster than the 0.67 of 23 Dec; that was in-person recordings of 6 minutes, so not the same test). Notes took another 3 min. Ready 22 min after Stop.
+- **Right:** nine voices, nine names; 14 tasks with owners; both decisions are real ones; the notes check dropped one date that nobody had said.
+- **Wrong:** 296 false lines ("voice 12") in the transcript and a section in the notes about them. Cause: Stop saved the recording bot's placeholders (`lastLines`). Fixed in `ingest`, with a test. **The running image does not have the fix yet**, and that meeting still has the lines. Also: one misread point (a video limit until 3 Jan became "posts scheduled"), "Vultr" heard as "voucher", PBS written "PVS".
+- **Vexa keeps a second copy of the sound.** PBS deletes the recording, but Vexa also stores the raw sound of each call (`signal/<user>/<call>/…/captured-signal.jsonl` in its storage volume). Three calls are there (23 Dec: two, 24 Dec: one). Off switch, not set yet: `VEXA_CAPTURE_SIGNAL_DEFAULT=false` for its `admin-api` and `meeting-api`. Deleting and switching off wait for Aman's yes.
+- Vexa was started by hand for the call and is stopped again.
+- **Not checked yet:** "Already a task", "Since last time", Ask, notes to a Google Doc, Calendar, Drive picker and cards with a real account.
+- **Server:** Aman wants to deploy on a rented server. Asked for: Ubuntu 24.04, x86-64, 4 dedicated vCPU, 8 GB, 100 GB. `deploy/compose.dedicated.yaml` uses Apex for Hinglish only and has no notetaker.
+
+### 4.000000000 24 Dec, night: notetaker and Google Workspace tested end to end
+
+- **Branch `7.3-notes-focus-i18aos`, PR 50, since merged.** Built and tested on the cloud machine only. Nothing is live, no migration, no new package. Aman's words and Claude's choices: `docs/INSTRUCTIONS.md` §18, `docs/DECISIONS-LOG.md` ("Notetaker and Google Workspace, overnight").
 - **New in meetings:** "Already a task" when sending items (no doubles); a check of the notes against the transcript before they are saved; "Since last time" on a planned meeting; Ask over tasks and decisions, by person and date; notes to a Google Doc. The notes prompt is `meeting-notes-11`.
 - **Look:** meeting list, meeting page, dialogs, recording bar, Drive blocks, Drive picker, Connected apps and the Google parts of Calendar were tidied at 390 and 1440 px. No button or option was removed. The coloured line at the start of a meeting card is gone.
 - **Errors found and fixed:** Google Calendar was read once a day when automatic sign-in is on (`compose.yaml` passes two more settings to `collab`, so the Mac's containers must be recreated, not only restarted); one slow Google answer used up the time of all tries; speech after a pause could shrink to one word; short lead-in words went to the wrong speaker; the attendee search had no focus; the host was counted as "awaiting".
@@ -469,7 +481,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 24 Dec), in this order
 
-1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 50 with its checks. On the Mac: pull `7.3-notes-focus-i18aos`, rebuild (§8) with the test override `~/.local/share/pbs/test/compose.test.yaml`, then time one real recording and export its notes to a Google Doc.
+1. Read the first section of §4, then `git status` and `git log --oneline -20`. Rebuild (§8) from `7.3-real-meeting` with the test override `~/.local/share/pbs/test/compose.test.yaml`, then check one more bot call that ends with Stop in PBS, and the parts listed there as not checked.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.
