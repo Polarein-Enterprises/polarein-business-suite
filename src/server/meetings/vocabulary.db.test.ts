@@ -8,20 +8,22 @@ import { purgeAuditLog } from "../test-support/purge-audit";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { eq, sql } from "drizzle-orm";
+import * as Y from "yjs";
 
 const skip = !process.env.DATABASE_URL;
 
 test("hints come from the meeting only", { skip, timeout: 60_000 }, async () => {
   const { db, schema } = await import("../db");
   const svc = await import("./service");
-  const { meetingVocabulary } = await import("./vocabulary");
-  const { workspaces, users, pages, meetings, meetingAttendees, clientCompanies } = schema;
-  const [ws] = await db.insert(workspaces).values({ name: `ZZ zz-vocab-${Date.now()}` }).returning();
+  const { meetingVocabulary, learnedCorrections } = await import("./vocabulary");
+  const { appendToDoc } = await import("../collab-append");
+  const { workspaces, users, pages, pageDocs, meetings, meetingAttendees, meetingSummaries, clientCompanies } = schema;
+  const [ws] = await db.insert(workspaces).values({ name: "ZZ Vocabco Enterprises" }).returning();
   try {
     const person = async (name: string, more: Partial<typeof users.$inferInsert> = {}) => (await db.insert(users).values({ workspaceId: ws.id, email: `${name.replace(/\W/g, "")}-${ws.id.slice(0, 6)}@example.com`, name, role: "member", ...more }).returning())[0];
     const me = await person("ZZ Owner");
     const bob = await person("ZZ Bob");
-    await person("ZZ Unrelated Staff");
+    const stranger = await person("ZZ Unrelated Staff");
     const company = async (name: string) => (await db.insert(clientCompanies).values({ workspaceId: ws.id, name, createdBy: me.id }).returning())[0];
     const ours = await company("ZZ Our Client Ltd");
     await company("ZZ Other Client Ltd");
@@ -32,7 +34,7 @@ test("hints come from the meeting only", { skip, timeout: 60_000 }, async () => 
 
     const hints = async () => meetingVocabulary(meetingId);
     let v = await hints();
-    for (const t of ["ZZ Owner", "ZZ Bob", "ZZ vocab meeting"]) assert.ok(v.includes(t), t);
+    for (const t of ["ZZ Owner", "ZZ Bob", "ZZ vocab meeting", "ZZ Vocabco", "ZZ Vocabco Enterprises"]) assert.ok(v.includes(t), t);
     for (const t of ["ZZ Unrelated Staff", "ZZ Other Client Ltd", "ZZ Our Client Ltd", "ZZ Private Plan"]) assert.ok(!v.includes(t), `${t} must not be a hint`);
 
     // Only the owner is left: they can open it.
@@ -47,6 +49,20 @@ test("hints come from the meeting only", { skip, timeout: 60_000 }, async () => 
     v = await hints();
     assert.ok(v.includes("ZZ Our Client Ltd"));
     assert.ok(!v.includes("ZZ Private Plan") && !v.includes("ZZ Other Client Ltd"));
+
+    // A word put right by hand in earlier notes is known next time, but only when everyone was in that meeting too.
+    const old = await svc.startMeeting(me, { title: "ZZ earlier", mode: "notes_only", language: "en", attendees: [{ userId: bob.id }], consent: true });
+    await db.insert(meetingSummaries).values({ meetingId: old.meetingId, versionNo: 1, isCurrent: true, status: "ready", trigger: "stop", model: "zz", promptVersion: "zz", language: "en", inputHash: "zz", tldr: "Venue: 47 comments are done." });
+    const doc = new Y.Doc();
+    appendToDoc(doc, [{ type: "paragraph", text: "Avenue: 47 comments are done." }]);
+    const state = Buffer.from(Y.encodeStateAsUpdate(doc));
+    await db.insert(pageDocs).values({ pageId: old.meetingId, state }).onConflictDoUpdate({ target: pageDocs.pageId, set: { state } });
+    const next = async (attendees: { userId: string }[]) => (await svc.startMeeting(me, { title: "ZZ next", mode: "notes_only", language: "en", attendees, consent: true })).meetingId;
+    const [same, other] = [await next([{ userId: bob.id }]), await next([{ userId: bob.id }, { userId: stranger.id }])];
+    assert.deepEqual(await learnedCorrections({ id: same }), [{ heard: "Venue", right: "Avenue" }]);
+    assert.ok((await meetingVocabulary(same)).includes("Avenue"));
+    assert.deepEqual(await learnedCorrections({ id: other }), []);
+    assert.ok(!(await meetingVocabulary(other)).includes("Avenue"));
   } finally {
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
     await purgeAuditLog(db, [ws.id]);

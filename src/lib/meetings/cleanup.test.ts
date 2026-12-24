@@ -50,6 +50,16 @@ test("C6: a name is replaced only when the engine was unsure of it and it is nob
   for (const [a, b] of [["Kiran", "Karan"], ["Arjan", "Arjun"], ["Sunit", "Sunita"]]) assert.ok(ask(`${a} will pay`, `${b} will pay`, { unsure: [a.toLowerCase()] }), a);
 });
 
+test("the organisation's own name is put right even when the engine was sure; other words are not", () => {
+  const own = ["Polarein", "Polarein Enterprises"];
+  const ask = (a: string, b: string, o: { own?: string[]; people?: string[] } = { own }) => rejectReason(a, b, [...own, "Zoravar"], o);
+  assert.equal(ask("note taker to polarine ka chaahie", "Note taker to Polarein ka chaahie."), null);
+  assert.ok(ask("note taker to polarine ka chaahie", "Note taker to Polarein ka chaahie.", {}));
+  assert.ok(ask("zorawar will pay", "Zoravar will pay"));
+  assert.ok(ask("a polar region", "a Polarein region"));
+  assert.ok(ask("polarine will pay", "Polarein will pay", { own, people: ["Polarine Das"] }));
+});
+
 test("random edits: nothing outside the allowed set gets through", () => {
   let seed = 7;
   const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;

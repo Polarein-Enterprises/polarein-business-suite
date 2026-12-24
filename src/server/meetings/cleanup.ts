@@ -10,7 +10,7 @@ import { speakerName, wordCount } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
 import { aiConfigured, callTool } from "./ai";
 import { workspaceMeta } from "./core";
-import { meetingVocabulary } from "./vocabulary";
+import { meetingVocabulary, organisationNames } from "./vocabulary";
 
 const { meetings, transcripts, transcriptSegments, meetingAttendees, users } = schema;
 
@@ -34,9 +34,10 @@ export async function cleanTranscript(meetingId: string): Promise<Done | null> {
     .where(and(eq(transcriptSegments.transcriptId, t.id), eq(transcriptSegments.isSuppressed, false), isNull(transcriptSegments.originalText), isNull(transcriptSegments.editedBy), isNull(transcriptSegments.editedAt), sql`not starts_with(${transcriptSegments.text}, ${CHAT_MARK})`, last ? gt(transcriptSegments.createdAt, new Date(last.at)) : undefined))
     .orderBy(asc(transcriptSegments.startMs), asc(transcriptSegments.id));
   if (!rows.length) return last ?? null;
-  const [{ settings }, vocabulary, attendees] = await Promise.all([
+  const [{ settings }, vocabulary, own, attendees] = await Promise.all([
     workspaceMeta(m.workspaceId),
     meetingVocabulary(meetingId),
+    organisationNames(m.workspaceId),
     db.select().from(meetingAttendees).where(eq(meetingAttendees.meetingId, meetingId)),
   ]);
   const owners = new Map(attendees.filter((a) => a.speakerLabel).map((a) => [a.speakerLabel!, a.displayName]));
@@ -67,7 +68,7 @@ export async function cleanTranscript(meetingId: string): Promise<Done | null> {
     for (const [j, r] of batch.entries()) {
       const next = cleaned.get(`L${j + 1}`);
       if (next === undefined || next === r.text) continue;
-      if (rejectReason(r.text, next, vocabulary, { unsure: unsure[`${r.recordingId}:${r.channel}:${r.startMs}`], people })) {
+      if (rejectReason(r.text, next, vocabulary, { unsure: unsure[`${r.recordingId}:${r.channel}:${r.startMs}`], people, own })) {
         done.kept++;
         continue;
       }

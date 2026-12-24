@@ -2,7 +2,7 @@
  * 7.3 MT-3/MT-4/MT-11: summaries, enhanced notes, action items, task destinations and Send to tasks.
  * The Claude calls run in the worker (server/meetings-worker.ts) through runSummary and runEnhance.
  * Only this meeting's content goes to Claude; a linked page's title is left out when it sits under a restricted
- * page (the salary tables), and nothing else from the workspace is sent.
+ * page (the salary tables), and nothing else from the workspace is sent, but for the spellings in vocabulary.ts.
  */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { generateKeyBetween } from "fractional-indexing";
@@ -25,6 +25,7 @@ import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
 import { hiddenPropIds } from "../hidden-props";
 import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
 import { cleanTranscript } from "./cleanup";
+import { learnedCorrections, meetingVocabulary } from "./vocabulary";
 import { factsOf, insertRow, sameTask, writeBody } from "./tasks";
 import { autoFieldMap } from "../../lib/meetings/routing";
 
@@ -72,6 +73,8 @@ async function contextFor(meetingId: string, kindOverride?: string | null, langu
   const [tpl] = m.templateId ? await db.select({ kind: meetingTemplates.noteKind, name: meetingTemplates.name }).from(meetingTemplates).where(eq(meetingTemplates.id, m.templateId)) : [];
   const contextName = m.contextType === "teamspace" && m.contextId ? (await db.select({ n: teamspaces.name }).from(teamspaces).where(eq(teamspaces.id, m.contextId)))[0]?.n ?? null : null;
   const noteKind = pickNoteKind({ override: kindOverride, templateKind: tpl?.kind, templateName: m.templateSnapshot.name ?? tpl?.name, title: page?.title, contextType: m.contextType, hasClientAttendee: attendees.some((a) => a.isExternal) });
+  const learned = await learnedCorrections(m);
+  const vocabulary = await meetingVocabulary(meetingId, learned);
   const facts: MeetingFacts = {
     noteKind,
     contextName,
@@ -85,6 +88,8 @@ async function contextFor(meetingId: string, kindOverride?: string | null, langu
     instructions: m.templateSnapshot.summaryInstructions ?? null,
     summaryLanguage: language === "en" ? "english" : language === "hi" ? "hindi" : settings.summaryLanguage,
     notesOnly: !transcript,
+    vocabulary,
+    corrections: learned,
   };
   const noteTexts = notes.map((x) => ({ author: x.name, text: x.n.plainText }));
   const system = systemBlocks(facts, lines.text, noteTexts);

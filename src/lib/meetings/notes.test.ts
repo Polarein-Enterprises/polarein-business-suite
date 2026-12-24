@@ -91,6 +91,10 @@ test("a machine's speaker label never reaches the notes", () => {
 test("notes request: one tool call, the Claude-style parts, tools identical across calls for caching", () => {
   const facts: MeetingFacts = { title: "Sprint retro", heldAt: new Date("2026-12-15T10:00:00Z"), timeZone: "Asia/Kolkata", type: "Retro", linkedTitle: null, attendees: ["Aman"], sections: [], instructions: null, summaryLanguage: "english", notesOnly: false, noteKind: "retro", contextName: "ZZ team A" };
   const system = systemBlocks(facts, "[t1] 0:01 Aman: hi", []);
+  const named = systemBlocks({ ...facts, vocabulary: ["Polarein", "Avenue"], corrections: [{ heard: "Venue", right: "Avenue" }] }, "", [])[1].text;
+  assert.match(named, /spelled right[^\n]*: Polarein, Avenue\n/);
+  assert.match(named, /"Venue" was Avenue/);
+  assert.doesNotMatch(system[1].text, /spelled right|Misheard/);
   const text = system[0].text + system.at(-1)!.text;
   assert.match(text, /ZZ team A/);
   assert.match(text, /headlines/);
