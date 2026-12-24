@@ -2,14 +2,14 @@
 // failure hands whisper.cpp pieces it can hear. A fake engine on this machine; needs ffmpeg.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { groqTranscribe } from './groq';
-import { createWhisper, fileLimitMs, transcribeChunk, transcribeLong } from './whisper';
+import { busy, createWhisper, fileLimitMs, transcribeChunk, transcribeLong, transcribePcm } from './whisper';
 import { SttError } from './types';
 import { serverTranscribe } from './whisper-server';
 
@@ -235,5 +235,88 @@ test('a 73 s line from the engine (Apex) becomes short lines from its word times
     delete process.env.WHISPER_SERVER_URL;
     srv.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Several chunks of one recording at once (faster-whisper on this machine). A fake engine that answers when told to.
+test('chunks in a pool: never more than n at once, joined in the order of the recording', async () => {
+  const pcm = Buffer.alloc(148 * 32_000); // six chunks of at most 25 s
+  let now = 0;
+  let most = 0;
+  const started: number[] = [];
+  const progress: string[] = [];
+  const run = async (_p: Buffer, _l: string, offsetMs: number) => {
+    most = Math.max(most, ++now);
+    started.push(offsetMs);
+    await new Promise((r) => setTimeout(r, offsetMs === 0 ? 120 : 20)); // the first chunk is the last of its round to finish
+    now--;
+    return [{ startMs: offsetMs + 5000, endMs: offsetMs + 6000, text: `at ${offsetMs}`, language: 'en' }];
+  };
+  const lines = await transcribeLong(pcm, 'en', [], run, 25_000, { onProgress: (p) => progress.push(p) }, 3);
+  assert.equal(most, 3);
+  assert.equal(started.length, 6);
+  assert.deepEqual(lines.map((l) => l.startMs), [...lines.map((l) => l.startMs)].sort((a, b) => a - b));
+  assert.equal(lines[0].text, 'at 0');
+  assert.equal(lines.length, 6);
+  assert.deepEqual(progress, ['1/6', '2/6', '3/6', '4/6', '5/6', '6/6']);
+
+  // one at a time gives the same lines
+  now = most = 0;
+  assert.deepEqual(await transcribeLong(pcm, 'en', [], run, 25_000, {}, 1), lines);
+  assert.equal(most, 1);
+});
+
+test('a chunk fails in the pool: no new chunk is taken, the finished ones are saved, the next try decodes the rest', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'pbs-pool-'));
+  const file = path.join(dir, 'parts.json');
+  const pcm = Buffer.alloc(148 * 32_000);
+  const ran: number[] = [];
+  let broken = true;
+  const run = async (_p: Buffer, _l: string, offsetMs: number) => {
+    ran.push(offsetMs);
+    const second = offsetMs > 0 && offsetMs < 30_000;
+    await new Promise((r) => setTimeout(r, second ? 10 : 80)); // it fails while its neighbours are still decoding
+    if (second && broken) throw new SttError('whisper_failed', 'broken', false);
+    return [{ startMs: offsetMs + 5000, endMs: offsetMs + 6000, text: `at ${offsetMs}`, language: 'en' }];
+  };
+  try {
+    await assert.rejects(transcribeLong(pcm, 'en', [], run, 25_000, { file }, 3), /broken/);
+    assert.equal(ran.length, 3, 'the three under way, and no more');
+    assert.equal(Object.keys(JSON.parse(readFileSync(file, 'utf8'))).length, 2, 'both that finished after the failure are kept');
+    const first = [...ran];
+    ran.length = 0;
+    broken = false;
+    const lines = await transcribeLong(pcm, 'en', [], run, 25_000, { file }, 3);
+    assert.equal(ran.length, 4);
+    assert.ok(!ran.includes(first[0]) && !ran.includes(first[2]) && ran.includes(first[1]));
+    assert.deepEqual(lines.map((l) => l.text), [first[0], first[2], ...ran].sort((a, b) => a - b).map((o) => `at ${o}`));
+    assert.equal(Object.keys(JSON.parse(readFileSync(file, 'utf8'))).length, 6);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the engine queue lets WHISPER_PARALLEL requests through at once, and no more', async () => {
+  let now = 0;
+  let most = 0;
+  const srv = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (req.method !== 'POST') return void res.end('ok');
+      most = Math.max(most, ++now);
+      setTimeout(() => (now--, res.end(JSON.stringify({ language: 'en', segments: [{ start: 0, end: 1, text: ' hello there' }] }))), 150);
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  Object.assign(process.env, { WHISPER_ENGINE: 'faster-whisper', WHISPER_SERVER_URL: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, WHISPER_PARALLEL: '2' });
+  try {
+    const asked = [0, 1, 2, 3, 4].map((i) => transcribePcm(Buffer.alloc(32_000), 'en', i * 1000));
+    assert.equal(busy(), 5);
+    assert.deepEqual((await Promise.all(asked)).map((s) => s[0].startMs), [0, 1000, 2000, 3000, 4000]);
+    assert.equal(most, 2);
+    assert.equal(busy(), 0);
+  } finally {
+    for (const k of ['WHISPER_ENGINE', 'WHISPER_SERVER_URL', 'WHISPER_PARALLEL']) delete process.env[k];
+    srv.close();
   }
 });

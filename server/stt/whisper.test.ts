@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assignSpeakers } from './diarize';
-import { buildWhisperArgs, chunkPieces, createWhisper, parseWhisperJson, whisperAvailable } from './whisper';
+import { availableParallelism } from 'node:os';
+import { buildWhisperArgs, chunkMs, chunkPieces, createWhisper, parseWhisperJson, whisperAvailable } from './whisper';
+import { buildServerArgs, parallel } from './whisper-server';
 
 test('whisper command: private, 4 threads, language per meeting, JSON out', () => {
   const a = buildWhisperArgs({ model: '/m.bin', wav: '/a.wav', outBase: '/o', language: 'hinglish' });
@@ -38,4 +40,34 @@ test('faster-whisper chunks: whole recording covered, cut at the quiet spot', ()
   pcm.fill(0, 800 * 32, 900 * 32); // quiet from 0.8 s to 0.9 s
   assert.deepEqual(chunkPieces(pcm, 1000, 500), [{ startMs: 0, endMs: 850 }, { startMs: 850, endMs: 1800 }, { startMs: 1800, endMs: 2500 }]);
   assert.deepEqual(chunkPieces(pcm.subarray(0, 600 * 32), 1000, 500), [{ startMs: 0, endMs: 600 }]);
+});
+
+test('chunks for several at once: a multiple of n, about equal; one at a time stays at 10 minutes', () => {
+  const min = 60_000;
+  assert.equal(chunkMs(27 * min, 1), 10 * min);
+  assert.equal(chunkMs(200 * min, 1), 10 * min);
+  const total = 26 * min + 43_000;
+  assert.equal(chunkMs(total, 4), Math.ceil(total / 4) + 15_000);
+  const pcm = Buffer.alloc(total * 32);
+  assert.equal(chunkPieces(pcm, chunkMs(total, 4)).length, 4);
+  assert.equal(chunkPieces(pcm).length, 3, 'as before');
+  assert.equal(chunkMs(2 * min, 4), min); // never under a minute
+  assert.equal(chunkMs(120 * min, 4), 465_000); // 16 chunks, none over the 10 minutes a request may hold
+  assert.equal(chunkPieces(Buffer.alloc(120 * min * 32), chunkMs(120 * min, 4)).length, 16);
+  assert.equal(chunkPieces(Buffer.alloc(90 * min * 32), chunkMs(90 * min, 4)).length, 12);
+});
+
+test('how many at once: faster-whisper on this machine only, and --workers only for it', () => {
+  const fw = { WHISPER_ENGINE: 'faster-whisper' } as unknown as NodeJS.ProcessEnv;
+  assert.equal(parallel(fw), Math.min(4, availableParallelism()));
+  assert.equal(parallel({ ...fw, WHISPER_PARALLEL: '2' }), 2);
+  assert.equal(parallel({ ...fw, WHISPER_PARALLEL: '0' }), Math.min(4, availableParallelism()));
+  assert.equal(parallel({ ...fw, WHISPER_PARALLEL: '1.5' }), Math.min(4, availableParallelism()));
+  assert.equal(parallel({ ...fw, WHISPER_SERVER_URL: 'http://stt:8178' }), 1);
+  assert.equal(parallel({ ...fw, WHISPER_SERVER_URL: 'http://stt:8178', WHISPER_PARALLEL: '3' }), 3);
+  assert.equal(parallel({} as NodeJS.ProcessEnv), 1);
+  assert.equal(parallel({ WHISPER_PARALLEL: '4' } as unknown as NodeJS.ProcessEnv), 1, 'whisper.cpp takes one');
+  const plain = buildServerArgs({ model: '/m', port: 9000, threads: 4 });
+  assert.ok(!plain.includes('--workers'));
+  assert.deepEqual(buildServerArgs({ model: '/m', port: 9000, threads: 4, workers: 4 }), [...plain, '--workers', '4']);
 });

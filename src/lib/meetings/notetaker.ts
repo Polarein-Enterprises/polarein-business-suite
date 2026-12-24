@@ -23,7 +23,7 @@ export type NtState = (typeof NT_STATES)[number];
 export type Nt = {
   state: NtState;
   /** The bot service's handle for this call. */
-  ref?: { platform: string; nativeId: string };
+  ref?: { platform: string; nativeId: string; audioId?: number };
   since: string;
   /** Join tries so far. A person's Retry starts again from 0. */
   attempts: number;
@@ -41,6 +41,11 @@ export type Nt = {
   offsetMs?: number;
   /** The first time the service did not answer a "leave". */
   leavingSince?: string;
+  /**
+   * No live transcript: the calls whose sound the bot service still holds. PBS takes each one over once the bot has left,
+   * transcribes it like any recording and has the service delete it (`stored`: taken, or not wanted; only the delete is left).
+   */
+  audio?: { id: number; offsetMs: number; askedAt?: string; stored?: boolean }[];
   /** Do not try again before this time. */
   retryAt?: string;
 };
@@ -57,6 +62,8 @@ export const STATE_LABEL: Record<NtState, string> = {
 
 /** The bot's lines are asked again from this far behind the newest one: a long line is finished after a shorter one that began later. */
 export const LOOKBACK_MS = 5 * 60_000;
+/** After the bot has left, its sound is waited for this long (below service.ts PIECES_GRACE_MS, when the recording closes). */
+export const AUDIO_WAIT_MS = 25 * 60_000;
 /** A bot that can't be told to leave is asked again for this long. */
 export const LEAVE_FOR_MS = 60 * 60_000;
 

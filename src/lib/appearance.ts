@@ -12,26 +12,34 @@
  * Pure: no React, no server code, so the settings page, the layouts and the tests share it.
  */
 import { z } from "zod";
-import { fontLabel } from "./page-fonts";
+import { fontLabel, HANDWRITTEN, MORE_FONTS } from "./page-fonts";
 import { FONT_STYLES, PAGE_OPTION_DEFAULTS } from "./page-options";
 import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from "./sidebar";
 
+type Family = { label: string; stack: string };
+
 /** Preset families. The app chrome uses the system stack (San Francisco on Apple devices). Inter and Switzer stay bundled (src/app/fonts.ts) as choices. */
-export const FAMILIES = {
+const PRESETS = {
   system: { label: "System (San Francisco)", stack: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif' },
   inter: { label: "Inter", stack: 'var(--font-inter), "Inter Variable", Inter, system-ui, -apple-system, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif' },
   switzer: { label: "Switzer", stack: 'var(--font-reckon-sans), ui-sans-serif, system-ui, "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", sans-serif' },
   serif: { label: "Serif", stack: 'Georgia, ui-serif, "Times New Roman", serif' },
   mono: { label: "Mono", stack: 'ui-monospace, "SF Mono", Menlo, monospace' },
 } as const;
-export type FamilyId = keyof typeof FAMILIES;
-export const isFamilyId = (v: string): v is FamilyId => Object.hasOwn(FAMILIES, v);
+/** Every family id: the presets first, then each page font (./page-fonts) the presets don't already have. */
+export const FAMILIES: typeof PRESETS & Record<string, Family> = {
+  ...PRESETS,
+  ...(Object.fromEntries(MORE_FONTS.filter((f) => !(f.id in PRESETS)).map((f) => [f.id, { label: f.label, stack: f.stack }])) as Record<string, Family>),
+};
+export const isFamilyId = (v: string) => Object.hasOwn(FAMILIES, v);
 
 export const SIZE_MIN = 12;
 export const SIZE_MAX = 20;
 export const LH_MIN = 1;
 export const LH_MAX = 2.4;
 export const HISTORY_MAX = 3650;
+
+const STYLES = FONT_STYLES.map((f) => [f, fontLabel(f)] as const);
 
 /**
  * Every setting with a fixed list of values, as [value, label]. The first value is the built-in default
@@ -47,7 +55,9 @@ export const CHOICES = {
   "ui.iconStroke": [["1.6", "Regular (1.6)"], ["1.4", "Light (1.4)"], ["2", "Bold (2)"]],
   "ui.iconSize": [["default", "Default"], ["small", "Small"], ["large", "Large"]],
   "ui.motion": [["full", "Full"], ["reduced", "Reduced (fades only)"], ["off", "Off"]],
-  "pages.fontStyle": FONT_STYLES.map((f) => [f, fontLabel(f)] as const),
+  "pages.fontStyle": STYLES,
+  "meetings.notesFont": [[HANDWRITTEN.id, "Handwritten"], ...STYLES],
+  "meetings.exportTranscript": [["ask", "Ask the first time"], ["off", "Never"], ["on", "Always"]],
   "pages.width": [["default", "Default (720 px)"], ["wide", "Wide (960 px)"], ["full", "Full width"]],
   "tables.dateFormat": [["dmy", "14/12/2026"], ["mdy", "12/14/2026"], ["ymd", "2026-12-14"], ["long", "14 Dec 2026"]],
   "tables.timeFormat": [["24h", "24-hour"], ["12h", "12-hour"]],
@@ -91,6 +101,10 @@ export const DEFAULTS = {
   "notifications.emailSentToYou": true,
   "notifications.toasts": true,
   "meetings.askToRecord": false,
+  /** The face of the person's meeting notes ("default" = the app's font; page-fonts.ts notesFaces). */
+  "meetings.notesFont": firstOf("meetings.notesFont"),
+  /** Whether exported notes end with the transcript. "ask" until the first export asks. */
+  "meetings.exportTranscript": firstOf("meetings.exportTranscript"),
   /** The person's own video platform for new meetings ("" = follow the organisation's default; "none" = no link). */
   "meetings.platform": "",
   "notifications.defaultAccess": firstOf("notifications.defaultAccess"),
@@ -134,7 +148,7 @@ const family = z
   .trim()
   .min(1, "Font family can't be empty.")
   .max(200)
-  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use system, inter, switzer, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
+  .refine((v) => isFamilyId(v) || CUSTOM_RE.test(v), "Use system, inter, switzer, serif, mono, a font id such as lora, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.");
 const size = z.number().int("Font size must be a whole number.").min(SIZE_MIN, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`).max(SIZE_MAX, `Font size must be ${SIZE_MIN} to ${SIZE_MAX}.`);
 const lineHeight = z.number().min(LH_MIN, `Line height must be ${LH_MIN} to ${LH_MAX}.`).max(LH_MAX, `Line height must be ${LH_MIN} to ${LH_MAX}.`);
 const bool = z.boolean("Use true or false.").optional();
@@ -186,6 +200,8 @@ export const allSettingsSchema = z
     "notifications.emailSentToYou": bool,
     "notifications.toasts": bool,
     "meetings.askToRecord": bool,
+    "meetings.notesFont": choice("meetings.notesFont"),
+    "meetings.exportTranscript": choice("meetings.exportTranscript"),
     "meetings.platform": z.string().max(20).optional(),
     "notifications.defaultAccess": choice("notifications.defaultAccess"),
     "general.timezone": z.string().trim().min(1).max(64).refine(isTimeZone, "Use a time zone like Asia/Kolkata.").optional(),
@@ -208,7 +224,7 @@ export type SettingDef = {
   title: string;
   description: string;
   kind: "family" | "size" | "lineHeight" | "choice" | "toggle" | "number" | "text";
-  section: "global" | Section | "theme" | "pages" | "formats" | "notifications" | "workspace";
+  section: "global" | Section | "theme" | "pages" | "formats" | "notifications" | "meetings" | "workspace";
   /** For "choice": value and label of each option. */
   choices?: readonly (readonly [string, string])[];
   /** For "number": the range and its unit. */
@@ -265,6 +281,8 @@ export const SETTINGS: SettingDef[] = [
   { key: "notifications.emailSentToYou", title: "Notifications: Email me when something is sent to me", description: "When someone sends you a page, block, row or comment, also email it to you (if email is set up). It always lands in your Inbox.", kind: "toggle", section: "notifications" },
   { key: "notifications.toasts", title: "Notifications: Pop-up alerts", description: "Show a pop-up in the app when someone sends you something or wants to show you a page right now.", kind: "toggle", section: "notifications" },
   { key: "meetings.askToRecord", title: "Meetings: Ask me to record planned meetings", description: "When a meeting you planned is about to start, show a pop-up with Start recording. It never records by itself: you still confirm the notice first.", kind: "toggle", section: "notifications" },
+  pick("meetings.notesFont", "Meetings: Notes font", "Typeface of the notes of your meetings and of the notes you email. Handwritten uses a different hand for headings, subheadings and text; Default is the app's font.", "meetings"),
+  pick("meetings.exportTranscript", "Meetings: Export the transcript with the notes", "Adds the transcript to the PDF, Markdown and Word files you export.", "meetings"),
   pick("notifications.defaultAccess", "Notifications: Default access when I send", "What people can do with what you send, preselected in the Send dialog.", "notifications"),
   { key: "general.timezone", title: "Time zone", description: "The zone your Calendar and meeting times show in. Leave it empty to follow the workspace's. An IANA name, like Europe/London.", kind: "text", section: "formats" },
   { key: "workspace.timezone", title: "Time zone", description: "The workspace's time zone for dates without a time and for scheduled work. An IANA name, like Asia/Kolkata.", kind: "text", section: "workspace" },
@@ -276,9 +294,9 @@ export const SETTINGS: SettingDef[] = [
 export const PERSON_DEFS = SETTINGS.filter((d) => d.section !== "workspace");
 /**
  * What a workspace can default (workspaces.settings): the ui.*, pages.* and tables.* defaults, not fonts or
- * notifications, plus the workspace-only keys.
+ * notifications, plus the workspace-only keys. The "meetings" ones are drawn on Settings ▸ Meetings.
  */
-export const WORKSPACE_DEFS = SETTINGS.filter((d) => d.section !== "notifications" && d.key !== "general.timezone" && d.kind !== "family" && d.kind !== "size" && d.kind !== "lineHeight");
+export const WORKSPACE_DEFS = SETTINGS.filter((d) => d.section !== "notifications" && d.section !== "meetings" && d.key !== "general.timezone" && d.kind !== "family" && d.kind !== "size" && d.kind !== "lineHeight");
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const OLD_THEMES = { graphite: "dark", paper: "light" } as const;

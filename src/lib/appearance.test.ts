@@ -98,3 +98,10 @@ test("tokens: data attributes always set, variables only when changed", () => {
   assert.equal(v["--sidebar-w"], "280px");
   assert.equal(toCssVars(resolveSettings(DEFAULTS, null, null))["--icon-stroke"], undefined);
 });
+
+test("every page font is a family id too, and custom stacks still work", () => {
+  assert.ok(settingsSchema.safeParse({ "global.fontFamily": "lora" }).success);
+  assert.equal(toCssVars({ "global.fontFamily": "lora" })["--font-global"], FAMILIES.lora.stack);
+  assert.match(FAMILIES.lora.stack, /^var\(--font-pf-lora\), /);
+  assert.equal(toCssVars({ "global.fontFamily": "Fira Code, monospace" })["--font-global"], "Fira Code, monospace");
+});

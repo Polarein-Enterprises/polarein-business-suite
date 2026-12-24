@@ -92,13 +92,15 @@ test("notes: shared action list, regenerate keeps ticks, chips only for known pe
     // The notes page: boxes carry the item ids, owners are chips only for known people, the chips are silent.
     const page = async () => {
       const { people, members } = await sum.notesPeople(meetingId, ws.id);
-      return notesBlocks({ title: "ZZ sync", topics: [{ title: "Release plan", points: [{ text: "@Priya Sharma owns the release and @Zed Unknown reviews it" }] }], decisions: [], sections: [], actionItems: await sum.notesActions(meetingId) }, { title: "ZZ sync", heldAt: new Date(), timeZone: "UTC", people, members });
+      const blocks = notesBlocks({ topics: [{ title: "Release plan", points: [{ text: "@Priya Sharma owns the release and @Zed Unknown reviews it" }] }], decisions: [], sections: [], actionItems: await sum.notesActions(meetingId) }, { heldAt: new Date(), timeZone: "UTC", people, members });
+      // Pages written before 24 Dec 2026 hold a second box for a task, "<id>~n"; both must keep following each other.
+      return [...blocks, ...blocks.flatMap((b) => (b.type === "checkListItem" ? [{ ...b, id: `${b.id}~n` }] : []))];
     };
     const doc = new Y.Doc();
     appendToDoc(doc, await page());
     const boxes = actionBoxes(doc);
     assert.equal(boxes.size, 3);
-    assert.equal(boxes.get(first[0].id)!.length, 2, "a Next steps box and a Full notes box for the same item");
+    assert.equal(boxes.get(first[0].id)!.length, 2, "both boxes of the same item");
     const chips = (d: Y.Doc) => {
       const out: Y.XmlElement[] = [];
       const walk = (n: Y.XmlFragment | Y.XmlElement) => n.toArray().forEach((c) => c instanceof Y.XmlElement && (c.nodeName === "mention" ? out.push(c) : walk(c)));

@@ -3,16 +3,17 @@
  * recipient sees is the meeting_share_scopes row (summary always; action items, notes, transcript, audio, agenda,
  * join link, attendee names). Guests (clients) are held to the organisation's rules: Allow guests, Members can share
  * with guests, and the highest level a client can have. Only the owner shares. In-app notices only; email is a
- * separate, opt-in step (emailLinkTo in link.ts).
+ * separate step (emailLinkTo in link.ts, emailNotes in notes-mail.ts).
  */
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { rank, type Level } from "../../lib/access";
 import { clientParts, type Reveal, type Scope } from "../../lib/meetings/access";
 import { canShareWithClients, readSecurity, type Security } from "../../lib/org-security";
+import { isEmail, MAX_RECIPIENTS } from "../../lib/send";
 import { db, schema } from "../db";
 import { MeetingError, meetingAudit, notify, requireMeeting, workspaceMeta, type User } from "./core";
-import { CLIENT_SHARE_DEFAULTS } from "./people";
+import { CLIENT_SHARE_DEFAULTS, peopleByEmail } from "./people";
 import { expiryDay, keepExpiry } from "../../lib/access";
 
 const { meetingAttendees, meetingShareScopes, meetingSummaries, meetingActionItems, pageShares, teamMembers, teams, teamspaces, users } = schema;
@@ -92,11 +93,13 @@ export async function getSharing(user: User, meetingId: string) {
 }
 
 const shareInput = z.object({
-  principals: z.array(z.object({ kind: z.enum(["user", "team", "teamspace"]), id: uuid })).min(1, "Pick someone to share with.").max(50),
+  principals: z.array(z.object({ kind: z.enum(["user", "team", "teamspace"]), id: uuid })).max(50).default([]),
+  /** Typed addresses: someone without an account becomes a guest (peopleByEmail). */
+  emails: z.array(z.string().trim().toLowerCase().refine(isEmail, "Check the email addresses.")).max(MAX_RECIPIENTS, `Add ${MAX_RECIPIENTS} addresses or fewer at a time.`).default([]),
   level: z.enum(SHARE_LEVELS).default("view"),
   scope: shareScopeInput.partial().optional(),
   expiresOn: z.iso.date("Use a valid date.").nullable().optional(),
-});
+}).refine((v) => v.principals.length + v.emails.length, "Pick someone to share with.");
 
 function checkClient(sec: Security, user: User, level: Level) {
   if (!sec.allowGuests) throw new MeetingError("FORBIDDEN", "Guests are turned off for this organisation. An owner can turn them on in Security.");
@@ -116,7 +119,12 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
   const v = shareInput.parse(raw);
   const meta = await workspaceMeta(user.workspaceId);
   const sec = readSecurity(meta.raw);
-  const userIds = [...new Set(v.principals.filter((p) => p.kind === "user").map((p) => p.id))];
+  const expiresAt = endOf(v.expiresOn, meta.timeZone);
+  // Checked before any account is made; a member's address passes through the same check below as a picked member would.
+  const outside = v.emails.length ? new Set(v.emails).size - (await db.select({ id: users.id }).from(users).where(and(eq(users.workspaceId, user.workspaceId), inArray(users.email, v.emails)))).length : 0;
+  if (outside) checkClient(sec, user, v.level);
+  const byEmail = await peopleByEmail(user, [...new Set(v.emails)]);
+  const userIds = [...new Set([...v.principals.filter((p) => p.kind === "user").map((p) => p.id), ...byEmail])];
   const tsIds = [...new Set(v.principals.filter((p) => p.kind === "teamspace").map((p) => p.id))];
   const teamIds = [...new Set(v.principals.filter((p) => p.kind === "team").map((p) => p.id))];
   if (userIds.includes(a.meeting.ownerUserId)) throw new MeetingError("VALIDATION", "The owner already has full access.");
@@ -126,7 +134,6 @@ export async function shareMeeting(user: User, meetingId: string, raw: unknown) 
     teamIds.length ? db.select({ id: teams.id, kind: teams.kind }).from(teams).where(and(inArray(teams.id, teamIds), eq(teams.workspaceId, user.workspaceId))) : [],
   ]);
   if (people.length !== userIds.length || spaces.length !== tsIds.length || groups.length !== teamIds.length) throw new MeetingError("VALIDATION", "Someone you picked isn't in this organisation.");
-  const expiresAt = endOf(v.expiresOn, meta.timeZone);
   // A clients group is its guests: the same rules and the same default scope as sharing with a guest (7.6).
   if (people.some((p) => p.role === "guest") || groups.some((g) => g.kind === "clients")) checkClient(sec, user, v.level);
   const created: string[] = [];

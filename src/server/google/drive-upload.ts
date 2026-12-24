@@ -59,7 +59,8 @@ export async function uploadToDrive(ctx: PlatformCtx, input: UploadInput, deps: 
   const { size } = input;
   const chunkSize = input.chunk ?? UPLOAD_CHUNK;
   // One time limit per request (a big file takes longer than any one of them). 308 is Google's "send more", not a redirect.
-  const slow = () => ({ signal: AbortSignal.timeout(120_000), redirect: "manual" as const });
+  // A chunk that got no answer is never sent again blindly: flush() first asks Google how much it holds (`lost: "fail"`).
+  const slow = () => ({ timeoutMs: 120_000, redirect: "manual" as const, lost: "fail" as const });
   let uri = input.resumeUri;
   if (!uri) {
     const init = await driveRequest(ctx, UPLOAD_URL, { method: "POST", need: "save", query: { uploadType: "resumable", fields: "id,md5Checksum,size" }, headers: { "x-upload-content-type": input.mime, "x-upload-content-length": String(size) }, json: { name: input.name, mimeType: input.mime, parents: [input.folderId], appProperties: input.appProperties } }, deps);
@@ -70,7 +71,8 @@ export async function uploadToDrive(ctx: PlatformCtx, input: UploadInput, deps: 
   }
   const put = (headers: Record<string, string>, body?: Uint8Array) => driveRequest(ctx, uri!, { method: "PUT", need: "save", headers, body: body as BodyInit | undefined, ...slow() }, deps);
   const status = async () => {
-    const r = await put({ "content-range": `bytes */${size}` });
+    // The question itself changes nothing, so it keeps the usual retries and the short time limit.
+    const r = await driveRequest(ctx, uri!, { method: "PUT", need: "save", headers: { "content-range": `bytes */${size}` }, redirect: "manual" }, deps);
     if (r.status === 308) return { confirmed: confirmedFrom(r) };
     if (!r.ok) throw driveFailure(r.status, await r.json().catch(() => ({}))); // a dead session (404/410) fails; the job starts over
     return { done: r };

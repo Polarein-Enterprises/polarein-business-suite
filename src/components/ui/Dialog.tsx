@@ -20,16 +20,17 @@ interface BaseProps {
   footer?: ReactNode;
 }
 
-function Header({ title, description }: { title: ReactNode; description?: ReactNode }) {
+function Header({ title, description, action }: { title: ReactNode; description?: ReactNode; action?: ReactNode }) {
   const t = useTranslations("common.dialog");
   return (
     <div className="flex items-start justify-between gap-4">
-      <div className="flex flex-col gap-1">
+      <div className={cx("flex flex-col gap-1", Boolean(action) && "min-w-0 flex-1")}>
         <RD.Title className="text-lg font-semibold text-ink">{title}</RD.Title>
         {description ? (
           <RD.Description className="text-sm text-ink-2">{description}</RD.Description>
         ) : null}
       </div>
+      {action}
       <RD.Close
         data-close
         aria-label={t("close")}
@@ -95,7 +96,7 @@ function useReturnFocus(open: boolean | undefined, hasTrigger: boolean) {
 }
 
 /** Centred dialog for confirmations and short forms: the overlay surface with the lg shadow. A bottom sheet on phones. */
-export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className, beforeClose, pinned }: BaseProps & { className?: string; /** For long forms: the title and the footer stay, only the middle scrolls. */ pinned?: boolean; /** Controlled use only: return false to stay open (unsaved changes). */ beforeClose?: () => boolean }) {
+export function Dialog({ open, onOpenChange, trigger, title, description, children, footer, className, beforeClose, pinned, action }: BaseProps & { className?: string; /** A quiet button beside the title (Copy link). */ action?: ReactNode; /** For long forms: the title and the footer stay, only the middle scrolls. */ pinned?: boolean; /** Controlled use only: return false to stay open (unsaved changes). */ beforeClose?: () => boolean }) {
   const returnFocus = useReturnFocus(open, Boolean(trigger));
   return (
     <RD.Root {...useExitThenClose(open, onOpenChange, beforeClose)}>
@@ -115,7 +116,7 @@ export function Dialog({ open, onOpenChange, trigger, title, description, childr
             className,
           )}
         >
-          <Header title={title} description={description} />
+          <Header title={title} description={description} action={action} />
           {pinned ? <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">{children}</div> : children}
           {footer ? <div className="flex flex-wrap justify-end gap-2 pt-1">{footer}</div> : null}
         </RD.Content>

@@ -111,3 +111,30 @@ test("E3: no source file in the repository calls a Drive permissions endpoint", 
   for (const d of ["src", "server", "scripts"]) walk(path.join(root, d));
   assert.deepEqual(hits, []);
 });
+
+test("lost: fail: a call that got no answer is not sent again; a busy answer still is", async () => {
+  const { googleFetch } = await import("./fetch");
+  let calls = 0;
+  const run = (answer: () => Response) => googleFetch({ workspaceId: "w", userId: "u", email: "zz@example.com" }, "https://www.googleapis.com/x", { method: "POST", lost: "fail" }, { fetch: (async () => (calls++, answer())) as unknown as typeof fetch, sleep: async () => {}, token: async () => ({ ok: true as const, token: "t" }) }, { backoffMs: [1, 1], unavailable: () => new Error("unavailable"), reconnect: () => new Error("reconnect") });
+  await assert.rejects(run(() => { throw new TypeError("socket"); }), /unavailable/);
+  assert.equal(calls, 1);
+  calls = 0;
+  assert.equal((await run(() => new Response("{}", { status: calls === 1 ? 503 : 200 }))).status, 200);
+  assert.equal(calls, 2);
+});
+
+test("a try that times out doesn't take the next ones with it: every try has its own clock", async () => {
+  const { googleFetch } = await import("./fetch");
+  const signals: AbortSignal[] = [];
+  const f = (async (_u: string, init: RequestInit) => {
+    signals.push(init.signal!);
+    if (signals.length === 1) await new Promise((_, no) => init.signal!.addEventListener("abort", () => no(new Error("timeout"))));
+    init.signal!.throwIfAborted();
+    return new Response("{}");
+  }) as unknown as typeof fetch;
+  const keep = setTimeout(() => {}, 1000); // AbortSignal.timeout doesn't hold the process open
+  const r = await googleFetch({ workspaceId: "w", userId: "u", email: "zz@example.com" }, "https://www.googleapis.com/x", { timeoutMs: 20 }, { fetch: f, sleep: async () => {}, token: async () => ({ ok: true as const, token: "t" }) }, { backoffMs: [1], unavailable: () => new Error("unavailable"), reconnect: () => new Error("reconnect") });
+  clearTimeout(keep);
+  assert.equal(r.status, 200);
+  assert.equal(signals.length, 2);
+});

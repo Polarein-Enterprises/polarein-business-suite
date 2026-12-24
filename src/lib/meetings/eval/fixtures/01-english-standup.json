@@ -1,0 +1,120 @@
+{
+  "id": "01-english-standup",
+  "about": "English stand-up: three people, four tasks, one decision, a joke that is no task.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Monday stand-up",
+  "heldAt": "2026-12-07T04:30:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": "Stand-up",
+  "context": null,
+  "attendees": [
+    "Meenal Joshi",
+    "Tarun Bedi",
+    "Ishita Rao",
+    "Gauri Nair"
+  ],
+  "notes": [
+    {
+      "author": "Meenal Joshi",
+      "text": "release -> Thu\nroom for usability test"
+    }
+  ],
+  "transcript": [
+    "Meenal: Okay, morning everyone, uh, let's keep it quick today. Tarun, you go first.",
+    "Tarun: Yeah, so, um, last week I was on the Tidewater app, the checkout crash on Android. I found it, it's the address form, it dies when the pin code is empty.",
+    "Meenal: Okay. And when is the fix going in?",
+    "Tarun: I'll fix the checkout crash by tomorrow, it's, like, a small change but I want to test on two phones.",
+    "Meenal: Fine. Anything blocking?",
+    "Tarun: No, no blockers. Honestly, sometimes I feel we should just rewrite the whole app in Flutter, ha ha.",
+    "Ishita: Ha, please no.",
+    "Meenal: Not this year. Ishita?",
+    "Ishita: So, Brightloom homepage. Uh, the mockups are done, three versions, I just need to export them.",
+    "Ishita: I'll send the homepage mockups to the client on Wednesday, after Gauri checks the copy.",
+    "Gauri: Yeah, I'll check the homepage copy today, that's fine.",
+    "Meenal: Good. Gauri, your update?",
+    "Gauri: Um, I finished the Orchid Lane brochure text on Friday, it's with them now. Nothing else from me.",
+    "Meenal: Okay. So, the release. QA told me they need one more day on the Tidewater build.",
+    "Tarun: Yeah, that's fair, the payment flow changed a lot.",
+    "Meenal: So we move the Tidewater release from Wednesday to Thursday. Everyone okay with that?",
+    "Ishita: Yes.",
+    "Tarun: Yep, Thursday works.",
+    "Meenal: Done, release is Thursday then.",
+    "Meenal: One more thing, the usability test. We need a room for that.",
+    "Meenal: I'll book the room for the usability test myself.",
+    "Ishita: Do we know how many users are coming?",
+    "Meenal: Six, I think, six users. The client confirms the list.",
+    "Ishita: Okay.",
+    "Tarun: Uh, can you hear me? My audio dropped for a second.",
+    "Meenal: Yeah, we hear you. Okay, that's it, thanks all.",
+    "Gauri: Thanks, bye."
+  ],
+  "gold": {
+    "action_items": [
+      {
+        "text": "Fix the checkout crash on Android",
+        "owner": "Tarun",
+        "due_text": "tomorrow",
+        "due_date": "2026-12-08",
+        "project": "Tidewater",
+        "refs": [
+          "t4"
+        ]
+      },
+      {
+        "text": "Send the homepage mockups to the client",
+        "owner": "Ishita",
+        "due_text": "Wednesday",
+        "due_date": "2026-12-09",
+        "project": "Brightloom",
+        "refs": [
+          "t10"
+        ]
+      },
+      {
+        "text": "Check the homepage copy",
+        "owner": "Gauri",
+        "due_text": "today",
+        "due_date": "2026-12-07",
+        "project": "Brightloom",
+        "refs": [
+          "t11"
+        ]
+      },
+      {
+        "text": "Book the room for the usability test",
+        "owner": "Meenal",
+        "due_text": null,
+        "due_date": null,
+        "project": null,
+        "refs": [
+          "t21"
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "text": "The Tidewater release moves from Wednesday to Thursday, because QA needs one more day",
+        "refs": [
+          "t16",
+          "t19"
+        ]
+      }
+    ],
+    "forbidden": [
+      {
+        "text": "Rewrite the whole app in Flutter",
+        "refs": [
+          "t6"
+        ],
+        "why": "A joke, refused at once."
+      },
+      {
+        "text": "Finish the Orchid Lane brochure text",
+        "refs": [
+          "t13"
+        ],
+        "why": "Already finished."
+      }
+    ]
+  }
+}

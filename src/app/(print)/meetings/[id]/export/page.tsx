@@ -27,10 +27,11 @@ const CSS = `
   }
 `;
 
-export default async function ExportPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ExportPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ transcript?: string | string[] }> }) {
   const { id } = await params;
+  const transcript = (await searchParams)?.transcript === "1";
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const doc = await meetingExport(await getCurrentUser(), id).catch((e) => (e instanceof MeetingError ? null : Promise.reject(e)));
+  const doc = await meetingExport(await getCurrentUser(), id, { transcript }).catch((e) => (e instanceof MeetingError ? null : Promise.reject(e)));
   if (!doc) notFound();
   return (
     <main className="pbs-print">

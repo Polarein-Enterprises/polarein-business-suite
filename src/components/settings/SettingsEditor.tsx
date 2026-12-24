@@ -42,6 +42,7 @@ import { Input, Textarea, fieldClass, selectClass as sharedSelect } from "@/comp
 import { Tooltip } from "@/components/ui/Tooltip";
 import { IconCheck, IconPage } from "@/components/ui/icons";
 import { cx } from "@/components/ui/cx";
+import { fontLabel, MORE_FONTS } from "@/lib/page-fonts";
 import { Switch } from "@/components/ui/Switch";
 
 const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
@@ -603,7 +604,10 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
   const [text, setText] = useState(stored && !isFamilyId(stored) ? stored : "");
   const [error, setError] = useState("");
   const selected = customMode ? "custom" : (stored ?? (isGlobal ? DEFAULTS["global.fontFamily"] : ""));
-  const familyLabel = (v: string) => (isFamilyId(v) ? ts(`families.${v}`) : v);
+  const tg = useTranslations("page.menu.fontGroup");
+  // The five presets have messages; the other faces are proper names.
+  const familyLabel = (v: string) => (v === "system" || v === "inter" || v === "switzer" || v === "serif" || v === "mono" ? ts(`families.${v}`) : isFamilyId(v) ? fontLabel(v) : v);
+  const groupOf = (k: string) => (k === "system" || k === "switzer" ? "Sans" : k === "serif" ? "Serif" : k === "mono" ? "Mono" : (MORE_FONTS.find((f) => f.id === k)?.group ?? "Sans"));
   const inherited = def.section === "code" ? t("defaultMono") : t("inherited", { name: short(familyLabel(global)) });
   return (
     <div className="flex flex-col gap-1.5">
@@ -625,10 +629,16 @@ function FamilyControl({ id, def, value, set, describedBy, global }: ControlProp
         className={selectClass}
       >
         {isGlobal ? null : <option value="">{inherited}</option>}
-        {Object.keys(FAMILIES).map((k) => (
-          <option key={k} value={k}>
-            {familyLabel(k)}
-          </option>
+        {(["Sans", "Serif", "Display", "Mono"] as const).map((g) => (
+          <optgroup key={g} label={tg(g)}>
+            {Object.keys(FAMILIES)
+              .filter((k) => groupOf(k) === g)
+              .map((k) => (
+                <option key={k} value={k}>
+                  {familyLabel(k)}
+                </option>
+              ))}
+          </optgroup>
         ))}
         <option value="custom">{t("custom")}</option>
       </select>

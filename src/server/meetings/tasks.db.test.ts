@@ -40,7 +40,7 @@ const fake = createServer((req, res) => {
       title: "Sprint retro",
       headlines: [{ heading: "The demo landed", bullets: [{ text: "Demo landed", segment_ids: refs.slice(0, 1) }] }],
       decisions: [{ text: "Try pairing on reviews", segment_ids: refs.slice(0, 1) }],
-      action_items: [{ text: "Set up review pairing", owner_name: "Bob", priority: "high", project_hint: "ZZ team B", due_date: "2026-12-20", segment_ids: refs.slice(0, 1) }],
+      action_items: [{ text: "Set up review pairing", owner_name: "Bob", priority: "high", project_hint: "ZZ team B", due_date: "2030-12-20", segment_ids: refs.slice(0, 1) }],
       discussion: [{ topic: "What went well", points: [{ text: "The demo", segment_ids: [] }] }],
     };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: "submit_meeting_notes", input }], usage: { input_tokens: 10, output_tokens: 5 } }));
@@ -95,7 +95,7 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     assert.equal(manual.decisions[0].manual, true);
 
     // 2. A key (fake local model): structured notes saved, kind from the title, manual points carried over.
-    assert.deepEqual(await svc.saveMyNotes(me, meetingId, 1, [{ id: "n1", type: "paragraph", props: {}, content: [{ type: "text", text: "retro: demo landed, pairing on reviews, Bob sets it up for team B", styles: {} }], children: [] }]), { ok: true, version: 2 });
+    assert.deepEqual(await svc.saveMyNotes(me, meetingId, 1, [{ id: "n1", type: "paragraph", props: {}, content: [{ type: "text", text: "retro: demo landed, pairing on reviews, Bob sets it up for team B by 20 Dec 2030", styles: {} }], children: [] }]), { ok: true, version: 2 });
     fake.listen(0);
     await new Promise((r) => fake.once("listening", r));
     const port = (fake.address() as { port: number }).port;
@@ -173,7 +173,7 @@ test("phase D: notes, routing, confirm fan-out, suggestion path, strip", { skip,
     const setup = rB[0];
     assert.equal(setup.title, "Set up review pairing");
     assert.ok(setup.props![tB.fieldMap.priority!], "priority High set from the item");
-    assert.equal(setup.props![tB.fieldMap.due!], "2026-12-20");
+    assert.equal(setup.props![tB.fieldMap.due!], "2030-12-20");
     const notes = await db.select().from(notifications).where(and(eq(notifications.userId, bob.id), sql`${notifications.sourceId} like 'meeting-task:%'`));
     assert.equal(notes.length, 2, "Bob is told once per task, not twice");
     assert.equal((await db.select().from(notifications).where(and(eq(notifications.userId, me.id), sql`${notifications.sourceId} like 'meeting-task:%'`))).length, 0, "you aren't notified about your own confirm");
@@ -302,6 +302,242 @@ test("R33-3: a task table that is closed to someone isn't taken for a missing on
     await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
     await purgeAuditLog(db, [ws.id]);
     await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspace_task_tables where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
+    await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from teamspace_members where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from teamspaces where workspace_id = ${ws.id}`);
+    await db.execute(sql`delete from meeting_templates where workspace_id = ${ws.id}`);
+    if (ids.length) await db.delete(users).where(inArray(users.id, ids));
+    await db.delete(workspaces).where(eq(workspaces.id, ws.id));
+  }
+});
+
+test("an item about a task that is already there links to it instead of making a second one", { skip, timeout: 120_000 }, async () => {
+  const { db, schema } = await import("../db");
+  const svc = await import("./service");
+  const sum = await import("./summary");
+  const tasks = await import("./tasks");
+  const { workspaces, users, pages, meetings, meetingActionItems, notifications, teamspaces, teamspaceMembers, pageOrigins, databaseProps } = schema;
+  const tag = `zz-link-${Date.now()}`;
+  const [ws] = await db.insert(workspaces).values({ name: `ZZ ${tag}` }).returning();
+  try {
+    const person = async (name: string, role: "admin" | "member") => (await db.insert(users).values({ workspaceId: ws.id, email: `${name}-${tag}@example.com`, name, role }).returning())[0]!;
+    const me = await person("Reviewer", "member");
+    const asha = await person("Asha", "member");
+    const ravi = await person("Ravi", "member");
+    const lead = await person("Lead", "member");
+    const team = async (name: string, members: [typeof me, "owner" | "member" | "viewer"][]) => {
+      const [t] = await db.insert(teamspaces).values({ workspaceId: ws.id, name, createdBy: lead.id }).returning();
+      for (const [u, role] of members) await db.insert(teamspaceMembers).values({ teamspaceId: t!.id, userId: u.id, role, sidebarPosition: "a0" });
+      return t!;
+    };
+    const A = await team(`ZZ A ${tag}`, [[lead, "owner"], [me, "member"], [asha, "member"], [ravi, "member"]]);
+    const B = await team(`ZZ B ${tag}`, [[me, "member"], [asha, "member"]]);
+    const C = await team(`ZZ C ${tag}`, [[me, "viewer"], [lead, "owner"]]); // I can read its table, not edit it
+    const tA = await tasks.createTasksTable(me, A.id);
+    const tB = await tasks.createTasksTable(me, B.id);
+    const tC = await tasks.createTasksTable(lead, C.id);
+    const propsA = await db.select().from(databaseProps).where(eq(databaseProps.databasePageId, tA.tableId));
+    const statusA = propsA.find((p) => p.type === "status")!;
+    const doneId = statusA.options!.find((o) => o.group === "complete" || o.name === "Done")!.id;
+    let n = 0;
+    const rowIn = async (t: { tableId: string }, ts: string, title: string, props: Record<string, unknown> = {}) =>
+      (await db.insert(pages).values({ workspaceId: ws.id, teamspaceId: ts, parentId: t.tableId, title, props, position: `c${String(n++).padStart(3, "0")}`, rowNumber: 100 + n * 50, createdBy: lead.id }).returning())[0]!;
+    const invoice = await rowIn(tA, A.id, "Send invoice to Asha");
+    const ios = await rowIn(tA, A.id, "Fix login bug on iOS", { [tA.fieldMap.owner!]: [ravi.id], [tA.fieldMap.due!]: "2026-12-20" });
+    await rowIn(tA, A.id, "Archive the old price list", { [statusA.id]: doneId });
+    const inB = await rowIn(tB, B.id, "Send invoice to Asha", { [tB.fieldMap.owner!]: [asha.id] });
+    const inC = await rowIn(tC, C.id, "ZZ secret roadmap review notes");
+    for (let i = 0; i < 40; i++) await rowIn(tA, A.id, `ZZ filler ${i} send something`);
+    const rowsIn = async (tableId: string) => (await db.select().from(pages).where(and(eq(pages.parentId, tableId), sql`${pages.deletedAt} is null`))).length;
+    const before = { A: await rowsIn(tA.tableId), B: await rowsIn(tB.tableId) };
+
+    const meeting = async (title: string) => {
+      const { meetingId } = await svc.startMeeting(me, { title, mode: "notes_only", language: "en", consent: true, context: { type: "teamspace", id: A.id } });
+      await db.update(meetings).set({ status: "ready" }).where(eq(meetings.id, meetingId));
+      return meetingId;
+    };
+    const m1 = await meeting("ZZ weekly");
+    const add = async (m: string, text: string, extra: Record<string, unknown> = {}) => (await sum.addActionItem(me, m, { text, ...extra })) as typeof meetingActionItems.$inferSelect;
+    const i1 = await add(m1, "Send the invoices to Asha", { ownerUserId: asha.id, dueDate: "2026-12-28" });
+    const i2 = await add(m1, "Fix the login bug on iOS", { ownerUserId: ravi.id, dueDate: "2026-12-24" });
+    const i3 = await add(m1, "Send invoice to Ravi");
+    const i4 = await add(m1, "Fix login bug on Android");
+    const i5 = await add(m1, "Archive the old price list");
+    const i6 = await add(m1, "ZZ secret roadmap review notes");
+    const i7 = await add(m1, "Write the onboarding guide");
+
+    // 1. Review offers the match, per team; near misses, done rows and tables I can't add to are never named.
+    const rev = await tasks.reviewActionItems(me, m1);
+    const ex = (id: string) => rev.items.find((i) => i.id === id)!.existing;
+    assert.deepEqual(ex(i1.id)[A.id], { rowId: invoice.id, title: "Send invoice to Asha", assignees: [], due: null, status: null });
+    assert.deepEqual(ex(i1.id)[B.id], { rowId: inB.id, title: "Send invoice to Asha", assignees: ["Asha"], due: null, status: null }, "another team's table has its own match");
+    assert.deepEqual(ex(i2.id)[A.id], { rowId: ios.id, title: "Fix login bug on iOS", assignees: ["Ravi"], due: "2026-12-20", status: null });
+    assert.deepEqual(ex(i3.id), {}, "to Ravi is not to Asha");
+    assert.deepEqual(ex(i4.id), {}, "Android is not iOS");
+    assert.deepEqual(ex(i5.id), {}, "a done task isn't offered");
+    assert.deepEqual(ex(i6.id), {}, "nothing from a table I can't add to");
+    assert.ok(!JSON.stringify(rev).includes(inC.id));
+
+    // 2. A hidden column never leaves. Without its due date the task is still offered; whose it is can't be hidden and compared, so nothing is.
+    const hide = (cols: string[], from: string[]) => db.update(databaseProps).set({ hiddenFrom: from as never }).where(inArray(databaseProps.id, cols));
+    const iosFor = async () => (await tasks.reviewActionItems(me, m1)).items.find((i) => i.id === i2.id)!.existing[A.id];
+    await hide([tA.fieldMap.due!], ["member"]);
+    assert.deepEqual(await iosFor(), { rowId: ios.id, title: "Fix login bug on iOS", assignees: ["Ravi"], due: null, status: null });
+    await hide([tA.fieldMap.owner!], ["member"]);
+    assert.equal(await iosFor(), undefined);
+    await hide([tA.fieldMap.owner!, tA.fieldMap.due!], []);
+
+    // 3. A row closed to me inside the open table is not named either.
+    await db.update(pages).set({ accessRestricted: true }).where(eq(pages.id, invoice.id));
+    assert.equal((await tasks.reviewActionItems(me, m1)).items.find((i) => i.id === i1.id)!.existing[A.id], undefined);
+    const shut = await tasks.confirmActionItems(me, m1, { items: [{ id: i1.id, teamspaceId: A.id, linkRowId: invoice.id }] });
+    assert.equal(shut.results[0]!.ok, false);
+    assert.match(shut.results[0]!.error!, /can't edit that task/);
+    await db.update(pages).set({ accessRestricted: false }).where(eq(pages.id, invoice.id));
+
+    // 4. Link: one row stays one row; empty cells are filled; the assignee is told once; twice changes nothing.
+    const link = { items: [{ id: i1.id, teamspaceId: A.id, linkRowId: invoice.id }] };
+    const first = await tasks.confirmActionItems(me, m1, link);
+    assert.deepEqual(first.results.map((r) => [r.ok, r.rowId, r.linked]), [[true, invoice.id, true]]);
+    const again = await tasks.confirmActionItems(me, m1, link);
+    assert.equal(again.results[0]!.rowId, invoice.id);
+    assert.equal(await rowsIn(tA.tableId), before.A, "no new row");
+    const [inv] = await db.select().from(pages).where(eq(pages.id, invoice.id));
+    assert.deepEqual(inv!.props![tA.fieldMap.owner!], [asha.id]);
+    assert.equal(inv!.props![tA.fieldMap.due!], "2026-12-28", "an empty due date is filled");
+    assert.equal(inv!.lastEditedBy, me.id);
+    assert.equal(inv!.title, "Send invoice to Asha", "the title is the task's own");
+    const [s1] = await db.select().from(meetingActionItems).where(eq(meetingActionItems.id, i1.id));
+    assert.deepEqual([s1!.status, s1!.reviewStatus, s1!.taskRowId], ["sent", "confirmed", invoice.id]);
+    assert.equal((await db.select().from(notifications).where(and(eq(notifications.userId, asha.id), eq(notifications.sourceId, `meeting-task:${i1.id}`)))).length, 1, "told once");
+    const { assignmentTick } = await import("../../../server/notify-events");
+    await assignmentTick(db.$client);
+    assert.equal((await db.select().from(notifications).where(and(eq(notifications.userId, asha.id), eq(notifications.kind, "assignment"), eq(notifications.pageId, invoice.id)))).length, 0, "the assignment loop doesn't tell her again");
+    assert.equal((await db.select().from(pageOrigins).where(eq(pageOrigins.pageId, invoice.id))).length, 0, "a task made by hand isn't marked as made from the meeting");
+
+    // 5. The due date moves only when asked; someone already assigned is neither replaced nor told.
+    await db.update(pages).set({ props: sql`${pages.props} || ${JSON.stringify({ [tA.fieldMap.priority!]: null })}::jsonb` }).where(eq(pages.id, ios.id));
+    const keep = await tasks.confirmActionItems(me, m1, { items: [{ id: i2.id, teamspaceId: A.id, linkRowId: ios.id, priority: "high" }] });
+    assert.equal(keep.results[0]!.ok, true);
+    let [bug] = await db.select().from(pages).where(eq(pages.id, ios.id));
+    assert.equal(bug!.props![tA.fieldMap.due!], "2026-12-20", "not moved without the tick");
+    assert.ok(bug!.props![tA.fieldMap.priority!], "an empty priority is filled");
+    assert.deepEqual(bug!.props![tA.fieldMap.owner!], [ravi.id]);
+    assert.equal((await db.select().from(notifications).where(and(eq(notifications.userId, ravi.id), sql`${notifications.sourceId} like 'meeting-task:%'`))).length, 0, "already his: not told");
+
+    // 6. A second meeting about the same task: the same row again, and now the date is moved; two items may share a row.
+    const m2 = await meeting("ZZ weekly, a week later");
+    const k1 = await add(m2, "Fix login bug on iOS", { ownerUserId: ravi.id, dueDate: "2026-12-31" });
+    const k2 = await add(m2, "Fix the iOS login bug", { ownerUserId: asha.id });
+    const k3 = await add(m2, "Fix login bug on iOS today", { ownerUserId: ravi.id });
+    const rev2 = await tasks.reviewActionItems(me, m2);
+    assert.equal(rev2.items.find((i) => i.id === k1.id)!.existing[A.id]?.rowId, ios.id);
+    assert.equal(rev2.items.find((i) => i.id === k2.id)!.existing[A.id], undefined, "the same words for someone else: not offered");
+    const moved = await tasks.confirmActionItems(me, m2, { items: [{ id: k1.id, teamspaceId: A.id, linkRowId: ios.id, updateDue: true }, { id: k2.id, teamspaceId: A.id, linkRowId: ios.id }, { id: k3.id, teamspaceId: A.id, linkRowId: ios.id }] });
+    assert.deepEqual(moved.results.map((r) => r.rowId), [ios.id, undefined, ios.id]);
+    assert.match(moved.results[1]!.error!, /can't take this item/, "Ravi's task can't take Asha's item");
+    [bug] = await db.select().from(pages).where(eq(pages.id, ios.id));
+    assert.equal(bug!.props![tA.fieldMap.due!], "2026-12-31");
+    assert.deepEqual(bug!.props![tA.fieldMap.owner!], [ravi.id], "a filled assignee stays");
+    assert.equal(await rowsIn(tA.tableId), before.A);
+
+    // 7. Picking the other team links that team's row; a row of another table is refused.
+    const m3 = await meeting("ZZ billing");
+    const b1 = await add(m3, "Send invoice to Asha", { ownerUserId: asha.id });
+    const wrong = await tasks.confirmActionItems(me, m3, { items: [{ id: b1.id, teamspaceId: B.id, linkRowId: invoice.id }] });
+    assert.match(wrong.results[0]!.error!, /task is gone/, "team A's row is not in team B's table");
+    assert.equal((await db.select().from(meetingActionItems).where(eq(meetingActionItems.id, b1.id)))[0]!.status, "proposed");
+    const other = await tasks.confirmActionItems(me, m3, { items: [{ id: b1.id, teamspaceId: B.id, linkRowId: inB.id }] });
+    assert.equal(other.results[0]!.rowId, inB.id);
+    assert.equal(await rowsIn(tB.tableId), before.B);
+
+    // 8. A table I can't edit: no link (plain refusal), and its rows stay as they were.
+    const c1 = await add(m3, "ZZ secret roadmap review notes");
+    const no = await tasks.confirmActionItems(me, m3, { items: [{ id: c1.id, teamspaceId: C.id, linkRowId: inC.id }] });
+    assert.equal(no.results[0]!.ok, false);
+    assert.match(no.results[0]!.error!, /can't edit .*tasks/);
+    assert.equal((await db.select().from(pages).where(eq(pages.id, inC.id)))[0]!.lastEditedBy, null);
+
+    // 9. The row is trashed between Review and Confirm: refused, nothing made; without the link a new task is made as before.
+    const d1 = await add(m3, "Write the onboarding guide");
+    const guide = await rowIn(tA, A.id, "Write the onboarding guide");
+    assert.equal((await tasks.reviewActionItems(me, m3)).items.find((i) => i.id === d1.id)!.existing[A.id]?.rowId, guide.id);
+    await db.update(pages).set({ deletedAt: new Date() }).where(eq(pages.id, guide.id));
+    const gone = await tasks.confirmActionItems(me, m3, { items: [{ id: d1.id, teamspaceId: A.id, linkRowId: guide.id }] });
+    assert.equal(gone.results[0]!.ok, false);
+    assert.match(gone.results[0]!.error!, /task is gone/);
+    assert.equal(await rowsIn(tA.tableId), before.A);
+    assert.equal((await tasks.reviewActionItems(me, m3)).items.find((i) => i.id === d1.id)!.existing[A.id], undefined);
+    const fresh = await tasks.confirmActionItems(me, m3, { items: [{ id: d1.id, teamspaceId: A.id }, { id: i7.id, teamspaceId: A.id }] });
+    assert.equal(fresh.results[0]!.ok, true);
+    assert.equal(fresh.results[0]!.linked, undefined);
+    assert.equal(await rowsIn(tA.tableId), before.A + 1, "i7 belongs to another meeting: only d1 made a row");
+    assert.equal((await db.select().from(pageOrigins).where(eq(pageOrigins.pageId, fresh.results[0]!.rowId!))).length, 1);
+
+    // 10. "Make a new one" beside a match (no linkRowId) still makes its own row.
+    const two = await tasks.confirmActionItems(me, m1, { items: [{ id: i7.id, teamspaceId: A.id }] });
+    assert.equal(two.results[0]!.ok, true);
+    assert.notEqual(two.results[0]!.rowId, fresh.results[0]!.rowId);
+    assert.equal(await rowsIn(tA.tableId), before.A + 2);
+
+    // 11. "Send to tasks": the very same open task for the same person is linked, anything else makes a row.
+    const target = await sum.saveTaskTarget(me, { name: "ZZ A tasks", tableId: tA.tableId, fieldMap: { title: tA.fieldMap.title, owner: tA.fieldMap.owner, due: tA.fieldMap.due } });
+    const e1 = await add(m3, "send invoice to Asha!", { ownerUserId: asha.id });
+    const e2 = await add(m3, "Send invoice to Asha", { ownerUserId: ravi.id });
+    const sent = await sum.sendActionItems(me, m3, [e1.id, e2.id], target.id);
+    assert.deepEqual(sent.results.map((r) => r.ok), [true, true]);
+    assert.equal(sent.results[0]!.rowId, invoice.id, "the same title and assignee: linked");
+    assert.notEqual(sent.results[1]!.rowId, invoice.id, "for someone else: its own task");
+    assert.equal(await rowsIn(tA.tableId), before.A + 3);
+
+    // 12. A row that can only be read: linked, never written (locked), or refused (view only).
+    const base = await rowsIn(tA.tableId);
+    const locked = await rowIn(tA, A.id, "Renew the vendor hosting contract");
+    await db.update(pages).set({ pageOptions: { locked: true } as never }).where(eq(pages.id, locked.id));
+    const f1 = await add(m3, "Renew the vendor hosting contract", { ownerUserId: asha.id, dueDate: "2026-12-29" });
+    const onLocked = await tasks.confirmActionItems(me, m3, { items: [{ id: f1.id, teamspaceId: A.id, linkRowId: locked.id, updateDue: true }] });
+    assert.deepEqual([onLocked.results[0]!.ok, onLocked.results[0]!.rowId], [true, locked.id]);
+    const [still] = await db.select().from(pages).where(eq(pages.id, locked.id));
+    assert.deepEqual([still!.props, still!.lastEditedBy], [{}, null], "nothing is written into a locked row");
+    assert.equal((await db.select().from(notifications).where(eq(notifications.sourceId, `meeting-task:${f1.id}`))).length, 0, "nobody is told of an assignment that wasn't made");
+
+    // 13. Closed between Review and Confirm, someone else's by now, or closed with the status column hidden from me.
+    const audit = await rowIn(tA, A.id, "Book the yearly fire audit");
+    const g1 = await add(m3, "Book the yearly fire audit", { ownerUserId: asha.id });
+    assert.equal((await tasks.reviewActionItems(me, m3)).items.find((i) => i.id === g1.id)!.existing[A.id]?.rowId, audit.id);
+    const tryLink = async () => (await tasks.confirmActionItems(me, m3, { items: [{ id: g1.id, teamspaceId: A.id, linkRowId: audit.id }] })).results[0]!;
+    await db.update(pages).set({ props: { [tA.fieldMap.owner!]: [ravi.id] } }).where(eq(pages.id, audit.id));
+    assert.match((await tryLink()).error!, /can't take this item\. Choose Make a new one/);
+    await db.update(pages).set({ props: { [statusA.id]: doneId } }).where(eq(pages.id, audit.id));
+    assert.match((await tryLink()).error!, /can't take this item/);
+    await db.update(databaseProps).set({ hiddenFrom: ["member"] }).where(eq(databaseProps.id, statusA.id));
+    assert.equal((await tasks.reviewActionItems(me, m3)).items.find((i) => i.id === g1.id)!.existing[A.id], undefined, "a finished task isn't offered, also when its status is hidden");
+    assert.match((await tryLink()).error!, /can't take this item/);
+    const hiddenSend = await sum.sendActionItems(me, m3, [g1.id], target.id);
+    assert.notEqual(hiddenSend.results[0]!.rowId, audit.id, "Send to tasks makes its own row");
+    await db.update(databaseProps).set({ hiddenFrom: [] }).where(eq(databaseProps.id, statusA.id));
+
+    // 14. The other way round is not the same task; a table without a status column gives no silent link.
+    await rowIn(tA, A.id, "Do not renew the parking permit");
+    const h1 = await add(m3, "Renew the parking permit");
+    assert.equal((await tasks.reviewActionItems(me, m3)).items.find((i) => i.id === h1.id)!.existing[A.id], undefined);
+    const plain = await rowIn(tA, A.id, "Water the office plants");
+    const w1 = await add(m3, "Water the office plants");
+    await db.update(databaseProps).set({ type: "select" }).where(eq(databaseProps.id, statusA.id));
+    const noSign = await sum.sendActionItems(me, m3, [w1.id], target.id);
+    assert.equal(noSign.results[0]!.ok, true);
+    assert.notEqual(noSign.results[0]!.rowId, plain.id, "no way to tell it is open: a new row, as before");
+    await db.update(databaseProps).set({ type: "status" }).where(eq(databaseProps.id, statusA.id));
+    assert.equal(await rowsIn(tA.tableId), base + 6, "four rows added here by hand, two by sending");
+    void [i3, i4, i5, i6];
+  } finally {
+    const ids = (await db.select({ id: users.id }).from(users).where(eq(users.workspaceId, ws.id))).map((u) => u.id);
+    await db.execute(sql`delete from notifications where workspace_id = ${ws.id}`);
+    await purgeAuditLog(db, [ws.id]);
+    await db.execute(sql`delete from meeting_action_items where meeting_id in (select id from meetings where workspace_id = ${ws.id})`);
+    await db.execute(sql`delete from meeting_task_targets where workspace_id = ${ws.id}`);
     await db.execute(sql`delete from teamspace_task_tables where teamspace_id in (select id from teamspaces where workspace_id = ${ws.id})`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id} and parent_id is not null`);
     await db.execute(sql`delete from pages where workspace_id = ${ws.id}`);

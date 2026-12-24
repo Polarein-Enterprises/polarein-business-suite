@@ -13,7 +13,8 @@ import { NOTE_KINDS, pickNoteKind, type NoteKind } from "../../lib/meetings/note
 import { enhanceRetryDelay } from "../../lib/meetings/enhance";
 import { enhanceRequest, matchActionOwner, notesRequest, parseNotes, parsePlan, PROMPT_VERSION, systemBlocks, transcriptLines, type MeetingFacts, markUntraced, UNCLEAR_BELOW } from "../../lib/meetings/prompt";
 import { mergeNotes, splitParts, withRetries } from "../../lib/meetings/parts";
-import { notesBlocks } from "../../lib/meetings/notes-page";
+import { changeCounts, verifyNotes } from "../../lib/meetings/verify";
+import { notesBlocks, notesLanguage } from "../../lib/meetings/notes-page";
 import { speakerName, wordOverlap } from "../../lib/meetings/transcript";
 import type { Prop } from "../../lib/props/types";
 import { setChecks } from "../../lib/meetings/action-blocks";
@@ -24,7 +25,7 @@ import { aiConfigured, callTool, ClaudeError, type ClaudeUsage } from "./ai";
 import { hiddenPropIds } from "../hidden-props";
 import { adminIds, enqueue, MeetingError, notify, pageLevel, requireMeeting, workspaceMeta, type User } from "./core";
 import { cleanTranscript } from "./cleanup";
-import { factsOf, insertRow, writeBody } from "./tasks";
+import { factsOf, insertRow, sameTask, writeBody } from "./tasks";
 import { autoFieldMap } from "../../lib/meetings/routing";
 
 const { teamspaces, meetings, meetingAttendees, meetingNotes, meetingSummaries, meetingActionItems, meetingTaskTargets, meetingTemplates, transcripts, transcriptSegments, pages, users } = schema;
@@ -44,7 +45,8 @@ const WAIT_FOR_REPAIRS_MS = 5 * 3600_000; // how long nothing of the transcripti
 
 /* Context ---------------------------------------------------------------------------------------------- */
 
-async function contextFor(meetingId: string, kindOverride?: string | null) {
+/** `language`: what the person picked for these notes ("en" or "hi"); anything else follows the organisation's setting. */
+async function contextFor(meetingId: string, kindOverride?: string | null, language?: string | null) {
   const [m] = await db.select().from(meetings).where(eq(meetings.id, meetingId));
   if (!m) throw new MeetingError("NOT_FOUND", "This meeting is gone.");
   const [[page], attendees, [transcript], notes, { settings, timeZone }, [owner]] = await Promise.all([
@@ -81,7 +83,7 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
     attendees: attendees.map((a) => `${a.displayName}${a.isExternal ? " (outside the firm)" : ""}`),
     sections: (m.templateSnapshot.sections ?? []).map((s) => ({ title: s.title, kind: s.kind, hint: s.hint })),
     instructions: m.templateSnapshot.summaryInstructions ?? null,
-    summaryLanguage: settings.summaryLanguage,
+    summaryLanguage: language === "en" ? "english" : language === "hi" ? "hindi" : settings.summaryLanguage,
     notesOnly: !transcript,
   };
   const noteTexts = notes.map((x) => ({ author: x.name, text: x.n.plainText }));
@@ -97,7 +99,7 @@ async function contextFor(meetingId: string, kindOverride?: string | null) {
  * Queues a summary (spec Summary logic 1): one queued or running job per meeting; a regenerate with nothing changed
  * returns the current one. Without an AI key nothing is queued (the page says so). `user` null: Stop or upload.
  */
-export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null, noteKind?: string | null) {
+export async function requestSummary(user: User | null, meetingId: string, trigger: "stop" | "upload" | "regenerate" | "retry", requestedBy: string | null = user?.id ?? null, noteKind?: string | null, language?: string | null) {
   if (user) await requireMeeting(user, meetingId, "edit");
   const [{ ws, status }] = await db.select({ ws: meetings.workspaceId, status: meetings.status }).from(meetings).where(eq(meetings.id, meetingId));
   // Nothing was recorded: no summary is queued and no "failed" one is written.
@@ -113,7 +115,7 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
   const [busy] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), inArray(meetingSummaries.status, ["queued", "running"])));
   if (busy) return { status: "queued" as const, summaryId: busy.id };
   const kind = NOTE_KINDS.includes(noteKind as NoteKind) ? noteKind! : null;
-  const ctx = await contextFor(meetingId, kind);
+  const ctx = await contextFor(meetingId, kind, language);
   const [current] = await db.select().from(meetingSummaries).where(and(eq(meetingSummaries.meetingId, meetingId), eq(meetingSummaries.isCurrent, true)));
   if (trigger === "regenerate" && current?.trigger !== "manual" && current?.inputHash === ctx.inputHash) return { status: "unchanged" as const, message: "Nothing has changed since this summary." };
   const [{ n }] = await db.select({ n: sql<number>`coalesce(max(${meetingSummaries.versionNo}), 0)::int` }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId));
@@ -128,7 +130,7 @@ export async function requestSummary(user: User | null, meetingId: string, trigg
       trigger,
       model: ctx.settings.summaryModel,
       promptVersion: PROMPT_VERSION,
-      language: ctx.settings.summaryLanguage === "english" ? "en" : ctx.m.language === "en" ? "en" : "hi",
+      language: { english: "en", hindi: "hi", spoken: "spoken" }[ctx.facts.summaryLanguage], // runSummary reads it back
       inputHash: ctx.inputHash,
       noteKind: kind,
       requestedBy,
@@ -178,7 +180,7 @@ export async function runSummary(summaryId: string, attempt: number, now: () => 
   // Tidy the engine's text first (fillers, punctuation, misheard names); the notes are written from the result.
   await cleanTranscript(s.meetingId).catch((e) => console.warn("[meetings] clean-up failed:", (e as Error).message.slice(0, 160)));
   // The transcript is final here: no real speech and no typed notes means no AI call, just the quiet "too short" state.
-  const pre = await contextFor(s.meetingId, s.noteKind);
+  const pre = await contextFor(s.meetingId, s.noteKind, s.language);
   if (pre.speechMs < 30_000 && !pre.notes.some((x) => x.n.plainText.trim())) {
     await db.update(meetingSummaries).set({ status: "failed", error: unfinished ? "The transcript was not finished, so there are no notes. Write them again once it is." : "Not enough conversation to summarize.", finishedAt: new Date() }).where(eq(meetingSummaries.id, s.id));
     await db.update(meetings).set({ summaryStatus: "none", summaryProgress: null }).where(eq(meetings.id, s.meetingId));
@@ -210,7 +212,10 @@ export async function runSummary(summaryId: string, attempt: number, now: () => 
       );
     }
     const merged = mergeNotes(results.map((r) => r.parsed));
-    const parsed = ctx.segs.length && !ctx.noteTexts.some((n) => n.text?.trim()) ? markUntraced(merged) : merged;
+    // Owners, deadlines and figures the transcript and typed notes don't carry are taken out or marked (no AI; src/lib/meetings/verify.ts).
+    const checked = verifyNotes(merged, { segments: ctx.promptSegs, noteTexts: ctx.noteTexts, attendees: ctx.attendees.map((a) => a.displayName), heldAt: ctx.facts.heldAt, timeZone: ctx.facts.timeZone });
+    if (checked.changes.length) console.info("[meetings] notes check:", JSON.stringify(changeCounts(checked.changes))); // counts only, never content
+    const parsed = ctx.segs.length && !ctx.noteTexts.some((n) => n.text?.trim()) ? markUntraced(checked.notes) : checked.notes;
     const usage: ClaudeUsage = { input_tokens: results.reduce((n, r) => n + (r.usage.input_tokens ?? 0), 0), output_tokens: results.reduce((n, r) => n + (r.usage.output_tokens ?? 0), 0), cache_read_input_tokens: results.reduce((n, r) => n + (r.usage.cache_read_input_tokens ?? 0), 0) };
     await saveSummary(s, ctx, parsed, usage);
     await writeNotesPage(s.meetingId, ctx, parsed);
@@ -238,9 +243,9 @@ export async function runSummary(summaryId: string, attempt: number, now: () => 
  */
 export async function writeNotesPage(meetingId: string, ctx: Awaited<ReturnType<typeof contextFor>>, parsed: ReturnType<typeof parseNotes>) {
   try {
-    const [row] = await db.select({ title: pages.title, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
+    const [row] = await db.select({ props: pages.props }).from(pages).where(eq(pages.id, meetingId));
     const { people, members } = await notesPeople(meetingId, ctx.m.workspaceId);
-    const blocks = notesBlocks({ ...parsed, actionItems: await notesActions(meetingId) }, { title: row?.title || parsed.title || "", heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, people, members, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
+    const blocks = notesBlocks({ ...parsed, actionItems: await notesActions(meetingId) }, { heldAt: ctx.m.heldAt, timeZone: ctx.facts.timeZone, people, members, link: { meetingId, startOf: (id) => ctx.segs.find((x) => x.id === id)?.startMs } });
     await db.execute(sql`insert into page_versions (page_id, state, editor_ids) select page_id, state, '{}'::uuid[] from page_docs where page_id = ${meetingId}`);
     await appendBlocks(meetingId, blocks, true);
     await db.update(pages).set({ props: { ...(row?.props ?? {}), notesAt: Date.now() } }).where(eq(pages.id, meetingId));
@@ -252,7 +257,7 @@ export async function writeNotesPage(meetingId: string, ctx: Awaited<ReturnType<
 /** The meeting's live action items as the notes page lists them: stored ids (the box is linked to the item), done ticks, owners. */
 export async function notesActions(meetingId: string) {
   const items = await db.select().from(meetingActionItems).where(and(eq(meetingActionItems.meetingId, meetingId), ne(meetingActionItems.status, "dismissed"))).orderBy(sql`${meetingActionItems.position} collate "C"`);
-  return items.map((i) => ({ id: i.id, text: i.text, ownerName: i.ownerName, ownerUserId: i.ownerUserId, dueText: i.dueText, dueDate: i.dueDate, done: Boolean(i.doneAt), segmentIds: i.sourceSegmentIds }));
+  return items.map((i) => ({ id: i.id, text: i.text, detail: i.detail, ownerName: i.ownerName, ownerUserId: i.ownerUserId, dueText: i.dueText, dueDate: i.dueDate, done: Boolean(i.doneAt), segmentIds: i.sourceSegmentIds }));
 }
 
 /** People an @name in the notes may become a chip for: the attendees, then the workspace's active members. Nobody else. */
@@ -265,7 +270,7 @@ export async function notesPeople(meetingId: string, workspaceId: string) {
 /** Meetings summarised before the notes became a page: write their page from the stored summary (once; run at worker start). */
 export async function backfillNotesPages() {
   const rows = await db
-    .select({ s: meetingSummaries, title: pages.title, heldAt: meetings.heldAt, ws: meetings.workspaceId })
+    .select({ s: meetingSummaries, heldAt: meetings.heldAt, ws: meetings.workspaceId })
     .from(meetingSummaries)
     .innerJoin(meetings, eq(meetings.id, meetingSummaries.meetingId))
     .innerJoin(pages, eq(pages.id, meetings.id))
@@ -277,7 +282,7 @@ export async function backfillNotesPages() {
     const segs = await db.select({ id: transcriptSegments.id, startMs: transcriptSegments.startMs }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, r.s.meetingId));
     const starts = new Map(segs.map((x) => [x.id, x.startMs]));
     const topics = r.s.topics.length ? r.s.topics : [{ title: "Summary", points: r.s.keyPoints }];
-    const blocks = notesBlocks({ topics, decisions: r.s.decisions, sections, openQuestions: r.s.openQuestions, actionItems: await notesActions(r.s.meetingId) }, { title: r.title, heldAt: r.heldAt, timeZone, ...(await notesPeople(r.s.meetingId, r.ws)), link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
+    const blocks = notesBlocks({ topics, decisions: r.s.decisions, sections, openQuestions: r.s.openQuestions, actionItems: await notesActions(r.s.meetingId) }, { heldAt: r.heldAt, timeZone, ...(await notesPeople(r.s.meetingId, r.ws)), link: { meetingId: r.s.meetingId, startOf: (id) => starts.get(id) } });
     await appendBlocks(r.s.meetingId, blocks, true);
     await db.update(pages).set({ props: sql`coalesce(${pages.props}, '{}'::jsonb) || ${JSON.stringify({ notesAt: Date.now() })}::jsonb` }).where(eq(pages.id, r.s.meetingId));
   }
@@ -306,11 +311,15 @@ async function saveSummary(s: typeof meetingSummaries.$inferSelect, ctx: Awaited
     // items that nothing matches are replaced.
     const existing = await tx.select().from(meetingActionItems).where(eq(meetingActionItems.meetingId, s.meetingId)).orderBy(sql`${meetingActionItems.position} collate "C"`);
     const matched = new Set<string>();
+    // Notes rewritten in the other language share no words: a sent, done or dismissed item is then known by the lines it came from.
+    const switched = Boolean(prev?.overview) && notesLanguage(prev!.overview!) !== notesLanguage(parsed.overview);
     const fresh: { a: (typeof parsed.actionItems)[number]; owner: string | null }[] = [];
     for (const a of parsed.actionItems) {
       const owner = matchActionOwner(a.ownerName, people);
       const m = existing.find((k) => !matched.has(k.id) && (!k.ownerUserId || !owner || k.ownerUserId === owner) && wordOverlap(a.text, k.text) >= 0.8);
-      if (m) matched.add(m.id);
+      const twin = m || !switched ? undefined : existing.find((k) => !matched.has(k.id) && k.source === "ai" && (k.doneAt || k.status !== "proposed") && (k.ownerUserId ?? null) === owner && k.sourceSegmentIds.some((id) => a.segmentIds.includes(id)));
+      if (twin) await tx.update(meetingActionItems).set({ text: a.text, detail: a.detail }).where(eq(meetingActionItems.id, twin.id));
+      if (m ?? twin) matched.add((m ?? twin)!.id);
       else fresh.push({ a, owner });
     }
     const stale = existing.filter((i) => i.source === "ai" && i.status === "proposed" && !i.doneAt && !matched.has(i.id));
@@ -693,9 +702,12 @@ export async function sendActionItems(user: User, meetingId: string, itemIds: st
         const [owner] = item.ownerUserId ? await tx.select().from(users).where(and(eq(users.id, item.ownerUserId), eq(users.workspaceId, user.workspaceId))) : [];
         if (item.ownerUserId && !(owner?.active && owner.role !== "guest" && (await pageLevel(owner, target.tableId))?.level))
           throw new MeetingError("VALIDATION", `${owner?.name ?? "That person"} can't open ${target.name}. Change who it is for, or pick another table.`);
-        const row = await insertRow(tx, { item, table: dest, tableRow, props, creatorId: user.id, assignee: owner ?? null, meeting });
+        // The very same task (title and assignee) is already there: the item goes to it, no second row.
+        const same = await sameTask(tx, user, dest, props, item);
+        const row = same ? { rowId: same.rowId } : await insertRow(tx, { item, table: dest, tableRow, props, creatorId: user.id, assignee: owner ?? null, meeting });
         await tx.update(meetingActionItems).set({ status: "sent", taskRowId: row.rowId, taskTargetId: target.id, sentBy: user.id, sentAt: new Date(), sendError: null, updatedAt: new Date() }).where(eq(meetingActionItems.id, item.id));
-        return { rowId: row.rowId, item, fresh: true };
+        // A locked row's body is read-only for the app's own actions too.
+        return { rowId: row.rowId, item, fresh: !same?.locked };
       });
       if (out.fresh && out.rowId) await writeBody(out.rowId, out.item, meeting, a.scope.transcript);
       results.push({ itemId, ok: true, rowId: out.rowId });

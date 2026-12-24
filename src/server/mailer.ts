@@ -63,15 +63,16 @@ export async function sentLastHour(senderId: string) {
   return r?.n ?? 0;
 }
 
-export type Mail = { to: string; subject: string; html: string; text: string; attachments?: { filename: string; content: string; contentType: string }[] };
+export type Mail = { to: string; subject: string; html: string; text: string; attachments?: { filename: string; content: string | Buffer; contentType: string; /** Shown inside the mail, as cid:<this>. */ cid?: string }[] };
 /** `redact`: a secret in the mail (a sign-in link) that the outbox row stores as "[redacted]". */
 export type MailMeta = { workspaceId: string; senderId: string; replyTo?: { name: string; address: string }; pageId?: string | null; itemRef: string; redact?: string };
 
-/** Sends (or logs) each email and records it in the outbox. Never throws for a failed recipient: see `status`. */
-export async function deliver(cfg: EmailConfig, mails: Mail[], meta: MailMeta) {
+/** Sends (or logs) each email and records it in the outbox. Never throws for a failed recipient: see `status`. `own`: sends from the person's own mailbox instead of the workspace's setup. */
+export async function deliver(cfg: EmailConfig, mails: Mail[], meta: MailMeta, own?: (m: Mail) => Promise<void>) {
   if (!mails.length) return [];
-  let send: ((m: Mail) => Promise<void>) | null = null;
-  if (cfg.mode === "smtp" && cfg.smtp) {
+  let send: ((m: Mail) => Promise<void>) | null = own ?? null;
+  if (own) cfg = { mode: "smtp" };
+  else if (cfg.mode === "smtp" && cfg.smtp) {
     const s = cfg.smtp;
     // Built once, at the first send, so a refused or unresolvable host is recorded per mail like any other failure.
     let transport: ReturnType<typeof smtpTransport> | null = null;

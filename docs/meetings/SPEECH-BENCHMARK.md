@@ -100,5 +100,17 @@ Real meeting audio (far-field laptop mic, overlap, several speakers) is untested
 **Stepped over.** One 23 s Hinglish clip, Apex, temperature 0: 5 runs of 5 wrote nothing for the first 11 s of dictation, only "type karen". No threshold dropped it: that decode never produced the lines. With the temperature fallback the words came back in most runs, not all. Without VAD the whole clip became "type karen". Decoding the voiced part alone got them. So `server.py` decodes again, alone and without the hint, any voiced part with 4 s or more without a word, and takes it only if it has at least 3 words more and the engine is not unsure of it.
 22 Hinglish test clips with Apex: the second decode ran on none, so the figures in section 1 are unchanged (16.5 loose). It ran on the failing clip, which got its line back (+22 s on a loaded machine). Not measured with turbo or on long recordings.
 
+**Hidden in one long word (24 Dec).** Turbo did the same after a pause in a recording: 11 s of clear speech came out as the one word "which", 11 s long, in a line that ran across the pause. The check above saw a word there and left it. Now a word counts for at most 1.5 s, and a line that runs into the next voiced part is cut at the pause first. On that recording all the lost words came back. English and Hinglish clips were not measured again.
+
 **Hint words.** Apex wrote "ZZ, Z," (ZZ from the meeting title) at the end of speech. A line of nothing but hint words, or pieces of them, is now decoded again without the hint: it stays if something like it is heard, other words heard there replace it, and otherwise it is dropped. A hint word inside a longer sentence is not checked. Test: `server/stt/stepped-over.test.ts`.
 
+## 12. Several pieces of one recording at once (23 Dec)
+Four TED talks joined to 26.4 minutes of English, turbo int8, beam 5, VAD on, on a cloud machine with 4 x86 cores and nothing else running. The threads are the total (`WHISPER_THREADS=4`). One run each.
+
+| `WHISPER_PARALLEL` | Time | Word error rate | Most memory used |
+|---|---|---|---|
+| 1 (as before) | 6 min 10 s | 4.10% | 2.7 GB |
+| 2 | 4 min 53 s | 4.14% | 2.8 GB |
+| 4 (default on 4 cores) | 4 min 26 s | 4.14% | 3.7 GB |
+
+4 at once took 28% less time, with the same accuracy. Not measured: the Mac, Apex, Hinglish, short recordings, real meetings, and speaker separation, which comes after this step and is not faster.

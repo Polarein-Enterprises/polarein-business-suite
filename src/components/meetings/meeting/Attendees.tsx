@@ -101,9 +101,10 @@ const BADGE = {
   declined: { icon: <IconClose size={10} strokeWidth={2.4} />, cls: "text-danger-ink" },
   pending: { icon: <IconClock size={10} strokeWidth={2.2} />, cls: "text-ink-3" },
 } as const;
-/** "4 · 2 yes · 1 maybe · 1 awaiting" */
+/** "4 · 2 yes · 1 maybe · 1 awaiting". The host called the meeting, so no reply is awaited from them. */
+const replies = (view: View, a: View["attendees"][number]) => a.rsvp !== "pending" || !a.userId || a.userId !== view.owner?.id;
 function tally(view: View, t: Tr) {
-  const n = (r: string) => view.attendees.filter((a) => a.rsvp === r).length;
+  const n = (r: string) => view.attendees.filter((a) => a.rsvp === r && replies(view, a)).length;
   const bits = ["accepted", "tentative", "declined", "pending"].filter((r) => n(r)).map((r) => t(`tally.${r}`, { count: n(r) }));
   return [view.attendees.length, ...bits].join(" · ");
 }
@@ -152,13 +153,13 @@ export function AttendeeSection({ view, meId, onChanged, fail }: { view: View; m
             <li key={a.id} {...drop.props(a.id, a.userId)} className={cx("flex items-center gap-3 rounded-sm py-1.5", drop.over === a.id && "bg-active")}>
               <span className="relative shrink-0">
                 <Avatar name={a.name} seed={a.name} size="guest" />
-                <span aria-hidden title={t(`rsvp.${a.rsvp}`)} className={cx("absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-canvas ring-2 ring-surface-raised", b.cls)}>{b.icon}</span>
+                {replies(view, a) ? <span aria-hidden title={t(`rsvp.${a.rsvp}`)} className={cx("absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-canvas ring-2 ring-surface-raised", b.cls)}>{b.icon}</span> : null}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-base font-medium text-ink">
                   {a.name}
                   {meId && a.userId === meId ? t("youSuffix") : ""}
-                  <span className="sr-only">{t("replied", { word: t(`word.${a.rsvp}`) })}</span>
+                  {replies(view, a) ? <span className="sr-only">{a.rsvp === "pending" ? `, ${t("word.pending")}` : t("replied", { word: t(`word.${a.rsvp}`) })}</span> : null}
                 </span>
                 <span className="flex flex-wrap items-center gap-x-2 text-sm text-ink-3">
                   {isOwner ? (
@@ -276,7 +277,7 @@ export function TransferOwner({ view, open, onOpenChange, fail, onDone }: { view
     >
       <label className="flex flex-col gap-1 text-sm text-ink-2">
         {t("newOwner")}
-        <select value={to} onChange={(e) => setTo(e.target.value)} className="h-9 rounded-sm border border-line-input bg-surface px-2 text-sm text-ink focus:border-accent">
+        <select value={to} onChange={(e) => setTo(e.target.value)} className="h-9 rounded-sm border border-line-input bg-field px-2 text-sm text-ink focus:border-accent pointer-coarse:h-11">
           <option value="">{t("chooseMember")}</option>
           {members.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>

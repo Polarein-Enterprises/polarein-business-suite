@@ -9,6 +9,7 @@ Each person connects their own Google account once. One connection serves Calend
 - **Connection layer.** `src/server/google/connection.ts`: one token refresh at a time per connection, the needs-reconnect state (with one Inbox notice, then at most one a week), explicit disconnect (revokes at Google, wipes cached Drive access and the calendar cache). Permission sets and what they switch on: `src/lib/google-scopes.ts`. Tokens never leave the server.
 - **Connected apps page** in Settings: Google row with email, status, the feature list, Reconnect, Disconnect.
 - **Drive.** `src/server/google/drive-client.ts` (requests, retries, no permission-changing calls), `drive-list.ts` (folder listings, cached 60 s in memory), `drive-links.ts` (links to Drive files and their access states), `drive-action.ts`. UI: `src/components/drive/DrivePicker.tsx` and `DriveCards.tsx`.
+- **Meeting notes as a Google Doc** (beyond the PRD, 24 Dec; fake Google only). `src/server/google/notes-doc.ts`, action `exportNotesToGoogleDoc`, UI in `src/components/meetings/meeting/Export.tsx`. A blank Doc is made first and filled second (HTML that Drive converts), so a retry never makes two. The next export by the same person fills the same Doc, found by a private mark on the file and by `google_created_files`; a Doc edited in Google is not overwritten. Details: `docs/google/PRD-CHECK.md`, "Beyond the PRD, 24 Dec".
 - **Shared retry loop** `src/server/google/fetch.ts`, used by Calendar and Drive.
 - **Daily sweep and purge**, below.
 

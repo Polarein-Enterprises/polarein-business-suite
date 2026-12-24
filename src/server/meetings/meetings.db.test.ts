@@ -16,6 +16,10 @@ import { after, before, test } from "node:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 const skip = !process.env.DATABASE_URL;
+// The fake notes answer says "tomorrow": the notes check works the date out from the meeting's day (India, the default zone), so the answer carries the real one.
+const dayIn = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+const TOMORROW = dayIn(Date.now() + 86_400_000);
+const TOMORROW_LABEL = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(`${TOMORROW}T12:00:00Z`)).replace(`, ${dayIn(Date.now()).slice(0, 4)}`, "");
 const tmp = mkdtempSync(path.join(process.cwd(), "data-test-"));
 process.env.MEETINGS_DATA_DIR = tmp;
 // Speech models installed on a dev machine must not change this test's fake transcript (the speaker clean-up would relabel it).
@@ -48,7 +52,7 @@ const claude = createServer((req, res) => {
             discussion: [{ topic: "The login key expired", points: [{ text: "Member said the login key expired (name unclear)", segment_ids: refs.slice(0, 1) }] }, { topic: "The banner is nearly ready", points: [{ text: "Owner Person will send the banner by Friday", segment_ids: [] }] }],
             decisions: [{ text: "Ship v2 on Monday", segment_ids: refs.slice(1, 2) }],
             action_items: [
-              { text: "Fix the login bug", owner_name: "Member", due_text: "tomorrow", due_date: "2026-12-16", segment_ids: refs.slice(0, 1) },
+              { text: "Fix the login bug", owner_name: "Member", due_text: "tomorrow", due_date: TOMORROW, segment_ids: refs.slice(0, 1) },
               { text: "Send the revised banner to the client", owner_name: "Owner Person", due_text: "by Friday", due_date: null, segment_ids: [] },
             ],
           }
@@ -270,18 +274,16 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
       throw new Error("the notes page was not written");
     };
     const text = (b: any) => (Array.isArray(b.content) ? b.content.map((c: any) => c.text ?? (c.type === "mention" ? `@${c.props.label}` : "")).join("") : "");
-    const blocks1 = await pageBlocks((b) => b.some((x) => x.type === "toggleListItem"));
-    assert.match(text(blocks1[0]), /Meeting Notes - [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
-    assert.equal(blocks1[0].type, "heading");
-    assert.deepEqual(blocks1.filter((b) => b.type === "heading" && b.props.level === 3).map(text), ["The login bug is the main blocker", "Version 2 ships on Monday", "Tracking stays in the tasks table", "Next steps"]);
-    const steps = blocks1.filter((b) => b.type === "checkListItem").map(text);
-    assert.equal(steps.length, 2, "every action item is on the page");
-    assert.ok(steps.some((t) => t.startsWith("Fix the login bug · @Member")) && steps.some((t) => t.startsWith("Send the revised banner to the client · @Owner Person · by Friday")));
-    assert.ok(blocks1.some((b) => b.type === "divider"));
-    const toggle1 = blocks1.find((b) => b.type === "toggleListItem");
-    assert.equal(text(toggle1), "Full notes");
-    assert.deepEqual(toggle1.children.map(text), ["Action items", "Fix the login bug · @Member · Dec 16, 2026", "Send the revised banner to the client · @Owner Person · by Friday", "Decisions", "Ship v2 on Monday", "Open questions", "Who tests the banner?", "Discussion", "The login key expired", "Member said the login key expired (name unclear)", "The banner is nearly ready", "Owner Person will send the banner by Friday"]);
-    const linked = toggle1.children.find((b: any) => text(b).startsWith("Member said"));
+    const blocks1 = await pageBlocks((b) => b.some((x) => x.type === "checkListItem"));
+    const heads = (level: number) => blocks1.filter((b) => b.type === "heading" && b.props.level === level).map(text);
+    assert.equal(blocks1[0].type, "paragraph", "the summary opens the page; the title is the page's own");
+    assert.deepEqual(heads(2), ["Key points", "Action items", "Decisions", "Open questions", "Discussion"]);
+    assert.deepEqual(heads(3), ["The login key expired", "The banner is nearly ready"]);
+    const key = blocks1.filter((b) => b.type === "bulletListItem").slice(0, 3);
+    assert.deepEqual(key.map((b) => [b.content[0].text, b.content[0].styles.bold]), [["The login bug is the main blocker.", true], ["Version 2 ships on Monday.", true], ["Tracking stays in the tasks table.", true]]);
+    const steps = blocks1.filter((b) => b.type === "checkListItem").map((b) => text(b).replace(/ \d+:\d\d$/, ""));
+    assert.deepEqual(steps, [`Fix the login bug · @Member · ${TOMORROW_LABEL}`, "Send the revised banner to the client · @Owner Person · by Friday"], "every action item is on the page, once");
+    const linked = blocks1.find((b: any) => text(b).startsWith("Member said"));
     assert.match(JSON.stringify(linked.content), /"type":"link","href":"\/meetings\/[0-9a-f-]+\?seg=[0-9a-f-]+"/, "a fact that cites a line links to the transcript at that moment");
     const enhanced = view.notepad!.enhancedContent as { id: string; ai?: boolean }[];
     assert.deepEqual(enhanced.filter((b) => b.id === "n1"), [notes[0]]);
@@ -329,7 +331,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     assert.equal(rows.length, 1);
     assert.equal(rows[0].title, "Fix the login bug");
     assert.deepEqual(rows[0].props?.[ownerP.id], [member.id]);
-    assert.equal(rows[0].props?.[dueP.id], "2026-12-16");
+    assert.equal(rows[0].props?.[dueP.id], TOMORROW);
     assert.match(String(rows[0].props?.[linkP.id]), new RegExp(`/meetings/${meetingId}(\\?seg=[0-9a-f-]+)?$`));
     assert.equal((await svc.getMeeting(owner, meetingId)).meeting.actionItemsSent, 1);
 
@@ -339,7 +341,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     await db.update(meetingJobs).set({ runAt: new Date() }).where(eq(meetingJobs.status, "queued"));
     await drain();
     const blocks2 = await pageBlocks();
-    assert.equal(blocks2.filter((b) => b.type === "heading" && b.props.level === 1).length, 1, "regenerate replaces the notes, it doesn't add a second copy");
+    assert.equal(blocks2.filter((b) => text(b) === "Key points").length, 1, "regenerate replaces the notes, it doesn't add a second copy");
     assert.equal((await db.execute(sql`select 1 from page_versions where page_id = ${meetingId}`)).length, 1, "the earlier body is kept as a page version");
     const versions = await sum.listSummaryVersions(owner, meetingId);
     assert.equal(versions.length, 2);

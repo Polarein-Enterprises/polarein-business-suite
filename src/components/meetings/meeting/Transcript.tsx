@@ -11,6 +11,8 @@ import { useTranslations } from "next-intl";
 import { assignSpeaker, assignSpeakerByName, editSegment, revertSegment } from "@/server/meeting-actions";
 import { clock } from "@/lib/meetings/transcript";
 import { Button } from "@/components/ui/Button";
+import { Avatar } from "@/components/ui/Avatar";
+import { checkClass } from "@/components/ui/Input";
 import { Popover } from "@/components/ui/Popover";
 import { cx } from "@/components/ui/cx";
 import { IconChevronDown, IconChevronUp, IconPlus, IconSearch } from "@/components/ui/icons";
@@ -21,6 +23,9 @@ const GAP_REASONS = ["network", "mic_lost", "tab_ended", "browser_closed", "serv
 const PREFS_KEY = "pbs.transcript.prefs";
 type Prefs = { large: boolean; autoScroll: boolean; times: boolean; edits: boolean };
 const DEFAULT_PREFS: Prefs = { large: false, autoScroll: true, times: true, edits: true };
+
+/** One view option: a tick and its words, never wrapped. */
+const optClass = "flex items-center gap-2 whitespace-nowrap";
 
 export type LivePartial = { channel: string; text: string; startMs: number };
 
@@ -150,52 +155,57 @@ export function Transcript(p: Props) {
 
   return (
     <div className={cx("relative flex min-h-0 flex-col", p.className)}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 text-sm text-ink-3">
-        <span role="group" aria-label={t("textSize")} className="flex rounded-sm border border-line p-px">
-          {(["Normal", "Large"] as const).map((l) => (
-            <button key={l} type="button" aria-pressed={prefs.large === (l === "Large")} onClick={() => setPref("large", l === "Large")} className={cx("h-6 rounded-xs px-2 text-xs", prefs.large === (l === "Large") ? "bg-hover font-medium text-ink" : "hover:text-ink")}>
-              {l === "Large" ? t("large") : t("normal")}
-            </button>
-          ))}
-        </span>
-        {([["autoScroll", t("autoScroll")], ["times", t("times")], ...(p.live ? [] : [["edits", t("edits")]])] as [keyof Prefs, string][]).map(([k, l]) => (
-          <label key={k} className="flex items-center gap-1.5">
-            <input type="checkbox" checked={prefs[k]} onChange={(e) => setPref(k, e.target.checked)} className="accent-(--color-accent)" />
-            {l}
-          </label>
-        ))}
-      </div>
-      {!p.live ? (
-        <div className="flex flex-wrap items-center gap-2 pb-3">
-          <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm border border-line-input bg-field px-2 text-sm focus-within:border-accent">
-            <IconSearch size={14} className="shrink-0 text-ink-3" />
-            <input
-              value={q}
-              onChange={(e) => (setQ(e.target.value), setHit(0))}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && matches.length) setHit((h) => (e.shiftKey ? (h - 1 + matches.length) % matches.length : (h + 1) % matches.length));
-                if (e.key === "Escape") setQ("");
-              }}
-              placeholder={t("search")}
-              aria-label={t("search")}
-              className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-4"
-            />
-            {q.trim() ? <span className="shrink-0 text-xs text-ink-3 num">{matches.length ? t("matchOf", { index: Math.min(hit, matches.length - 1) + 1, total: matches.length }) : t("noMatches")}</span> : null}
-          </label>
-          {matches.length > 1 ? (
-            <span className="flex">
-              <Button variant="ghost" size="sm" aria-label={t("previous")} onClick={() => setHit((h) => (h - 1 + matches.length) % matches.length)}><IconChevronUp size={14} /></Button>
-              <Button variant="ghost" size="sm" aria-label={t("next")} onClick={() => setHit((h) => (h + 1) % matches.length)}><IconChevronDown size={14} /></Button>
-            </span>
+      {/* Search first and wide, with the text size beside it; then every view option in one group (two columns on a phone). */}
+      <div className="flex flex-col gap-2 pb-3 text-sm text-ink-2">
+        <div className="flex items-center gap-2">
+          {!p.live ? (
+            <>
+              <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm border border-line-input bg-field px-2.5 text-sm text-ink transition-colors focus-within:border-accent focus-within:bg-canvas pointer-coarse:h-11">
+                <IconSearch size={14} className="shrink-0 text-ink-3" />
+                <input
+                  value={q}
+                  onChange={(e) => (setQ(e.target.value), setHit(0))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && matches.length) setHit((h) => (e.shiftKey ? (h - 1 + matches.length) % matches.length : (h + 1) % matches.length));
+                    if (e.key === "Escape") setQ("");
+                  }}
+                  placeholder={t("search")}
+                  aria-label={t("search")}
+                  className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-3"
+                />
+                {q.trim() ? <span className="shrink-0 text-xs text-ink-3 num">{matches.length ? t("matchOf", { index: Math.min(hit, matches.length - 1) + 1, total: matches.length }) : t("noMatches")}</span> : null}
+              </label>
+              {matches.length > 1 ? (
+                <span className="flex shrink-0">
+                  <Button variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("previous")} title={t("previous")} onClick={() => setHit((h) => (h - 1 + matches.length) % matches.length)}><IconChevronUp size={14} /></Button>
+                  <Button variant="ghost" size="sm" className="pointer-coarse:size-11" aria-label={t("next")} title={t("next")} onClick={() => setHit((h) => (h + 1) % matches.length)}><IconChevronDown size={14} /></Button>
+                </span>
+              ) : null}
+            </>
           ) : null}
-          {p.onShowHidden ? (
-            <label className="flex items-center gap-1.5 text-sm text-ink-3">
-              <input type="checkbox" checked={Boolean(p.showHidden)} onChange={(e) => p.onShowHidden!(e.target.checked)} className="accent-(--color-accent)" />
+          <span role="group" aria-label={t("textSize")} className={cx("flex h-8 shrink-0 rounded-sm bg-hover p-0.5 pointer-coarse:h-11", matches.length > 1 && "max-sm:hidden")}>
+            {(["Normal", "Large"] as const).map((l) => (
+              <button key={l} type="button" aria-pressed={prefs.large === (l === "Large")} onClick={() => setPref("large", l === "Large")} className={cx("h-full rounded-xs px-2.5 text-xs transition-colors", prefs.large === (l === "Large") ? "bg-surface-raised font-medium text-ink shadow-xs" : "text-ink-3 hover:text-ink")}>
+                {l === "Large" ? t("large") : t("normal")}
+              </button>
+            ))}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-x-4 sm:flex sm:flex-wrap sm:items-center sm:gap-x-5 sm:gap-y-1">
+          {([["autoScroll", t("autoScroll")], ["times", t("times")], ...(p.live ? [] : [["edits", t("edits")]])] as [keyof Prefs, string][]).map(([k, l]) => (
+            <label key={k} className={optClass}>
+              <input type="checkbox" checked={prefs[k]} onChange={(e) => setPref(k, e.target.checked)} className={checkClass} />
+              {l}
+            </label>
+          ))}
+          {!p.live && p.onShowHidden ? (
+            <label className={optClass}>
+              <input type="checkbox" checked={Boolean(p.showHidden)} onChange={(e) => p.onShowHidden!(e.target.checked)} className={checkClass} />
               {t("hidden")}
             </label>
           ) : null}
         </div>
-      ) : null}
+      </div>
       <div
         ref={box}
         onScroll={(e) => {
@@ -208,7 +218,7 @@ export function Transcript(p: Props) {
         aria-label={t("label")}
       >
         {!items.length && !p.partials?.some((x) => x.text) ? (
-          <p className="py-10 text-center text-sm text-ink-3">{p.live ? t("liveEmpty") : t("empty")}</p>
+          <p className="py-12 text-center text-sm text-ink-3">{p.live ? t("liveEmpty") : t("empty")}</p>
         ) : null}
         <ol className="flex flex-col">
           {items.map((it) => {
@@ -238,24 +248,31 @@ export function Transcript(p: Props) {
                 key={s.id}
                 data-seg={s.id}
                 className={cx(
-                  "group/line relative flex gap-3 rounded-sm px-2 py-1 transition-colors",
-                  showName && "mt-2",
+                  "group/line relative rounded-sm px-2 py-1 transition-colors",
+                  showName && "mt-3 first:mt-0",
                   flash === s.id && "bg-accent-soft",
                   playingId === s.id && "bg-hover",
                   s.isSuppressed && "opacity-50",
                 )}
               >
+                {/* The speaker heads the group: the initials sit in the time column, the name over the text. */}
+                {showName ? (
+                  <div className={cx("flex items-center pb-0.5", prefs.times ? "gap-3" : "gap-2")}>
+                    <span className={cx("flex shrink-0", prefs.times && "w-12")}><Avatar name={p.nameOf(s.speakerLabel)} seed={s.speakerLabel} size="sm" /></span>
+                    <Speaker label={s.speakerLabel} name={p.nameOf(s.speakerLabel)} {...p} />
+                  </div>
+                ) : null}
+                <div className={cx("flex items-start gap-3", text)}>
                 {prefs.times ? <button
                   type="button"
                   disabled={!p.onSeek}
                   onClick={() => p.onSeek?.(s.startMs)}
-                  className="w-12 shrink-0 pt-0.5 text-left text-xs text-ink-3 num enabled:hover:text-accent-text disabled:cursor-default"
+                  className="w-12 shrink-0 text-left text-xs leading-[inherit] text-ink-3 num enabled:hover:text-accent-text disabled:cursor-default"
                   aria-label={p.onSeek ? t("playFrom", { time: clock(s.startMs) }) : undefined}
                 >
                   {clock(s.startMs)}
                 </button> : null}
-                <div className="min-w-0 flex-1">
-                  {showName ? <Speaker label={s.speakerLabel} name={p.nameOf(s.speakerLabel)} {...p} /> : null}
+                <div className="min-w-0 max-w-[72ch] flex-1">
                   {isEditing ? (
                     <div className="flex flex-col gap-1.5">
                       <textarea
@@ -276,7 +293,7 @@ export function Transcript(p: Props) {
                       </span>
                     </div>
                   ) : p.canEdit && !s.isSuppressed ? (
-                    <button type="button" onClick={() => (setEditing(s.id), setDraft(s.text))} className={cx("w-full cursor-text rounded-xs text-left text-ink hover:bg-hover/60", text)} title={t("clickToFix")}>
+                    <button type="button" onClick={() => (setEditing(s.id), setDraft(s.text))} className={cx("no-tap-area w-full cursor-text rounded-xs text-left text-ink hover:bg-hover/60", text)} title={t("clickToFix")}>
                       {highlight(s.text, q)}
                     </button>
                   ) : (
@@ -288,6 +305,7 @@ export function Transcript(p: Props) {
                       {p.canEdit ? <button type="button" onClick={() => void undo(s)} className="rounded-xs hover:text-ink hover:underline">{t("undo")}</button> : null}
                     </span>
                   ) : null}
+                </div>
                 </div>
                 {p.onAddToNotes && !isEditing ? (
                   <button
@@ -306,8 +324,8 @@ export function Transcript(p: Props) {
           {p.partials
             ?.filter((x) => x.text)
             .map((x) => (
-              <li key={`partial-${x.channel}`} className="mt-2 flex gap-3 px-2 py-1">
-                {prefs.times ? <span className="w-12 shrink-0 pt-0.5 text-xs text-ink-4 num">{clock(x.startMs)}</span> : null}
+              <li key={`partial-${x.channel}`} className={cx("mt-2 flex items-start gap-3 px-2 py-1", text)}>
+                {prefs.times ? <span className="w-12 shrink-0 text-xs leading-[inherit] text-ink-4 num">{clock(x.startMs)}</span> : null}
                 <p className={cx("min-w-0 flex-1 text-ink-3 italic", text)}>{x.text}</p>
               </li>
             ))}

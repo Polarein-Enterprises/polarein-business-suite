@@ -22,7 +22,7 @@ import { withoutOutsideMentions } from "../outsiders";
 import { rehome } from "../page-tree";
 import { MEETING_CONTEXT_TYPES, MEETING_STATUSES, type RecordingChannel, type TemplateSnapshot } from "../db/schema";
 import { PLATFORM_IDS } from "../../lib/integrations";
-import { notetakerView } from "../../lib/meetings/notetaker";
+import { notetakerView, readNt } from "../../lib/meetings/notetaker";
 import { occurrenceStarts, optionsSchema, recurrenceSchema } from "../../lib/meetings/options";
 import { zonedToUtc } from "../../lib/reminders";
 import { attachLink } from "./link";
@@ -533,14 +533,17 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
     // Nothing was captured (no safety-copy piece, no transcript line): "Not recorded", not a fake "ready". The join link stays.
     const [{ chunks }] = await tx.select({ chunks: sql<number>`count(*)::int` }).from(recordingChunks).innerJoin(recordings, eq(recordings.id, recordingChunks.recordingId)).where(eq(recordings.meetingId, meetingId));
     const [{ lines }] = await tx.select({ lines: sql<number>`count(*)::int` }).from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, meetingId));
-    if (!chunks && !lines && !opts.pending) {
+    // The Notetaker's sound arrives after the bot has left (notetaker.ts collect): finalize waits for it as for a slow device.
+    const nt = readNt(m.options);
+    const botAudio = Boolean(nt?.audio?.some((x) => !x.stored));
+    if (!chunks && !lines && !opts.pending && !botAudio) {
       await tx.delete(recordings).where(eq(recordings.meetingId, meetingId));
       await tx.delete(transcripts).where(eq(transcripts.meetingId, meetingId));
       await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
       return { m, empty: true };
     }
     // Silent device with nothing received yet: "Not recorded", but the recording stays open for what it may still hold.
-    if (!chunks && !lines) {
+    if (!chunks && !lines && !botAudio) {
       await tx.update(meetings).set({ status: "not_recorded", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: "none", updatedAt: now }).where(eq(meetings.id, meetingId));
       return { m, empty: true };
     }
@@ -549,7 +552,7 @@ export async function stopMeeting(by: User | null, meetingId: string, reason: "u
     await tx.update(meetings).set({ status: "processing", endedAt: now, recordedMs: ms, stoppedReason: reason, summaryStatus: abandoned ? "none" : "queued", updatedAt: now }).where(eq(meetings.id, meetingId));
     if (rec) await tx.update(recordings).set({ status: "finalizing", endedAt: now, pauses, durationMs: ms, deleteAfter: deleteAfterDate(now, settings.audioRetentionDays, timeZone), updatedAt: now }).where(eq(recordings.id, rec.id));
     await tx.update(transcripts).set({ status: "finalizing", updatedAt: now }).where(eq(transcripts.meetingId, meetingId));
-    if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + (opts.pending ? PIECES_GRACE_MS : 4000)) });
+    if (rec) await enqueue(tx, "finalize", { recordingId: rec.id }, { dedupe: `finalize:${rec.id}`, runAt: new Date(now.getTime() + ((opts.pending && !nt?.capture) || botAudio ? PIECES_GRACE_MS : 4000)) });
     return { m, empty: false, abandoned };
   });
   if (!stopped) return { already: true };
@@ -1070,7 +1073,7 @@ export async function listMeetings(user: User, raw: unknown = {}) {
       m.action_items_total, m.action_items_sent, m.linked_page_id, m.failure_reason, m.context_type, m.context_id, m.context_access, m.teamspace_id, m.scheduled_end,
       coalesce((select json_agg(json_build_object('userId', a.user_id, 'name', a.display_name) order by a.created_at) from (select * from meeting_attendees a where a.meeting_id = m.id order by a.created_at limit 4) a), '[]') as attendees,
       (select count(*)::int from meeting_attendees a where a.meeting_id = m.id) as attendee_count,
-      (select json_build_object('yes', count(*) filter (where a.rsvp = 'accepted'), 'maybe', count(*) filter (where a.rsvp = 'tentative'), 'no', count(*) filter (where a.rsvp = 'declined'), 'awaiting', count(*) filter (where a.rsvp = 'pending')) from meeting_attendees a where a.meeting_id = m.id) as rsvp,
+      (select json_build_object('yes', count(*) filter (where a.rsvp = 'accepted'), 'maybe', count(*) filter (where a.rsvp = 'tentative'), 'no', count(*) filter (where a.rsvp = 'declined'), 'awaiting', count(*) filter (where a.rsvp = 'pending' and a.user_id is distinct from m.owner_user_id)) from meeting_attendees a where a.meeting_id = m.id) as rsvp,
       (m.owner_user_id = ${user.id}
         ${user.role === "guest" ? sql`` : sql`or exists (select 1 from meeting_attendees a where a.meeting_id = m.id and a.user_id = ${user.id}) or m.context_access = 'follow'`}
         or exists (select 1 from page_shares s left join meeting_share_scopes sc on sc.share_id = s.id where s.page_id = m.id and (s.user_id = ${user.id} ${shareHolderSql(user, vis)}) and coalesce(sc.include_attendees, true) and (sc.expires_at is null or sc.expires_at > now()) and (s.expires_at is null or s.expires_at > now()) ${guestRowSql(user)})) as show_attendees,
@@ -1254,7 +1257,7 @@ export async function getMeeting(user: User, meetingId: string) {
   ]);
   const [pg] = await db.select({ editedAt: pages.lastEditedAt, props: pages.props }).from(pages).where(eq(pages.id, meetingId));
   const notesAt = typeof pg?.props?.notesAt === "number" ? pg.props.notesAt : null;
-  const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
+  const [latest] = await db.select({ status: meetingSummaries.status, error: meetingSummaries.error, id: meetingSummaries.id, language: meetingSummaries.language }).from(meetingSummaries).where(eq(meetingSummaries.meetingId, meetingId)).orderBy(desc(meetingSummaries.versionNo)).limit(1);
   const linked = m.linkedPageId ? await pageLevel(user, m.linkedPageId) : null;
   const guest = user.role === "guest";
   const showLink = reveal.join_link && (!guest || m.status === "scheduled" || m.status === "recording" || m.status === "paused");

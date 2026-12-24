@@ -374,8 +374,8 @@ async function toApp(m: FileMove, file: typeof files.$inferSelect, who: Actor, t
   const { bytes: max } = await uploadLimit(file.workspaceId);
   if (!native && Number(meta.body.size ?? 0) > max) throw tooBig(Number(meta.body.size), max);
   const res = native
-    ? await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}/export`, { query: { mimeType: file.mime }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }, deps)
-    : await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}`, { query: { alt: "media" }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }, deps);
+    ? await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}/export`, { query: { mimeType: file.mime }, timeoutMs: DOWNLOAD_TIMEOUT_MS, lost: "fail" }, deps)
+    : await driveRequest(ctx, `/files/${encodeURIComponent(driveId)}`, { query: { alt: "media" }, timeoutMs: DOWNLOAD_TIMEOUT_MS, lost: "fail" }, deps);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: { errors?: { reason?: string }[] } };
     if (res.status === 403 && body.error?.errors?.some((x) => x.reason === "exportSizeLimitExceeded")) throw new Permanent("LIMIT", "Google can export up to 10 MB. Open it in Google and download it from there.");

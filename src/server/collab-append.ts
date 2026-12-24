@@ -13,11 +13,11 @@ import { SILENT_MENTION } from "../lib/mentions";
 import { currentActor } from "./api/actor";
 import { AppError } from "./app-error";
 
-/** Inline content: plain text, or a person chip (`by` is the notes marker, so nobody is notified; see lib/mentions.ts). */
-export type Inline = string | { mention: { id: string; label: string } };
+/** Inline content: plain or styled text, or a person chip (`by` is the notes marker, so nobody is notified; see lib/mentions.ts). */
+export type Inline = string | { text: string; bold?: boolean; muted?: boolean } | { mention: { id: string; label: string } };
 
 export type AppendBlock =
-  | { type: "paragraph"; text: string; href?: string; children?: AppendBlock[] }
+  | { type: "paragraph"; text: string; href?: string; inline?: Inline[]; children?: AppendBlock[] }
   | { type: "heading"; text: string; level?: 1 | 2 | 3; children?: AppendBlock[] }
   /** `suffix`: a linked clock time after the text (the notes link each point to the transcript). */
   | { type: "bulletListItem" | "quote" | "toggleListItem"; text: string; inline?: Inline[]; suffix?: { text: string; href: string }; children?: AppendBlock[] }
@@ -40,20 +40,21 @@ function containerOf(b: AppendBlock): Y.XmlElement {
     node.setAttribute("hostBlock", b.id);
   } else if ("text" in b) {
     const parts: (Y.XmlText | Y.XmlElement)[] = [];
-    const run = (t: string, link?: string) => {
+    const run = (t: string, marks?: Record<string, object>) => {
       const x = new Y.XmlText();
-      x.insert(0, t, link ? { link: { href: link } } : undefined);
+      x.insert(0, t, marks);
       parts.push(x);
     };
     for (const i of "inline" in b && b.inline ? b.inline : [b.text]) {
-      if (typeof i === "string") run(i, b.type === "paragraph" ? b.href : undefined);
+      if (typeof i === "string") run(i, b.type === "paragraph" && b.href ? { link: { href: b.href } } : undefined);
+      else if ("text" in i) run(i.text, { ...(i.bold ? { bold: {} } : {}), ...(i.muted ? { textColor: { stringValue: "gray" } } : {}) });
       else {
         const m = new Y.XmlElement("mention");
         for (const [k, v] of Object.entries({ kind: "user", id: i.mention.id, label: i.mention.label, mid: randomUUID(), by: SILENT_MENTION })) m.setAttribute(k, v);
         parts.push(m);
       }
     }
-    if ("suffix" in b && b.suffix) run(` ${b.suffix.text}`, b.suffix.href);
+    if ("suffix" in b && b.suffix) run(` ${b.suffix.text}`, { link: { href: b.suffix.href } });
     node.insert(0, parts);
     // ProseMirror attrs keep their JS types (level is a number, checked a boolean).
     if (b.type === "heading") node.setAttribute("level", (b.level ?? 2) as never);

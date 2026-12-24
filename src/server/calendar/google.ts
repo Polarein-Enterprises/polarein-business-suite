@@ -19,6 +19,6 @@ export const INTERACTIVE_BACKOFF_MS = [500, 1500] as const;
 export type CalendarFetchDeps = GoogleFetchDeps & { backoffMs?: readonly number[] };
 
 /** `path` is relative to the Calendar API ("/calendars/primary/events") or a full https://www.googleapis.com/ URL. JSON bodies: pass `json`. */
-export function calendarFetch(ctx: PlatformCtx, path: string, init: Omit<RequestInit, "body"> & { json?: unknown; body?: BodyInit } = {}, deps: CalendarFetchDeps = {}): Promise<Response> {
+export function calendarFetch(ctx: PlatformCtx, path: string, init: Omit<RequestInit, "body" | "signal"> & { json?: unknown; body?: BodyInit } = {}, deps: CalendarFetchDeps = {}): Promise<Response> {
   return googleFetch(ctx, path.startsWith("https://") ? path : `${CALENDAR_API}${path}`, init, deps, { backoffMs: deps.backoffMs ?? BACKOFF_MS, unavailable: (why) => new GoogleUnavailable(why), reconnect: (why) => new GoogleReconnect(why) });
 }

@@ -2,7 +2,7 @@
  * Settings' left nav (docs/org-settings-spec.md §2.1–2.2): which pages exist and who sees them. Pure, so the nav,
  * the pages' 404 gate (src/server/org-gate.ts) and the tests share one list.
  */
-import { PERSON_DEFS, WORKSPACE_DEFS } from "./appearance";
+import { PERSON_DEFS, WORKSPACE_DEFS, type SettingDef } from "./appearance";
 import { canManageOrg, type OrgRole } from "./org";
 
 export const ACCOUNT_SECTIONS = [
@@ -75,6 +75,13 @@ const KEYWORDS: Partial<Record<AccountSection | OrgSection, string>> = {
   connectors: "webhooks slack github tally whatsapp phone calls exotel knowlarity",
 };
 
+/** Where a person's own setting is changed. The meeting notes' ones sit on Organisation ▸ Meetings, which guests don't have. */
+export function personHit(d: SettingDef, role: OrgRole): SettingsHit[] {
+  if (d.section === "meetings") return canSeeOrgSection(role, "meetings") ? [{ title: d.title, where: "Meetings", href: "/settings/organisation/meetings" }] : [];
+  if (d.section === "notifications") return [{ title: d.title, where: "Notifications", href: "/settings/notifications" }];
+  return [{ title: d.title, where: "Preferences", href: "/settings/preferences" }];
+}
+
 /**
  * Search settings (spec gap 29): the nav labels this role sees, then the setting titles (PERSON_DEFS on
  * Preferences or Notifications; WORKSPACE_DEFS on Organisation ▸ Defaults for owners and admins). Up to 12.
@@ -93,19 +100,7 @@ export function searchSettings(q: string, role: OrgRole): SettingsHit[] {
       });
   for (const d of PERSON_DEFS)
     if (has(d.title) || has(d.description))
-      out.push(
-        d.section === "notifications"
-          ? {
-              title: d.title,
-              where: "Notifications",
-              href: "/settings/notifications",
-            }
-          : {
-              title: d.title,
-              where: "Preferences",
-              href: "/settings/preferences",
-            },
-      );
+      out.push(...personHit(d, role));
   if (canSeeOrgSection(role, "defaults"))
     for (const d of WORKSPACE_DEFS)
       if (has(d.title))

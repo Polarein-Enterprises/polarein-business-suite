@@ -1,6 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { groqEnabled } from "../../../../../../server/stt/groq";
 import { MeetingSettingsPage } from "@/components/settings/meetings/MeetingSettings";
+import { DEFAULTS, resolveSettings } from "@/lib/appearance";
 import { canManageOrg } from "@/lib/org";
 import { aiConfigured } from "@/server/meetings/ai";
 import { getMeetingSettings, listAudioDue } from "@/server/meetings/admin";
@@ -20,8 +21,10 @@ export default async function OrgMeetingsPage() {
   const user = await orgPageUser("meetings");
   const canManage = canManageOrg(user.role);
   const [settings, templates, targets, audio, org] = await Promise.all([getMeetingSettings(user), listMeetingTemplates(user), listTaskTargets(user), canManage ? listAudioDue(user) : null, getOrgPeople(user)]);
+  const mine = resolveSettings(DEFAULTS, null, user.settings);
   return (
     <MeetingSettingsPage
+      prefs={{ "meetings.notesFont": mine["meetings.notesFont"] ?? DEFAULTS["meetings.notesFont"], "meetings.exportTranscript": mine["meetings.exportTranscript"] ?? DEFAULTS["meetings.exportTranscript"] }}
       key={user.workspaceId}
       canManage={canManage}
       settings={settings}

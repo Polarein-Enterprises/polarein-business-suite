@@ -48,6 +48,26 @@ test('a line across a change of speaker is cut between the words, however short 
   assert.equal(splitAtTurns([{ startMs: 0, endMs: 9, text: 'no words' }], turns).length, 1);
 });
 
+test('the first word after a pause goes with the sentence it starts, not with the voice before it; a short answer keeps its own voice', () => {
+  const before = said([[0, 'climate'], [400, 'system.']]);
+  const line = (first: string) => said([[1300, first], [1800, "it's"], [2200, 'an'], [2600, 'environment']]);
+  const turns = [{ start: 0, end: 1.7, speaker: 0 }, { start: 1.7, end: 3, speaker: 1 }];
+  const texts = (segs: Parameters<typeof splitAtTurns>[0]) => splitAtTurns(segs, turns).map((s) => s.text);
+  assert.deepEqual(texts([before, line('And')]), ['climate system.', "And it's an environment"]);
+  assert.deepEqual(assignSpeakers(splitAtTurns([before, line('And')], turns), turns).map((s) => s.speaker), ['speaker_1', 'speaker_2']);
+  assert.deepEqual(texts([before, line('Yes.')]), ['climate system.', 'Yes.', "it's an environment"]);
+  // the pause hidden in a stretched word: a new sentence after a finished one is a start too
+  assert.deepEqual(texts([{ ...before, endMs: 1300 }, line('It')]), ['climate system.', "It it's an environment"]);
+  // another person's short opening, inside a turn of its own that starts with it, keeps its line and its voice
+  const opening = said([[0, 'main'], [400, 'karunga'], [800, 'theek'], [1200, 'hai'], [1600, 'bhej'], [2000, 'do']]);
+  const own = [{ start: 0, end: 0.75, speaker: 1 }, { start: 0.75, end: 2.4, speaker: 0 }];
+  assert.deepEqual(splitAtTurns([opening], own).map((s) => s.text), ['main karunga', 'theek hai bhej do']);
+  assert.deepEqual(assignSpeakers(splitAtTurns([opening], own), own).map((s) => s.speaker), ['speaker_1', 'speaker_2']);
+  assert.deepEqual(splitAtTurns([before, { ...opening, ...said([[1300, 'main'], [1700, 'karunga'], [2100, 'theek'], [2500, 'hai']]) }], [{ start: 0, end: 0.8, speaker: 0 }, { start: 1.25, end: 2.05, speaker: 1 }, { start: 2.05, end: 3, speaker: 0 }]).map((s) => s.text), ['climate system.', 'main karunga', 'theek hai']);
+  // no pause: the word is the end of what the first voice was saying
+  assert.deepEqual(texts([{ ...before, endMs: 1200 }, line('here')]), ['climate system.', 'here', "it's an environment"]);
+});
+
 test("the attendee count is a ceiling hint: more voices than people are asked again with the count, fewer are believed", async () => {
   const asked: number[] = [];
   const run = (found: number) => async (_w: string, _d: number, n = -1) => {

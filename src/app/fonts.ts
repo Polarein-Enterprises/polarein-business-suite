@@ -1,4 +1,4 @@
-import { DM_Sans, Fraunces, Geist, IBM_Plex_Mono, Inter, JetBrains_Mono, Lora, Manrope, Newsreader, Plus_Jakarta_Sans, Source_Serif_4 } from "next/font/google";
+import { Amita, DM_Sans, Fraunces, Geist, IBM_Plex_Mono, Inter, JetBrains_Mono, Kalam, Kaushan_Script, Lora, Manrope, Newsreader, Playpen_Sans_Deva, Plus_Jakarta_Sans, Source_Serif_4 } from "next/font/google";
 import localFont from "next/font/local";
 
 /*
@@ -55,5 +55,15 @@ const pf_general_sans = localFont({ src: [{ path: "./fonts/general-sans/GeneralS
 const pf_clash_display = localFont({ src: [{ path: "./fonts/clash-display/ClashDisplay-Variable.woff2", weight: "100 900", style: "normal" }], variable: "--font-pf-clash-display", display: "swap", preload: false, adjustFontFallback: "Arial" });
 const pf_cabinet_grotesk = localFont({ src: [{ path: "./fonts/cabinet-grotesk/CabinetGrotesk-Variable.woff2", weight: "100 900", style: "normal" }], variable: "--font-pf-cabinet-grotesk", display: "swap", preload: false, adjustFontFallback: "Arial" });
 
+/*
+ * Handwritten meeting notes (HANDWRITTEN in src/lib/page-fonts.ts), all OFL: a brush pen for headings (Kaushan Script;
+ * Amita writes the Hindi ones), a neat print hand for subheadings (Playpen Sans Deva), a ballpoint for the text (Kalam).
+ * No size-adjusted Arial in between: Hindi letters must reach the next face in the stack.
+ */
+const hand_heading = Kaushan_Script({ subsets: ["latin"], display: "swap", preload: false, weight: "400", adjustFontFallback: false, variable: "--font-hand-heading" });
+const hand_heading_hindi = Amita({ subsets: ["devanagari"], display: "swap", preload: false, weight: "700", adjustFontFallback: false, variable: "--font-hand-heading-hindi" });
+const hand_subheading = Playpen_Sans_Deva({ subsets: ["latin", "devanagari"], display: "swap", preload: false, adjustFontFallback: false, variable: "--font-hand-subheading" });
+const hand_text = Kalam({ subsets: ["latin", "devanagari"], display: "swap", preload: false, weight: ["300", "400", "700"], adjustFontFallback: false, variable: "--font-hand-text" });
+
 /** Class names that declare the font CSS variables; put on <html>. */
-export const fontVariables = [inter.variable, reckonSans.variable, pf_inter.variable, pf_geist.variable, pf_manrope.variable, pf_dm_sans.variable, pf_plus_jakarta_sans.variable, pf_source_serif_4.variable, pf_fraunces.variable, pf_lora.variable, pf_newsreader.variable, pf_jetbrains_mono.variable, pf_ibm_plex_mono.variable, pf_satoshi.variable, pf_general_sans.variable, pf_clash_display.variable, pf_cabinet_grotesk.variable].join(" ");
+export const fontVariables = [inter.variable, reckonSans.variable, pf_inter.variable, pf_geist.variable, pf_manrope.variable, pf_dm_sans.variable, pf_plus_jakarta_sans.variable, pf_source_serif_4.variable, pf_fraunces.variable, pf_lora.variable, pf_newsreader.variable, pf_jetbrains_mono.variable, pf_ibm_plex_mono.variable, pf_satoshi.variable, pf_general_sans.variable, pf_clash_display.variable, pf_cabinet_grotesk.variable, hand_heading.variable, hand_heading_hindi.variable, hand_subheading.variable, hand_text.variable].join(" ");

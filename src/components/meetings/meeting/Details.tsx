@@ -22,7 +22,7 @@ const MODES = ["in_person", "online", "upload", "phone_call", "notes_only"];
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid min-h-8 grid-cols-[88px_1fr] items-center gap-2 text-sm">
+    <div className="grid min-h-8 grid-cols-[88px_minmax(0,1fr)] items-center gap-3 text-sm">
       <dt className="text-ink-3">{label}</dt>
       <dd className="min-w-0 text-ink">{children}</dd>
     </div>
@@ -32,7 +32,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 /* A compact select: a bordered chip as wide as its text, the native select laid invisibly over it (same pattern as the list's filter chips). */
 function PropSelect({ label, value, shown, onChange, onFocus, children }: { label: string; value: string; shown: string; onChange: (v: string) => void; onFocus?: () => void; children: React.ReactNode }) {
   return (
-    <label className="relative inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm border border-line-input px-2 text-sm text-ink hover:bg-hover focus-within:outline-2 focus-within:outline-(--accent-mark)">
+    <label className="relative -ml-2 inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm border border-line-input px-2 text-sm text-ink hover:bg-hover focus-within:outline-2 focus-within:outline-(--accent-mark)">
       <span className="truncate">{shown}</span>
       <IconChevronDown size={14} aria-hidden className="shrink-0 text-ink-3" />
       <select aria-label={label} value={value} onFocus={onFocus} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 size-full cursor-pointer opacity-0">

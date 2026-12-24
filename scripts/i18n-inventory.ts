@@ -158,10 +158,21 @@ const REWORDED = new Set([
   "src/server/meetings/summary.ts: Follow-up: {}", // now the topic "Follow-ups"
   "src/server/mailer.ts: Couldn't set up SMTP.", // the transport is built at the first send, so each mail records the real error instead
   "src/components/settings/meetings/MeetingSettings.tsx: Claude writes the summary, decisions, action items and enhanced notes.", // Claude now tidies the transcript first, and the hint says so
+  // 23 Dec (Aman): Share follows Claude's dialog, with one field and "Email the notes"; the notes page is an outline.
+  "src/components/meetings/meeting/MeetingShare.tsx: (owner) has full access.",
+  "src/components/meetings/meeting/MeetingShare.tsx: Add people, groups, teamspaces",
+  "src/components/meetings/meeting/MeetingShare.tsx: Everyone you add sees the summary. You choose what else. Nothing is emailed.",
+  "src/components/meetings/meeting/MeetingShare.tsx: Not shared with anyone yet. Attendees have access through the attendee list.",
+  "src/components/meetings/meeting/MeetingShare.tsx: Opens only for people who already have access.",
+  "src/components/meetings/meeting/MeetingShare.tsx: Search people, groups and teamspaces",
+  "src/components/meetings/meeting/MeetingShare.tsx: The owner",
+  "src/lib/meetings/notes-page.ts: Full notes",
+  "src/lib/meetings/notes-page.ts: {}Meeting Notes - {}",
 ]);
-/** Instructions to the notes model (not screen text) that changed on purpose, matched by how they start. */
+/** Instructions to the model (not screen text) that changed on purpose, matched by how they start. */
 const PROMPTS = [
   "src/lib/meetings/prompt.ts: ", // meeting-notes-7: the notes template (docs/meetings/NOTES-TEMPLATE.md)
+  "src/lib/meetings/ask.ts: You answer questions about a firm's past meetings.", // 24 Dec: the passages carry a kind and a date now
 ];
 
 /** "file: string" for every inventory string that is in neither its file today nor the English messages. */

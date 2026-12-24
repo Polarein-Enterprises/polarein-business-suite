@@ -6,12 +6,15 @@
 // WHISPER_MODEL is its model folder. A server started here stops WHISPER_IDLE_MS (2 min) after its last request, so
 // nothing speech-related runs between meetings.
 // Env: WHISPER_SERVER_BIN (default: whisper-server next to WHISPER_BIN / on PATH), WHISPER_SERVER_PORT (8178),
-// WHISPER_SERVER_URL, WHISPER_THREADS (4), WHISPER_AUDIO_CTX (640 = windows up to ~12 s; 1500 = full 30 s, slower).
+// WHISPER_SERVER_URL, WHISPER_THREADS (4; for faster-whisper the total, shared by its decodes), WHISPER_AUDIO_CTX (640 =
+// windows up to ~12 s; 1500 = full 30 s, slower), WHISPER_PARALLEL (faster-whisper only: pieces of a recording decoded at
+// once; default the machine's cores, 4 at most, and 1 for a server on another machine. whisper.cpp always takes one).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { accessSync, constants } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { sttSettings } from './settings';
 import { SttError, isDevanagari, normLang, type Language, type SttSegment } from './types';
@@ -40,11 +43,21 @@ export function serverBin(env = process.env): string | null {
 /** A server is usable when one is configured remotely, or we have its binary and the model. */
 export const serverPossible = (env = process.env) => serverIsRemote(env) || Boolean(serverBin(env) && env.WHISPER_MODEL);
 
-export const buildServerArgs = (o: { model: string; port: number; threads?: number; audioCtx?: number }) => [
+/** How many requests the engine takes at once. whisper.cpp: one. A remote faster-whisper: one unless WHISPER_PARALLEL says what it was started with. */
+export function parallel(env = process.env): number {
+  if (!fasterWhisper(env)) return 1;
+  if (/^[1-9]\d*$/.test(env.WHISPER_PARALLEL ?? '')) return Number(env.WHISPER_PARALLEL);
+  return serverIsRemote(env) ? 1 : Math.min(4, availableParallelism());
+}
+
+/** `workers` is for faster-whisper only: whisper-server doesn't know the flag. */
+export const buildServerArgs = (o: { model: string; port: number; threads?: number; audioCtx?: number; workers?: number }) => [
   '-m', o.model, '--host', '127.0.0.1', '--port', String(o.port), '-t', String(o.threads ?? 4), '-l', 'auto', '-ac', String(o.audioCtx ?? 640), '-sns', '-nth', '0.6',
+  ...(o.workers ? ['--workers', String(o.workers)] : []),
 ];
 
 let proc: ChildProcess | null = null;
+const running = (p: ChildProcess) => p.exitCode === null && p.signalCode === null && p.pid !== undefined;
 let starting: Promise<void> | null = null;
 export const serverStats = { starts: 0, lastStartMs: 0, lastError: '' };
 
@@ -78,16 +91,25 @@ export function ensureServer(env = process.env): Promise<void> {
     if (!bin || !env.WHISPER_MODEL) throw new SttError('not_configured', 'whisper-server or the model is missing (WHISPER_SERVER_BIN, WHISPER_MODEL).', false);
     const limit = memoryLimit();
     if (limit < MIN_MEMORY) throw new SttError('not_enough_memory', NO_MEMORY, false);
+    // Our own server runs but was slow to answer (several decodes at once): wait for it. A second one would load a
+    // second model and leave this one running with nobody to stop it. One that stays silent is ended.
+    const ours = proc;
+    if (ours) {
+      for (const end = Date.now() + 60_000; running(ours) && Date.now() < end; ) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (await alive(serverUrl(env))) return;
+      }
+      ours.kill();
+      if (proc === ours) proc = null;
+    }
     const t0 = Date.now();
     const port = Number(env.WHISPER_SERVER_PORT || 8178);
-    const p = spawn(bin, buildServerArgs({ model: env.WHISPER_MODEL, port, threads: Number(env.WHISPER_THREADS) || 4, audioCtx: Number(env.WHISPER_AUDIO_CTX) || 640 }), { stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(bin, buildServerArgs({ model: env.WHISPER_MODEL, port, threads: Number(env.WHISPER_THREADS) || 4, audioCtx: Number(env.WHISPER_AUDIO_CTX) || 640, ...(fasterWhisper(env) ? { workers: parallel(env) } : {}) }), { stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';
     p.stderr?.on('data', (d) => (err = (err + d).slice(-600)));
-    let exited = false;
-    p.on('exit', () => {
-      exited = true;
-      if (proc === p) proc = null;
-    });
+    // 'error' too: a program that can't be started never exits, and must not stay as "ours".
+    const gone = () => void (proc === p && (proc = null));
+    p.on('exit', gone).on('error', gone);
     proc = p;
     // Port taken by someone else's instance: they won the race; use theirs. Otherwise wait for the model to load.
     // The model is loaded before the server answers: about a minute on a busy 4-core server, more on a smaller one.
@@ -100,7 +122,7 @@ export function ensureServer(env = process.env): Promise<void> {
         serverStats.lastStartMs = Date.now() - t0;
         return;
       }
-      if (exited) break;
+      if (!running(p)) break;
     }
     serverStats.lastError = err.slice(-300);
     p.kill();
@@ -203,7 +225,7 @@ async function postForm(url: string, form: FormData, signal: AbortSignal): Promi
   });
 }
 
-/** One 16 kHz mono WAV through the loaded model. Retries once if the server went away. */
+/** One 16 kHz mono WAV through the loaded model. Retries once if the server went away. Up to parallel() of these run at once. */
 export async function serverTranscribe(wav: Buffer, language: Language, offsetMs = 0, vocabulary: string[] = [], signal?: AbortSignal): Promise<SttSegment[]> {
   used(1);
   try {
@@ -216,6 +238,7 @@ export async function serverTranscribe(wav: Buffer, language: Language, offsetMs
 async function send(wav: Buffer, language: Language, offsetMs: number, vocabulary: string[], signal?: AbortSignal): Promise<SttSegment[]> {
   for (let attempt = 0; ; attempt++) {
     await ensureServer();
+    const mine = proc; // several requests share one server: only the one this request went to may be ended for it
     try {
       const form = new FormData();
       form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'a.wav');
@@ -226,13 +249,15 @@ async function send(wav: Buffer, language: Language, offsetMs: number, vocabular
     } catch (e) {
       if (signal?.aborted) {
         // Our own server would go on working on a request nobody waits for: end it (the next call starts it again).
-        if (!serverIsRemote()) stopServer();
+        // It ends the server's other requests too; those start it again and are sent once more (below). Not a server
+        // one of them has already started again.
+        if (!serverIsRemote() && proc === mine) stopServer();
         throw new SttError('timeout', 'The transcription was stopped.', true);
       }
       if (e instanceof SttError) throw e;
       if (attempt >= 1) throw new SttError('whisper_server_failed', `whisper-server: ${(e as Error).message}`, true);
-      // connection refused / reset: the process died; ensureServer() starts it again on the next loop
-      if (!serverIsRemote()) proc = null;
+      // connection refused / reset: the process died; ensureServer() starts it again on the next loop. `proc` is
+      // cleared by its exit, not here: another request may already have started the next server.
     }
   }
 }

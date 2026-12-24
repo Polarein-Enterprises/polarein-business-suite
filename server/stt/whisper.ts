@@ -20,7 +20,7 @@ import { embeddingAvailable, openVad, vadAvailable, type VadSegment } from './sh
 import { filterSegments } from './filter';
 import { groqEnabled, groqTranscribe } from './groq';
 import { sttSettings } from './settings';
-import { fasterWhisper, serverIsRemote, requestFields, serverPossible, serverTranscribe } from './whisper-server';
+import { fasterWhisper, parallel, serverIsRemote, requestFields, serverPossible, serverTranscribe } from './whisper-server';
 import { BYTES_PER_MS, SttError, normLang, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
 
 const exec = promisify(execFile);
@@ -79,14 +79,19 @@ export function parseWhisperJson(json: any, offsetMs = 0): SttSegment[] {
   return out;
 }
 
-// One transcription at a time: a meeting-sized model on a shared server shouldn't run twice at once.
-let queue: Promise<unknown> = Promise.resolve();
+// As many transcriptions at once as the engine takes (parallel(): one for whisper.cpp, a few pieces of a recording
+// for faster-whisper, which runs them on one copy of the model); the rest wait, in order of arrival.
 let waiting = 0;
+let going = 0;
+const line: (() => void)[] = [];
+const next = () => {
+  while (line.length && going < parallel()) (going++, line.shift()!());
+};
 const serial = <T>(fn: () => Promise<T>): Promise<T> => {
   waiting++;
-  const p = queue.then(fn, fn).finally(() => waiting--);
-  queue = p.catch(() => undefined);
-  return p;
+  const turn = new Promise<void>((go) => line.push(go));
+  next();
+  return turn.then(fn).finally(() => (waiting--, going--, next()));
 };
 /** Transcriptions queued or running (live drafts are only made when this is 0). */
 export const busy = () => waiting;
@@ -245,30 +250,58 @@ export function stitch(before: SttSegment[], after: SttSegment[], cutMs: number)
 /** Where finished chunks are kept between tries, and who is told how far it is ("2/6"). */
 type Keep = { file?: string; onProgress?: (done: string) => void };
 
-/** A whole 16 kHz mono recording -> lines, in chunks cut at pauses and stitched back together. */
-export async function transcribeLong(pcm: Buffer, language: Language, vocabulary: string[] = [], run: (pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[]) => Promise<SttSegment[]> = transcribeChunk, maxMs = FILE_CHUNK_MS, keep: Keep = {}): Promise<SttSegment[]> {
-  const chunks = chunkPieces(pcm, maxMs);
-  let out: SttSegment[] = [];
+/**
+ * The chunk length for `n` chunks at once: the count is a multiple of n, so the last round isn't half empty, and the
+ * chunks are about equal. 15 s more than an equal share, because chunkPieces may cut up to 15 s early (pure; tested).
+ */
+export function chunkMs(totalMs: number, n: number): number {
+  if (n <= 1) return FILE_CHUNK_MS;
+  const count = n * Math.max(1, Math.ceil(totalMs / (n * (FILE_CHUNK_MS - 15_000))));
+  return Math.min(FILE_CHUNK_MS, Math.max(60_000, Math.ceil(totalMs / count) + 15_000));
+}
+
+/**
+ * A whole 16 kHz mono recording -> lines, in chunks cut at pauses and stitched back together. `n` chunks are decoded
+ * at once (one with Groq, which has its own limits), and joined in the recording's order whichever finished first.
+ */
+export async function transcribeLong(pcm: Buffer, language: Language, vocabulary: string[] = [], run: (pcm: Buffer, language: Language, offsetMs: number, vocabulary: string[]) => Promise<SttSegment[]> = transcribeChunk, maxMs?: number, keep: Keep = {}, n = groqEnabled() ? 1 : parallel()): Promise<SttSegment[]> {
+  const chunks = chunkPieces(pcm, maxMs ?? chunkMs(Math.floor(pcm.length / BYTES_PER_MS), n));
   // A long recording's finished chunks go to a file beside its audio (and are removed with it), so a later try, even
   // after a restart, decodes only what is missing.
   const file = chunks.length > 1 ? keep.file : undefined;
   const done: Record<string, SttSegment[]> = file ? await readFile(file, 'utf8').then(JSON.parse).catch(() => ({})) : {};
   const settings = JSON.stringify([language, vocabulary, requestFields(language, vocabulary), groqEnabled()]);
-  for (const [i, c] of chunks.entries()) {
+  const got: (SttSegment[] | undefined)[] = [];
+  let taken = 0;
+  let finished = 0;
+  let failed: { error: unknown } | null = null;
+  let saved: Promise<unknown> = Promise.resolve();
+  // One write at a time, each with all that is finished by then: two at once could leave the older one on disk.
+  const save = () => (saved = saved.catch(() => undefined).then(() => writeFile(file!, JSON.stringify(done))));
+  const one = async (i: number) => {
+    const c = chunks[i];
     const from = Math.max(0, c.startMs - CHUNK_OVERLAP_MS / 2);
     const slice = pcm.subarray(from * BYTES_PER_MS, (c.endMs + CHUNK_OVERLAP_MS / 2) * BYTES_PER_MS);
-    if (slice.length < MIN_PIECE_MS * BYTES_PER_MS) continue;
+    if (slice.length < MIN_PIECE_MS * BYTES_PER_MS) return;
     const key = file ? createHash('sha256').update(settings).update(`${from}:`).update(slice).digest('hex') : '';
     let segs = done[key];
     if (!segs) {
       const once = () => run(Buffer.from(slice), language, from, vocabulary);
       // One chunk that failed for a passing reason is tried again alone.
       segs = await once().catch((e) => (e instanceof SttError && e.retryable && e.code !== 'timeout' ? once() : Promise.reject(e)));
-      if (file) await writeFile(file, JSON.stringify(Object.assign(done, { [key]: segs })));
+      if (file) await (done[key] = segs, save());
     }
-    out = i ? stitch(out, segs, c.startMs) : segs;
-    if (chunks.length > 1) keep.onProgress?.(`${i + 1}/${chunks.length}`);
-  }
+    got[i] = segs;
+    if (chunks.length > 1) keep.onProgress?.(`${++finished}/${chunks.length}`);
+  };
+  // After a failure no new chunk is taken; the ones under way finish (and are saved) before the first error is thrown.
+  const worker = async () => {
+    while (!failed && taken < chunks.length) await one(taken++).catch((error) => void (failed ??= { error }));
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, chunks.length)) }, worker));
+  if (failed) throw (failed as { error: unknown }).error;
+  let out: SttSegment[] = [];
+  for (const [i, segs] of got.entries()) if (segs) out = i ? stitch(out, segs, chunks[i].startMs) : segs;
   return out;
 }
 

@@ -39,3 +39,10 @@ test("7.8 GP-10: keywords find a page; General's words only for those who see th
   assert.deepEqual(pages("export", "admin").includes("/settings/organisation/data"), false);
   assert.ok(pages("export", "owner").includes("/settings/organisation/data"));
 });
+
+test("the meeting notes' settings are found on Settings ▸ Meetings, and not by guests, who have no such page", () => {
+  for (const q of ["notes font", "export the transcript"]) {
+    assert.deepEqual(searchSettings(q, "member").map((h) => h.href), ["/settings/organisation/meetings"], q);
+    assert.deepEqual(searchSettings(q, "guest"), [], q);
+  }
+});

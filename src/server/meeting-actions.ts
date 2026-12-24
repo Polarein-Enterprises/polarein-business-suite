@@ -15,6 +15,7 @@ import { signStreamToken, type RtRole } from "@/lib/meetings/rt-token";
 import type { MeetingSettings } from "@/lib/meetings/settings";
 import * as admin from "./meetings/admin";
 import * as ask from "./meetings/ask";
+import * as brief from "./meetings/brief";
 import * as cal from "./meetings/calendar";
 import * as ctxs from "./meetings/context";
 import { MeetingError, workspaceMeta } from "./meetings/core";
@@ -28,6 +29,7 @@ import * as tasks from "./meetings/tasks";
 import * as tpl from "./meetings/templates";
 import { getSignedInUser, getCurrentUser } from "./session";
 import { currentSessionId } from "./auth";
+import { DriveError } from "./google/drive-client";
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
 
@@ -38,6 +40,7 @@ async function run<T>(fn: (user: Awaited<ReturnType<typeof getCurrentUser>>) => 
     return { ok: true, data };
   } catch (e) {
     if (e instanceof MeetingError) return { ok: false, error: e.message, code: e.code };
+    if (e instanceof DriveError) return { ok: false, error: e.message, code: e.code }; // the Google Doc export
     if (e instanceof AppError) return { ok: false, error: e.message, code: e.code };
     if (e instanceof z.ZodError) return { ok: false, error: e.issues[0]?.message ?? "Check the values and try again.", code: "VALIDATION" };
     unstable_rethrow(e); // redirect() / notFound()
@@ -76,6 +79,8 @@ export const searchMeetings = async (q: string) => run((u) => svc.searchMeetings
 /** MT-19: a question answered from the meetings the person can open, with cited sources. */
 export const askMeetings = async (input: unknown) => run(async (u) => (await throttle(u, "ask", 10), ask.askMeetings(u, input)));
 export const getMeeting = async (id: string) => run((u) => svc.getMeeting(u, id));
+/** "Since last time" on a planned meeting: read lazily by the page, never part of getMeeting. */
+export const meetingBrief = async (id: string) => run((u) => brief.meetingBrief(u, id));
 export const startMeeting = async (input: unknown) => run(async (u) => (await throttle(u, "create", 30), svc.startMeeting(u, input)), "/meetings");
 export const regenerateJoinLink = async (id: string, platform?: PlatformId, customUrl?: string) => run(async (u) => { await throttle(u, "link", 10); const r = await link.regenerateLink(u, id, platform, customUrl); return r.ok ? { ok: true as const } : { ok: false as const, message: r.message }; }, "/meetings");
 export const removeJoinLink = async (id: string) => run((u) => link.removeLink(u, id), "/meetings");
@@ -122,7 +127,11 @@ export const transferOwnership = async (id: string, toUserId: string) => run(asy
 export const inviteClient = async (id: string, input: unknown) => run(async (u) => (await throttle(u, "invite", 10), people.inviteClient(u, id, input)));
 export const getSharing = async (id: string) => run((u) => sharing.getSharing(u, id));
 export const getShareTargets = async () => run(async (u) => (isClient(u) ? { groups: [], teamspaces: [] } : sharing.shareTargets(u)));
-export const shareMeeting = async (id: string, input: unknown) => run((u) => sharing.shareMeeting(u, id, input));
+export const shareMeeting = async (id: string, input: unknown) =>
+  run(async (u) => {
+    if ((input as { emails?: unknown[] } | null)?.emails?.length) await throttle(u, "invite", 10); // may make guest accounts
+    return sharing.shareMeeting(u, id, input);
+  });
 export const updateShare = async (id: string, shareId: string, patch: unknown) => run(async (u) => (await sharing.updateShare(u, id, shareId, patch), true));
 export const removeShare = async (id: string, shareId: string) => run(async (u) => (await sharing.removeShare(u, id, shareId), true));
 export const previewAsClient = async (id: string, scope: unknown) => run((u) => sharing.previewAsClient(u, id, scope));
@@ -163,8 +172,11 @@ export const enhanceNotes = async (id: string) => run(async (u) => (await thrott
 
 /* Summary and action items ----------------------------------------------------------------------------------- */
 
-export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null) => run(async (u) => (await throttle(u, "ai", 10), sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind)));
+export const requestSummary = async (id: string, trigger: "regenerate" | "retry", noteKind?: string | null, language?: "en" | "hi") => run(async (u) => (await throttle(u, "ai", 10), sum.requestSummary(u, id, trigger === "retry" ? "retry" : "regenerate", u.id, noteKind, language)));
 export const copySummaryToPage = async (id: string, pageId?: string | null) => run((u) => sum.copySummaryToPage(u, id, pageId));
+/** The notes as a Google Doc in the person's own Drive (src/server/google/notes-doc.ts). `transcript`: they asked for it in the file. */
+export const exportNotesToGoogleDoc = async (id: string, transcript?: boolean) =>
+  run(async (u) => (await throttle(u, "gdoc", 10), (await import("./google/notes-doc")).exportToGoogleDoc(u, id, { transcript: transcript === true, baseUrl: process.env.APP_URL || null })));
 export const listActionItems = async (id: string) => run((u) => sum.listActionItems(u, id));
 export const addActionItem = async (id: string, input: unknown) => run((u) => sum.addActionItem(u, id, input));
 export const updateActionItem = async (itemId: string, patch: unknown) => run((u) => sum.updateActionItem(u, itemId, patch));

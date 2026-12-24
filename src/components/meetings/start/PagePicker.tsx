@@ -17,7 +17,8 @@ export type PageRef = { id: string; title: string };
 
 const rowClass = "flex min-h-8 w-full items-center gap-2.5 rounded-sm px-2 text-left text-sm text-ink hover:bg-hover focus-visible:bg-hover focus-visible:outline-none pointer-coarse:min-h-11";
 
-export function PagePicker({ value, onChange, placeholder, className }: { value: PageRef | null; onChange: (next: PageRef | null) => void; placeholder?: string; className?: string }) {
+/** `quiet`: with nothing picked the placeholder is only the button's name, not drawn (the filter chip already says "Project"). */
+export function PagePicker({ value, onChange, placeholder, className, quiet }: { value: PageRef | null; onChange: (next: PageRef | null) => void; placeholder?: string; className?: string; quiet?: boolean }) {
   const t = useTranslations("meetings.pagePicker");
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -37,7 +38,7 @@ export function PagePicker({ value, onChange, placeholder, className }: { value:
       className="w-80 p-1"
       trigger={
         <Button size="sm" variant={value ? "secondary" : "ghost"} icon={<IconProjects size={14} />} className={className}>
-          <span className="max-w-48 truncate">{value ? value.title || t("untitled") : (placeholder ?? t("add"))}</span>
+          <span className={quiet && !value ? "sr-only" : "max-w-48 truncate"}>{value ? value.title || t("untitled") : (placeholder ?? t("add"))}</span>
         </Button>
       }
     >

@@ -153,9 +153,11 @@ test("phase F: provider events, record prompt, contexts, speaker search, export 
 
     // 7. Export holds only what the scope allows: a client with the default scope gets no transcript or notes.
     await sharing.shareMeeting(owner, held, { principals: [{ kind: "user", id: client.id }], level: "view" });
-    const full = await exp.meetingExport(owner, held);
+    // The transcript is added only when the person asks for it, and asking never widens the scope.
+    assert.ok(!JSON.stringify(await exp.meetingExport(owner, held)).includes("banner budget"));
+    const full = await exp.meetingExport(owner, held, { transcript: true });
     assert.ok(JSON.stringify(full).includes("banner budget"));
-    const clipped = await exp.meetingExport(client, held);
+    const clipped = await exp.meetingExport(client, held, { transcript: true });
     assert.ok(!JSON.stringify(clipped).includes("banner budget") && !clipped.sections.some((s) => s.heading === "Transcript"));
     await assert.rejects(exp.meetingExport(outsider, held), /doesn't exist or you can't open/);
 

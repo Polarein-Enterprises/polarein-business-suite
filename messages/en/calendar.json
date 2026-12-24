@@ -151,7 +151,16 @@
     "deleting": "Deleting…",
     "hold": "Hold to delete",
     "changeRepeating": "Change repeating event",
-    "dontSend": "Don't send"
+    "dontSend": "Don't send",
+    "when": "When",
+    "calendar": "Calendar",
+    "place": "Place",
+    "notes": "Notes",
+    "response": {
+      "accepted": "Yes",
+      "declined": "No",
+      "tentative": "Maybe"
+    }
   },
   "google": {
     "mine": "My calendars",

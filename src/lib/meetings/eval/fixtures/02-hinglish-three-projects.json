@@ -1,0 +1,111 @@
+{
+  "id": "02-hinglish-three-projects",
+  "about": "Hinglish project call: three projects, each task belongs to one of them.",
+  "firm": "Kestrel & Pine Studio",
+  "title": "Weekly project call",
+  "heldAt": "2026-12-08T09:30:00Z",
+  "timeZone": "Asia/Kolkata",
+  "type": "Project review",
+  "context": null,
+  "attendees": [
+    "Farhan Qazi",
+    "Lavanya Iyer",
+    "Dhruv Saxena",
+    "Nikhil Arora"
+  ],
+  "notes": [],
+  "transcript": [
+    "Farhan: Haan toh chalo shuru karte hain, teen project hain aaj, pehle Brightloom.",
+    "Lavanya: Brightloom ka packaging, um, label design client ne approve kar diya hai, bas ingredients list galat thi usme.",
+    "Farhan: Achha, toh corrected list kaun bhejega printer ko?",
+    "Lavanya: Main bhej dungi, kal tak corrected ingredients list printer ko chali jayegi.",
+    "Farhan: Theek hai. Aur printer ka quote?",
+    "Lavanya: Quote aaya hai, 42,000 rupees for five thousand boxes.",
+    "Farhan: Thoda zyada hai, but chalega. Okay, Brightloom mein aur kuch?",
+    "Lavanya: Nahi, bas itna.",
+    "Farhan: Next, Orchid Lane. Dhruv?",
+    "Dhruv: Haan, Orchid Lane ki website, booking page almost ready hai, lekin payment gateway ka test account abhi tak nahi mila.",
+    "Farhan: Matlab client se chahiye?",
+    "Dhruv: Haan, unki finance team degi. Main aaj hi client ko mail kar deta hoon test account ke liye.",
+    "Farhan: Aur launch date?",
+    "Dhruv: Launch, um, pehle 15 December tha, but gateway ke bina possible nahi hai.",
+    "Farhan: Toh ek kaam karte hain, launch 22 December kar dete hain, ek hafta aage.",
+    "Dhruv: Haan 22 theek rahega.",
+    "Farhan: Done, Orchid Lane launch 22 December.",
+    "Farhan: Ab Tidewater. Nikhil, app ka kya status hai?",
+    "Nikhil: Tidewater app mein, uh, push notifications ho gaye, ab sirf service booking screen bachi hai.",
+    "Nikhil: Wo main Friday tak khatam kar dunga, service booking screen.",
+    "Farhan: Good. Aur design review?",
+    "Nikhil: Design review ke liye Lavanya ka time chahiye, ek ghanta.",
+    "Lavanya: Thursday ko de sakti hoon, Thursday subah.",
+    "Farhan: Okay toh Lavanya Thursday ko Tidewater ka design review karegi.",
+    "Nikhil: Perfect.",
+    "Farhan: Aur haan, kisi ko chai chahiye toh pantry mein nayi machine aa gayi hai.",
+    "Dhruv: Ha ha, finally.",
+    "Farhan: Chalo theek hai, thanks sabko."
+  ],
+  "gold": {
+    "action_items": [
+      {
+        "text": "Send the corrected ingredients list to the printer",
+        "owner": "Lavanya",
+        "due_text": "kal tak",
+        "due_date": "2026-12-09",
+        "project": "Brightloom",
+        "refs": [
+          "t4"
+        ]
+      },
+      {
+        "text": "Mail the client for the payment gateway test account",
+        "owner": "Dhruv",
+        "due_text": "aaj",
+        "due_date": "2026-12-08",
+        "project": "Orchid Lane",
+        "refs": [
+          "t12"
+        ]
+      },
+      {
+        "text": "Finish the service booking screen",
+        "owner": "Nikhil",
+        "due_text": "Friday tak",
+        "due_date": "2026-12-11",
+        "project": "Tidewater",
+        "refs": [
+          "t20"
+        ]
+      },
+      {
+        "text": "Review the Tidewater app design",
+        "owner": "Lavanya",
+        "due_text": "Thursday",
+        "due_date": "2026-12-10",
+        "project": "Tidewater",
+        "refs": [
+          "t24",
+          "t23"
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "text": "The Orchid Lane launch moves from Dec 15 to Dec 22, because the payment gateway test account is missing",
+        "refs": [
+          "t15",
+          "t17",
+          "t14"
+        ]
+      }
+    ],
+    "forbidden": [
+      {
+        "text": "Try the new tea machine in the pantry",
+        "refs": [
+          "t26"
+        ],
+        "why": "Small talk."
+      }
+    ]
+  }
+}

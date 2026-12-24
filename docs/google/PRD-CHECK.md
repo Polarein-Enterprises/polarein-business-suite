@@ -42,6 +42,17 @@ Done means built and tested with fake Google; browser and live Google checks are
 - The folder block draws its own rows. It shares the picker's icons, but not the picker's row, because it needs an "Add to page" menu and grid tiles.
 - Drive link ids are scoped to the pages that hold them (Aman, 22 Dec). A viewer gets a link's name or content only through a page they can open that holds the link. Links in page bodies made before this change are recorded the first time an editor opens the page.
 
+## Beyond the PRD, 24 Dec
+
+**Meeting notes as a Google Doc** (asked by Aman, not a PRD item). Built and tested with fake Google only; not tried with a real account.
+
+- Where: the meeting's ••• menu and Share ▸ Export, "Export Google Doc", with the same transcript question as the other formats. Hidden for people who never connected Google; without the saving permission the row is "Allow saving to Drive".
+- What: `exportToGoogleDoc` in `src/server/google/notes-doc.ts`. The content is what the PDF holds, clipped to the person's rights. The Doc always goes to the person's own My Drive, never to a folder mapped for the page or teamspace: it holds what this one person may read, and that folder's readers may not be allowed to. Sharing is never touched. Guests are refused.
+- Again: the same person's next export fills the same Doc. A Doc edited in Google is left as it is and a new one is made. A trashed or read-only one is replaced.
+- No migration: the Doc carries a private mark (`appProperties`), and `google_created_files` remembers it for when Drive's search lags.
+- Tests: `src/server/google/notes-doc.db.test.ts` (12, run alone).
+- To check with real Google: that Drive keeps the `modifiedTime` we send with the content (if not, the code writes Google's own time back and allows 5 seconds), and how the converted Doc looks.
+
 ## 4. Owner steps before live checks
 
 1. In Google Cloud, enable the Google Drive API and add the scopes `drive.readonly` and `drive` to the Internal consent screen (see `docs/google/ADMIN.md`).

@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 23 Dec 2026 (read §4, first section, and §5). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 24 Dec 2026 (read §4, first section, and §5). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-meeting-notes`, cut from `main` on 23 Dec after PR 48 (`767e736`). |
+| Current branch | `7.3-notes-focus-i18aos`, which continues the Mac's `7.3-notes-focus` (cut from `main` on 23 Dec after PR 49, `7f48361`); pushed. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,9 +88,31 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.0000000 23 Dec, afternoon: meeting notes, speakers and the Apex test (read first)
+### 4.000000000 24 Dec, night: notetaker and Google Workspace tested end to end (read first)
 
-- **Branch `7.3-meeting-notes`** (cut from `767e736`): the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-8`), notes that state the content instead of "X said", the speaker fix, and Regenerate that says when nothing changed and reloads a tab from before an update. Aman asked for the push, the PR and the merge on 23 Dec.
+- **Same branch, `7.3-notes-focus-i18aos`, draft PR 50.** Built and tested on the cloud machine only. Nothing is live, no migration, no new package. Aman's words and Claude's choices: `docs/INSTRUCTIONS.md` §18, `docs/DECISIONS-LOG.md` ("Notetaker and Google Workspace, overnight").
+- **New in meetings:** "Already a task" when sending items (no doubles); a check of the notes against the transcript before they are saved; "Since last time" on a planned meeting; Ask over tasks and decisions, by person and date; notes to a Google Doc. The notes prompt is `meeting-notes-11`.
+- **Look:** meeting list, meeting page, dialogs, recording bar, Drive blocks, Drive picker, Connected apps and the Google parts of Calendar were tidied at 390 and 1440 px. No button or option was removed. The coloured line at the start of a meeting card is gone.
+- **Errors found and fixed:** Google Calendar was read once a day when automatic sign-in is on (`compose.yaml` passes two more settings to `collab`, so the Mac's containers must be recreated, not only restarted); one slow Google answer used up the time of all tries; speech after a pause could shrink to one word; short lead-in words went to the wrong speaker; the attendee search had no focus; the host was counted as "awaiting".
+- **Scoring the notes:** `docs/meetings/EVAL.md`, `scripts/notes-eval.ts`, ten made-up meetings. Decisions are still a little under the bar.
+- **How others do it:** `docs/meetings/COMPETITORS.md`.
+- **Not proven:** anything with a real Google account, a real Claude call or Aman's Mac. The tests used stand-ins for Google and Claude, and the real speech engine with clips.
+
+### 4.00000000 23 Dec, evening: handwritten notes, sharing by email, export
+
+- **Faster transcription, built, not live.** Up to 4 pieces of a recording are transcribed at once (`WHISPER_PARALLEL`, `docs/meetings/ADMIN.md`). In the cloud it took 28% less time with the same accuracy (`docs/meetings/SPEECH-BENCHMARK.md` §12); not timed on the Mac or with Apex. It goes live with the next rebuild of the Mac app (§8), together with the speaker names from the call (`ddbadf5`), which are also not live yet. Aman said yes to both.
+- **Branch `7.3-notes-focus-i18aos`, pushed with a draft PR** (Aman's yes, 23 Dec). It holds all of the Mac's `7.3-notes-focus` and continues it: pull this one on the Mac. Notes are in handwriting by default, with headings and subheadings never in the same font; the same drawing goes into the email. Details: `docs/meetings/NOTES-TEMPLATE.md`, "On the page" to "Exports".
+- **Share** follows Claude's dialog: Copy link in the title row, one field for people, groups, teamspaces and email addresses (a new address becomes a guest, under the organisation's guest rules), Email the notes with a preview, who has access, General access, Export. The meeting has no public link: a link opens only for people with access.
+- **The Font button is gone from the meeting page** (Aman, 23 Dec). The font and "Export the transcript with the notes" are in Settings ▸ Organisation ▸ Meetings ▸ Your notes; ••• ▸ Meeting settings goes there.
+- **Notes in English or Hindi:** a choice beside Regenerate notes writes them again in that language, Hindi with Hindi headings. Without a choice the organisation's "Summary language" setting decides. Not tried with a real Claude call.
+- **No migration.** Both choices are in `users.settings` (`meetings.notesFont`, `meetings.exportTranscript`).
+- **The notetaker is back** (Aman, 23 Dec: "Make sure the note taker also joins"). Vexa runs again (`/Users/aman/vexa`, only the services the gateway needs) with a new key in `.env`. It only records; PBS transcribes after the call and deletes Vexa's copy (`collect` in `src/server/meetings/notetaker.ts`), because live transcription can't keep up on this Mac. Speakers are separated by voice, not by call name. "exec format error" from the bot: `docs/meetings/ADMIN.md`, Rosetta.
+- **Daily scrum 11:00 and Daily review 22:00** are planned with one Meet link for 23 (review only), 24, 25, 28, 29 and 30 Dec, everyone invited, no mails sent.
+- **Not proven:** a real email. It needs the sender's Google connection with Gmail. Links in mails use `APP_URL`, which is localhost for now, so other people cannot open them until the app has a public address.
+
+### 4.0000000 23 Dec, afternoon: meeting notes, speakers and the Apex test
+
+- **Branch `7.3-meeting-notes`** (cut from `767e736`): the notes template (`docs/meetings/NOTES-TEMPLATE.md`, prompt `meeting-notes-10` since branch `7.3-notes-focus`: the real subject first, then key points, each task once, decisions, questions and an outline with sub-points; new page styles `.pbs-notes`, a Font button for the notes, and 18 fonts for the whole app in Settings ▸ Preferences ▸ Typography), notes that state the content instead of "X said", the speaker fix, and Regenerate that says when nothing changed and reloads a tab from before an update. Aman asked for the push, the PR and the merge on 23 Dec.
 - **Why one person became 12 speakers:** the who-spoke model (`wespeaker_en_voxceleb_resnet34_LM.onnx`) was not on this Mac, and the fallback split voices. The file is installed now, with Aman's yes. The live update to 7.9 needs no other step for it.
 - **The app on :3100 runs on the test database** `pbs_test` (7.9 schema), not on the live one, which is still at 7.7. It is started with the override `~/.local/share/pbs/test/compose.test.yaml`.
 - **Apex test (Aman, 23 Dec):** the local app transcribes every language with Oriserve's Apex (`~/.local/share/pbs/faster-whisper/hinglish`), to compare it with large-v3-turbo, which stays installed and is not run. The switch is only four `WHISPER_MODEL*` lines in that override; the repository's defaults are unchanged. Remove those lines and run the compose `up` again to go back. Aman decides which one stays.
@@ -445,9 +467,9 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ---
 
-## 5. Plan for the next session (from 23 Dec), in this order
+## 5. Plan for the next session (from 24 Dec), in this order
 
-1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 48 with its checks.
+1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 50 with its checks. On the Mac: pull `7.3-notes-focus-i18aos`, rebuild (§8) with the test override `~/.local/share/pbs/test/compose.test.yaml`, then time one real recording and export its notes to a Google Doc.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.

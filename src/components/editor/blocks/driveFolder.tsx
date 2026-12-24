@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { attachOnce, DriveApiContext, DriveCardView, HeightHandle, primeDriveCard } from "@/components/drive/DriveCards";
 import { FileIcon, FolderIcon } from "@/components/drive/drive-icons";
+import { EmptyDriveBlock } from "@/components/drive/EmptyDriveBlock";
 import { KIND_LABEL, NewGoogleFileDialog, type Created, type NewKind } from "@/components/drive/NewGoogleFileDialog";
 import { Button } from "@/components/ui/Button";
 import { Popover } from "@/components/ui/Popover";
@@ -69,7 +70,7 @@ function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view
   const loc = useUserLocale();
   if (!items.length) return <p className="px-3 py-6 text-center text-sm text-ink-3">{t("empty")}</p>;
   return (
-    <ul className={view === "grid" ? "grid grid-cols-1 gap-2 p-2 sm:grid-cols-3 lg:grid-cols-4" : "divide-y divide-line"}>
+    <ul className={view === "grid" ? "grid grid-cols-2 gap-2 p-2 sm:grid-cols-3 lg:grid-cols-4" : "divide-y divide-line"}>
       {items.map((i) => {
         const url = openInGoogle(i.webViewLink, null);
         const body = (
@@ -77,12 +78,12 @@ function Rows({ items, view, canAdd, onOpen, onAdd }: { items: DriveItem[]; view
             {i.isFolder ? <FolderIcon /> : <FileIcon />}
             <span className="min-w-0 flex-1 truncate text-sm text-ink">{i.name}</span>
             {i.shortcut ? <IconArrowUpRight size={12} className="shrink-0 text-ink-3" /> : null}
-            {view === "list" && !i.isFolder ? <span className="hidden shrink-0 text-xs text-ink-3 sm:inline">{i.modifiedAt ? formatDate(i.modifiedAt, loc, browserToday()) : ""}</span> : null}
+            {view === "list" && !i.isFolder ? <span className="num shrink-0 text-xs text-ink-3">{i.modifiedAt ? formatDate(i.modifiedAt, loc, browserToday()) : ""}</span> : null}
           </>
         );
         const cls = cx("flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left", view === "grid" ? "px-2 py-1.5" : "px-3 py-1.5");
         return (
-          <li key={`${i.id}:${i.name}`} className={cx("group/row flex items-center hover:bg-hover", view === "grid" && "rounded-md border border-line")}>
+          <li key={`${i.id}:${i.name}`} className={cx("group/row flex min-w-0 items-center transition-colors hover:bg-hover", view === "grid" ? "rounded-sm border border-line" : "pr-1")}>
             {inPlace(i) ? (
               <button type="button" className={cls} onClick={() => onOpen(i)}>{body}</button>
             ) : url && !i.unavailable ? (
@@ -152,11 +153,11 @@ export function FolderBody({ linkId, view, sort, toolbar = true, height = 0, onH
     return () => document.removeEventListener("visibilitychange", back);
   }, [load]);
 
-  if (error && !data) return <div className="flex items-center gap-2 rounded-lg border border-line px-3 py-2.5 text-sm text-ink-3" role="alert">{error}<Button size="sm" variant="ghost" className="max-[767px]:h-11" onClick={() => void load({ fresh: true })}>{t("retry")}</Button></div>;
+  if (error && !data) return <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2 text-sm text-ink-2" role="alert">{error}<Button size="sm" variant="ghost" className="max-[767px]:h-11" onClick={() => void load({ fresh: true })}>{t("retry")}</Button></div>;
   if (!data)
     return (
-      <SkeletonGroup className="flex flex-col gap-2 rounded-lg border border-line p-3" label={t("loading")}>
-        {[0, 1, 2].map((k) => <Skeleton key={k} className="h-4" w={`${70 - k * 15}%`} />)}
+      <SkeletonGroup className="flex flex-col rounded-md border border-line" label={t("loading")}>
+        {[0, 1, 2].map((k) => <div key={k} className="flex h-11 items-center gap-2.5 px-3"><Skeleton className="size-5 shrink-0" /><Skeleton className="h-3" w={`${55 - k * 12}%`} /></div>)}
       </SkeletonGroup>
     );
   if (data.card.state !== "open" || !data.listing) return <DriveCardView linkId={linkId} pageId={pageId} />;
@@ -182,47 +183,53 @@ export function FolderBody({ linkId, view, sort, toolbar = true, height = 0, onH
   const crumbs = [{ id: "", name: root }, ...trail];
   return (
     <>
-    <div ref={box} className={cx("overflow-hidden rounded-lg border border-line bg-canvas", drawn && "flex flex-col")} style={drawn ? { height: drawn } : undefined}>
-      <div className="flex flex-wrap items-center gap-1 border-b border-line px-2 py-1">
-        <nav aria-label={t("path")} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto max-[767px]:basis-full">
+    <div ref={box} className={cx("overflow-hidden rounded-md border border-line bg-canvas", drawn && "flex flex-col")} style={drawn ? { height: drawn } : undefined}>
+      {/* Wide: one row. Phone: the path with Refresh and Open in Google, then sort, view, New and Upload on a second row. */}
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-line px-2 py-1">
+        <nav aria-label={t("path")} className="pbs-scroll-fade flex min-h-8 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
           <ServiceLogo id="google_drive" size={16} decorative className="mx-1 shrink-0" />
           {crumbs.map((c, i) => (
             <span key={c.id || "root"} className="flex shrink-0 items-center">
               {i > 0 ? <IconChevronRight size={12} className="text-ink-3" /> : null}
-              <button type="button" aria-current={i === crumbs.length - 1 ? "page" : undefined} disabled={i === crumbs.length - 1} className="max-w-48 truncate rounded-sm px-1.5 text-sm text-ink-2 hover:bg-hover enabled:hover:text-ink disabled:font-medium disabled:text-ink max-[767px]:min-h-11" onClick={() => setTrail(trail.slice(0, i))}>{c.name}</button>
+              <button type="button" aria-current={i === crumbs.length - 1 ? "page" : undefined} disabled={i === crumbs.length - 1} className="max-w-48 truncate rounded-sm px-1.5 py-1 text-sm text-ink-2 hover:bg-hover enabled:hover:text-ink disabled:font-medium disabled:text-ink max-[767px]:min-h-11" onClick={() => setTrail(trail.slice(0, i))}>{c.name}</button>
             </span>
           ))}
         </nav>
-        <Segmented size="sm" className="max-[767px]:*:h-11" label={t("sort")} value={sort} onChange={onSort} options={[{ value: "name", label: t("name") }, { value: "modified", label: t("modified") }]} />
-        <Segmented size="sm" className="max-[767px]:*:h-11" label={t("view")} value={view} onChange={onView} options={[{ value: "list", label: t("list") }, { value: "grid", label: t("grid") }]} />
-        {toolbar ? (
-          <Tooltip content={t("refresh")}>
-            <button type="button" aria-label={t("refresh")} className={small} onClick={() => void load({ fresh: true })}><IconRefresh size={16} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} /></button>
-          </Tooltip>
-        ) : null}
-        {toolbar && canAdd && pageId && open ? (
-          <Popover open={menu} onOpenChange={setMenu} align="end" className="w-40 p-1" trigger={<Button size="sm" variant="ghost" className="max-[767px]:h-11">{t("new")}</Button>}>
-            {(Object.keys(KIND_LABEL) as NewKind[]).map((k) => (
-              <button key={k} type="button" className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setMenu(false), setMaking({ kind: k, folder: { id: sub ?? open, name: trail.length ? trail[trail.length - 1].name : root } }))}>
-                <ServiceLogo id="google_drive" size={16} decorative /> {t("googleKind", { kind: tKind(k) })}
-              </button>
-            ))}
-          </Popover>
-        ) : null}
-        {toolbar && up?.canDrive && open ? (
-          <>
-            <input ref={pick} type="file" multiple hidden onChange={(e) => void uploadHere(e.target.files)} />
-            {(() => {
-              const b = <button type="button" aria-label={t("uploadHere")} className={cx(small, !up.saveOn && "opacity-50")} disabled={!up.saveOn || uploading} onClick={() => pick.current?.click()}><IconUpload size={16} /></button>;
-              return up.saveOn ? <Tooltip content={t("uploadHere")}>{b}</Tooltip> : <DisabledReason reason={t("saveOff")}>{b}</DisabledReason>;
-            })()}
-          </>
-        ) : null}
-        {googleUrl ? (
-          <Tooltip content={t("openGoogle")}>
-            <a className={small} href={googleUrl} target="_blank" rel="noopener noreferrer" aria-label={t("openGoogle")}><IconArrowUpRight size={16} /></a>
-          </Tooltip>
-        ) : null}
+        <div className="flex items-center gap-1 max-[767px]:order-3 max-[767px]:basis-full max-[767px]:pb-1">
+          <Segmented size="sm" className="max-[767px]:*:h-9" label={t("sort")} value={sort} onChange={onSort} options={[{ value: "name", label: t("name") }, { value: "modified", label: t("modified") }]} />
+          <Segmented size="sm" className="max-[767px]:*:h-9" label={t("view")} value={view} onChange={onView} options={[{ value: "list", label: t("list") }, { value: "grid", label: t("grid") }]} />
+          <span className="flex-1" />
+          {toolbar && canAdd && pageId && open ? (
+            <Popover open={menu} onOpenChange={setMenu} align="end" className="w-44 p-1" trigger={<Button size="sm" variant="ghost" className="max-[767px]:h-11">{t("new")}</Button>}>
+              {(Object.keys(KIND_LABEL) as NewKind[]).map((k) => (
+                <button key={k} type="button" className="flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-hover max-[767px]:h-11" onClick={() => (setMenu(false), setMaking({ kind: k, folder: { id: sub ?? open, name: trail.length ? trail[trail.length - 1].name : root } }))}>
+                  <ServiceLogo id="google_drive" size={16} decorative /> {t("googleKind", { kind: tKind(k) })}
+                </button>
+              ))}
+            </Popover>
+          ) : null}
+          {toolbar && up?.canDrive && open ? (
+            <>
+              <input ref={pick} type="file" multiple hidden onChange={(e) => void uploadHere(e.target.files)} />
+              {(() => {
+                const b = <button type="button" aria-label={t("uploadHere")} className={cx(small, !up.saveOn && "opacity-50")} disabled={!up.saveOn || uploading} onClick={() => pick.current?.click()}><IconUpload size={16} /></button>;
+                return up.saveOn ? <Tooltip content={t("uploadHere")}>{b}</Tooltip> : <DisabledReason reason={t("saveOff")}>{b}</DisabledReason>;
+              })()}
+            </>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center">
+          {toolbar ? (
+            <Tooltip content={t("refresh")}>
+              <button type="button" aria-label={t("refresh")} className={small} onClick={() => void load({ fresh: true })}><IconRefresh size={16} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} /></button>
+            </Tooltip>
+          ) : null}
+          {googleUrl ? (
+            <Tooltip content={t("openGoogle")}>
+              <a className={small} href={googleUrl} target="_blank" rel="noopener noreferrer" aria-label={t("openGoogle")}><IconArrowUpRight size={16} /></a>
+            </Tooltip>
+          ) : null}
+        </div>
       </div>
       {error ? <p role="alert" className="px-3 py-2 text-sm text-danger-ink">{error}</p> : null}
       <div aria-busy={busy} className={drawn ? "min-h-0 flex-1 overflow-y-auto" : undefined}>
@@ -285,13 +292,11 @@ function DriveFolderView({ block, editor }: { block: { id: string; props: { link
   };
 
   return (
-    <div className="w-full" contentEditable={false}>
+    <div className="pbs-drive w-full" contentEditable={false}>
       {linkId ? (
         <FolderBody key={linkId} linkId={linkId} view={view} sort={sort} toolbar={block.props.show_toolbar !== false} height={block.props.height} onHeight={editable ? (height) => set({ height }) : undefined} pageId={pageId} canAdd={editable} onView={(v) => set({ view: v })} onSort={(s) => set({ sort: s })} onAdd={addToPage} onPlace={place} />
       ) : editable ? (
-        <Button variant="secondary" className="max-[767px]:h-11" onClick={() => setPicking(true)}>
-          <ServiceLogo id="google_drive" size={16} decorative /> {t("add")}
-        </Button>
+        <EmptyDriveBlock label={t("add")} onClick={() => setPicking(true)} />
       ) : (
         <span className="text-sm text-ink-3">{t("none")}</span>
       )}

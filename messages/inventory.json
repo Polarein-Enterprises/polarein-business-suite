@@ -6435,7 +6435,7 @@
   "Typeface of new and existing pages that haven't picked their own in the page's ⋯ menu.",
   "Use a time zone like Asia/Kolkata.",
   "Use host names separated by commas, like figma.com, loom.com.",
-  "Use system, inter, switzer, serif, mono, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.",
+  "Use system, inter, switzer, serif, mono, a font id such as lora, or a font-family list of letters, digits, spaces, hyphens, commas and quotes.",
   "Use true or false.",
   "Violet",
   "What people can do with what you send, preselected in the Send dialog.",

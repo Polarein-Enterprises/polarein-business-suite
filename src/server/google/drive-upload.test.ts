@@ -34,6 +34,13 @@ test("a dropped chunk resumes from what Google got, without a second file", asyn
   assert.ok(d.calls.some((c) => c.range === "bytes 5-9/35"), "resent only the missing part of the chunk");
 });
 
+test("a chunk with no answer is not sent again blindly: the next call asks Google how much arrived", async () => {
+  const d = fakeUploadDrive({ dropPut: 1 });
+  const r = await uploadToDrive(ctx, input(slices(data)), upDeps(d));
+  assert.deepEqual(d.files.get(r.id)!.bytes, data);
+  assert.deepEqual(d.calls.filter((c) => c.range).map((c) => c.range).slice(0, 3), ["bytes 0-9/35", "bytes */35", "bytes 5-9/35"]);
+});
+
 test("a saved session address continues where Google stopped", async () => {
   const d = fakeUploadDrive();
   const stop = new Error("stop");
