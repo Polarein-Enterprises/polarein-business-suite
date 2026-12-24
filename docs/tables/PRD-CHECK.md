@@ -12,7 +12,7 @@ Written 23 Dec 2026. Each row was checked by reading the code and, where a test 
 | TB-4 | Filters, sorts, groups, visible fields | Done | `components/database/toolbar/*`, `lib/views/{apply,draft,spec}.ts`, "Save as my view" in `DatabaseView.tsx` | `lib/views/tb-fixes.test.ts`, `server/view-save.db.test.ts`, `server/search-filters.db.test.ts` | |
 | TB-5 | Relations | Done | `server/{relations,relation-actions}.ts`, `RelationCell.tsx` | `server/relations.db.test.ts`, `server/row-links.db.test.ts`, `lib/props/relation.test.ts` | |
 | TB-6 | Rollups | Done | `server/table-engine.ts` | `server/rollups.db.test.ts`, `server/table-engine.db.test.ts` | |
-| TB-7 | Formulas | Done | `lib/formula/*`, `FormulaEditor.tsx` | `lib/formula/formula.test.ts`, `server/formulas.db.test.ts` | |
+| TB-7 | Formulas | Done; editor and column reworked 24 Dec (coloured text, errors with a one-click fix, examples from the table's own columns, result as the cell shows it) | `lib/formula/*` (`assist.ts` for suggestions and examples), `FormulaEditor.tsx`, `formula-pieces.ts` | `lib/formula/*.test.ts`, `formula-pieces.test.ts`, `server/formulas.db.test.ts` | |
 | TB-8 | Column totals | Done | `lib/views/apply.ts`, `components/database/views/TableView.tsx` | `lib/props/registry.test.ts`, `server/views-stored.db.test.ts` | |
 | TB-9 | Row templates | Done | `lib/row-templates.ts` (me, today plus or minus N days, now, start of month; 09:00 in a column with time), `RowTemplates.tsx`, `server/template-actions.ts` | `lib/row-templates.test.ts` | |
 | TB-10 | Linked views and dashboards | Done | `server/{linked-view-actions,dashboard-actions}.ts`, `EmbeddedDatabaseView.tsx`, `lib/dashboards.ts` | `lib/{linked-views,dashboards}.test.ts`, `server/share-hidden.db.test.ts` | |

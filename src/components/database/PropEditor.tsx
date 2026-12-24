@@ -34,14 +34,17 @@ export function PropEditor({ prop, className, open: openProp, onOpenChange }: { 
   const setOpen = onOpenChange ?? setOwn;
   const t = useTranslations("database.propEditor");
   const tt = useTranslations("database.propType");
+  const tc = useTranslations("database.cells");
+  const formula = prop.type === "formula";
+  const title = formula ? tc("editFormula") : t("editProperty");
   const trigger =
     openProp === undefined ? (
       <button type="button" className={className}>
-        <IconPencil size={14} /> {t("editProperty")}
+        <IconPencil size={14} /> {title}
       </button>
     ) : undefined;
   return (
-    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[data-close]]:size-11" title={t("editProperty")} description={t("typeProperty", { type: tt(prop.type) })}>
+    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className={cx("max-[767px]:[&_[data-close]]:size-11", formula && "overflow-hidden md:h-[min(85dvh,46rem)] md:max-w-[860px]") /* a formula: wider, one steady height, and only the middle scrolls so Cancel and Save stay in sight */} title={title} description={t("typeProperty", { type: tt(prop.type) })}>
       {open ? <Body prop={prop} close={() => setOpen(false)} /> : null}
     </Dialog>
   );
@@ -82,7 +85,8 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const t = useTranslations("database.propEditor");
   const tg = useTranslations("database.statusGroup");
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
-  const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
+  const wide = prop.type === "formula";
+  const formulaError = wide && Boolean(config.formula?.error);
   // TB-6 (8): a changed rollup that reads a table some of this table's viewers can't open needs an "I understand" first.
   const relId = prop.type === "rollup" ? config.rollup?.relationPropId : undefined;
   const rollupChanged = JSON.stringify(config.rollup) !== JSON.stringify(prop.config?.rollup);
@@ -132,13 +136,15 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
     });
   return (
     <form
-      className="flex flex-col gap-4"
+      className={cx("flex flex-col gap-4", wide && "min-h-0 flex-1")}
       onSubmit={(e) => {
         e.preventDefault();
         save();
       }}
     >
-      <div className="flex flex-col gap-3">
+      {/* A formula scrolls here, above the buttons; every other type lays out as before. */}
+      <div className={wide ? "-m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-1" : "contents"}>
+      <div className={cx("flex flex-col gap-3", wide && "md:grid md:grid-cols-2 md:gap-x-6")}>
         <Row label={t("name")}>{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required className={control} />}</Row>
         <Row label={t("description")}>
           {(id) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} placeholder={t("descriptionHint")} className={control} />}
@@ -153,7 +159,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </label>
       ) : null}
       {prop.type === "formula" ? (
-        <div className="flex flex-col gap-3 border-t border-line pt-4">
+        <div className="flex flex-1 flex-col gap-3">
           {/* Mounted once the related tables' columns are in, so the first compile already sees them. */}
           {related && table ? (
             <FormulaEditor
@@ -226,7 +232,8 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
           </div>
         </div>
       ) : null}
-      <div className="flex justify-end gap-2">
+      </div>
+      <div className="flex shrink-0 justify-end gap-2">
         <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={close}>
           {t("cancel")}
         </Button>

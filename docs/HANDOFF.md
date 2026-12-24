@@ -88,7 +88,13 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.00000000000 24 Dec, afternoon: notes sooner after Stop (read first)
+### 4.000000000000 24 Dec, evening: formulas and the other logic, made easier (read first)
+
+- **Aman's words:** "test formula builder and a column which can contain formula as well, it wasnt easy for users to use and also not clear to view, find it and fix it", then "all the logical things, test it and rebuild it to the best possible way". Read as three parts: formulas; rollups, totals, Calculation and Graph blocks; filters, sorts, form and automation conditions. Each part is committed and pushed by itself on `7.3-instant-notes`. No migration, no new package, not in any image.
+- **Part 1, formulas, done.** The editor colours columns, functions, text and numbers, keeps Save in view, and shows the result the way the cell will. Errors are plain sentences, most with a button that puts it right (`qty * unit price` becomes `{Qty} * {Unit price}`). Functions work in any case; `×`, `÷`, `≤`, `<>`, `;` and a leading `=` are understood. Examples use the table's own columns. Formula columns have an ƒx icon, their formula as a tooltip, "Add formula" when empty, and Yes or No instead of a dimmed tick box.
+- Existing formulas are stored and worked out as before. Suggestions, examples and colours: `src/lib/formula/assist.ts`; fixes: `src/lib/formula/index.ts`.
+
+### 4.00000000000 24 Dec, afternoon: notes sooner after Stop
 
 - **Branch `7.3-instant-notes`**, cut from `7.3-real-meeting`. Pushed on 24 Dec, no PR, not in any image. No migration, no new package.
 - **A meeting is transcribed in the background while it runs** (`server/stt/ahead.ts`, job `transcribe_ahead`), for browser recordings and the notetaker, so only the last minutes are left after Stop. The clean-up sends its requests side by side, the notetaker's sound is fetched within seconds, the microphone's voices are separated once instead of twice. `PBS_AHEAD=0` switches the first off.

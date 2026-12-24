@@ -290,10 +290,10 @@ test("error messages: unknown names, argument counts, type mismatches", () => {
   assert.match(errs("abs(1, 2)")[0].message, /abs needs 1 value: a number\. You gave 2/);
   assert.match(errs('prop("Notes") * 2')[0].message, /You can.t use \* on text.*use toNumber/);
   assert.match(errs('round(prop("Notes"))')[0].message, /round\(\) needs a number .* but this is text\. Use toNumber\(\)/);
-  assert.match(errs('if(prop("Hours"), 1, 2)')[0].message, /needs true\/false/);
+  assert.match(errs('if(prop("Hours"), 1, 2)')[0].message, /needs yes\/no/);
   assert.match(errs('if(true, 1, "a")')[0].message, /same type/);
-  assert.match(errs('prop("Hours") < "a"')[0].message, /Can't compare number with text/);
-  assert.match(errs("1 +")[0].message, /ends early/);
+  assert.match(errs('prop("Hours") < "a"')[0].message, /Can't compare a number with text/);
+  assert.equal(errs("1 +")[0].message, "Something is missing after +.");
   assert.match(errs("(1 + 2")[0].message, /Missing \)/);
   assert.match(errs('"abc')[0].message, /closing quote/);
   assert.match(errs("current * 2")[0].message, /only works inside map/);
@@ -449,4 +449,158 @@ test("17 Dec review: column references, date arithmetic and nested calls", () =>
   assert.equal(run('if(dateBetween(now(), {Due}, "days") > 3, "late", "ok")', { due: D("2026-12-01") }), "late");
   assert.equal(run('if(not empty({Due}), if(dateBetween({Due}, now(), "days") > 3, "far", "soon"), "none")', D0), "far");
   assert.equal(run('round(max({Basic}, abs(-3)) * 1.5)', { basic: 2 }), 5);
+});
+
+/* ---------- the editor rework: any case, spreadsheet symbols, plain messages with a fix ---------- */
+
+const P2 = (name: string, type: Prop["type"]): Prop => mk(name, name, type);
+const STATES = ["To do", "In progress", "Shipped", "Notes"].map((name, i) => ({ id: `s${i}`, name, color: "gray" as const }));
+const SHOP: Prop[] = [P2("Order", "title"), P2("Unit price", "number"), P2("Qty", "number"), P2("Due", "date"), P2("Start", "date"), P2("Paid", "checkbox"), mk("Status", "Status", "status", { options: STATES }), P2("Notes", "text"), P2("Client", "relation")];
+const CLIENTS: Prop[] = [P2("Name", "title"), P2("Discount", "number")];
+const shopRow = { id: "r", title: "Chair", props: { "Unit price": 4500, Qty: 12, Due: "2026-12-30", Start: "2026-12-20", Notes: "hi", Paid: true } };
+const shop = (text: string) => compile(text, SHOP, { selfId: "zz", related: { Client: CLIENTS } });
+const value = (text: string) => {
+  const c = shop(text);
+  assert.deepEqual(c.errors, [], text);
+  return evaluate(c.ast, { row: shopRow, props: SHOP, people, now: NOW });
+};
+/** The first error's message, and the text after its fix is applied. */
+const issue = (text: string): [string, string | null] => {
+  const e = shop(text).errors[0];
+  assert.ok(e, `${text} should have an error`);
+  return [e.message, e.fix ? text.slice(0, e.fix.start) + e.fix.text + text.slice(e.fix.end) : null];
+};
+
+test("function names and keywords work in any case and are stored in the table's spelling", () => {
+  const spans = (t: string) => JSON.stringify(compile(t, PROPS).ast);
+  assert.equal(spans("SUM(1, 2)"), spans("sum(1, 2)"));
+  assert.equal(spans('DateBetween(TODAY(), Now(), "days")'), spans('dateBetween(today(), now(), "days")'));
+  assert.equal(spans("TRUE AND NOT FALSE Or false"), spans("true and not false or false"));
+  assert.equal(spans("LET(x, 2, x * x)"), spans("let(x, 2, x * x)"));
+  assert.equal(spans('PROP("Basic") + [1, 2].SUM()'), spans('prop("Basic") + [1, 2].sum()'));
+  assert.equal(render(compile('IF(TRUE, Round(2.5), ABS(-1))', PROPS).ast, PROPS), "if(true, round(2.5), abs(-1))");
+  assert.equal(run("Round(2.567, 2) + ABS(-1)"), 3.57);
+  assert.match(errs("let(x, 1, X)")[0].message, /nothing called "X"/); // let-names stay exact
+  assert.match(errs("map([1], Current)")[0].message, /nothing called "Current"/); // and so do current and index
+  const lower = Object.keys(FUNCS).map((n) => n.toLowerCase());
+  assert.equal(new Set(lower).size, lower.length); // no two functions differ only by case
+});
+
+test("spreadsheet symbols and a leading = are accepted", () => {
+  assert.equal(value("{Unit price} × {Qty}"), 54000);
+  assert.equal(value("{Unit price} ÷ {Qty}"), 375);
+  assert.equal(value("{Qty} − 1"), 11);
+  assert.equal(value("{Qty} ≤ 12 and {Qty} ≥ 12 and {Qty} ≠ 5 and {Qty} <> 5"), true);
+  assert.equal(value("=SUM({Unit price}, {Qty})"), 4512);
+  assert.equal(value("= ({Unit price}*{Qty})"), 54000);
+  assert.equal(render(shop("={Qty} ≠ 5").ast, SHOP), "{Qty} != 5");
+  const at = shop("{Qty} × {Nope}").errors[0]; // spans still point at the typed text
+  assert.deepEqual([at.start, at.end], [8, 14]);
+  assert.equal(shop("=").errors[0].message, "Something is missing after =.");
+});
+
+test("existing formulas keep their text and value", () => {
+  const same: [string, unknown][] = [
+    ["{Unit price} * {Qty}", 54000],
+    ['dateBetween({Due}, {Start}, "days")', 10],
+    ['{Order} & " for " & toText({Qty}) & " pieces"', "Chair for 12 pieces"],
+    ['if({Paid}, "Paid", "Due")', "Paid"],
+    ["round({Unit price} * 0.18, 2)", 810],
+    ["{Qty} % 5 + 7 % -4", 5],
+    ["{Qty} > 5 and not {Paid} or true", true],
+    ["lets(a, {Qty}, b, a + 1, a * b)", 156],
+    ["[1, 2, 3].map(current * 2).sum()", 12],
+    ["{Qty} == 12 ? 1 : 2", 1],
+  ];
+  for (const [text, want] of same) {
+    assert.equal(value(text), want, text);
+    assert.equal(render(shop(text).ast, SHOP), text);
+  }
+});
+
+test("column names without braces: one fix braces them all", () => {
+  assert.deepEqual(issue("qty * unit price"), ["Column names go in braces: {Qty}, {Unit price}.", "{Qty} * {Unit price}"]);
+  assert.equal(shop("qty * unit price").errors.length, 1); // it replaces the parser's complaint
+  assert.deepEqual(issue("Qty * 2"), ["Column names go in braces: {Qty}.", "{Qty} * 2"]);
+  assert.deepEqual(issue('if(paid, "Yes", notes)'), ["Column names go in braces: {Paid}, {Notes}.", 'if({Paid}, "Yes", {Notes})']);
+  assert.deepEqual(issue('round(UNIT PRICE * qty, 2) & " qty"'), ["Column names go in braces: {Unit price}, {Qty}.", 'round({Unit price} * {Qty}, 2) & " qty"']);
+  assert.equal(value("{Qty} * {Unit price}"), 54000);
+  assert.deepEqual(shop('"qty" & {Notes}').errors, []); // inside quotes it is text
+  assert.deepEqual(shop("let(qty, 2, qty * {Qty})").errors, []); // a let-name is not a column
+  assert.match(issue("let(qty, 2, qty * Nope)")[0], /nothing called "Nope"/);
+  // other errors are kept beside it
+  assert.deepEqual(shop("Qty * Nope").errors.map((e) => e.message), ["Column names go in braces: {Qty}.", 'There is nothing called "Nope". If it is text, put it in double quotes: "Nope".']);
+  // page calculations read bare names already
+  assert.deepEqual(compile("Qty * 2", SHOP, { bareNames: true }).errors, []);
+});
+
+test("plain messages, each with the fix that cures it", () => {
+  const cases: [string, string, string | null, unknown?][] = [
+    ['if({Paid}, Yes, "No")', 'There is nothing called "Yes". If it is text, put it in double quotes: "Yes".', 'if({Paid}, "Yes", "No")', "Yes"],
+    ['if({Status} = Posted, "a", "b")', 'There is nothing called "Posted". If it is text, put it in double quotes: "Posted".', 'if({Status} = "Posted", "a", "b")', "b"],
+    ["Notez & {Order}", "There is no field called Notez. Did you mean {Notes}?", "{Notes} & {Order}", "hiChair"],
+    ["{Notez} & {Order}", "There is no field called {Notez}. Did you mean {Notes}?", "{Notes} & {Order}", "hiChair"],
+    ["sum({Client}.{Discnt})", "There is no field called {Discnt}. Did you mean {Discount}?", "sum({Client}.{Discount})", 0],
+    ["rond({Qty} / 5)", 'There is no function called "rond". Did you mean round?', "round({Qty} / 5)", 2],
+    ["today", "today is a function: write today(…).", "today()"],
+    ["{Unit price} {Qty}", "An operator such as + - * / or & is missing between {Unit price} and {Qty}.", null],
+    ["round({Qty}) 2", "An operator such as + - * / or & is missing before 2.", null],
+    ['if({Paid} "Yes", "No")', 'A comma or an operator such as + - * / or & is missing between {Paid} and "Yes".', null],
+    ["{Unit price} x {Qty}", "Use * to multiply.", "{Unit price} * {Qty}", 54000],
+    ["{Unit price} *", "Something is missing after *.", null],
+    ["* {Qty}", "Something is missing before *.", null],
+    ['if({Paid}; "Yes"; "No")', "Use a comma between values, not a semicolon.", 'if({Paid}, "Yes", "No")', "Yes"],
+    ["round({Unit price}", "A closing bracket is missing after round( near character 18.", "round({Unit price})", 4500],
+    ["({Unit price} * {Qty}", "Missing ) to close the ( here.", "({Unit price} * {Qty})", 54000],
+    ["{Qty} * 2)", "This ) has no matching (.", "{Qty} * 2", 24],
+    ["{Unit price * 2", "This { is missing its closing }.", "{Unit price} * 2", 9000],
+    ["{Unit price} * 18%", "% gives the remainder of a division. For 18 percent write 0.18.", "{Unit price} * 0.18", 810],
+    ["7.5% * {Qty}", "% gives the remainder of a division. For 7.5 percent write 0.075.", "0.075 * {Qty}"],
+    ["1,000 + {Qty}", "Write numbers without a comma: 1000.", "1000 + {Qty}", 1012],
+    ["{Due} - {Start}", 'To count the days between two dates, use dateBetween: dateBetween({Due}, {Start}, "days").', 'dateBetween({Due}, {Start}, "days")', 10],
+    ["{Due} + 7", 'To move a date by some days, use dateAdd: dateAdd({Due}, 7, "days").', 'dateAdd({Due}, 7, "days")'],
+    ["7 + {Due}", 'To move a date by some days, use dateAdd: dateAdd({Due}, 7, "days").', 'dateAdd({Due}, 7, "days")'],
+    ["{Due} - 3", 'To move a date by some days, use dateSubtract: dateSubtract({Due}, 3, "days").', 'dateSubtract({Due}, 3, "days")'],
+    ["{Order} + {Qty}", "You can't add a number to text with +: {Qty} is a number. Use & to join them: {Order} & {Qty}.", "{Order} & {Qty}", "Chair12"],
+    ['{Due} < "2027-01-01"', 'Write the date as date("2027-01-01").', '{Due} < date("2027-01-01")', true],
+    ["{Paid} = yes", "{Paid} is already yes or no, so write {Paid}.", "{Paid}", true],
+    ["{Paid} = No", "{Paid} is already yes or no, so write not {Paid}.", "not {Paid}", false],
+    ["{Paid} != yes", "{Paid} is already yes or no, so write not {Paid}.", "not {Paid}", false],
+    ["{Due} * 2", "You can't use * on a date: {Due} is a date.", null],
+    ["{Client} + 1", "You can't use + on a list: {Client} is a list.", null],
+    ["{Qty} and {Paid}", "and needs yes/no values, but this is a number.", null],
+    ['if({Qty} > 5, "Many", 0)', "Both results of if() should be the same type, but one is text and the other is a number.", null],
+    ["{Qty} < {Notes}", "Can't compare a number with text. Use toNumber() to turn text into a number.", null],
+  ];
+  for (const [text, message, fix, want] of cases) {
+    assert.deepEqual(issue(text), [message, fix], text);
+    if (fix) assert.deepEqual(shop(fix).errors, [], fix);
+    if (want !== undefined) assert.equal(value(fix!), want, fix!);
+  }
+  assert.deepEqual(value('dateAdd({Due}, 7, "days")'), D("2027-01-06"));
+  // no jargon in any message
+  for (const [text] of cases) for (const e of shop(text).errors) assert.doesNotMatch(e.message, /expression|boolean|end of the formula|true\/false| is (number|date)\b|list of/, text);
+  // a fix that would not get the formula further is not offered
+  assert.equal(shop("{Qty} + (").errors[0].fix, undefined);
+  assert.equal(shop("round({Unit price} *").errors[0].fix, undefined);
+  // the two errors of one formula are fixed one after the other
+  const two = shop("if({Paid}, Yes, No)").errors;
+  assert.deepEqual(two.map((e) => e.fix?.text), ['"Yes"', '"No"']);
+  // a formula that compiled before still does: text compared with a checkbox is not an error
+  assert.deepEqual(shop('{Paid} = "yes"').errors, []);
+});
+
+test("option names without quotes and amounts with a currency sign", () => {
+  assert.deepEqual(issue("{Status} = In progress"), ['Text goes in double quotes: "In progress".', '{Status} = "In progress"']);
+  assert.deepEqual(issue("{Status} = shipped"), ['Text goes in double quotes: "Shipped".', '{Status} = "Shipped"']); // the option's own spelling
+  assert.deepEqual(issue("status = in progress"), ['Column names go in braces: {Status}. Text goes in double quotes: "In progress".', '{Status} = "In progress"']);
+  assert.deepEqual(issue('if(status = to do, notes, "x")'), ['Column names go in braces: {Status}, {Notes}. Text goes in double quotes: "To do".', 'if({Status} = "To do", {Notes}, "x")']); // a column wins over an option of the same name
+  assert.equal(shop("{Status} = In progress").errors.length, 1);
+  assert.deepEqual(shop('{Status} = "in progress"').errors, []);
+  assert.equal(value('{Status} = "In progress"'), false);
+  assert.deepEqual(issue("₹500 + 2"), ["Write amounts as plain numbers: 500.", "500 + 2"]);
+  assert.deepEqual(issue("{Qty} * $1,500.50"), ["Write amounts as plain numbers: 1500.50.", "{Qty} * 1500.50"]);
+  assert.deepEqual(issue("Rs 500 + Rs. 20 + ₹ 3"), ["Write amounts as plain numbers: 500.", "500 + 20 + 3"]);
+  assert.equal(value("500 + 20 + 3"), 523);
+  assert.deepEqual(shop('"₹500" & {Notes}').errors, []); // inside quotes it is text
 });

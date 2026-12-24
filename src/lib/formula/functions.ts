@@ -23,7 +23,9 @@ export const N: T = { k: "number" }, S: T = { k: "text" }, B: T = { k: "boolean"
 export const ANY: T = { k: "any" }, EMPTY: T = { k: "empty" };
 export const P: T = { k: "person" }, PG: T = { k: "page" };
 export const list = (of: T): T => ({ k: "list", of });
-export const typeName = (t: T): string => (t.k === "list" ? (t.of.k === "any" ? "a list" : `a list of ${typeName(t.of)}`) : t.k === "any" ? "a value" : t.k);
+const TYPE_NAME: Record<string, string> = { number: "a number", text: "text", boolean: "yes/no", date: "a date", person: "a person", page: "a page", list: "a list", any: "a value", empty: "empty" };
+/** A type as messages say it: "{Due} is a date". */
+export const typeName = (t: T): string => TYPE_NAME[t.k];
 
 /** The type both of two branches have; null when they can't meet (number vs text). */
 export function unify(a: T, b: T): T | null {
@@ -400,7 +402,7 @@ export const BASE_FUNCS: Record<string, Fn> = {
   if: {
     params: [p("condition", "boolean"), p("then"), opt("else")],
     lazy: true,
-    help: "if(condition, then, else): picks a value by a condition.",
+    help: 'if(condition, then, else): one value when the condition is true and another when it is not, as in if({Paid}, "Paid", "Due").',
     returns: (a) => unify(a[1], a[2] ?? EMPTY) ?? ANY,
     impl: ([c, a, b]: Thunk[]) => (c() === true ? a() : b ? b() : null),
   },
@@ -735,11 +737,11 @@ export const BASE_FUNCS: Record<string, Fn> = {
   week: datePart("week(date): the ISO week of the year, 1–53.", (d) => isoWeek(d.getTime())),
   month: datePart("month(date): the month, 1–12.", (d) => d.getUTCMonth() + 1),
   year: datePart("year(date): the year.", (d) => d.getUTCFullYear()),
-  dateAdd: dateShift(1, 'dateAdd(date, amount, unit): moves a date forward, as in dateAdd(prop("Due"), 1, "months").'),
-  dateSubtract: dateShift(-1, "dateSubtract(date, amount, unit): moves a date back."),
+  dateAdd: dateShift(1, 'dateAdd(date, amount, unit): the date that many days, weeks, months or years later, as in dateAdd({Due}, 7, "days").'),
+  dateSubtract: dateShift(-1, 'dateSubtract(date, amount, unit): the date that many days, weeks, months or years earlier, as in dateSubtract({Due}, 3, "days").'),
   dateBetween: {
     params: [p("date", "date"), p("date", "date"), p("unit", "text")],
-    help: 'dateBetween(a, b, unit): a − b in whole units, as in dateBetween(prop("End"), prop("Start"), "days").',
+    help: 'dateBetween(later, earlier, unit): how many whole days, weeks, months or years lie between two dates, as in dateBetween({Due}, today(), "days").',
     returns: ret(N),
     impl: ([a0, b0, u]) => {
       const a = date(a0, "dateBetween"), b = date(b0, "dateBetween");

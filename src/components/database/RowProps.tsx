@@ -10,7 +10,7 @@ import type { PropOption, RowMeta } from "@/lib/props/types";
 import type { AnyProp as Prop } from "@/lib/props/registry";
 import { IconTable } from "@/components/ui/icons";
 import { Cell, type Person } from "./cells";
-import { PropLabelMenu } from "./PropLabel";
+import { PropLabelMenu, propHint } from "./PropLabel";
 import { enableDependencies } from "@/server/relation-actions";
 import { AddColumn, DEPENDENCY } from "./AddPropertyPopup";
 
@@ -72,13 +72,13 @@ export function RowProps({
         {shown.map((p) => {
           return (
             <div key={p.id} className="-mx-1.5 grid grid-cols-[minmax(96px,35%)_minmax(0,1fr)] items-center rounded-sm px-1.5 transition-colors hover:bg-hover sm:grid-cols-[160px_minmax(0,1fr)]">
-              <dt className="flex h-9 items-center gap-2 text-sm text-ink-3" title={p.description ?? undefined}>
+              <dt className="flex h-9 items-center gap-2 text-sm text-ink-3" title={propHint(p)}>
                 <PropLabelMenu prop={p} canEdit={canEditSchema} onHide={onHide ? () => (onHide(p.id), setLocal((l) => ({ ...l, [p.id]: "delete" }))) : undefined} onLocal={(patch) => setLocal((l) => ({ ...l, [p.id]: patch === "delete" ? "delete" : { ...(l[p.id] as object), ...patch } }))} />
               </dt>
               {/* Values read as one left-aligned column here; numbers right-align only in table columns. */}
               <dd className="relative min-w-0 [&_.justify-end]:justify-start [&_.text-right]:text-left">
-                {/* A faint "Empty" under a blank value, so an unset property reads as a click target (checkboxes and computed columns show their own state). */}
-                {isBlank(state.values[p.id]) && !NO_PLACEHOLDER.has(p.type) ? (
+                {/* A faint "Empty" under a blank value, so an unset property reads as a click target (checkboxes and computed columns show their own state; a formula with no formula yet offers "Add formula" to editors). */}
+                {(p.type === "formula" ? isBlank(computed?.[p.id]) && Boolean(p.config?.formula?.text?.trim() || !canEditSchema) : isBlank(state.values[p.id]) && !NO_PLACEHOLDER.has(p.type)) ? (
                   <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm text-ink-4">
                     {t("empty")}
                   </span>
