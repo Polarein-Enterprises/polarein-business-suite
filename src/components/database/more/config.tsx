@@ -2,14 +2,13 @@
 
 /* Edit-property options of the "more" column types, wired into cell-registry's CONFIG. */
 import { useLocale, useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { CURRENCIES, currencyName } from "@/lib/number-format";
 import { approvalConfig, barcodeConfig, currencyConfig, EXPIRY_CHOICES, progressConfig, RATING_ICONS, ratingConfig, slaConfig, TARGET_UNITS, verificationConfig } from "@/lib/props/more";
 import type { PropType } from "@/lib/props/types";
 import { cx } from "@/components/ui/cx";
-import { Check, control, Row, Select, type ConfigEditorProps } from "../cell-registry";
+import { Check, control, NumInput, Row, Select, type ConfigEditorProps } from "../cell-registry";
 
-const num = (v: string, min: number, max: number, or: number) => Math.max(min, Math.min(max, Math.round(Number(v)) || or));
 const dateCols = (props: ConfigEditorProps["props"]) => (props ?? []).filter((p) => p.type === "date" || p.type === "created_time");
 
 /** Splits a duration in minutes into the largest whole unit for the editor. */
@@ -95,7 +94,7 @@ export const MORE_CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => Rea
   sla: function SlaConfig({ config, set, props }) {
     const t = useTranslations("database.moreConfig");
     const c = slaConfig(config);
-    const unit = unitOf(c.targetMinutes);
+    const [unit, setUnit] = useState(() => unitOf(c.targetMinutes)); // stays as picked while the editor is open (24 hours doesn't turn into 1 day)
     const put = (patch: Partial<typeof c>) => set({ ...config, sla: { ...c, ...patch } });
     return (
       <>
@@ -103,8 +102,8 @@ export const MORE_CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => Rea
         <Row label={t("target")}>
           {(id) => (
             <span className="flex gap-2">
-              <input id={id} type="number" min={1} value={c.targetMinutes / TARGET_UNITS[unit]} onChange={(e) => put({ targetMinutes: num(e.target.value, 1, 5_256_000, 1) * TARGET_UNITS[unit] })} className={cx(control, "num")} />
-              <select aria-label={t("unit")} value={unit} onChange={(e) => put({ targetMinutes: (c.targetMinutes / TARGET_UNITS[unit]) * TARGET_UNITS[e.target.value as keyof typeof TARGET_UNITS] })} className={control}>
+              <NumInput id={id} min={1} value={c.targetMinutes / TARGET_UNITS[unit]} onValue={(n) => put({ targetMinutes: n * TARGET_UNITS[unit] })} ok={(n) => Number.isInteger(n) && n >= 1 && n <= 5_256_000} className={cx(control, "num")} />
+              <select aria-label={t("unit")} value={unit} onChange={(e) => (setUnit(e.target.value as keyof typeof TARGET_UNITS), put({ targetMinutes: (c.targetMinutes / TARGET_UNITS[unit]) * TARGET_UNITS[e.target.value as keyof typeof TARGET_UNITS] }))} className={control}>
                 <option value="minutes">{t("units.minutes")}</option>
                 <option value="hours">{t("units.hours")}</option>
                 <option value="days">{t("units.days")}</option>
@@ -112,7 +111,7 @@ export const MORE_CONFIG: Partial<Record<PropType, (p: ConfigEditorProps) => Rea
             </span>
           )}
         </Row>
-        <Row label={t("atRisk")}>{(id) => <span className="flex items-center gap-2"><input id={id} type="number" min={1} max={99} value={c.riskPct} onChange={(e) => put({ riskPct: num(e.target.value, 1, 99, 80) })} className={cx(control, "num max-w-24")} /><span className="text-sm text-ink-3">{t("ofTarget")}</span></span>}</Row>
+        <Row label={t("atRisk")}>{(id) => <span className="flex items-center gap-2"><NumInput id={id} min={1} max={99} value={c.riskPct} onValue={(riskPct) => put({ riskPct })} ok={(n) => Number.isInteger(n) && n >= 1 && n <= 99} className={cx(control, "num max-w-24")} /><span className="text-sm text-ink-3">{t("ofTarget")}</span></span>}</Row>
         <p className="text-sm text-ink-3">{t("slaHelp")}</p>
       </>
     );

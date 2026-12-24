@@ -2,7 +2,7 @@
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
 import { useTranslations } from "next-intl";
-import { createContext, useContext, useEffect, useState, useTransition } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useTransition } from "react";
 import { inspectPropImpact, loadPropTable, rollupExposure, updateProp } from "@/server/database-actions";
 import { getTargetDatabaseProps, relationShrinkImpact } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
@@ -34,14 +34,17 @@ export function PropEditor({ prop, className, open: openProp, onOpenChange }: { 
   const setOpen = onOpenChange ?? setOwn;
   const t = useTranslations("database.propEditor");
   const tt = useTranslations("database.propType");
+  const tc = useTranslations("database.cells");
+  const formula = prop.type === "formula";
+  const title = formula ? tc("editFormula") : t("editProperty");
   const trigger =
     openProp === undefined ? (
       <button type="button" className={className}>
-        <IconPencil size={14} /> {t("editProperty")}
+        <IconPencil size={14} /> {title}
       </button>
     ) : undefined;
   return (
-    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className="max-[767px]:[&_[data-close]]:size-11" title={t("editProperty")} description={t("typeProperty", { type: tt(prop.type) })}>
+    <Dialog open={open} onOpenChange={setOpen} trigger={trigger} className={cx("max-[767px]:[&_[data-close]]:size-11", formula && "overflow-hidden md:h-[min(85dvh,46rem)] md:max-w-[860px]") /* a formula: wider, one steady height, and only the middle scrolls so Cancel and Save stay in sight */} title={title} description={t("typeProperty", { type: tt(prop.type) })}>
       {open ? <Body prop={prop} close={() => setOpen(false)} /> : null}
     </Dialog>
   );
@@ -67,6 +70,15 @@ function useTable(propId: string): PropTable | undefined {
 
 function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [name, setName] = useState(prop.name);
+  // A rollup being set up for the first time, still called "Rollup": it takes the name of what it shows until the person types one.
+  const autoName = useRef(prop.type === "rollup" && !prop.config?.rollup && /^Rollup( \d+)?$/.test(prop.name) ? prop.name : null);
+  const suggestName = (base: string) => {
+    if (autoName.current === null || name !== autoName.current) return;
+    const taken = new Set((table?.props ?? []).filter((p) => p.id !== prop.id).map((p) => p.name.toLowerCase()));
+    let nm = base.slice(0, 90);
+    for (let i = 2; taken.has(nm.toLowerCase()); i++) nm = `${base.slice(0, 90)} ${i}`;
+    setName((autoName.current = nm));
+  };
   const [description, setDescription] = useState(prop.description ?? "");
   const [options, setOptions] = useState<PropOption[]>(prop.type === "status" ? prop.options.map((o) => ({ ...o, group: groupOf(prop, o) })) : prop.options);
   const lib = useLibrary(true);
@@ -82,7 +94,8 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const t = useTranslations("database.propEditor");
   const tg = useTranslations("database.statusGroup");
   const ConfigEditor = CELL_REGISTRY[prop.type].ConfigEditor;
-  const formulaError = prop.type === "formula" && Boolean(config.formula?.error);
+  const wide = prop.type === "formula";
+  const formulaError = wide && Boolean(config.formula?.error);
   // TB-6 (8): a changed rollup that reads a table some of this table's viewers can't open needs an "I understand" first.
   const relId = prop.type === "rollup" ? config.rollup?.relationPropId : undefined;
   const rollupChanged = JSON.stringify(config.rollup) !== JSON.stringify(prop.config?.rollup);
@@ -97,6 +110,8 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
     };
   }, [relId, prop.id]);
   const needsAck = rollupChanged && exposed !== null && !ack;
+  // A rollup with nothing to read (no relation yet, or its columns still loading) would save as a blank column.
+  const rollupUnset = prop.type === "rollup" && !(config.rollup?.relationPropId && config.rollup.targetPropId);
   const related = useRelatedProps(prop.type === "formula" ? table?.props : undefined);
   const commitSave = (patch: Parameters<typeof updateProp>[1]) =>
     start(async () => {
@@ -132,20 +147,22 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
     });
   return (
     <form
-      className="flex flex-col gap-4"
+      className={cx("flex flex-col gap-4", wide && "min-h-0 flex-1")}
       onSubmit={(e) => {
         e.preventDefault();
         save();
       }}
     >
-      <div className="flex flex-col gap-3">
+      {/* A formula scrolls here, above the buttons; every other type lays out as before. */}
+      <div className={wide ? "-m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-1" : "contents"}>
+      <div className={cx("flex flex-col gap-3", wide && "md:grid md:grid-cols-2 md:gap-x-6")}>
         <Row label={t("name")}>{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required className={control} />}</Row>
         <Row label={t("description")}>
           {(id) => <input id={id} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} placeholder={t("descriptionHint")} className={control} />}
         </Row>
         <HideFromRow propId={prop.id} />
       </div>
-      {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} /></div> : null}
+      {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} close={close} suggestName={suggestName} /></div> : null}
       {rollupChanged && exposed !== null ? (
         <label className="flex items-start gap-2 text-sm text-ink-2">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-(--accent)" />
@@ -153,7 +170,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </label>
       ) : null}
       {prop.type === "formula" ? (
-        <div className="flex flex-col gap-3 border-t border-line pt-4">
+        <div className="flex flex-1 flex-col gap-3">
           {/* Mounted once the related tables' columns are in, so the first compile already sees them. */}
           {related && table ? (
             <FormulaEditor
@@ -226,11 +243,12 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
           </div>
         </div>
       ) : null}
-      <div className="flex justify-end gap-2">
+      </div>
+      <div className="flex shrink-0 justify-end gap-2">
         <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={close}>
           {t("cancel")}
         </Button>
-        <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={saving || !name.trim() || formulaError || needsAck}>
+        <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={saving || !name.trim() || formulaError || needsAck || rollupUnset}>
           {saving ? t("saving") : t("save")}
         </Button>
       </div>

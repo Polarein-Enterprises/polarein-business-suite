@@ -175,7 +175,7 @@ export async function runSummary(summaryId: string, attempt: number, now: () => 
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, s.meetingId));
   // Wait for the transcript (transcription after Stop, gap repair) while it is coming, then go with what there is.
   const unfinished = Boolean(t && t.status !== "ready");
-  if (unfinished && (await transcriptComing(s.meetingId, s.createdAt.getTime(), now()))) throw new RetryLater(5000, false);
+  if (unfinished && (await transcriptComing(s.meetingId, s.createdAt.getTime(), now()))) throw new RetryLater(2000, false);
   if (t) await markStalled(s.meetingId, unfinished);
   // Tidy the engine's text first (fillers, punctuation, misheard names); the notes are written from the result.
   await cleanTranscript(s.meetingId).catch((e) => console.warn("[meetings] clean-up failed:", (e as Error).message.slice(0, 160)));
@@ -436,7 +436,7 @@ export async function runEnhance(meetingId: string, userId: string, requestedAt:
   const [n] = await db.select().from(meetingNotes).where(and(eq(meetingNotes.meetingId, meetingId), eq(meetingNotes.userId, userId)));
   if (!n) return;
   const [t] = await db.select({ status: transcripts.status }).from(transcripts).where(eq(transcripts.meetingId, meetingId));
-  if (t && t.status !== "ready" && (await transcriptComing(meetingId, requestedAt, Date.now()))) throw new RetryLater(5000, false);
+  if (t && t.status !== "ready" && (await transcriptComing(meetingId, requestedAt, Date.now()))) throw new RetryLater(2000, false);
   const ctx = await contextFor(meetingId);
   const blocks = n.content as NoteBlock[];
   const hasNotes = blocks.some((b) => JSON.stringify(b.content ?? "").length > 4);

@@ -1,13 +1,14 @@
 /*
  * PBS-7.3 meetings worker: runs meeting_jobs inside the collab process (started from server/collab.ts), like
- * server/recurrence.ts. Claims due jobs with FOR UPDATE SKIP LOCKED (safe with two processes), runs up to 4 at once
+ * server/recurrence.ts. Claims due jobs with FOR UPDATE SKIP LOCKED (safe with two processes), runs up to 7 at once
  * (of which one transcription: the engine holds one model and takes one recording at a time), a lane taking the next
  * job as soon as it is free, so a long transcription holds up nothing else,
  * and schedules the periodic ones: the stale check every minute, audio reminders hourly (they only act on dates
  * that are due and repeat per the reminder interval), the Trash purge daily, the Polarein Notetaker scheduler every 15 s (MT-23).
+ * While a meeting is recorded, what is there already is transcribed in the background (transcribe_ahead, always after finished meetings).
  * A handler throws RetryLater to run again later; any other error counts a try (1, 5, 15 minutes; failed after 3).
- * A job left "running" for 30 minutes (5 hours for the two that transcribe a whole recording) is queued again; so is every
- * job still "running" when this process starts, because the process that ran it is gone.
+ * A "running" job whose process has not said so for three minutes is queued again; a worker that is alone does it at its
+ * start for all of them. More workers can run beside this one (server/worker.ts, docs/meetings/SCALING.md).
  */
 import { sql } from "drizzle-orm";
 import { db } from "../src/server/db";
@@ -17,10 +18,15 @@ import { rlsOn, withWorkspace } from "../src/server/db/tenant";
 import { clearWorkDir } from "./stt/whisper";
 
 type Job = { id: string; kind: string; payload: Record<string, unknown>; attempts: number };
-const CONCURRENCY = 4;
+const count = (v: string | undefined, or: number) => (v?.trim() && Number(v) >= 0 ? Math.floor(Number(v)) : or);
+/** Recordings this process transcribes at once. One, unless the engine runs elsewhere (WHISPER_SERVER_URL); 0 leaves them all to other workers. */
+const TRANSCRIBE_AT_ONCE = count(process.env.MEETINGS_TRANSCRIBE_AT_ONCE, 1);
+/** The rest (joining sound, notes) mostly waits for ffmpeg and Claude: meetings that end on the same hour shouldn't queue for it. */
+const CONCURRENCY = count(process.env.MEETINGS_JOBS_AT_ONCE, 6) + TRANSCRIBE_AT_ONCE;
 const BACKOFF = [60_000, 300_000, 900_000];
-/** A job "running" this long is taken as dead and queued again. Long: two channels at up to 2 h each (REPAIR_MAX_MS) + 1 h for speaker separation = 5 h (a 2-hour meeting usually takes 2 x 36 min + separation). The rest take minutes. */
-const STUCK_MINUTES = { long: 5 * 60, other: 30 };
+/** Every worker says every half minute which jobs it is on (updated_at). A running job nobody spoke for this long lost its process. */
+const BEAT_MS = 30_000;
+const LOST_AFTER_S = 180;
 
 async function handle(job: Job) {
   const p = job.payload as Record<string, string & number>;
@@ -32,6 +38,8 @@ async function handle(job: Job) {
       return jobs.finalizeRecording(p.recordingId);
     case "repair_gaps":
       return jobs.repairGaps(p.recordingId, job.attempts);
+    case "transcribe_ahead":
+      return jobs.transcribeAheadOf(p.recordingId);
     case "transcribe_upload":
       return jobs.transcribeUploadedRecording(p.recordingId, job.attempts);
     case "summarize":
@@ -73,7 +81,7 @@ function scopeFilter() {
     (select r.meeting_id::text from recordings r where r.id::text = j.payload->>'recordingId')))`;
 }
 
-const TRANSCRIPTIONS = new Set(["repair_gaps", "transcribe_upload"]);
+const TRANSCRIPTIONS = new Set(["repair_gaps", "transcribe_upload", "transcribe_ahead"]);
 /** The jobs this process is running (id -> kind), across every pass. */
 const running = new Map<string, string>();
 let claiming: Promise<unknown> = Promise.resolve();
@@ -82,10 +90,12 @@ let claiming: Promise<unknown> = Promise.resolve();
 function claim(): Promise<Job | null> {
   const next = claiming.then(async () => {
     if (running.size >= CONCURRENCY) return null;
-    const transcribing = [...running.values()].some((k) => TRANSCRIPTIONS.has(k));
+    const transcribing = [...running.values()].filter((k) => TRANSCRIPTIONS.has(k)).length >= TRANSCRIBE_AT_ONCE;
     const rows = await db.execute<Job>(sql`
       update meeting_jobs set status = 'running', locked_at = now(), updated_at = now()
-      where id = (select j.id from meeting_jobs j where j.status = 'queued' and j.run_at <= now()${transcribing ? sql` and j.kind not in ('repair_gaps', 'transcribe_upload')` : sql``}${scopeFilter()} order by j.run_at limit 1 for update skip locked)
+      where id = (select j.id from meeting_jobs j where j.status = 'queued' and j.run_at <= now()${transcribing ? sql` and j.kind not in ('repair_gaps', 'transcribe_upload', 'transcribe_ahead')` : sql``}
+        and not (j.kind = 'repair_gaps' and exists (select 1 from meeting_jobs a where a.kind = 'transcribe_ahead' and a.status = 'running' and a.payload->>'recordingId' = j.payload->>'recordingId'))${scopeFilter()}
+        order by j.kind = 'transcribe_ahead', j.run_at limit 1 for update skip locked)
       returning id, kind, payload, attempts`);
     const job = [...rows][0] ?? null;
     if (job) running.set(job.id, job.kind);
@@ -134,7 +144,7 @@ export async function requeueInterrupted(where = sql``) {
 export async function drain(max = 50) {
   // Never a job this process is still running, however long it takes.
   const mine = running.size ? sql` and id not in (${sql.join([...running.keys()].map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
-  await requeueInterrupted(sql`${mine} and j.locked_at < now() - make_interval(mins => case when j.kind in ('repair_gaps', 'transcribe_upload') then ${STUCK_MINUTES.long}::int else ${STUCK_MINUTES.other}::int end)`);
+  await requeueInterrupted(sql`${mine} and j.updated_at < now() - make_interval(secs => ${LOST_AFTER_S})`);
   let ran = 0;
   const lane = async () => {
     while (ran < max) {
@@ -156,21 +166,34 @@ export async function drain(max = 50) {
   return ran;
 }
 
-export function startMeetingsWorker(every = 2000, notetaker?: () => Promise<void>) {
+/** Keeps this process's jobs from being taken for lost ones. Exported for tests. */
+export async function beat() {
+  if (running.size) await db.execute(sql`update meeting_jobs set updated_at = now() where status = 'running' and id in (${sql.join([...running.keys()].map((id) => sql`${id}::uuid`), sql`, `)})`);
+}
+
+/**
+ * `jobsOnly`: a second worker, on this machine or another (server/worker.ts): it only takes jobs. What runs by the clock
+ * (the notetaker, the periodic jobs) belongs to one process, the collab server.
+ */
+export function startMeetingsWorker(every = 2000, notetaker?: () => Promise<void>, jobsOnly = false) {
   let busy = false;
   let lastStale = 0;
   let lastHourly = 0;
   let lastDaily = 0;
   let lastNotetaker = 0;
+  let lastAhead = 0;
   const tick = async () => {
     if (busy) return;
     busy = true;
     try {
+      if (jobsOnly) return void drain().catch((e) => console.error("[meetings]", e));
       const now = Date.now();
       if (now - lastStale >= 60_000) (lastStale = now), await enqueue(db, "stale_check", {}, { dedupe: "stale_check" });
       if (now - lastHourly >= 3600_000) (lastHourly = now), await enqueue(db, "audio_reminders", {}, { dedupe: "audio_reminders" });
       if (now - lastDaily >= 86_400_000) (lastDaily = now), await enqueue(db, "purge", {}, { dedupe: "purge" });
-      if (now - lastNotetaker >= 15_000) (lastNotetaker = now), await (notetaker ?? (await import("../src/server/meetings/notetaker")).notetakerTick)().catch((e) => console.error("[notetaker]", e instanceof Error ? e.message : e));
+      const nt = await import("../src/server/meetings/notetaker");
+      if (now - lastNotetaker >= 15_000 || (now - lastNotetaker >= 3000 && (await nt.soundOwed()))) (lastNotetaker = now), await (notetaker ?? nt.notetakerTick)().catch((e) => console.error("[notetaker]", e instanceof Error ? e.message : e));
+      if (now - lastAhead >= 30_000) (lastAhead = now), await (await import("../src/server/meetings/jobs")).queueAhead();
       // Not awaited: the next tick fills the lanes that are free by then.
       void drain().catch((e) => console.error("[meetings]", e));
     } catch (e) {
@@ -179,8 +202,11 @@ export function startMeetingsWorker(every = 2000, notetaker?: () => Promise<void
       busy = false;
     }
   };
-  // ponytail: one worker process. With two, a start would re-run the other's jobs: then drop this and rely on STUCK_MINUTES.
-  void clearWorkDir().then(() => requeueInterrupted()).catch((e) => console.error("[meetings]", e)).then(tick);
+  setInterval(() => void beat().catch((e) => console.error("[meetings]", e)), BEAT_MS).unref();
+  // Alone, whatever still runs was this process's own and starts again at once. With other workers it may be theirs: the silent ones are found by drain().
+  const alone = !jobsOnly && process.env.MEETINGS_MANY_WORKERS !== "1";
+  void clearWorkDir().then(() => (alone ? requeueInterrupted() : undefined)).catch((e) => console.error("[meetings]", e)).then(tick);
+  if (jobsOnly) return setInterval(tick, every);
   // Notes written before they were pages get their page once (the collab server is listening by now).
   setTimeout(() => void import("../src/server/meetings/summary").then((m) => m.backfillNotesPages()).catch((e) => console.error("[meetings] notes pages:", e instanceof Error ? e.message : e)), 15_000);
   return setInterval(tick, every);

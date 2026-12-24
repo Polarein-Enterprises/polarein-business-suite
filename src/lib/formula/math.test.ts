@@ -207,7 +207,7 @@ test("page names, variables and tables", () => {
   assert.deepEqual(c.deps.sort(), ["a", "b"]);
   assert.equal(evaluate(c.ast, { row, props }), 303);
   assert.match(compile("Nope * 2", props, { bareNames: true }).errors[0].message, /nothing called "Nope"/);
-  assert.match(compile("Price", props).errors[0].message, /nothing called "Price"/); // bare names are opt-in
+  assert.equal(compile("Price", props).errors[0].message, "Column names go in braces: {Price}."); // bare names are opt-in
   assert.equal(compile("Price", props, { bareNames: true, selfId: "a" }).errors[0]?.message, "Price can't read itself.");
   // vars: the graph's x
   const g = compile("x * 2 + Price", props, { bareNames: true, vars: { x: { k: "number" } } });

@@ -25,6 +25,7 @@ process.env.PBS_STT_POLL_MS = "100";
 const down = { engine: false, voices: false, cleanup: false, notes: false };
 let invent = false; // the notes answer carries an owner and dates nobody said
 let hold: Promise<void> | null = null; // the engine answers only once this resolves
+const atOnce = { now: 0, most: 0 }; // clean-up requests
 const asked = { engine: [] as string[], cleanup: 0, notes: [] as string[] };
 
 const line = (start: number, end: number, text: string, more: object = {}) => ({ start, end, text, avg_logprob: -0.1, no_speech_prob: 0.01, compression_ratio: 1.2, ...more });
@@ -75,7 +76,10 @@ const ai = createServer((req, res) => {
           ],
         });
     }
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: tool, input }], usage: { input_tokens: 10, output_tokens: 5 } }));
+    const answer = () => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ content: [{ type: "tool_use", name: tool, input }], usage: { input_tokens: 10, output_tokens: 5 } }));
+    if (!cleaning) return void answer();
+    atOnce.most = Math.max(atOnce.most, ++atOnce.now);
+    setTimeout(() => (atOnce.now--, answer()), 50);
   });
 });
 
@@ -96,7 +100,8 @@ before(async () => {
   const at = (s: typeof ai) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
   const voices = path.join(tmp, "voices.cjs");
   writeFileSync(voices, `require("fs").appendFileSync(${JSON.stringify(path.join(tmp, "voices-runs"))}, "x");
-if (require("fs").existsSync(${JSON.stringify(path.join(tmp, "voices-down"))})) process.exit(1); console.log(JSON.stringify([{start:0,end:20,speaker:0},{start:20,end:42,speaker:1}]));`);
+if (require("fs").existsSync(${JSON.stringify(path.join(tmp, "voices-down"))})) process.exit(1); const turns = [{start:0,end:20,speaker:0},{start:20,end:42,speaker:1}];
+console.log(JSON.stringify(process.argv[7] === "voices" ? { turns, voices: [{speaker:0,seconds:20,vec:[1,0]},{speaker:1,seconds:22,vec:[0,1]}] } : turns));`);
   Object.assign(process.env, { WHISPER_ENGINE: "faster-whisper", WHISPER_SERVER_URL: at(engine), PBS_DIARIZE_CLI: voices, SHERPA_SEGMENTATION_MODEL: voices, SHERPA_EMBEDDING_MODEL: voices, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: `${at(ai)}/v1/messages` });
   x = await load();
   [ws] = await x.db.insert(x.schema.workspaces).values({ name: `ZZ zz-pipeline-${Date.now()}` }).returning();
@@ -173,6 +178,95 @@ test("stop, transcribe, filter, speakers, clean, notes, audio deleted", { skip, 
   const [s] = await notes(m.id);
   assert.deepEqual(s.decisions.map((d) => d.text), ["Do not pay", "Invented (unverified)"]);
   assert.match(asked.engine[0], /name="hotwords"[\s\S]*ZZ Kasif/);
+});
+
+test("a meeting that still runs is transcribed in the background: nothing shows, and only the end is left after Stop", { skip, timeout: 120_000 }, async () => {
+  process.env.PBS_AHEAD_MS = "10000";
+  const file = path.join(tmp, "long.ogg");
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.4*sin(2000*t)*mod(floor(t)*7\\,10)/10:d=26:s=16000", "-ac", "1", "-c:a", "libopus", file]);
+  const whole = readFileSync(file);
+  const size = Math.ceil(whole.length / 13);
+  const m = await x.svc.startMeeting(owner, { title: "ZZ pipeline ahead", mode: "in_person", language: "en", attendees: [], consent: true });
+  const send = async (from: number, to: number) => {
+    for (let seq = from; seq < to; seq++) {
+      const b = new Uint8Array(whole.subarray(seq * size, (seq + 1) * size));
+      await x.svc.uploadRecordingChunk(owner, m.recordingId!, { channel: "mic", seq, startMs: seq * 2000, durationMs: 2000, mime: "audio/ogg", sha256: sha(b), bytes: b });
+    }
+  };
+  const sent = () => asked.engine.reduce((n, b) => n + b.length, 0) / 32_000; // seconds of sound the engine was given
+  try {
+    await send(0, 9);
+    await x.jobs.queueAhead(ws.id);
+    assert.equal((await x.db.execute(sql`select 1 from meeting_jobs where kind = 'transcribe_ahead' and payload->>'recordingId' = ${m.recordingId}`)).length, 0, "too early");
+    await x.db.update(x.schema.recordings).set({ startedAt: new Date(Date.now() - 26_000) }).where(eq(x.schema.recordings.id, m.recordingId!));
+    await x.jobs.queueAhead(ws.id);
+    await x.worker.drain();
+    const kept = path.join(tmp, "ws", ws.id, m.recordingId!, "ahead-mic.json");
+    assert.ok(JSON.parse(readFileSync(kept, "utf8")).pieces.length >= 1);
+    assert.equal((await lines(m.meetingId)).length, 0, "no live transcript");
+    assert.equal((await meeting(m.meetingId)).status, "recording");
+    await send(9, 13);
+    const before = sent();
+    await x.svc.stopMeeting(owner, m.meetingId);
+    await drainAll();
+    assert.ok(sent() - before < 22, `only the end is sent after Stop: ${sent() - before} s`);
+    assert.equal((await meeting(m.meetingId)).status, "ready");
+    assert.equal((await meeting(m.meetingId)).summaryStatus, "ready");
+    assert.ok((await lines(m.meetingId)).length > 0);
+    assert.equal(audio(m.recordingId!), false, "what was made during the call goes with the audio");
+  } finally {
+    delete process.env.PBS_AHEAD_MS;
+  }
+});
+
+test("a call the notetaker is in: its sound so far is transcribed, and still fits the sound PBS stores after the call", { skip, timeout: 120_000 }, async () => {
+  process.env.PBS_AHEAD_MS = "10000";
+  const file = path.join(tmp, "call.ogg");
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.4*sin(2000*t)*mod(floor(t)*7\\,10)/10:d=26:s=48000", "-ac", "1", "-c:a", "libopus", file]);
+  const whole = readFileSync(file);
+  let sound = whole.subarray(0, Math.floor(whole.length * 0.75));
+  const { setBotAdapter } = await import("./notetaker-bot");
+  const unused = async () => assert.fail("not in this test");
+  setBotAdapter({ join: unused, poll: unused, leave: unused, audio: async (_id: number, unfinished?: boolean) => (unfinished ? new Response(new Uint8Array(sound)).body : null) } as never);
+  try {
+    const m = await x.svc.startMeeting(owner, { title: "ZZ pipeline bot ahead", mode: "online", platform: "other", customUrl: "https://meet.example.com/zz-ahead", language: "en", attendees: [], consent: true });
+    await x.db.update(x.schema.recordings).set({ startedAt: new Date(Date.now() - 26_000), channels: [] }).where(eq(x.schema.recordings.id, m.recordingId!));
+    await x.db.execute(sql`update meetings set options = options || '{"nt":{"state":"in_call","since":"2026-12-24T05:00:00Z","attempts":1,"capture":true,"audio":[{"id":7,"offsetMs":0}]}}'::jsonb where id = ${m.meetingId}`);
+    await x.jobs.queueAhead(ws.id);
+    await x.worker.drain();
+    assert.ok(JSON.parse(readFileSync(path.join(tmp, "ws", ws.id, m.recordingId!, "ahead-tab.json"), "utf8")).pieces.length >= 1);
+    // The call is over: what collect() does.
+    sound = whole;
+    const chat = [{ name: "ZZ Asha", text: "task: send the price list, https://example.com/a", at: Date.now() - 20_000 }, { name: "ZZ Asha", text: "by Friday", at: Date.now() - 20_000 }];
+    await x.jobs.storeBotAudio(m.meetingId, 0, new Response(new Uint8Array(whole)).body!, [], chat);
+    await x.db.execute(sql`update meetings set options = options - 'nt' where id = ${m.meetingId}`);
+    const before = asked.engine.length;
+    await x.svc.stopMeeting(owner, m.meetingId);
+    await drainAll();
+    const after = asked.engine.slice(before).reduce((n, b) => n + b.length, 0) / 32_000;
+    assert.ok(after > 0 && after < 22, `only the end is sent after the call: ${after} s`);
+    assert.equal((await meeting(m.meetingId)).status, "ready");
+    const all = await lines(m.meetingId);
+    const typed = all.filter((l) => l.text.startsWith("In the chat: "));
+    assert.ok(all.length > typed.length);
+    assert.deepEqual(typed.map((l) => l.text).sort(), ["In the chat: by Friday", "In the chat: task: send the price list, https://example.com/a"], "what was typed is in the transcript, word for word");
+    assert.equal(audio(m.recordingId!), false);
+  } finally {
+    setBotAdapter(null);
+    delete process.env.PBS_AHEAD_MS;
+  }
+});
+
+test("a long transcript is tidied in several requests at once, every line once", { skip, timeout: 120_000 }, async () => {
+  const m = await run("ZZ pipeline long clean-up");
+  await x.svc.appendTranscriptSegments(m.id, m.rec, "mic", Array.from({ length: 200 }, (_, i) => ({ startMs: 100_000 + i * 1000, endMs: 100_900 + i * 1000, text: "um so we will send the file to kasif on Friday", speaker: "speaker_1" })), "repair", { mode: "in_person" });
+  const before = asked.cleanup;
+  atOnce.most = 0;
+  const done = await (await import("./cleanup")).cleanTranscript(m.id);
+  assert.equal(asked.cleanup - before, 4);
+  assert.ok(atOnce.most > 1, `${atOnce.most} at once`);
+  assert.equal(done!.inputTokens, 40);
+  assert.equal((await lines(m.id)).filter((l) => l.text === "So we will send the file to Kasif on Friday.").length, 201);
 });
 
 test("an owner and dates the answer invents are not saved", { skip, timeout: 120_000 }, async () => {

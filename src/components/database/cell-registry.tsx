@@ -7,23 +7,24 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import type { CalcFn, NumberFormat, Prop, PropConfig, PropType } from "@/lib/props/types";
-import { ALL_TYPES, DATE_DEFAULT, OPTION_COLORS, rollupFn, rollupFnsFor, type AnyProp } from "@/lib/props/registry";
-import type { FilterGroup } from "@/lib/views/spec";
+import { ALL_TYPES, DATE_DEFAULT, OPTION_COLORS, rollupFn, rollupFnsFor, rollupFormatFrom, type AnyProp } from "@/lib/props/registry";
+import { calcGroups, calcKey, type FilterGroup } from "@/lib/views/spec";
 import { CURRENCIES, currencyName, formatNumber } from "@/lib/number-format";
 import { getTargetDatabaseProps, listLinkableDatabases } from "@/server/relation-actions";
 import { OBJECT_KINDS } from "@/lib/object-links";
 import { fieldClass, selectClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { useRouter } from "next/navigation";
-import { deleteProp, inspectPropImpact } from "@/server/database-actions";
-import { Cell, CellDisplay, type Person } from "./cells";
+import { addPropBeside, deleteProp, inspectPropImpact } from "@/server/database-actions";
+import { askColumn, Cell, CellDisplay, type Person } from "./cells";
+import { Button } from "@/components/ui/Button";
 import { FilterEditor } from "./toolbar/FilterEditor";
 import { ButtonActionListEditor } from "./ButtonConfig";
 import { SUBTABLE_TEMPLATES, templateOf, type SubtableTemplate } from "@/lib/subtable";
 import { buttonStepErrors, type ButtonAction } from "@/lib/buttons";
 import { MORE_CONFIG } from "./more/config";
 
-export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[]; people?: Person[] };
+export type ConfigEditorProps = { prop: AnyProp; config: PropConfig; set: (c: PropConfig) => void; props?: AnyProp[]; people?: Person[]; /** Closes the editor without saving. */ close?: () => void; /** A name for a column still called by its type's default name ("Sum of Total"). */ suggestName?: (name: string) => void };
 type CellUI = { Display: typeof CellDisplay; Editor: typeof Cell; ConfigEditor: ((p: ConfigEditorProps) => ReactNode) | null };
 
 export const control = selectClass;
@@ -58,6 +59,24 @@ export function Check({ label, checked, onChange }: { label: string; checked: bo
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-(--accent)" />
       {label}
     </label>
+  );
+}
+
+/** A number box that can be emptied and retyped: it keeps the typed text and passes on only numbers `ok` accepts; on leaving it shows the saved value again. */
+export function NumInput({ value, onValue, ok, ...rest }: { value: number; onValue: (n: number) => void; ok: (n: number) => boolean } & Omit<React.ComponentProps<"input">, "value" | "onChange" | "type">) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      {...rest}
+      value={text ?? String(value)}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value.trim() && Number.isFinite(n) && ok(n)) onValue(n);
+      }}
+      onBlur={() => setText(null)}
+    />
   );
 }
 
@@ -138,7 +157,7 @@ export function NumberFormatEditor({ value, onChange }: { value: NumberFormat | 
         <>
           <Row label={t("colour")}>{(id) => <Select id={id} value={f.color ?? "blue"} onChange={(color) => set({ color })} options={colorOptions} />}</Row>
           <Row label={t("divideBy")}>
-            {(id) => <input id={id} type="number" min={1} value={f.divideBy ?? 100} onChange={(e) => set({ divideBy: Math.max(1, Number(e.target.value) || 100) })} className={cx(control, "num")} />}
+            {(id) => <NumInput id={id} min={1} value={f.divideBy ?? 100} onValue={(divideBy) => set({ divideBy })} ok={(n) => n >= 1 && n <= 1e12} className={cx(control, "num")} />}
           </Row>
         </>
       ) : null}
@@ -240,6 +259,7 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
   const [find, setFind] = useState("");
   const shown = find.trim() ? dbs.filter((d) => `${d.title} ${d.teamspace ?? ""}`.toLowerCase().includes(find.trim().toLowerCase())) : dbs;
   const target = dbs.find((d) => d.id === rel?.databaseId);
+  const table = target?.title || t("otherTable");
   const otherSeveral = (rel?.pairedLimit !== undefined ? rel.pairedLimit : (partner?.config?.relation?.limit ?? null)) !== 1;
   return (
     <>
@@ -309,15 +329,15 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
         <div className="flex flex-col gap-2 pl-[132px]">
           <Check label={t("several")} checked={rel.limit !== 1} onChange={(on) => set({ ...config, relation: { ...rel, limit: on ? null : 1 } })} />
           <Check
-            label={t("twoWay")}
+            label={t("twoWay", { table })}
             checked={twoWay}
             onChange={(on) => set({ ...config, relation: { ...rel, pairedPropId: on ? (savedPair || "auto") : null } })}
           />
-          {twoWay ? <Check label={t("severalTarget")} checked={otherSeveral} onChange={(on) => set({ ...config, relation: { ...rel, pairedLimit: on ? null : 1 } })} /> : null}
+          {twoWay ? <Check label={t("severalTarget", { table })} checked={otherSeveral} onChange={(on) => set({ ...config, relation: { ...rel, pairedLimit: on ? null : 1 } })} /> : null}
         </div>
       ) : null}
       {!anyMode && twoWay && (rel?.pairedPropId === "auto" || partner) ? (
-        <Row label={t("nameOnTarget")}>
+        <Row label={t("nameOnTarget", { table })}>
           {(id) => (
             <input
               id={id}
@@ -347,10 +367,14 @@ function RelationEditor({ prop, config, set }: ConfigEditorProps) {
 
 const NUMERIC_CALC = new Set<CalcFn>(["count_all", "count_values", "count_unique", "count_empty", "count_not_empty", "percent_empty", "percent_not_empty", "sum", "average", "median", "min", "max", "range", "date_range", "checked", "unchecked", "percent_checked", "percent_unchecked"]);
 
-function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEditorProps) {
+function RollupEditor({ prop, config, set, props = [], people = [], close, suggestName }: ConfigEditorProps) {
+  const router = useRouter();
+  const [adding, setAdding] = useState(false);
+  const [addErr, setAddErr] = useState<string | null>(null);
   const relProps = props.filter((p) => p.type === "relation" && p.config?.relation?.databaseId);
   const t = useTranslations("database.registry");
   const tc = useTranslations("database.calc");
+  const tg = useTranslations("database.calcGroup");
   const r = config.rollup;
   const selectedRel = relProps.find((p) => p.id === r?.relationPropId) ?? relProps[0];
   const targetDbId = selectedRel?.config?.relation?.databaseId;
@@ -376,6 +400,18 @@ function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEdit
   const curFn: CalcFn = r?.fn && fns.includes(rollupFn(r.fn)) ? rollupFn(r.fn) : "count_all";
   const put = (patch: Partial<NonNullable<PropConfig["rollup"]>>) =>
     set({ ...config, rollup: { relationPropId: curRelId, targetPropId: curTargetId, fn: curFn, ...(r?.filter ? { filter: r.filter } : {}), ...(r?.format ? { format: r.format } : {}), ...patch } });
+  // A pick of the property or calculation: the result takes the column's number format (₹ stays ₹; a count never does),
+  // unless the person set a format of their own. Saved rollups are left as they are until someone picks here.
+  const pick = (next: AnyProp | undefined, fn: CalcFn) => {
+    const own = r?.format && JSON.stringify(r.format) !== JSON.stringify(rollupFormatFrom(target, curFn));
+    put({ targetPropId: next?.id ?? "", fn, ...(own ? {} : { format: rollupFormatFrom(next, fn) }) });
+  };
+  // What the column shows, as its name while it still has the default one ("Sum of Total").
+  const tcKey = (fn: CalcFn) => tc(calcKey(fn, target));
+  const suggested = target && r?.targetPropId ? t("rollupName", { calc: tcKey(curFn), name: target.name }) : "";
+  useEffect(() => {
+    if (suggested) suggestName?.(suggested);
+  }, [suggested]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new relation (or a target that no longer exists) saves the first column the Property list shows.
   useEffect(() => {
     if (selectedRel && targetProps.length && !validTarget) put({ relationPropId: selectedRel.id, targetPropId: targetProps[0].id });
@@ -386,7 +422,30 @@ function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEdit
     if (validTarget && targetType && r?.targetType !== targetType) put({ targetType });
   }, [validTarget, targetType]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!relProps.length) return <p className="text-sm text-ink-3">{t("addRelation")}</p>;
+  // No relation yet: add one here. Its editor opens (to pick the table) once the new column is on screen.
+  const addRelation = async () => {
+    setAdding(true);
+    const taken = new Set(props.map((p) => p.name.toLowerCase()));
+    let name = t("relation");
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${t("relation")} ${i}`;
+    const res = await addPropBeside(prop.id, { name, type: "relation" });
+    if (!res.ok) return (setAdding(false), setAddErr(res.error));
+    close?.();
+    router.refresh();
+    let tries = 0;
+    const open = () => void (askColumn(res.data, "edit") || ++tries > 50 || setTimeout(open, 100));
+    open();
+  };
+  if (!relProps.length)
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-sm text-ink-3">{t("addRelation")}</p>
+        <Button type="button" variant="secondary" disabled={adding} onClick={() => void addRelation()}>
+          {t("addRelationButton")}
+        </Button>
+        {addErr ? <span role="alert" className="text-sm text-danger-ink">{addErr}</span> : null}
+      </div>
+    );
 
   return (
     <>
@@ -400,20 +459,33 @@ function RollupEditor({ prop, config, set, props = [], people = [] }: ConfigEdit
           <Select
             id={id}
             value={curTargetId}
-            onChange={(targetPropId) => put({ targetPropId, fn: rollupFnsFor(targetProps.find((x) => x.id === targetPropId)!).includes(curFn) ? curFn : "count_all" })}
+            onChange={(targetPropId) => {
+              const next = targetProps.find((x) => x.id === targetPropId)!;
+              pick(next, rollupFnsFor(next).includes(curFn) ? curFn : "count_all");
+            }}
             options={targetProps.length ? targetProps.map((p): [string, string] => [p.id, p.name]) : [["", t("loading")]]}
           />
         )}
       </Row>
       <Row label={t("calculate")}>
         {(id) => (
-          <Select id={id} value={curFn} onChange={(fn) => put({ fn: fn as CalcFn })} options={fns.map((fn): [CalcFn, string] => [fn, tc(fn)])} />
+          <select id={id} value={curFn} onChange={(e) => pick(target, e.target.value as CalcFn)} className={control}>
+            {calcGroups(fns).map((g) => (
+              <optgroup key={g.key} label={tg(g.key === "checks" && target?.type === "formula" ? "checks_yn" : g.key)}>
+                {g.fns.map((fn) => (
+                  <option key={fn} value={fn}>
+                    {tcKey(fn)}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
         )}
       </Row>
       {targetProps.length ? (
         // Which related rows count: the view filter builder over the related table's columns (evaluated by compileFilter).
         <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
-          <span className="text-sm text-ink-3">{t("filter")}</span>
+          <span className="text-sm text-ink-3">{t("onlyCount")}</span>
           <span>
             <FilterEditor
               props={targetProps as Prop[]}

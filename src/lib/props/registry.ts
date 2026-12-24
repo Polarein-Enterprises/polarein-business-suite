@@ -93,7 +93,18 @@ export const defaultOptions = (t: PropType): PropOption[] => (t === "status" ? s
 export const DATE_DEFAULT: NonNullable<PropConfig["date"]> = { format: "full", time: "none", range: false };
 export const dateConfig = (p: AnyProp) => ({ ...DATE_DEFAULT, ...p.config?.date });
 /** Number format of a number column, or of a formula or rollup's number result. */
-export const numberFormatOf = (p: AnyProp): NumberFormat | undefined => p.config?.number ?? p.config?.formula?.format ?? p.config?.rollup?.format;
+export const numberFormatOf = (p: Pick<AnyProp, "type" | "config">): NumberFormat | undefined =>
+  p.type === "currency"
+    ? { kind: "currency", currency: p.config?.currency?.code ?? "INR", decimals: p.config?.currency?.decimals, grouping: p.config?.currency?.grouping }
+    : (p.config?.number ?? p.config?.formula?.format ?? p.config?.rollup?.format);
+/** The number format a rollup takes over from the column it reads: only for results in that column's unit (a count of ₹ rows isn't ₹). */
+export function rollupFormatFrom(target: Pick<AnyProp, "type" | "config"> | undefined, fn: CalcFn): NumberFormat | undefined {
+  const f = target && UNIT_FNS.has(fn) ? numberFormatOf(target) : undefined;
+  if (!f) return undefined;
+  const { display: _d, color: _c, divideBy: _v, ...rest } = f; // a bar or ring is about one row's value, not a total
+  return rest;
+}
+const UNIT_FNS = new Set<CalcFn>(["sum", "average", "median", "min", "max", "range"]);
 
 const color = z.enum(OPTION_COLORS);
 export const numberFormatSchema = z.object({

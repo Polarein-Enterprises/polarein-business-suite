@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MEETING_DEFAULTS } from "./settings";
-import { autoStartDue, BOT_WAIT_MS, botConfigured, dueForDispatch, LEAD_MS, MAX_AUTO_TRIES, noBotReason, notetakerView, notetakerWanted, overdue, readNt, type DueInput, type Nt } from "./notetaker";
+import { autoStartDue, BOT_WAIT_MS, botConfigured, botPlatforms, dueForDispatch, LEAD_MS, MAX_AUTO_TRIES, noBotReason, notetakerView, notetakerWanted, overdue, readNt, type DueInput, type Nt } from "./notetaker";
 
-test("notetaker is off by default; needs VEXA_API_URL", () => {
+test("notetaker is off by default; needs a bot service", () => {
   assert.equal(MEETING_DEFAULTS.notetakerEnabled, false);
   assert.equal(botConfigured({}), false);
   assert.equal(botConfigured({ VEXA_API_URL: " " }), false);
   assert.equal(botConfigured({ VEXA_API_URL: "http://x" }), true);
+  assert.equal(botConfigured({ NOTETAKER_URL: "http://x" }), false, "no token, no notetaker");
+  const own = { NOTETAKER_URL: "http://x", NOTETAKER_TOKEN: "t", VEXA_API_URL: "http://y", VEXA_ZOOM: "1" };
+  assert.equal(botConfigured(own), true);
+  assert.deepEqual(botPlatforms(own), { google_meet: true, teams: false, zoom: false, jitsi: false });
 });
 
 const on = { notetakerEnabled: true, notetakerName: "Polarein Notetaker" };

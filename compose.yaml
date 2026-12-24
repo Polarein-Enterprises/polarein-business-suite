@@ -48,6 +48,7 @@ services:
       retries: 20
 
   web:
+    networks: [default, notetaker]
     <<: *app
     build: # collab reuses this image, so only web builds
       context: .
@@ -73,10 +74,12 @@ services:
       COLLAB_INTERNAL_URL: ws://collab:1234
       RECKON_DATABASE_URL: postgres://host.docker.internal:5433/reckon
       RECKON_URL: http://host.docker.internal:3000
+      NOTETAKER_URL: ${NOTETAKER_URL-http://notetaker:8180} # used once NOTETAKER_TOKEN is in .env; otherwise Vexa below
       VEXA_API_URL: http://host.docker.internal:18056
       VEXA_AUTO: "0"
 
   collab:
+    networks: [default, notetaker]
     <<: *app
     command: ["pnpm", "exec", "tsx", "server/collab.ts"]
     healthcheck:
@@ -88,6 +91,7 @@ services:
     # The speech model runs in this container, one at a time: room for it, the voice separation and the collab server,
     # and a ceiling so that it can never take the database down with it.
     mem_limit: ${PBS_COLLAB_MEMORY:-6g}
+    cpu_shares: 512 # transcribes during calls: when processors are short, the notetaker's browser and the app come first
     ports:
       - "${PBS_BIND:-127.0.0.1}:${PBS_COLLAB_PORT:-1234}:1234"
       - "${PBS_BIND:-127.0.0.1}:${PBS_REALTIME_PORT:-1235}:1235"
@@ -104,8 +108,35 @@ services:
       TZ: ${PBS_TZ:-Asia/Kolkata}
       RECKON_DATABASE_URL: postgres://host.docker.internal:5433/reckon
       RECKON_URL: http://host.docker.internal:3000
+      NOTETAKER_URL: ${NOTETAKER_URL-http://notetaker:8180} # used once NOTETAKER_TOKEN is in .env; otherwise Vexa below
       VEXA_API_URL: http://host.docker.internal:18056
       VEXA_AUTO: "0"
 
+  # The Polarein Notetaker (7.3 MT-23, docs/meetings/ADMIN.md): joins Google Meet calls and records them for collab.
+  # Off until .env has COMPOSE_PROFILES=notetaker and NOTETAKER_TOKEN. No port is published: only web and collab reach it.
+  notetaker:
+    profiles: [notetaker]
+    image: pbs-notetaker
+    build: { context: ., dockerfile: docker/notetaker/Dockerfile }
+    networks: [notetaker] # not the one the database is on
+    init: true
+    restart: unless-stopped
+    environment:
+      NOTETAKER_TOKEN: ${NOTETAKER_TOKEN:-}
+      NOTETAKER_CALLS: ${NOTETAKER_CALLS:-3} # calls at once
+    volumes:
+      - notetaker-profile:/profile # the browser's Google sign-in: whoever has this volume has that account
+      - notetaker-data:/data # recordings until collab has taken them over (minutes)
+    mem_limit: ${NOTETAKER_MEMORY:-1500m}
+    cap_drop: [ALL]
+    # Chromium's own sandbox needs user namespaces, which Docker's default filter blocks; it stays on in exchange.
+    security_opt: ["no-new-privileges:true", "seccomp=unconfined"]
+    stop_grace_period: 20s
+
+networks:
+  notetaker:
+
 volumes:
+  notetaker-profile:
+  notetaker-data:
   pbs-db:

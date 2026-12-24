@@ -8,17 +8,23 @@
 import { createReactBlockSpec } from "@blocknote/react";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { IconClose, IconPlus } from "@/components/ui/icons";
-import { fieldClass, selectClass } from "@/components/ui/Input";
+import { selectClass } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { TableSource } from "@/lib/calc";
 import { buildGraph, MAX_POINTS, MAX_SERIES, OPS, parseGraph, type GraphConfig, type GraphOp, type GraphType } from "@/lib/calc/graph";
-import { toText } from "@/lib/formula";
+import { browserToday } from "@/components/drive/app-text";
+import { useUserLocale } from "@/i18n/user-locale";
+import { formatNumber as plainNumber } from "@/lib/format";
+import { compile, examplesFor, toText, type FormulaProp } from "@/lib/formula";
+import { formatNumber } from "@/lib/number-format";
+import { numberFormatOf } from "@/lib/props/registry";
+import { kindOf } from "@/lib/views/spec";
 import { listComponentSources } from "@/server/component-actions";
-import { fetchTable } from "../components/data";
+import { fetchTable, type TableData } from "../components/data";
 import { HostPageContext } from "../components/ComponentBlock";
 import { ExprInput } from "./ExprInput";
 import { usePageCalc } from "./store";
@@ -26,6 +32,8 @@ import { usePageCalc } from "./store";
 const GraphChart = dynamic(() => import("./GraphChart"), { ssr: false, loading: () => <Skeleton w="100%" style={{ height: 300 }} /> });
 type Ed = Parameters<typeof usePageCalc>[0];
 const field = selectClass;
+/** How buildGraph marks an error of the data graph's calculation. */
+const CALC = "Calculation: ";
 const TYPES: GraphType[] = ["line", "bar", "scatter", "area"];
 
 function save(editor: Ed, id: string, next: GraphConfig) {
@@ -34,77 +42,111 @@ function save(editor: Ed, id: string, next: GraphConfig) {
 
 /** The chosen table's columns, loaded once per table. */
 function useColumns(table: string) {
-  const [cols, setCols] = useState<{ table: string; list: { name: string; type: string }[] } | null>(null);
+  const [cols, setCols] = useState<{ table: string; list: TableData["props"] } | null>(null);
   useEffect(() => {
     if (!table) return;
     let live = true;
-    void fetchTable(table).then((r) => live && setCols({ table, list: r.ok ? r.data.props.map((p) => ({ name: p.name, type: p.type })) : [] }));
+    void fetchTable(table).then((r) => live && setCols({ table, list: r.ok ? r.data.props : [] }));
     return () => {
       live = false;
     };
   }, [table]);
-  return cols && cols.table === table ? cols.list : [];
+  return cols && cols.table === table ? cols.list : NONE;
+}
+const NONE: TableData["props"] = [];
+
+const pill = (on: boolean) => cx("h-11 shrink-0 rounded-full px-2.5 text-sm transition-colors min-[768px]:h-7", on ? "bg-active font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink");
+const caption = "text-xs text-ink-3";
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className={cx(caption, "flex min-w-0 flex-col gap-1")}>
+      {label}
+      {children}
+    </label>
+  );
 }
 
-const pill = (on: boolean) => cx("h-7 shrink-0 rounded-full px-2.5 text-sm transition-colors", on ? "bg-active font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink");
-
 /** Data graph, edited where it sits: table, x column, the y columns (any number), an operation and an optional calculation. */
-function DataControls({ cfg, set }: { cfg: GraphConfig; set: (c: GraphConfig) => void }) {
+function DataControls({ cfg, cols, calcError, set }: { cfg: GraphConfig; cols: TableData["props"]; /** The engine's error for the calculation, if it has one. */ calcError?: string; set: (c: GraphConfig) => void }) {
   const t = useTranslations("editor.graph");
   const tOp = useTranslations("labels.graphOp");
+  const id = useId();
   const host = useContext(HostPageContext);
   const [tables, setTables] = useState<TableSource[] | null>(null);
   useEffect(() => void listComponentSources().then((r) => setTables(r.ok ? r.data.tables : [])), []);
   const src = cfg.source;
-  const cols = useColumns(src.table);
   const put = (patch: Partial<GraphConfig["source"]>) => set({ ...cfg, source: { ...src, ...patch } });
   const ordered = tables ? [...tables.filter((x) => x.parentId === host), ...tables.filter((x) => x.parentId !== host)] : [];
-  const numeric = cols.filter((c) => ["number", "currency", "duration", "rating", "progress", "formula", "rollup"].includes(c.type));
+  const numbers = cols.filter((c) => kindOf(c) === "number");
+  // A calculation the engine refuses is checked again against the table's own columns, so the message and its fix speak of them.
+  const issue = calcError ? (compile(src.expr, cols as FormulaProp[]).errors[0] ?? { message: calcError }) : null;
+  const select = cx(field, "min-[640px]:w-auto! min-[640px]:max-w-56");
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <select aria-label={t("table")} value={src.table} onChange={(e) => put({ table: e.target.value, x: "", ys: [], expr: "" })} className={cx(field, "w-auto! max-w-56")}>
-          <option value="">{tables ? t("tablePick") : t("loading")}</option>
-          {ordered.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.title}
-            </option>
-          ))}
-        </select>
-        {src.table ? (
-          <>
-            <select aria-label={t("labels")} value={src.x} onChange={(e) => put({ x: e.target.value })} className={cx(field, "w-auto! max-w-44")}>
-              <option value="">{t("rowNumber")}</option>
-              {cols.map((c) => (
-                <option key={c.name}>{c.name}</option>
-              ))}
-            </select>
-            <select aria-label={t("operation")} value={src.op} onChange={(e) => put({ op: e.target.value as GraphOp })} className={cx(field, "w-auto!")}>
-              {OPS.map(([v]) => (
-                <option key={v} value={v}>
-                  {tOp(v)}
+      <div className="grid grid-cols-2 gap-2 min-[640px]:flex min-[640px]:flex-wrap">
+        <div className="col-span-2 min-w-0">
+          <Field label={t("table")}>
+            <select value={src.table} onChange={(e) => put({ table: e.target.value, x: "", ys: [], expr: "" })} className={select}>
+              <option value="">{tables ? t("tablePick") : t("loading")}</option>
+              {ordered.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.title}
                 </option>
               ))}
             </select>
+          </Field>
+        </div>
+        {src.table ? (
+          <>
+            <Field label={t("labels")}>
+              <select value={src.x} onChange={(e) => put({ x: e.target.value })} className={select}>
+                <option value="">{t("rowNumber")}</option>
+                {cols.map((c) => (
+                  <option key={c.name}>{c.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t("operation")}>
+              <select value={src.op} onChange={(e) => put({ op: e.target.value as GraphOp })} className={select}>
+                {OPS.map(([v]) => (
+                  <option key={v} value={v}>
+                    {tOp(v)}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </>
         ) : null}
       </div>
       {src.table ? (
-        <div role="group" aria-label={t("columns")} className="flex flex-wrap items-center gap-1">
-          {(numeric.length ? numeric : cols).map((c) => (
-            <button key={c.name} type="button" aria-pressed={src.ys.includes(c.name)} onClick={() => put({ ys: src.ys.includes(c.name) ? src.ys.filter((y) => y !== c.name) : [...src.ys, c.name].slice(0, MAX_SERIES) })} className={pill(src.ys.includes(c.name))}>
-              {c.name}
-            </button>
-          ))}
-          <input aria-label={t("calculation")} defaultValue={src.expr} key={src.table} placeholder="{Price} * {Qty}" maxLength={500} onBlur={(e) => e.target.value !== src.expr && put({ expr: e.target.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className={cx(field, "num w-44!")} />
-        </div>
+        <>
+          <div className="flex flex-col gap-1">
+            <span id={`${id}-cols`} className={caption}>
+              {t("columns")}
+            </span>
+            <div role="group" aria-labelledby={`${id}-cols`} className="flex flex-wrap items-center gap-1">
+              {cols
+                .filter((c) => numbers.includes(c) || src.ys.includes(c.name))
+                .map((c) => (
+                  <button key={c.name} type="button" aria-pressed={src.ys.includes(c.name)} onClick={() => put({ ys: src.ys.includes(c.name) ? src.ys.filter((y) => y !== c.name) : [...src.ys, c.name].slice(0, MAX_SERIES) })} className={pill(src.ys.includes(c.name))}>
+                    {c.name}
+                  </button>
+                ))}
+            </div>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className={caption}>{t("calculation")}</span>
+            <ExprInput key={src.table} value={src.expr} braced names={numbers.map((c) => c.name)} where={tables?.find((x) => x.id === src.table)?.title ?? ""} label={t("calculation")} placeholder={examplesFor(numbers as FormulaProp[]).find((x) => x.key === "math")?.text} maxLength={500} issue={issue} onCommit={(expr) => put({ expr })} />
+          </div>
+        </>
       ) : null}
     </div>
   );
 }
 
 /** Function graph (older graphs, and the Function option): x range and the equations, inline. */
-function FunctionControls({ cfg, names, set }: { cfg: GraphConfig; names: string[]; set: (c: GraphConfig) => void }) {
+function FunctionControls({ cfg, names, series, set }: { cfg: GraphConfig; names: string[]; series: ReturnType<typeof buildGraph>["series"]; set: (c: GraphConfig) => void }) {
   const t = useTranslations("editor.graph");
   const setSeries = (i: number, patch: Partial<GraphConfig["series"][number]>) => set({ ...cfg, series: cfg.series.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   return (
@@ -130,11 +172,11 @@ function FunctionControls({ cfg, names, set }: { cfg: GraphConfig; names: string
         )}
       </div>
       {cfg.series.map((s, i) => (
-        <div key={i} className="flex items-center gap-1.5">
-          <span className="w-6 shrink-0 text-right text-sm text-ink-3">y{cfg.series.length > 1 ? i + 1 : ""} =</span>
-          <ExprInput className="min-w-0 flex-1" value={s.y} names={names} extra={[{ label: "x", help: cfg.x.mode === "range" ? t("xValue") : t("xValueList"), insert: "x" }]} label={t("seriesFormula", { number: String(i + 1) })} placeholder={cfg.x.mode === "range" ? "A * sin(x)" : "map(x, current ^ 2)"} onCommit={(y) => setSeries(i, { y })} />
+        <div key={i} className="flex items-start gap-1.5">
+          <span className="w-6 shrink-0 text-right text-sm leading-8 text-ink-3">y{cfg.series.length > 1 ? i + 1 : ""} =</span>
+          <ExprInput className="min-w-0 flex-1" value={s.y} names={names} extra={[{ label: "x", help: cfg.x.mode === "range" ? t("xValue") : t("xValueList"), insert: "x" }]} label={t("seriesFormula", { number: String(i + 1) })} placeholder={cfg.x.mode === "range" ? "A * sin(x)" : "map(x, current ^ 2)"} issue={series[i]?.error && !series[i].error!.includes("Loading") ? { message: series[i].error!, fix: series[i].fix } : null} onCommit={(y) => setSeries(i, { y })} />
           {cfg.series.length > 1 ? (
-            <button type="button" aria-label={t("removeSeries", { number: String(i + 1) })} onClick={() => set({ ...cfg, series: cfg.series.filter((_, j) => j !== i) })} className="inline-flex size-7 items-center justify-center rounded-sm text-ink-4 hover:bg-hover hover:text-ink-2">
+            <button type="button" aria-label={t("removeSeries", { number: String(i + 1) })} onClick={() => set({ ...cfg, series: cfg.series.filter((_, j) => j !== i) })} className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-4 hover:bg-hover hover:text-ink-2">
               <IconClose size={14} />
             </button>
           ) : null}
@@ -149,7 +191,7 @@ function FunctionControls({ cfg, names, set }: { cfg: GraphConfig; names: string
   );
 }
 
-function DataTable({ data }: { data: ReturnType<typeof buildGraph> }) {
+function DataTable({ data, num }: { data: ReturnType<typeof buildGraph>; num: (v: number) => string }) {
   const t = useTranslations("editor.graph");
   const cols = data.series.filter((s) => !s.error);
   return (
@@ -174,7 +216,7 @@ function DataTable({ data }: { data: ReturnType<typeof buildGraph> }) {
               </th>
               {cols.map((c) => (
                 <td key={c.key} className="px-2.5 py-1 text-right">
-                  {typeof r[c.key] === "number" ? Number((r[c.key] as number).toPrecision(8)) : ""}
+                  {typeof r[c.key] === "number" ? num(r[c.key] as number) : ""}
                 </td>
               ))}
             </tr>
@@ -190,11 +232,19 @@ function GraphView({ editor, id, raw }: { editor: Ed; id: string; raw: string })
   const t = useTranslations("editor.graph");
   const cfg = useMemo(() => parseGraph(raw), [raw]);
   const snap = usePageCalc(editor);
+  const editable = editor.isEditable;
   const data = useMemo(() => buildGraph(cfg, snap.blocks, snap.solved, snap.tables), [cfg, snap]);
   const [table, setTable] = useState(false);
-  const editable = editor.isEditable;
   const names = snap.blocks.filter((b) => b.cfg.name).map((b) => b.cfg.name);
-  const errors = [data.error, ...data.series.map((s) => (s.error ? `${s.name}: ${s.error}` : null))].filter((e): e is string => Boolean(e) && !e!.includes("Loading"));
+  const cols = useColumns(cfg.mode === "data" ? cfg.source.table : "");
+  // Numbers as the app writes them; in the columns' own format (₹, %) when every plotted column has the same one.
+  const loc = useUserLocale();
+  const src = cfg.source;
+  const formats = cfg.mode === "data" && src.op !== "count" && !src.expr.trim() ? src.ys.map((y) => JSON.stringify(cols.filter((c) => c.name === y).map(numberFormatOf)[0] ?? null)) : [];
+  const format = formats.length && formats.every((f) => f === formats[0]) ? JSON.parse(formats[0]) : null;
+  const num = (v: number) => (format ? formatNumber(v, format) : plainNumber(v, loc, browserToday().locale, { maximumFractionDigits: 6 }));
+  // While editing, a formula's own error sits under its field (ExprInput), with its fix.
+  const errors = [editable && data.error?.startsWith(CALC) ? null : data.error, ...(editable && cfg.mode === "function" ? [] : data.series.map((s) => (s.error ? `${s.name}: ${s.error}` : null)))].filter((e): e is string => Boolean(e) && !e!.includes("Loading"));
   const loading = data.series.some((s) => s.error?.includes("Loading")) || data.error?.includes("Loading");
   const drawn = data.rows.length > 0 && data.series.some((s) => !s.error);
   const summary = t("summary", {
@@ -239,9 +289,9 @@ function GraphView({ editor, id, raw }: { editor: Ed; id: string; raw: string })
           {t("dataTable")}
         </Button>
       </div>
-      {editable ? cfg.mode === "data" ? <DataControls cfg={cfg} set={set} /> : <FunctionControls cfg={cfg} names={names} set={set} /> : null}
-      {drawn ? <GraphChart data={data} cfg={cfg} /> : loading ? <Skeleton w="100%" style={{ height: 300 }} /> : <p className="py-10 text-center text-sm text-ink-3">{editable ? (cfg.mode === "data" ? t("choose") : t("typeFormula")) : t("nothing")}</p>}
-      {table && drawn ? <DataTable data={data} /> : null}
+      {editable ? cfg.mode === "data" ? <DataControls cfg={cfg} cols={cols} calcError={data.error?.startsWith(CALC) ? data.error.slice(CALC.length) : undefined} set={set} /> : <FunctionControls cfg={cfg} names={names} series={data.series} set={set} /> : null}
+      {drawn ? <GraphChart data={data} cfg={cfg} num={num} /> : loading ? <Skeleton w="100%" style={{ height: 300 }} /> : <p className="py-10 text-center text-sm text-ink-3">{editable ? (cfg.mode === "data" ? t("choose") : t("typeFormula")) : t("nothing")}</p>}
+      {table && drawn ? <DataTable data={data} num={num} /> : null}
       {errors.length ? (
         <ul role="alert" className="flex flex-col gap-0.5">
           {errors.map((e, i) => (

@@ -14,6 +14,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { fromAhead } from './ahead';
 import { SpeakerClusters, assignProfiles } from './cluster';
 import { assignSpeakers, diarizationAvailable, speakerTurns, splitAtTurns, splitLines } from './diarize';
 import { embeddingAvailable, openVad, vadAvailable, type VadSegment } from './sherpa';
@@ -21,9 +22,10 @@ import { filterSegments } from './filter';
 import { groqEnabled, groqTranscribe } from './groq';
 import { sttSettings } from './settings';
 import { fasterWhisper, parallel, serverIsRemote, requestFields, serverPossible, serverTranscribe } from './whisper-server';
-import { BYTES_PER_MS, SttError, normLang, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
+import { BYTES_PER_MS, SttError, normLang, wavBytes, type FileResult, type Language, type LiveSession, type SpeechProvider, type SttSegment } from './types';
 
 const exec = promisify(execFile);
+export { wavBytes };
 const THREADS = 4;
 const PARTIAL_EVERY_MS = () => Number(process.env.LIVE_PARTIAL_MS) || 2500;
 const FALLBACK_PIECE_MS = 6000;
@@ -95,15 +97,6 @@ const serial = <T>(fn: () => Promise<T>): Promise<T> => {
 };
 /** Transcriptions queued or running (live drafts are only made when this is 0). */
 export const busy = () => waiting;
-
-/** Standard 44-byte-header WAV around 16 kHz mono PCM. */
-export function wavBytes(pcm: Buffer): Buffer {
-  const h = Buffer.alloc(44);
-  h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
-  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
-  h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([h, pcm]);
-}
 
 /** The PCM payload of a WAV file (walks the chunks; ffmpeg adds a LIST chunk before "data"). */
 export function wavPcm(buf: Buffer): Buffer {
@@ -240,7 +233,15 @@ export function stitch(before: SttSegment[], after: SttSegment[], cutMs: number)
       const off = n ? Math.abs(middle(a[i + n - 1]) - cutMs) : 0;
       if (n > best.n || (n && n === best.n && off < best.off)) best = { n, i, j, off };
     }
-  if (!best.n) return [...keepWhere(before, (x) => middle(x) < cutMs), ...keepWhere(after, (x) => middle(x) >= cutMs)];
+  if (!best.n) {
+    // One of the two may have stepped over the speech at the cut: what the other heard there fills the hole.
+    const times = (segs: SttSegment[]) => segs.flatMap((x) => x.words ?? [x]).map(middle);
+    const ends = Math.max(0, ...times(before).filter((t) => t < cutMs));
+    const starts = Math.min(Infinity, ...times(after).filter((t) => t >= cutMs));
+    const until = starts - cutMs > SAME_WORD_MS ? starts : cutMs;
+    const from = cutMs - ends > SAME_WORD_MS ? ends : cutMs;
+    return [...keepWhere(before, (x) => middle(x) < until), ...keepWhere(after, (x) => (from < cutMs ? middle(x) > from : middle(x) >= cutMs))];
+  }
   const tail = new Set(a.slice(best.i + best.n));
   const said = after.flatMap((s) => s.words ?? []);
   const heard = new Set(said.slice(0, said.indexOf(b[best.j + best.n - 1]) + 1));
@@ -513,7 +514,7 @@ export function createWhisper(): SpeechProvider {
       return session;
     },
 
-    async transcribeFile({ filePath, language, diarize: wantSpeakers, vocabulary = [], expectedSpeakers }) {
+    async transcribeFile({ filePath, language, diarize: wantSpeakers, vocabulary = [], expectedSpeakers, ahead: aheadFile, turns: turnsFile }) {
       const jobId = randomUUID();
       const job = { abort: new AbortController() } as { result: Promise<FileResult>; abort: AbortController; startedAt?: number; durationMs?: number; progress?: string };
       const ctl: Control = { signal: job.abort.signal, onStart: () => void (job.startedAt ??= Date.now()) };
@@ -523,7 +524,11 @@ export function createWhisper(): SpeechProvider {
           job.durationMs = durationMs;
           try {
             let segments: SttSegment[] = [];
-            if (fasterWhisper() || groqEnabled()) segments = await transcribeLong(pcm, language, vocabulary, (c, l, o, v) => transcribeChunk(c, l, o, v, ctl), undefined, { file: `${filePath}.parts.json`, onProgress: (p) => void (job.progress = p) });
+            const long = (sound: Buffer) => transcribeLong(sound, language, vocabulary, (c, l, o, v) => transcribeChunk(c, l, o, v, ctl), undefined, { file: `${filePath}.parts.json`, onProgress: (p) => void (job.progress = p) });
+            // What was transcribed while the recording ran is taken as it is; only the rest is left to do.
+            const ahead = await fromAhead(pcm, language, aheadFile);
+            if (ahead) segments = await ahead.lines(long);
+            else if (fasterWhisper() || groqEnabled()) segments = await long(pcm);
             else
               for (const p of await pieces(pcm)) {
                 const slice = pcm.subarray(Math.round(p.startMs * 32), Math.round(p.endMs * 32));
@@ -535,7 +540,8 @@ export function createWhisper(): SpeechProvider {
               // not cost the finished transcript.
               job.startedAt = Date.now();
               try {
-                const turns = await speakerTurns(wav, durationMs, { expected: expectedSpeakers, signal: job.abort.signal });
+                const turns = (await ahead?.turns(expectedSpeakers, job.abort.signal)) ?? (await speakerTurns(wav, durationMs, { expected: expectedSpeakers, signal: job.abort.signal }));
+                if (turnsFile) await writeFile(turnsFile, JSON.stringify(turns)).catch(() => undefined);
                 return { state: 'done', segments: assignSpeakers(splitAtTurns(segments, turns), turns) };
               } catch (e) {
                 console.warn('[whisper] speaker separation failed, transcript has no speakers:', (e as Error).message.slice(0, 200)); // ponytail: swallow; text matters more than labels

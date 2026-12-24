@@ -3,6 +3,8 @@
  * on the wall clock; the transcript is timed on the recording. Pure functions, no audio and no database.
  */
 export type NamedTurn = { startMs: number; endMs: number; name: string };
+/** How a line that was written in the call's chat starts in the transcript (the notes prompt knows it, prompt.ts rule 13). */
+export const CHAT_MARK = "In the chat: ";
 
 /** One entry per stretch of one name (pauses up to a second belong to it), in order. */
 export function mergeTurns(turns: NamedTurn[]): NamedTurn[] {

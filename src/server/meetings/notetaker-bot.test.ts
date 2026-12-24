@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BotUnavailable, mapVexaStatus, vexaAdapter, vexaLines } from "./notetaker-bot";
+import { BotUnavailable, mapVexaStatus, pbsAdapter, vexaAdapter, vexaLines } from "./notetaker-bot";
 
 test("Vexa statuses map to ours", () => {
   const s = (x: string, data?: Record<string, unknown>) => mapVexaStatus(x, data);
@@ -59,4 +59,36 @@ test("without a live transcript the bot records: its sound is taken once complet
   assert.equal(calls.at(-1), "DELETE /recordings/70");
   assert.deepEqual(await vexaAdapter({ VEXA_API_URL: "http://v", MEETINGS_LIVE_TRANSCRIPT: "1" }, f).join(j), { platform: "google_meet", nativeId: "abc" });
   assert.deepEqual([JSON.parse(body).transcribe_enabled, JSON.parse(body).recording_enabled], [true, false]);
+});
+
+test("PBS's own notetaker: join, state, sound, names and chat, and plain words when it can't", async () => {
+  const calls: string[] = [];
+  let answer: () => Response = () => Response.json({ id: 5 }, { status: 201 });
+  const f = (async (url: string, init: RequestInit) => {
+    assert.equal((init.headers as Record<string, string>).authorization, "Bearer secret");
+    calls.push(`${init.method} ${url.replace("http://n", "")} ${init.body ?? ""}`.trim());
+    return answer();
+  }) as unknown as typeof fetch;
+  const a = pbsAdapter({ NOTETAKER_URL: "http://n/", NOTETAKER_TOKEN: "secret" }, f);
+  const j = { meetingUrl: "https://meet.google.com/abc-defg-hij", platform: "google_meet", name: "ZZ bot", language: "en" as const };
+  const ref = await a.join(j);
+  assert.deepEqual(ref, { platform: "google_meet", nativeId: "5", audioId: 5 });
+  assert.equal(calls[0], `POST /calls ${JSON.stringify({ url: j.meetingUrl, name: "ZZ bot", notice: "ZZ bot is recording this call to write the notes." })}`);
+  await assert.rejects(a.join({ ...j, platform: "zoom" }), BotUnavailable);
+  answer = () => Response.json({ error: "A notetaker is already in this call." }, { status: 409 });
+  await assert.rejects(a.join(j), /already in this call/);
+  assert.equal(await a.audio!(5, false), null, "still in the call");
+  answer = () => Response.json({ state: "lobby" });
+  assert.deepEqual(await a.poll(ref, 0, ""), { bot: { state: "lobby" }, lines: [] });
+  answer = () => Response.json({}, { status: 404 });
+  assert.equal((await a.poll(ref, 0, "")).bot.state, "failed", "a call it knows nothing about is not waited for");
+  assert.deepEqual(await a.chat!(5), []);
+  await a.forgetAudio!(5);
+  answer = () => Response.json({ spoke: [{ name: "Ana", startMs: 1, endMs: 2 }], chat: [{ name: "Bo", text: "hi", at: 3 }] });
+  assert.deepEqual([await a.spoke!(5, ""), await a.chat!(5)], [[{ name: "Ana", startMs: 1, endMs: 2 }], [{ name: "Bo", text: "hi", at: 3 }]]);
+  answer = () => new Response("sound");
+  assert.equal(await new Response(await a.audio!(5, true)).text(), "sound");
+  assert.equal(calls.at(-1), "GET /calls/5/audio?sofar");
+  answer = () => Response.json({}, { status: 401 });
+  await assert.rejects(a.poll(ref, 0, ""), /NOTETAKER_TOKEN/);
 });

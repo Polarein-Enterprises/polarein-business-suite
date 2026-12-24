@@ -1,7 +1,7 @@
 // The engine loads its model before it answers, which takes a minute or more on a slow or busy server: PBS waits for it.
 // The test takes about 70 s, as long as the slow start it stands in for.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -37,7 +37,8 @@ test('faster-whisper is started with --workers; a job stopped beside another cos
     const wav = Buffer.alloc(32_044);
     const stopped = serverTranscribe(wav, 'en', 0, [], stop.signal);
     const others = [serverTranscribe(wav, 'en', 1000), serverTranscribe(wav, 'en', 2000)];
-    await new Promise((r) => setTimeout(r, 300));
+    // macOS checks a new program at its first start, which can take half a second.
+    while (!existsSync(argv) || !readFileSync(argv, 'utf8')) await new Promise((r) => setTimeout(r, 20));
     const args: string[] = JSON.parse(readFileSync(argv, 'utf8'));
     assert.deepEqual(args.slice(args.indexOf('--workers')), ['--workers', '3']);
     const first = serverPid();

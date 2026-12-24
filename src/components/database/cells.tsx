@@ -34,9 +34,9 @@ import {
   IconMultiSelect,
   IconNumber,
   IconPlay,
-  IconSearch,
+  IconSigma,
   IconSelect,
-  IconSliders,
+  IconFormula,
   IconTable,
   IconStatus,
   IconText,
@@ -84,9 +84,9 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   phone: IconMeetings,
   files: IconDocument,
   duration: IconClock,
-  formula: IconSliders,
+  formula: IconFormula,
   relation: IconArrowUpRight,
-  rollup: IconSearch,
+  rollup: IconSigma,
   button: IconPlay,
   subtable: IconTable,
   created_time: IconClock,
@@ -370,7 +370,7 @@ function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: un
       {paused ? <span className="truncate pr-2 text-xs text-ink-3">{t("sourceTrashed")}</span> : null}
     </span>
   );
-  if (!row) return shown;
+  if (!row || !prop.config?.rollup?.targetPropId) return shown; // not set up yet: "Set up rollup", not a list of counted rows
   return (
     <Picker label={label} display={shown} open={open} setOpen={setOpen}>
       <div className="flex max-h-72 flex-col overflow-y-auto">
@@ -390,8 +390,47 @@ function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: un
   );
 }
 
-/** Display-only: the formula set as an equation, then its result. */
-function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
+/** Asks whoever shows this column's menu (table header, row label) to open its editor. False when nobody on screen may edit the column. */
+export const askColumn = (propId: string, action: "edit" | "can-edit") => !window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action }, cancelable: true }));
+
+/** Whether someone on screen may edit this column; asked after mount, once the menus listen. */
+function useCanEditColumn(propId: string) {
+  const [can, setCan] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setCan(askColumn(propId, "can-edit")));
+    return () => cancelAnimationFrame(id);
+  }, [propId]);
+  return can;
+}
+
+/** A formula column with no formula yet (or a rollup not set up yet): a quiet way in for people who can edit it, nothing for others. */
+function AddFormula({ propId, text = "addFormula" }: { propId: string; text?: "addFormula" | "setUpRollup" }) {
+  const t = useTranslations("database.cells");
+  if (!useCanEditColumn(propId)) return <span className="flex h-9" />;
+  return (
+    <button type="button" onClick={() => askColumn(propId, "edit")} className="flex h-9 w-full items-center px-2 text-left text-sm text-ink-4 outline-none hover:text-ink-2 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
+      {t(text)}
+    </button>
+  );
+}
+
+/** One value of a formula's list result as its chip reads. */
+export const listItemText = (x: unknown) => (x && typeof x === "object" ? String((x as { name?: string; title?: string; start?: string }).name ?? (x as { title?: string }).title ?? (x as { start?: string }).start ?? "") : String(x));
+
+/** A yes/no formula result: read-only, so words and not a checkbox. */
+export function YesNo({ value }: { value: boolean }) {
+  const t = useTranslations("database.cells");
+  return value ? (
+    <span className="flex shrink-0 items-center gap-1 text-ink">
+      <IconCheck size={14} className="text-accent-text" /> {t("yes")}
+    </span>
+  ) : (
+    <span className="shrink-0 text-ink-3">{t("no")}</span>
+  );
+}
+
+/** Display-only: the result first (it never shrinks away), then the formula set as an equation, which may be cut. */
+function FormulaEquation({ ast, result, title }: { ast: FormulaAst; result: ReactNode; title?: string }) {
   const html = useMemo(() => {
     try {
       return katex.renderToString(formulaToLatex(ast), { throwOnError: true });
@@ -400,9 +439,9 @@ function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
     }
   }, [ast]);
   return (
-    <span className="flex h-9 min-w-0 items-center gap-2 overflow-hidden px-2 text-ink-2">
-      {html ? <span className="shrink-0" dangerouslySetInnerHTML={{ __html: html }} /> : null}
-      <span className="num truncate">= {result}</span>
+    <span className="flex h-9 min-w-0 items-center gap-2 overflow-hidden px-2" title={title}>
+      <span className="num max-w-[70%] shrink-0 truncate text-ink">{result}</span>
+      {html ? <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-sm text-ink-3" dangerouslySetInnerHTML={{ __html: html }} /> : null}
     </span>
   );
 }
@@ -410,17 +449,20 @@ function FormulaEquation({ ast, result }: { ast: FormulaAst; result: string }) {
 /** TB-7 (10): a formula cell showing "Error"; a click says why and links to the formula editor. */
 function FormulaErrorCell({ propId, message }: { propId: string; message: string }) {
   const t = useTranslations("database.cells");
+  const [canEdit, setCanEdit] = useState(false);
   return (
-    <RP.Root>
+    <RP.Root onOpenChange={(o) => o && setCanEdit(askColumn(propId, "can-edit"))}>
       <RP.Trigger className="flex h-9 w-full items-center px-2 text-left text-sm text-danger-ink outline-none focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">{t("error")}</RP.Trigger>
       <RP.Portal>
         <RP.Content align="start" sideOffset={2} collisionPadding={12} className="pop-in z-50 flex w-64 flex-col gap-2 rounded-md bg-overlay p-3 text-sm text-ink">
           <span>{message}</span>
-          <RP.Close asChild>
-            <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action: "edit" } }))} className="self-start text-accent hover:underline">
-              {t("editFormula")}
-            </button>
-          </RP.Close>
+          {canEdit ? (
+            <RP.Close asChild>
+              <button type="button" onClick={() => askColumn(propId, "edit")} className="self-start text-accent hover:underline">
+                {t("editFormula")}
+              </button>
+            </RP.Close>
+          ) : null}
         </RP.Content>
       </RP.Portal>
     </RP.Root>
@@ -439,29 +481,36 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
   const map = useMemo(() => new Map(people.map((p) => [p.id, { name: p.name }])), [people]);
   const err = value && typeof value === "object" && "error" in value ? String((value as { error: unknown }).error) : null;
   if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <ErrorText title={err} />;
-  if (prop.type === "formula" && Array.isArray(value) && value.length)
-    return ( // TB-7 (12): a list result shows as chips
-      <span className="flex h-9 min-w-0 items-center gap-1 overflow-hidden px-2">
-        {value.map((x, i) => (
-          <span key={i} className="max-w-40 shrink-0 truncate rounded-xs bg-hover px-1.5 text-sm text-ink-2">
-            {x && typeof x === "object" ? String((x as { name?: string; title?: string; start?: string }).name ?? (x as { title?: string }).title ?? (x as { start?: string }).start ?? "") : String(x)}
+  const f = prop.type === "formula" ? prop.config?.formula : undefined;
+  if (prop.type === "formula" && !f?.text?.trim() && (value === null || value === undefined)) return <AddFormula propId={prop.id} />;
+  if (prop.type === "rollup" && !prop.config?.rollup?.targetPropId) return <AddFormula propId={prop.id} text="setUpRollup" />;
+  if (prop.type === "formula" && Array.isArray(value) && value.length) {
+    const names = value.map(listItemText);
+    return ( // TB-7 (12): a list result shows as chips, which shrink with … like option chips
+      <span className="flex h-9 min-w-0 items-center gap-1 overflow-hidden px-2" title={names.join(", ")}>
+        {names.map((x, i) => (
+          <span key={i} className="max-w-40 min-w-6 truncate rounded-xs bg-hover px-1.5 text-sm text-ink-2">
+            {x}
           </span>
         ))}
       </span>
     );
+  }
   if (prop.type === "relation") return <span className="flex h-9 min-w-0 items-center px-2"><RelationDisplay value={value} /></span>;
-  const f = prop.type === "formula" ? prop.config?.formula : undefined;
-  if (f?.latex && f.ast) return <FormulaEquation ast={f.ast as FormulaAst} result={typeof value === "number" ? formatNumber(value, f.format) : textOf(prop, value, { people: map })} />;
+  if (f?.latex && f.ast) {
+    const result = typeof value === "number" ? formatNumber(value, f.format) : textOf(prop, value, { people: map, timeZone, relativeIn });
+    return <FormulaEquation ast={f.ast as FormulaAst} result={typeof value === "boolean" ? <YesNo value={value} /> : result} title={typeof value === "boolean" ? undefined : result} />;
+  }
   if (prop.type === "number" || ((prop.type === "formula" || prop.type === "rollup") && typeof value === "number")) return <span className="flex h-9 items-center justify-end px-2"><NumberDisplay prop={prop} value={value} /></span>;
   if (prop.type === "formula" && typeof value === "boolean")
     return (
-      <span className="flex h-9 items-center px-2">
-        <input type="checkbox" disabled checked={value} aria-label={prop.name} className="size-4 accent-(--accent)" />
+      <span className="flex h-9 items-center px-2 text-sm">
+        <YesNo value={value} />
       </span>
     );
   const text = REGISTRY[prop.type] ? textOf(prop, value, { people: map, timeZone, relativeIn }) : "";
   const numeric = typeof value === "number" || prop.type === "unique_id";
-  return <span className={cx("flex h-9 min-w-0 items-center px-2 text-ink-2", numeric && "num justify-end")}><span className="truncate">{text}</span></span>;
+  return <span className={cx("flex h-9 min-w-0 items-center px-2 text-ink-2", numeric && "num justify-end")}><span className="truncate" title={prop.type === "formula" ? text : undefined}>{text}</span></span>;
 }
 
 function Picker({ label, display, children, open, setOpen }: { label: string; display: ReactNode; children: ReactNode; open: boolean; setOpen: (o: boolean) => void }) {

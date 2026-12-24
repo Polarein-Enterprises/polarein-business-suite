@@ -1,20 +1,24 @@
 /*
  * 7.3 MT-23: the one seam to the bot service. PBS only needs four things from it: send a bot to a link, ask how it is
- * doing (with the lines it has heard), and tell it to leave. The default is a self-hosted Vexa (Apache-2.0,
- * github.com/Vexa-ai/vexa) driven over its REST API; Vexa's own speech requests go to PBS's Whisper (server/stt/bot-stt.ts),
- * so the transcriber stays PBS's. Without a live transcript (capture-rules.ts) the bot only records: PBS takes the sound
- * over after the call, transcribes it like any other recording and has the service delete it. Tests use a fake adapter; nothing here is called without VEXA_API_URL.
- * Env: VEXA_API_URL (the gateway, e.g. http://127.0.0.1:18056), VEXA_API_KEY, VEXA_ZOOM=1 / VEXA_JITSI=1 (platforms the
+ * doing (with the lines it has heard), and tell it to leave. The default is PBS's own notetaker (server/notetaker, NOTETAKER_URL):
+ * it joins Google Meet, records, and tells who spoke and what was written in the chat. Without NOTETAKER_URL and with VEXA_API_URL
+ * it is a self-hosted Vexa (Apache-2.0, github.com/Vexa-ai/vexa) driven over its REST API; Vexa's own speech requests go to PBS's
+ * Whisper (server/stt/bot-stt.ts), so the transcriber stays PBS's. Without a live transcript (capture-rules.ts) the bot only records: PBS takes the sound
+ * over after the call, transcribes it like any other recording and has the service delete it. Tests use a fake adapter; nothing here is called without one of the two.
+ * Env: NOTETAKER_URL, NOTETAKER_TOKEN; VEXA_API_URL (the gateway, e.g. http://127.0.0.1:18056), VEXA_API_KEY, VEXA_ZOOM=1 / VEXA_JITSI=1 (platforms the
  * deployment can join; see botPlatforms).
  */
 import type { NamedTurn } from "../../lib/meetings/call-names";
 import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
+import { ownBot } from "../../lib/meetings/notetaker";
 
 export type BotJoin = { meetingUrl: string; platform: string; name: string; language: "en" | "hi" | "hinglish" };
 /** audioId: the service records this call (no live transcript); its sound is asked for with it afterwards. */
 export type BotRef = { platform: string; nativeId: string; audioId?: number };
 export type BotStatus = { state: "joining" | "lobby" | "active" | "left" | "failed"; reason?: string };
 export type BotLine = { speaker: string; text: string; startMs: number; endMs: number; language?: string };
+/** Something written in the call's chat (`at`: wall clock, ms). */
+export type BotChat = { name: string; text: string; at: number };
 export type BotPoll = { bot: BotStatus; lines: BotLine[] };
 
 export class BotUnavailable extends Error {}
@@ -27,6 +31,8 @@ export interface BotAdapter {
   audio?(audioId: number, unfinished: boolean): Promise<ReadableStream<Uint8Array> | null>;
   /** Who spoke when in that call, by the names it showed (wall clock). */
   spoke?(audioId: number, botName: string): Promise<NamedTurn[]>;
+  /** What was written in that call's chat. */
+  chat?(audioId: number): Promise<BotChat[]>;
   /** Deletes what the service recorded of that call. Throws when it couldn't. */
   forgetAudio?(audioId: number): Promise<void>;
 }
@@ -137,7 +143,53 @@ export function vexaAdapter(env: Record<string, string | undefined> = process.en
   };
 }
 
+/** PBS's own notetaker (server/notetaker/run.ts). */
+export function pbsAdapter(env: Record<string, string | undefined> = process.env, f: typeof fetch = fetch): BotAdapter {
+  const base = env.NOTETAKER_URL?.trim().replace(/\/+$/, "");
+  const call = async (method: string, path: string, body?: unknown, ms = 20_000) => {
+    let r: Response;
+    try {
+      r = await f(`${base}${path}`, { method, headers: { authorization: `Bearer ${env.NOTETAKER_TOKEN ?? ""}`, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
+    } catch {
+      throw new BotUnavailable("The notetaker service doesn't answer. Is it running?");
+    }
+    if (r.status === 401) throw new BotUnavailable("The notetaker service doesn't accept PBS's NOTETAKER_TOKEN.");
+    return r;
+  };
+  const ok = (r: Response) => {
+    if (!r.ok && r.status !== 404) throw new Error(`The notetaker service answered ${r.status}.`);
+    return r.ok ? r : null;
+  };
+  const heard = async (audioId: number) => ((await ok(await call("GET", `/calls/${audioId}/events`))?.json()) ?? {}) as { spoke?: NamedTurn[]; chat?: BotChat[] };
+  return {
+    async join(j) {
+      if (j.platform !== "google_meet") throw new BotUnavailable("The notetaker can only join Google Meet for now.");
+      const r = await call("POST", "/calls", { url: j.meetingUrl, name: j.name, notice: `${j.name} is recording this call to write the notes.` });
+      const b = (await r.json().catch(() => ({}))) as { id?: number; error?: string };
+      if (!r.ok || typeof b.id !== "number") throw new Error(b.error?.slice(0, 200) ?? `The notetaker service refused the join (${r.status}).`);
+      return { platform: j.platform, nativeId: String(b.id), audioId: b.id };
+    },
+    async poll(ref) {
+      const r = ok(await call("GET", `/calls/${encodeURIComponent(ref.nativeId)}`));
+      // A call the service knows nothing about (its folder is gone) will not come back.
+      return { bot: r ? ((await r.json()) as BotStatus) : { state: "failed", reason: "The notetaker lost this call." }, lines: [] };
+    },
+    async leave(ref) {
+      ok(await call("POST", `/calls/${encodeURIComponent(ref.nativeId)}`));
+    },
+    async audio(audioId, unfinished) {
+      const r = await call("GET", `/calls/${audioId}/audio${unfinished ? "?sofar" : ""}`, undefined, 10 * 60_000);
+      return r.status === 409 ? null : (ok(r)?.body ?? null);
+    },
+    spoke: async (audioId) => (await heard(audioId)).spoke ?? [],
+    chat: async (audioId) => (await heard(audioId)).chat ?? [],
+    async forgetAudio(audioId) {
+      ok(await call("DELETE", `/calls/${audioId}`));
+    },
+  };
+}
+
 let current: BotAdapter | null = null;
-export const botAdapter = (): BotAdapter => (current ??= vexaAdapter());
+export const botAdapter = (): BotAdapter => (current ??= ownBot() ? pbsAdapter() : vexaAdapter());
 /** Tests (and a different bot service) swap the adapter. */
 export const setBotAdapter = (a: BotAdapter | null) => void (current = a);

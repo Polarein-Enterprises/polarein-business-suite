@@ -17,7 +17,8 @@ ARG NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:1234
 ARG NEXT_PUBLIC_SENTRY_DSN=
 # No default on purpose: when it is not passed, the variable does not exist and the browser uses <this host>:1235 (live/capture.ts).
 ARG NEXT_PUBLIC_REALTIME_URL
-RUN pnpm build && rm -rf .next/cache
+# The type check needs more than Node's default on a machine with 8 GB (2 GB): it ran out of memory on 24 Dec 2026.
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build && rm -rf .next/cache
 
 FROM base
 ENV NEXT_TELEMETRY_DISABLED=1

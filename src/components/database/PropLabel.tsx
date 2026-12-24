@@ -33,6 +33,9 @@ export function PropGlyph({ prop, size = 14, className }: { prop: Pick<AnyProp, 
   return <TeamspaceIcon emoji={prop.config?.icon} size={size} className={cx("text-ink-4", className)} fallback={<Icon size={size} className={cx("shrink-0 text-ink-4", className)} />} />;
 }
 
+/** What hovering a column's name shows: its description and, for a formula, what it calculates. */
+export const propHint = (prop: Pick<AnyProp, "type" | "config" | "description">) => [prop.description, prop.type === "formula" && prop.config?.formula?.text?.trim() ? `= ${prop.config.formula.text.trim()}` : null].filter(Boolean).join("\n") || undefined;
+
 /* A property just added asks to be named: the menu for that id opens with its name selected (even if it mounts a moment later).
    `kind` says whose menu: the table header's ("column") or the row page / peek label's ("label"), which can be on screen together. */
 type RenameKind = "column" | "label";
@@ -182,6 +185,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   const cancelled = useRef(false);
   const t = useTranslations("database.propLabel");
   const tt = useTranslations("database.propType");
+  const tc = useTranslations("database.cells");
   const live = useRef({ open: false, name: prop.name });
   live.current = { open, name };
   const label = (
@@ -199,7 +203,10 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
     else if (c) (startOpen(), setName(c.name));
     const h = (e: Event) => {
       const d = (e as CustomEvent<{ propId: string; action: string; kind?: string }>).detail;
-      if (d.propId === prop.id && d.action === "rename" && d.kind === "label") startOpen();
+      if (d.propId !== prop.id) return;
+      if (d.action === "rename" && d.kind === "label") startOpen();
+      // "Edit formula" from a cell. The first menu to answer takes it (the table header and a peek's label can both be on screen).
+      if ((d.action === "edit" || d.action === "can-edit") && !e.defaultPrevented) (e.preventDefault(), d.action === "edit" && setEditing(true));
     };
     window.addEventListener("pbs:col-action", h);
     return () => {
@@ -208,7 +215,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prop.id, canEdit]);
-  if (!canEdit) return <span className="flex min-w-0 items-center gap-2">{label}</span>;
+  if (!canEdit) return <span className="flex min-w-0 items-center gap-2" title={propHint(prop)}>{label}</span>;
 
   const check = (actionLabel: string, description: string, fn: (confirmed?: string) => void, action?: "rename", to?: PropType) =>
     void inspectPropImpact(prop.id, action, to).then(
@@ -235,7 +242,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
   return (
     <>
       <RP.Root open={open} onOpenChange={(o) => (o ? startOpen() : close(true))}>
-        <RP.Trigger title={prop.description ?? t("editProperty")} onContextMenu={(e) => (e.preventDefault(), startOpen())} className="-mx-1.5 flex h-7 min-w-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+        <RP.Trigger title={propHint(prop) ?? t("editProperty")} onContextMenu={(e) => (e.preventDefault(), startOpen())} className="-mx-1.5 flex h-7 min-w-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:outline-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
           {label}
         </RP.Trigger>
         <RP.Portal>
@@ -270,7 +277,7 @@ export function PropLabelMenu({ prop, canEdit, onLocal, onHide, say = (t) => ale
                 </div>
               ) : null}
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> {prop.type === "relation" ? t("editRelation") : t("editProperty")}
+                <IconPencil size={14} /> {prop.type === "relation" ? t("editRelation") : prop.type === "formula" ? tc("editFormula") : t("editProperty")}
               </button>
               {onHide ? (
                 <button type="button" className={typeItem} onClick={() => (onHide(), setOpen(false))}>

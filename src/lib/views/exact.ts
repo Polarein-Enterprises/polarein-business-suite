@@ -5,7 +5,7 @@
  */
 import { STATE_OPTIONS } from "@/lib/props/more";
 import type { Prop } from "@/lib/props/types";
-import { isGroup, kindOf, MAX_CONDITIONS, MAX_DAYS, MAX_DEPTH, NO_VALUE, opsFor, RELATIVE_DATES, type Condition, type FilterGroup } from "./spec";
+import { isGroup, kindOf, MANY_OPS, MAX_CONDITIONS, MAX_DAYS, MAX_DEPTH, NO_VALUE, opsFor, RELATIVE_DATES, type Condition, type FilterGroup } from "./spec";
 
 export type FilterProblem = { reason: "column_deleted" | "column_changed" | "value_gone" | "column_type" | "working" | "too_deep" | "rows_failed" | "broken"; column?: string; count?: number };
 
@@ -27,6 +27,9 @@ const PEOPLE = new Set(["person", "created_by", "edited_by"]);
 
 function valueHolds(c: Condition, p: Prop, known: Known): boolean {
   const v = c.value;
+  // A list: filled, and every item an option or active person of this column (or "me"). The engine skips anything else, which would show every row.
+  if (MANY_OPS.includes(c.op)) return Array.isArray(v) && v.length > 0 && v.every((x) => valueHolds({ ...c, op: p.type === "multi_select" || PEOPLE.has(p.type) ? "contains" : "is", value: x }, p, known));
+  if (Array.isArray(v) && c.op !== "between") return false;
   const token = (v as { token?: unknown } | null)?.token;
   if (token === "me") return PEOPLE.has(p.type);
   if (token === "my_company") return p.type === "relation";
@@ -80,7 +83,7 @@ export function filterProblem(raw: unknown, props: Prop[], known: Known): Filter
 export function filterValues(raw: unknown): string[] {
   const g = raw as { children?: unknown[]; value?: unknown } | null;
   if (Array.isArray(g?.children)) return g.children.flatMap(filterValues);
-  return typeof g?.value === "string" ? [g.value] : [];
+  return [g?.value].flat().filter((v): v is string => typeof v === "string"); // a list's ids too; tokens and relative dates are no ids
 }
 
 /** Key order doesn't matter: jsonb reorders it. */

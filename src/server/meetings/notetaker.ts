@@ -40,6 +40,13 @@ async function mutate(id: string, fn: (m: MeetingRow, nt: Nt | null) => Nt | nul
 const audit = (m: Pick<MeetingRow, "id" | "workspaceId">, actorId: string | null, action: string, detail: Record<string, unknown> = {}) =>
   db.insert(schema.auditLog).values({ workspaceId: m.workspaceId, actorId, pageId: m.id, action, detail }).catch(() => undefined);
 
+/** A meeting is over and the bot's sound of it is still out: the scheduler then looks every few seconds, not every 15. */
+export async function soundOwed(): Promise<boolean> {
+  if (!botConfigured()) return false;
+  const [row] = await db.select({ id: meetings.id }).from(meetings).where(and(eq(meetings.status, "processing"), sql`jsonb_path_exists(${meetings.options}, '$.nt.audio[*] ? (!exists(@.stored) || @.stored == false)')`)).limit(1);
+  return Boolean(row);
+}
+
 /* Scheduler ------------------------------------------------------------------------------------------------ */
 
 /** One pass: send bots that are due, then look after the ones in or heading for a call. Returns what it did (for tests). */
@@ -155,7 +162,7 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
   let cur = nt;
   if (bot.state === "active" || lines.length || nt.state === "in_call") {
     cur = await enterCall(m, nt, now);
-    if (cur.ref?.audioId === undefined) await ingest(m, cur, lines); // a bot that records has placeholders here, not words
+    await ingest(m, cur, lines);
     await heartbeatMeeting(m.id);
   }
   if (bot.state === "active") return;
@@ -196,7 +203,8 @@ async function collect(m: MeetingRow, nt: Nt, trashed: boolean, now: Date): Prom
         const got = await botAdapter().audio?.(a.id, waited > 3 * 60_000);
         // Without the names the voices are only numbered; the sound is worth having either way.
         const spoke = got ? await (botAdapter().spoke?.(a.id, nt.name ?? "") ?? Promise.resolve([])).catch(() => []) : [];
-        if (got) await storeBotAudio(m.id, a.offsetMs, got, spoke);
+        const chat = got ? await (botAdapter().chat?.(a.id) ?? Promise.resolve([])).catch(() => []) : [];
+        if (got) await storeBotAudio(m.id, a.offsetMs, got, spoke, chat);
         else if (waited < AUDIO_WAIT_MS) continue;
         else lost = true;
       } catch (e) {
@@ -263,6 +271,7 @@ async function enterCall(m: MeetingRow, nt: Nt, now: Date): Promise<Nt> {
  */
 export async function ingest(m: Pick<MeetingRow, "id" | "ownerUserId" | "workspaceId">, nt: Nt, lines: BotLine[]) {
   if (!nt.capture || !lines.length) return;
+  if (nt.ref?.audioId !== undefined) return; // a bot that records has placeholders here ("voice 12"), not words
   const [rec] = await db.select({ id: recordings.id }).from(recordings).where(and(eq(recordings.meetingId, m.id), sql`${recordings.kind} <> 'upload'`)).limit(1);
   if (!rec) return;
   const speakers = { ...(nt.speakers ?? {}) };

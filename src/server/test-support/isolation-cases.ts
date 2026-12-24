@@ -234,6 +234,7 @@ export const ACTION_CASES: Record<string, Case> = {
     addRow: id("db"),
     setCell: c((o) => [o.row, o.pPerson, [o.member]]),
     addProp: c((o) => [o.db, { name: `ZZ rel ${Math.random()}`, type: "relation", config: { relation: { databaseId: o.db2, pairedPropId: "auto", limit: null, pairedName: "ZZ back" } } }]),
+    addPropBeside: c((o) => [o.pText, { name: `ZZ beside ${Math.random()}`, type: "text" }]),
     updateProp: c((o) => [o.pRollup, { config: { rollup: { relationPropId: o.pRelation, targetPropId: o.p2Title, fn: "show_original" } } }]),
     optionLibrary: none,
     duplicateProp: id("pText"),

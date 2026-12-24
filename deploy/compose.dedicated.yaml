@@ -29,7 +29,7 @@ x-env: &env
   WHISPER_SERVER_BIN: /usr/local/bin/faster-whisper-server
   WHISPER_MODEL: /models/faster-whisper/large-v3-turbo
   WHISPER_BIN: ""
-  WHISPER_SERVER_URL: ""
+  WHISPER_SERVER_URL: ${WHISPER_SERVER_URL:-} # the speech engine on another machine (docs/meetings/SCALING.md)
   # Speaker separation, voice profiles and pause detection. "polarein speech-models" puts these files there.
   SHERPA_SEGMENTATION_MODEL: /models/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx
   SHERPA_EMBEDDING_MODEL: /models/diarization/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
@@ -77,6 +77,7 @@ services:
     command: ["pnpm", "exec", "tsx", "server/collab.ts"]
     # The speech engine runs in here, one at a time (about 3 GB with voice separation). install.sh sets this from the server's memory.
     mem_limit: ${PBS_COLLAB_MEMORY:-4g}
+    cpu_shares: 512 # transcribes during calls: when processors are short, the app comes first
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1235/rt/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 30s
@@ -86,6 +87,16 @@ services:
     environment:
       <<: *env
       COLLAB_HOST: 0.0.0.0
+
+  # More meetings at once than one process can transcribe (docs/meetings/SCALING.md): MEETINGS_MANY_WORKERS=1 in .env, then
+  # docker compose --profile workers up -d --scale worker=2
+  worker:
+    <<: *app
+    profiles: [workers]
+    command: ["pnpm", "exec", "tsx", "server/worker.ts"]
+    mem_limit: ${PBS_COLLAB_MEMORY:-4g}
+    cpu_shares: 512
+    environment: *env
 
   caddy:
     image: caddy:2

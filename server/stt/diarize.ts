@@ -2,9 +2,12 @@
 // Config (env only): SHERPA_SEGMENTATION_MODEL (model.onnx), SHERPA_EMBEDDING_MODEL (.onnx). Optional SHERPA_CLUSTER_THRESHOLD (higher = fewer speakers).
 import { execFile } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { SttSegment } from './types';
+import { cosine } from './cluster';
+import { BYTES_PER_MS, wavBytes, type SttSegment } from './types';
 
 const exec = promisify(execFile);
 export type Turn = { start: number; end: number; speaker: number }; // seconds
@@ -31,8 +34,12 @@ export function separation(env = process.env) {
 
 /** Speaker turns for a 16 kHz mono WAV. `numSpeakers` -1 (default): the clustering threshold decides. */
 export async function diarize(wav: string, durationMs: number, numSpeakers = -1, threshold = separation().threshold, signal?: AbortSignal): Promise<Turn[]> {
+  return cli([wav, process.env.SHERPA_SEGMENTATION_MODEL!, separation().model, String(numSpeakers), String(threshold)], durationMs, signal);
+}
+
+async function cli(args: string[], durationMs: number, signal?: AbortSignal) {
   const script = process.env.PBS_DIARIZE_CLI ?? path.join(process.cwd(), 'server/stt/diarize-cli.cjs');
-  const { stdout } = await exec(process.execPath, [script, wav, process.env.SHERPA_SEGMENTATION_MODEL!, separation().model, String(numSpeakers), String(threshold)], {
+  const { stdout } = await exec(process.execPath, [script, ...args], {
     timeout: 120_000 + durationMs * 3, // under the 4 x the caller's clock allows
     killSignal: 'SIGKILL',
     signal,
@@ -40,6 +47,64 @@ export async function diarize(wav: string, durationMs: number, numSpeakers = -1,
   });
   return JSON.parse(stdout);
 }
+
+/** The voices of one part of a recording: its turns (seconds from the recording's start) and a vector per voice. */
+export type VoicedPart = { turns: Turn[]; voices: { speaker: number; seconds: number; vec: number[] | null }[] };
+
+/** Separates one part of a recording (16 kHz mono PCM that starts at `fromMs`). */
+export async function separate(pcm: Buffer, fromMs: number, signal?: AbortSignal): Promise<VoicedPart> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pbs-voices-'));
+  try {
+    const wav = path.join(dir, 'part.wav');
+    await writeFile(wav, wavBytes(pcm));
+    const { model, threshold } = separation();
+    const got: VoicedPart = await cli([wav, process.env.SHERPA_SEGMENTATION_MODEL!, model, '-1', threshold, 'voices'], Math.round(pcm.length / BYTES_PER_MS), signal);
+    return { ...got, turns: got.turns.map((t) => ({ ...t, start: t.start + fromMs / 1000, end: t.end + fromMs / 1000 })) };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Two voices of different parts at least this alike are one person. */
+const SAME_VOICE = () => Number(process.env.SHERPA_LINK_THRESHOLD) || 0.5;
+
+/**
+ * The turns of all parts with one number per person: the two most alike voices become one, again and again, while they are
+ * alike enough or there are more than `expected` (the people invited). Then the tiny ones go, as for a whole recording
+ * (pure; tested).
+ */
+export function linkVoices(parts: VoicedPart[], expected?: number, same = SAME_VOICE()): Turn[] {
+  type Group = { sum: number[]; ids: string[] };
+  const id = (part: number, speaker: number) => `${part}:${speaker}`;
+  const groups: Group[] = parts.flatMap((p, i) => p.voices.filter((v) => v.vec).map((v) => ({ sum: scaled(v.vec!, v.seconds), ids: [id(i, v.speaker)] })));
+  // How alike every two are, kept: after a join only the joined one is compared again (a long meeting has hundreds).
+  const sims = groups.map((g) => groups.map((h) => cosine(g.sum, h.sum)));
+  const join = (floor: number) => {
+    let best = { sim: floor, a: -1, b: -1 };
+    for (let a = 0; a < groups.length; a++) for (let b = a + 1; b < groups.length; b++) if (sims[a][b] >= best.sim) best = { sim: sims[a][b], a, b };
+    const { a, b } = best;
+    if (a < 0) return false;
+    const [gone] = groups.splice(b, 1);
+    for (const row of (sims.splice(b, 1), sims)) row.splice(b, 1);
+    groups[a] = { sum: groups[a].sum.map((x, i) => x + gone.sum[i]), ids: [...groups[a].ids, ...gone.ids] };
+    groups.forEach((g, i) => (sims[a][i] = sims[i][a] = cosine(groups[a].sum, g.sum)));
+    return true;
+  };
+  while (join(same));
+  const numbered = () => {
+    const who = new Map(groups.flatMap((g, n) => g.ids.map((x) => [x, n] as const)));
+    let next = groups.length; // a voice too short for a vector stays its own
+    const at = (x: string) => who.get(x) ?? (who.set(x, next), next++);
+    return mergeTinySpeakers(parts.flatMap((p, i) => p.turns.map((t) => ({ ...t, speaker: at(id(i, t.speaker)) }))));
+  };
+  let turns = numbered();
+  while (expected && new Set(turns.map((t) => t.speaker)).size > expected && join(-1)) turns = numbered();
+  return turns;
+}
+const scaled = (vec: number[], by: number) => {
+  const size = Math.hypot(...vec) || 1;
+  return vec.map((x) => (x / size) * by);
+};
 
 const PAUSE_MS = 700;
 const LONG_MS = 12_000;

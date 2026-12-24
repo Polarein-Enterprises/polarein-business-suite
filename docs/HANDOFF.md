@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-notes-focus-i18aos`, which continues the Mac's `7.3-notes-focus` (cut from `main` on 23 Dec after PR 49, `7f48361`); pushed. |
+| Current branch | `7.3-instant-notes`, cut from `7.3-real-meeting` on 24 Dec; pushed on 24 Dec, no PR yet. `7.3-real-meeting` (cut from `main` after PR 50, `b920227`) is pushed, no PR yet. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,9 +88,46 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.000000000 24 Dec, night: notetaker and Google Workspace tested end to end (read first)
+### 4.0000000000000 24 Dec, night: our own notetaker in place of Vexa (read first)
 
-- **Same branch, `7.3-notes-focus-i18aos`, draft PR 50.** Built and tested on the cloud machine only. Nothing is live, no migration, no new package. Aman's words and Claude's choices: `docs/INSTRUCTIONS.md` §18, `docs/DECISIONS-LOG.md` ("Notetaker and Google Workspace, overnight").
+- **Aman's words:** replace Vexa completely, "end to end from ourselves", memory in MB. His own Google account for now, no Zoom or Teams for now, chat lines must be used.
+- **Built** for Google Meet: `server/notetaker` (container `notetaker`, `docker/notetaker/Dockerfile`), used by PBS when `NOTETAKER_TOKEN` is set, else Vexa as before. Results, limits and what is left: `docs/meetings/NOTETAKER-PLAN.md`. Setup: `docs/meetings/ADMIN.md`, "Polarein Notetaker". No migration, no npm package. Notes prompt `meeting-notes-12`.
+- **Tried only in a test room** with one speaker: joins in 6 s, about 350 MB, names and chat right, through PBS to the transcript on a test database. **Not tried:** a real meeting, several speakers, a call hosted by others, the waiting room, notes with Claude.
+- **Its Google sign-in** (Aman's account, 24 Dec) is in the Docker volume `zz-bot-profile` on the Mac. To use it, copy it into the volume `pbs_notetaker-profile` or sign in again. Never copy it anywhere else.
+- **Next:** rebuild with it (only on Aman's word), one real meeting, then two more; after that Vexa's code and `/Users/aman/vexa` can go, with his yes.
+
+### 4.000000000000 24 Dec, evening: formulas and the other logic, made easier
+
+- **Aman's words:** "test formula builder and a column which can contain formula as well, it wasnt easy for users to use and also not clear to view, find it and fix it", then "all the logical things, test it and rebuild it to the best possible way". Read as three parts: formulas; rollups, totals, Calculation and Graph blocks; filters, sorts, form and automation conditions. Each part is committed and pushed by itself on `7.3-instant-notes`. No migration, no new package, not in any image.
+- **Part 1, formulas, done.** The editor colours columns, functions, text and numbers, keeps Save in view, and shows the result the way the cell will. Errors are plain sentences, most with a button that puts it right (`qty * unit price` becomes `{Qty} * {Unit price}`). Functions work in any case; `×`, `÷`, `≤`, `<>`, `;` and a leading `=` are understood. Examples use the table's own columns. Formula columns have an ƒx icon, their formula as a tooltip, "Add formula" when empty, and Yes or No instead of a dimmed tick box.
+- **Part 2, rollups, totals, Calculation and Graph blocks, done.** A rollup without a relation offers "Add a Relation column"; it names itself ("Sum of Total") and keeps ₹ or % of the column it reads. Totals in the footer are grouped (Calculate, Dates, Count, Percent) and always show their value. Page formulas have the colours, suggestions and one-click fixes of the table's editor (`formula-ink.tsx`, `ExprInput.tsx`), and graph choices have labels. Rollups saved earlier keep their plain number until someone picks the column or calculation again.
+- **Part 3, filters, sorts, groups, colour rules, alert and workflow conditions, done.** They share one condition row (`ConditionRow` in `toolbar/FilterEditor.tsx`). A linked row is picked by its title instead of an internal id. New from the PRD: "is any of", "is none of", "contains any of", "contains all of", and exactly N days ago or from now. Numbers read "is at least" and so on; a condition without a value says so, does nothing and isn't counted; order words follow the column ("Oldest first"). Colour rules pick real values, so a Status rule works, and they tint the whole row. In a client share's filter, an empty list or a deleted option shows the client nothing. Forms have no conditions, so nothing changed there. Saved filters give the same rows. Which column has which operator: `opsFor` in `src/lib/views/spec.ts`.
+- **If `automations/rules.db.test.ts` fails while other work runs on the same Postgres,** run it alone: it failed once that way on 24 Dec and passed alone.
+- Existing formulas are stored and worked out as before. Suggestions, examples and colours: `src/lib/formula/assist.ts`; fixes: `src/lib/formula/index.ts`.
+
+### 4.00000000000 24 Dec, afternoon: notes sooner after Stop
+
+- **Branch `7.3-instant-notes`**, cut from `7.3-real-meeting`. Pushed on 24 Dec, no PR, not in any image. No migration, no new package.
+- **A meeting is transcribed in the background while it runs** (`server/stt/ahead.ts`, job `transcribe_ahead`), for browser recordings and the notetaker, so only the last minutes are left after Stop. The clean-up sends its requests side by side, the notetaker's sound is fetched within seconds, the microphone's voices are separated once instead of twice. `PBS_AHEAD=0` switches the first off.
+- **Measured** only on a made-up meeting on the Mac: `docs/meetings/SPEECH-BENCHMARK.md` section 13. For 20 minutes of call the estimate is 3 to 5 minutes from Stop to notes, where it was 22.
+- **Many meetings at once:** `docs/meetings/SCALING.md`: what one meeting costs, what 100 and 1,000 need, and the settings for more workers and an engine on a graphics card. None of that has been tried with real meetings.
+- **To check at the next real call:** the time after Stop, the speakers (voices are now matched from piece to piece), and that the bot's sound has no holes while the Mac transcribes.
+
+### 4.0000000000 24 Dec, midday: main on the Mac, first real meeting
+
+- **PR 50 is merged** (`b920227`). The Mac ran that commit on :3100 on 24 Dec, as image `pbs-app:b920227`, with the test override (database `pbs_test`, Apex for every language). The live database is untouched, still at 7.7. **There is no older image:** Aman had them deleted; `5ab43e9` is what ran before.
+- **The build ran out of memory** in the type check (Node's default is 2 GB on an 8 GB machine). `Dockerfile` now gives it 4 GB. A server with 8 GB needs that line too.
+- **First real call with the notetaker** (Google Meet, 20 min 24 s, 9 speakers, Hinglish): the bot joined in about a minute, recorded, and left on Stop. Transcript and speakers took 17 min 55 s (**0.88 of the length**, not faster than the 0.67 of 23 Dec; that was in-person recordings of 6 minutes, so not the same test). Notes took another 3 min. Ready 22 min after Stop.
+- **Right:** nine voices, nine names; 14 tasks with owners; both decisions are real ones; the notes check dropped one date that nobody had said.
+- **Wrong:** 296 false lines ("voice 12") in the transcript and a section in the notes about them. Cause: Stop saved the recording bot's placeholders (`lastLines`). Fixed in `ingest`, with a test. **The image does not have the fix yet.** The false lines are deleted from that meeting's transcript; its notes still have the section about them until Regenerate notes is pressed. Also: one misread point (a video limit until 3 Jan became "posts scheduled"), "Vultr" heard as "voucher", PBS written "PVS".
+- **Vexa kept a second copy of the sound** of each call (`captured-signal.jsonl`, in its storage and in the finished bot container). All three calls' copies are deleted (Aman's yes, 24 Dec), and it is switched off in Vexa's own database (`platform_settings`, `diagnostics`, `capture_signal` = `false`). Look after the next bot call that no new one appears. The finished bot container holds nothing else of use: remove it.
+- **Everything is stopped on this Mac** (Aman, 24 Dec: "stop everything", work goes on later): PBS, its database, Vexa and Docker (colima). To go on: `colima start`, then rebuild (§8) from `7.3-real-meeting` and start **with the test override**. The containers do not start by themselves.
+- **Not checked yet:** "Already a task", "Since last time", Ask, notes to a Google Doc, Calendar, Drive picker and cards with a real account.
+- **Server:** Aman wants to deploy on a rented server. Asked for: Ubuntu 24.04, x86-64, 4 dedicated vCPU, 8 GB, 100 GB. `deploy/compose.dedicated.yaml` uses Apex for Hinglish only and has no notetaker.
+
+### 4.000000000 24 Dec, night: notetaker and Google Workspace tested end to end
+
+- **Branch `7.3-notes-focus-i18aos`, PR 50, since merged.** Built and tested on the cloud machine only. Nothing is live, no migration, no new package. Aman's words and Claude's choices: `docs/INSTRUCTIONS.md` §18, `docs/DECISIONS-LOG.md` ("Notetaker and Google Workspace, overnight").
 - **New in meetings:** "Already a task" when sending items (no doubles); a check of the notes against the transcript before they are saved; "Since last time" on a planned meeting; Ask over tasks and decisions, by person and date; notes to a Google Doc. The notes prompt is `meeting-notes-11`.
 - **Look:** meeting list, meeting page, dialogs, recording bar, Drive blocks, Drive picker, Connected apps and the Google parts of Calendar were tidied at 390 and 1440 px. No button or option was removed. The coloured line at the start of a meeting card is gone.
 - **Errors found and fixed:** Google Calendar was read once a day when automatic sign-in is on (`compose.yaml` passes two more settings to `collab`, so the Mac's containers must be recreated, not only restarted); one slow Google answer used up the time of all tries; speech after a pause could shrink to one word; short lead-in words went to the wrong speaker; the attendee search had no focus; the host was counted as "awaiting".
@@ -469,7 +506,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 24 Dec), in this order
 
-1. Read the first section of §4, then `git status`, `git log --oneline -20` and PR 50 with its checks. On the Mac: pull `7.3-notes-focus-i18aos`, rebuild (§8) with the test override `~/.local/share/pbs/test/compose.test.yaml`, then time one real recording and export its notes to a Google Doc.
+1. Read the first section of §4, then `git status` and `git log --oneline -20`. Rebuild (§8) from `7.3-instant-notes` with the test override `~/.local/share/pbs/test/compose.test.yaml`, then check one more bot call that ends with Stop in PBS, and the parts listed there as not checked.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.

@@ -4,7 +4,7 @@ POST /inference multipart: file, language (en|hi|auto|...), response_format (ver
 model (a folder name beside -m: one model is in memory at a time), temperature ("0" or a fallback list "0,0.2,0.4"), hotwords,
 initial_prompt (both trimmed to MAX_HINT_TOKENS by whole terms) and the decode settings in OPTIONS below. GET / -> 200.
 Answers segments with avg_logprob, no_speech_prob, compression_ratio and word times.
-Env: FW_MODEL (large-v3-turbo, or a model folder), FW_COMPUTE (int8), FW_THREADS (4, the total: each of N workers gets a share), FW_BEAM (5), FW_VAD (1; per request: beam_size, vad_filter fields), FW_DIR (/models), PORT (8178).
+Env: FW_MODEL (large-v3-turbo, or a model folder), FW_DEVICE (cpu; cuda on a machine with an NVIDIA card, with FW_COMPUTE int8_float16), FW_COMPUTE (int8), FW_THREADS (4, the total: each of N workers gets a share), FW_BEAM (5), FW_VAD (1; per request: beam_size, vad_filter fields), FW_DIR (/models), PORT (8178).
 Beam 5 + VAD is what PBS runs: beam 1 on a whole file repeated lines (benchmark, 17 Dec 2026).
 PBS starts it like whisper-server (server/stt/whisper-server.ts): -m MODEL --host H --port N -t THREADS --workers N win over the env; other whisper.cpp flags are ignored."""
 import argparse, dataclasses, difflib, gc, io, json, os, re, threading, time, unicodedata
@@ -17,6 +17,7 @@ from faster_whisper.audio import decode_audio
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
 MAX_BODY = 200 * 1024 * 1024
+os.nice(10)  # meetings are transcribed while they run: the call's bot and the app come first
 ap = argparse.ArgumentParser()
 ap.add_argument("-m", default=os.environ.get("FW_MODEL", "large-v3-turbo"))
 ap.add_argument("--host", default="127.0.0.1")  # PBS passes --host itself; never open the speech engine to the network by default
@@ -49,7 +50,7 @@ def load(path):
         LOADED.update(path=None, model=None)
         gc.collect()  # free the previous model first: two large models don't fit
         t0 = time.time()
-        LOADED.update(model=WhisperModel(path, device="cpu", compute_type=os.environ.get("FW_COMPUTE", "int8"), num_workers=WORKERS, cpu_threads=max(1, ARGS.t // WORKERS), download_root=os.environ.get("FW_DIR", "/models")), path=path)
+        LOADED.update(model=WhisperModel(path, device=os.environ.get("FW_DEVICE", "cpu"), compute_type=os.environ.get("FW_COMPUTE", "int8"), num_workers=WORKERS, cpu_threads=max(1, ARGS.t // WORKERS), download_root=os.environ.get("FW_DIR", "/models")), path=path)
         print(f"model loaded in {time.time() - t0:.1f}s", flush=True)
     return LOADED["model"]
 

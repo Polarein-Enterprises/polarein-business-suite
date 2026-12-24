@@ -99,17 +99,9 @@ Free and on this server: nothing leaves the machine unless you switch Groq on. f
 
 `faster-whisper/large-v3-turbo` and the other speaker files are already there on that Mac. The script has not been tried on a Mac since these were added; it also installs the older whisper.cpp through Homebrew, which Docker doesn't use.
 
-**How long a 30-minute meeting takes on the Mac (estimate, nothing measured there).**
+**How long it takes.** What was said is transcribed in the background while the meeting runs, so only the last minutes are left after Stop: about a minute or two on the Mac, however long the meeting was (worked out from `SPEECH-BENCHMARK.md` section 13; no real call yet). Then the clean-up and the notes. An uploaded file is transcribed as a whole: about 0.7 of its length on the Mac, voices included. Many meetings at once: `SCALING.md`.
 
-| Step | One channel | Working |
-|---|---|---|
-| Speech to text | about 9 min (8 to 13) | 18 min per hour of audio (`SPEECH-BENCHMARK.md`, from the 0.3 noted on 17 Dec) |
-| Speaker separation | about 4 to 9 min | 0.6 to 0.9 processor-seconds per second of audio measured here, spread over about 3 cores |
-| Total before the notes | about 15 to 20 min | |
-
-A call recorded on two channels takes roughly double for speech to text. The measurements behind separation were made on a 4-core server with a load of 15 to 30, so they are on the slow side; a real 30-minute meeting on the Mac is what will tell.
-
-**When it runs.** A meeting is recorded first and transcribed after Stop; there is no live text unless `MEETINGS_LIVE_TRANSCRIPT=1`. The collab process starts the engine for the job and stops it two minutes after the last request (`WHISPER_IDLE_MS`). One model is in memory at a time. The collab container is limited to `PBS_COLLAB_MEMORY` (default 6 GB).
+**When it runs.** The transcript appears after Stop; there is no live text unless `MEETINGS_LIVE_TRANSCRIPT=1`. The collab process starts the engine for the job and stops it two minutes after the last request (`WHISPER_IDLE_MS`), so it stays in memory during a meeting. It runs at low priority, so the call's bot and the app come first. `PBS_AHEAD=0` transcribes everything after Stop instead. One model is in memory at a time. The collab container is limited to `PBS_COLLAB_MEMORY` (default 6 GB).
 
 **What happens to a recording**
 
@@ -127,7 +119,7 @@ A call recorded on two channels takes roughly double for speech to text. The mea
 | `WHISPER_MODEL` | Model folder. Compose sets `/models/faster-whisper/large-v3-turbo` |
 | `WHISPER_MODEL_EN`, `_HI`, `_HINGLISH` | Another model folder (a name beside `WHISPER_MODEL`) for that language |
 | `WHISPER_DECODE_EN`, `_HI`, `_HINGLISH` | JSON that overrides the decode settings in `server/stt/settings.ts` |
-| `WHISPER_PARALLEL` | How many pieces of one recording are transcribed at once. Default: the machine's cores, 4 at most; 1 when the engine runs on another machine (`WHISPER_SERVER_URL`). `1` is one piece at a time, as before. The pieces share one copy of the model |
+| `WHISPER_PARALLEL` | How many pieces of one recording are transcribed at once. Default 1, with all threads on it; with `PBS_AHEAD=0` the machine's cores, 4 at most. `1` is one piece at a time, as before. The pieces share one copy of the model |
 | `WHISPER_THREADS` | Processor threads for the engine, 4 by default. It is the total: pieces transcribed at once share it |
 | `STT_AUDIO_FILTER` | ffmpeg audio filter applied before recognition |
 | `GROQ_API_KEY` | Off by default. With a key, audio goes to Groq (`whisper-large-v3`) and our own engine takes over at its limits or errors. The audio leaves this server: tell people before switching it on |
@@ -145,7 +137,35 @@ A call recorded on two channels takes roughly double for speech to text. The mea
 
 Limits: a line two people share goes to the louder one, and similar voices can merge.
 
-### Polarein Notetaker (bot service)
+### Polarein Notetaker (our own, Google Meet)
+
+The notetaker joins planned Google Meet calls, records the sound, and notes who speaks and what is written in the chat. It is PBS's own small service: `server/notetaker` in the container `notetaker` (Node and Debian's small Chromium). PBS transcribes with its own engine and deletes the recording. Zoom and Teams: not yet.
+
+**Switch it on, once:**
+
+1. In `.env`: `COMPOSE_PROFILES=notetaker` and `NOTETAKER_TOKEN=<a long random text>` (`openssl rand -hex 24`).
+2. Sign it in to Google. Google Meet refuses it as a guest. This opens a page on this computer that shows Google's own sign-in:
+
+   ```bash
+   docker compose run --rm -p 127.0.0.1:8190:8190 notetaker node signin.ts /profile
+   ```
+
+   Open the address it prints, sign in, and wait for "Signed in". Not while the notetaker is in a call. The page closes after 15 minutes.
+3. `docker compose up -d --no-build web collab notetaker` (on a new server without `--no-build`).
+
+**The Google account.** The notetaker appears in the call under this account's name. Best is a Workspace user of its own called "Polarein Notetaker" that is used for nothing else. With a person's own account it appears as that person a second time, and only its chat message tells the others that it records. Whoever has the Docker volume `notetaker-profile` has that account: don't copy it, and end the session in the Google account (Security, Your devices) when a server is given up.
+
+**In the call.** It writes "Polarein Notetaker is recording this call to write the notes." into the chat, has no microphone and no camera, and receives nothing it keeps but sound, names and chat. Chat lines are in the transcript as "In the chat: …" and count for the notes and tasks. It never presses "Switch here", which would move a person's own call.
+
+**It leaves** when PBS says so (Stop, Remove), the host ends the call, everyone else has been gone for a minute, nobody came for 15 minutes, nobody spoke for 15 minutes, or after 4 hours. Settings in minutes: `NOTETAKER_ALONE_MINUTES`, `NOTETAKER_NOBODY_MINUTES`, `NOTETAKER_SILENT_MINUTES`, `NOTETAKER_LONGEST_MINUTES`, `NOTETAKER_LOBBY_MINUTES`.
+
+**What it needs.** Measured on 24 Dec 2026 on the Mac, with two people in the call: about 350 MB and a tenth of a processor core, up to 560 MB while joining. No browser runs when there is no call. Calls at once: `NOTETAKER_CALLS` (default 3), ceiling `NOTETAKER_MEMORY` (default 1500m).
+
+**When it does not join,** the meeting page says why and has Retry. "Signed out": do step 2 again. "Google Meet refused": the link is wrong, or the host has to let it in. "Couldn't find its way into the call": Google changed the page; the buttons are in `server/notetaker/meet.ts` and `page.js`, the messages for names and chat in `wire.ts`. Until it is repaired, use "Add call audio". Log: `docker compose logs notetaker` (states only, never what was said).
+
+### Vexa (the notetaker before, to be removed)
+
+Used only while `NOTETAKER_TOKEN` is empty.
 
 The notetaker is a bot that joins scheduled video meetings as "Polarein Notetaker". PBS decides when and where; the bot itself is the self-hosted open-source Vexa (Apache-2.0), which runs in Docker. PBS drives it through its REST API. Without a live transcript (the default) the bot only records the call; when it has left, PBS takes the sound over, transcribes it like any recording and has Vexa delete its copy. With `MEETINGS_LIVE_TRANSCRIPT=1` it sends its speech requests to PBS's Whisper during the call instead. Design: decision D-NT in `DECISIONS.md`, behaviour: spec MT-23.
 
@@ -171,6 +191,8 @@ The notetaker is a bot that joins scheduled video meetings as "Polarein Notetake
 **On an Apple chip Mac (colima).** The bot image is Intel-only and runs through Rosetta. When the bot container exits at once with "exec format error", Rosetta was not registered when the virtual machine started: run `colima ssh -- sudo systemctl restart systemd-binfmt`, then press Retry in PBS. The Mac must stay awake for the whole call and until the notes are ready.
 
 **When the call ends.** The bot leaves at once when the host ends the call for everyone or someone presses Stop in PBS, else after 10 minutes without sound. Only then does PBS transcribe the recording.
+
+**Vexa's second copy of the sound.** Besides the recording, which PBS deletes, Vexa stores the raw sound of every call for its own tests (`signal/…/captured-signal.jsonl` in its storage). PBS does not delete it, and it is on by default. Switch it off once per Vexa install, in Vexa's database: `insert into platform_settings (key, value) values ('diagnostics', '{"capture_signal":"false"}') on conflict (key) do update set value = platform_settings.value || excluded.value;` Done on Aman's Mac on 24 Dec 2026; not yet seen working in a call. The bot's own container has a copy too, until it is removed.
 
 **When it does not join:** the meeting page says why in plain words and has Retry. "The notetaker service isn't set up on this server" means `VEXA_API_URL` is missing; "doesn't answer" means the Vexa stack is down; "admission rejected" means the host did not let it in; a meeting that ended before it was let in fails 15 minutes after its planned end. The status of every bot is also in Vexa's own dashboard (`http://localhost:13000`).
 

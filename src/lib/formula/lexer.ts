@@ -12,13 +12,15 @@ export type Tok =
   | { t: "eof"; v: ""; s: number; e: number };
 
 export class FormulaError extends Error {
-  constructor(public start: number, public end: number, message: string) {
+  constructor(public start: number, public end: number, message: string, public fix?: { start: number; end: number; text: string }) {
     super(message);
   }
 }
 
 // Longest first. `&&`, `||` and `!` are accepted as and / or / not; `=` compares like `==`.
-const OPS = ["==", "!=", "<=", ">=", "&&", "||", "+", "-", "*", "/", "%", "^", "<", ">", "=", "!", "?", ":", "(", ")", "[", "]", ",", ".", "&"];
+const OPS = ["==", "!=", "<=", ">=", "<>", "&&", "||", "+", "-", "*", "/", "%", "^", "<", ">", "=", "!", "?", ":", "(", ")", "[", "]", ",", ".", "&", ";", "×", "÷", "−", "≤", "≥", "≠"];
+// What people type or paste from a spreadsheet, as the operator it means.
+const SAME: Record<string, string> = { "×": "*", "÷": "/", "−": "-", "≤": "<=", "≥": ">=", "≠": "!=", "<>": "!=" };
 const ESC: Record<string, string> = { n: "\n", t: "\t", '"': '"', "'": "'", "\\": "\\" };
 const CLOSE: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’" };
 
@@ -55,7 +57,7 @@ export function lex(src: string): Tok[] {
     }
     if (c === "{") {
       const j = src.indexOf("}", i);
-      if (j < 0) throw new FormulaError(s, src.length, "This {property} is missing its closing }.");
+      if (j < 0) throw new FormulaError(s, src.length, "This { is missing its closing }.");
       i = j + 1;
       out.push({ t: "brace", v: src.slice(s + 1, j).trim(), s, e: i });
       continue;
@@ -69,8 +71,31 @@ export function lex(src: string): Tok[] {
     const op = OPS.find((o) => src.startsWith(o, i));
     if (!op) throw new FormulaError(s, s + 1, `"${c}" can't be used here.`);
     i += op.length;
-    out.push({ t: "op", v: op, s, e: i });
+    out.push({ t: "op", v: SAME[op] ?? op, s, e: i });
   }
   out.push({ t: "eof", v: "", s: src.length, e: src.length });
+  return out;
+}
+
+/** A piece of formula text for the editor: never throws, so half-typed text works. `open`: a quote or { that isn't closed yet. */
+export type Seg = { start: number; end: number; kind: "brace" | "text" | "number" | "word" | "other"; open?: true };
+export function scan(src: string): Seg[] {
+  const out: Seg[] = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i], start = i;
+    const m = /^(?:\d*\.?\d+(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_]*)/u.exec(src.slice(i));
+    if (c in CLOSE || c === "{") {
+      const close = c === "{" ? "}" : CLOSE[c];
+      i++;
+      while (i < src.length && src[i] !== close) i += c !== "{" && src[i] === "\\" ? 2 : 1;
+      const open = i >= src.length;
+      i = Math.min(i + 1, src.length);
+      out.push({ start, end: i, kind: c === "{" ? "brace" : "text", ...(open ? { open: true as const } : {}) });
+    } else if (m) {
+      i += m[0].length;
+      out.push({ start, end: i, kind: /^[\d.]/.test(m[0]) ? "number" : "word" });
+    } else out.push({ start, end: ++i, kind: "other" });
+  }
   return out;
 }

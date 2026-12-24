@@ -8,6 +8,7 @@
  * or rebuilt). Never prunes, never quits Docker.
  */
 import { execFile } from "node:child_process";
+import { ownBot } from "../../lib/meetings/notetaker";
 
 export type VexaCfg = { auto: boolean; dir: string; project: string; startBeforeMs: number; stopIdleMs: number };
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
@@ -19,7 +20,7 @@ export const vexaCfg = (env: Record<string, string | undefined> = process.env): 
     console.error("[vexa] VEXA_AUTO=1 needs VEXA_DIR (the path of your Vexa checkout); auto start/stop stays off.");
   }
   return {
-    auto: env.VEXA_AUTO === "1" && Boolean(env.VEXA_API_URL?.trim()) && Boolean(dir),
+    auto: !ownBot(env) && env.VEXA_AUTO === "1" && Boolean(env.VEXA_API_URL?.trim()) && Boolean(dir),
     dir,
     project: env.VEXA_PROJECT?.trim() || "vexa-v012",
     startBeforeMs: num(env.VEXA_START_BEFORE_MIN, 10) * 60_000,

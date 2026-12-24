@@ -352,7 +352,7 @@
     "formula": "Formula",
     "numberField": "Number field",
     "slider": "Slider",
-    "toggleKind": "Toggle (true / false)",
+    "toggleKind": "Toggle (yes / no)",
     "textKind": "Text",
     "min": "Min",
     "max": "Max",

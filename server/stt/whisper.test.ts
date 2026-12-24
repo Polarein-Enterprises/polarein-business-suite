@@ -58,7 +58,8 @@ test('chunks for several at once: a multiple of n, about equal; one at a time st
 });
 
 test('how many at once: faster-whisper on this machine only, and --workers only for it', () => {
-  const fw = { WHISPER_ENGINE: 'faster-whisper' } as unknown as NodeJS.ProcessEnv;
+  const fw = { WHISPER_ENGINE: 'faster-whisper', PBS_AHEAD: '0' } as unknown as NodeJS.ProcessEnv;
+  assert.equal(parallel({ ...fw, PBS_AHEAD: undefined }), 1, 'transcribed while it runs: all threads on one piece');
   assert.equal(parallel(fw), Math.min(4, availableParallelism()));
   assert.equal(parallel({ ...fw, WHISPER_PARALLEL: '2' }), 2);
   assert.equal(parallel({ ...fw, WHISPER_PARALLEL: '0' }), Math.min(4, availableParallelism()));

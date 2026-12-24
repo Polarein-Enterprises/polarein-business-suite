@@ -316,6 +316,11 @@ export const IconSliders = make(
     <circle cx="7.3" cy="14" r="1.9" />
   </>,
 );
+export const IconFormula = make(
+  "IconFormula",
+  <path d="M9.6 4.3C7.9 3.8 6.8 4.7 6.5 6.5L5.2 15.1c-.2 1.3-1 1.9-2.2 1.6M4 9h4.6M11.4 10.4l5.2 5.6M16.6 10.4l-5.2 5.6" />,
+);
+export const IconSigma = make("IconSigma", <path d="M14.6 6.2V4.4H5.6l5 5.6-5 5.6h9v-1.8" />);
 export const IconCheckIn = make(
   "IconCheckIn",
   <>

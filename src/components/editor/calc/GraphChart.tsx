@@ -11,8 +11,10 @@ export const SERIES_COLORS = ["var(--series-1)", "var(--series-2)", "var(--serie
 const tick = (v: unknown) => (typeof v === "number" ? String(Number(v.toPrecision(4))) : String(v));
 const axisText = { fill: "var(--ink-3)", fontSize: 12 };
 
-export default function GraphChart({ data, cfg, height = 300 }: { data: GraphData; cfg: GraphConfig; height?: number }) {
+/** `num`: how a plotted value is written (the columns' own format, or the person's number style). */
+export default function GraphChart({ data, cfg, height = 300, num: given }: { data: GraphData; cfg: GraphConfig; height?: number; num?: (v: number) => string }) {
   const loc = useUserLocale();
+  const num = given ?? ((v: number) => formatNumber(v, loc, browserToday().locale, { maximumFractionDigits: 6 }));
   const live = data.series.filter((s) => !s.error);
   const numeric = data.xKind === "number";
   const margin = { top: 8, right: 16, bottom: cfg.xLabel ? 16 : 4, left: cfg.yLabel ? 8 : 0 };
@@ -33,10 +35,10 @@ export default function GraphChart({ data, cfg, height = 300 }: { data: GraphDat
     <YAxis
       dataKey={cfg.type === "scatter" ? "y" : undefined}
       type="number"
-      tickFormatter={tick}
+      tickFormatter={(v) => (typeof v === "number" ? num(v) : String(v))}
       tick={axisText}
       stroke="var(--line-strong)"
-      width={52}
+      width="auto"
       label={cfg.yLabel ? { value: cfg.yLabel, angle: -90, position: "insideLeft", offset: 4, fill: "var(--ink-2)", fontSize: 12, style: { textAnchor: "middle" } } : undefined}
     />
   );
@@ -46,7 +48,7 @@ export default function GraphChart({ data, cfg, height = 300 }: { data: GraphDat
       {xAxis}
       {yAxis}
       <Tooltip
-        formatter={(v) => (typeof v === "number" ? formatNumber(v, loc, browserToday().locale, { maximumFractionDigits: 6 }) : String(v))}
+        formatter={(v) => (typeof v === "number" ? num(v) : String(v))}
         labelFormatter={(l) => `${cfg.xLabel || "x"}: ${tick(l)}`}
         contentStyle={{ background: "var(--overlay)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 13, boxShadow: "var(--shadow-md)" }}
         itemStyle={{ color: "var(--ink)" }}

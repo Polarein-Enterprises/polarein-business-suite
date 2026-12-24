@@ -6,7 +6,7 @@
 import type { CalcFn, Prop, Row } from "@/lib/props/types";
 import { groupOf, STATUS_GROUPS } from "@/lib/props/registry";
 import { currencyConfig, isMore, moreValue, sumByCurrency } from "@/lib/props/more";
-import { isGroup, kindOf, NO_VALUE, type Bucket, type Condition, type FilterGroup, type GroupBy, type Kind, type RelativeDate, type ViewSpec, MAX_DAYS } from "./spec";
+import { isGroup, kindOf, MANY_OPS, NO_VALUE, type Bucket, type Condition, type FilterGroup, type GroupBy, type Kind, type RelativeDate, type ViewSpec, MAX_DAYS } from "./spec";
 
 export type ViewCtx = {
   /** Viewer id, for "me". */
@@ -74,6 +74,8 @@ export function relativeRange(rel: RelativeDate, ctx: ViewCtx, days = 7): [strin
     case "this_year": return [`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`];
     case "past_days": return [addDays(today, 1 - n), today]; // TB-4 logic 3: "Past 7 days" is today and the 6 before
     case "next_days": return [today, addDays(today, n - 1)];
+    case "days_ago": return [addDays(today, -n), addDays(today, -n)]; // exactly that one day
+    case "days_from_now": return [addDays(today, n), addDays(today, n)];
   }
 }
 
@@ -140,6 +142,13 @@ function textOf(p: P, kind: Kind, v: unknown, ctx: ViewCtx): string {
 
 /* ---------- filter ---------- */
 
+/** The ids of an any_of / none_of / all_of value, "me" resolved; null when it isn't a filled list of ids (the condition then doesn't filter). */
+export function manyIds(v: unknown, me: string): string[] | null {
+  if (!Array.isArray(v) || !v.length) return null;
+  const ids = v.map((x) => ((x as { token?: unknown } | null)?.token === "me" ? me : x));
+  return ids.every((x) => typeof x === "string" && x !== "") ? (ids as string[]) : null;
+}
+
 type Compiled = (row: R) => boolean;
 
 function compileCondition(c: Condition, byId: Map<string, P>, ctx: ViewCtx): Compiled | null {
@@ -152,6 +161,21 @@ function compileCondition(c: Condition, byId: Map<string, P>, ctx: ViewCtx): Com
   if (c.op === "not_empty") return (r) => !isEmpty(get(r));
   if (c.op === "checked") return (r) => get(r) === true;
   if (c.op === "unchecked") return (r) => get(r) !== true;
+  if (MANY_OPS.includes(c.op)) {
+    const ids = manyIds(c.value, ctx.me);
+    if (!ids) return null; // incomplete: doesn't filter
+    const set = new Set(ids);
+    if (kind === "select" || kind === "status") {
+      if (c.op === "any_of") return (r) => set.has(get(r) as string);
+      if (c.op === "none_of") return (r) => !set.has(get(r) as string); // an empty cell matches, as "is not"
+    }
+    if (kind === "list") {
+      const cell = (r: R) => (get(r) as string[] | null) ?? [];
+      if (c.op === "any_of") return (r) => cell(r).some((x) => set.has(x));
+      if (c.op === "all_of") return (r) => ids.every((x) => cell(r).includes(x));
+    }
+    return null;
+  }
   let val = c.value;
   if ((val as { token?: string } | null)?.token === "me") val = ctx.me;
   if ((val as { token?: string } | null)?.token === "my_company") {

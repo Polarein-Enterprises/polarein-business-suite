@@ -51,8 +51,9 @@ import type { TableRow } from "@/server/views";
 import { Cell, OptionChip, TitleInput, TYPE_ICON } from "../cells";
 import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
-import { carryRename, isOptimisticId, PropGlyph, PropNameField, takeCarry, takePendingRename, useFreshImpact } from "../PropLabel";
+import { carryRename, isOptimisticId, PropGlyph, propHint, PropNameField, takeCarry, takePendingRename, useFreshImpact } from "../PropLabel";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
+import { countFinished } from "../toolbar/logic";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
 import { allRows as allRowsOf, useRowOpen } from "./cards";
@@ -188,7 +189,8 @@ export function TableView(view: ViewProps) {
   const compiledRules = useMemo(() => {
     if (!spec.colorRules.length) return [];
     const ctx: ViewCtx = { me: "", timeZone: state.data.timeZone, weekStart: "monday", now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
-    return spec.colorRules.map((rule) => ({ ...rule, match: compileFilter(rule.filter, state.props, ctx) }));
+    // A rule whose condition still waits for its value colours nothing (an empty filter would match every row).
+    return spec.colorRules.filter((rule) => countFinished(rule.filter)).map((rule) => ({ ...rule, match: compileFilter(rule.filter, state.props, ctx) }));
   }, [spec.colorRules, state.props, people, state.data.timeZone]);
 
   const rowColor = (r: TableRow) => {
@@ -639,7 +641,7 @@ export function TableView(view: ViewProps) {
           nest={nest}
           row={r}
           data-row={rIdx}
-          style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}` } : {}) } as React.CSSProperties}
+          style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}`, background: `color-mix(in srgb, ${rc} 14%, transparent)` } : {}) } as React.CSSProperties}
           className={cx(
             "group transition-colors hover:bg-hover hover:[--row-bg:color-mix(in_oklch,var(--ink)_4%,var(--canvas))]",
             rowBorder,
@@ -964,7 +966,7 @@ export function TableView(view: ViewProps) {
     window.addEventListener("pbs:title-settings", h);
     return () => window.removeEventListener("pbs:title-settings", h);
   }, []);
-  const colAction = (propId: string, action: "type" | "delete" | "edit") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action } }));
+  const colAction = (propId: string, action: "type" | "delete" | "edit") => window.dispatchEvent(new CustomEvent("pbs:col-action", { detail: { propId, action }, cancelable: true }));
 
   /* The action bar: what the selection (rows, else a column, else a cell, else nothing) can do. Handlers are the menus' own. */
   const bulk = useBulkRows(view, rowSel, onTrashed);
@@ -1407,6 +1409,7 @@ function ColumnMenu({
 }) {
   const t = useTranslations("databaseViews");
   const tType = useTranslations("database.propType");
+  const tCells = useTranslations("database.cells");
   const [open, setOpen] = useState(false);
   const cancelled = useRef(false);
   const [name, setName] = useState(prop.name);
@@ -1440,9 +1443,10 @@ function ColumnMenu({
   // The table action bar asks this column's menu to open its type list or start a delete.
   useEffect(() => {
     const h = (e: Event) => {
-      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename" | "edit"; kind?: string }>).detail;
+      const d = (e as CustomEvent<{ propId: string; action: "type" | "delete" | "rename" | "edit" | "can-edit"; kind?: string }>).detail;
       if (d.propId !== prop.id || (d.action === "rename" && d.kind !== "column")) return;
-      if (d.action === "edit") return setEditing(true);
+      // "Edit formula" from a cell: only for people who may edit the column, and the first menu to answer takes it (a peek's label listens too).
+      if (d.action === "edit" || d.action === "can-edit") return void (!schemaLocked && !e.defaultPrevented && (e.preventDefault(), d.action === "edit" && setEditing(true)));
       setOpen(true);
       if (d.action === "delete") askDelete();
     };
@@ -1478,7 +1482,7 @@ function ColumnMenu({
         else if (!schemaLocked && !cancelled.current) commit();
       }}
     >
-      <RP.Trigger data-col-menu={prop.id} title={prop.description ?? undefined} onContextMenu={(e) => (e.preventDefault(), setName(prop.name), (cancelled.current = false), setConfirm(false), setOpen(true))} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-xs font-medium text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
+      <RP.Trigger data-col-menu={prop.id} title={propHint(prop)} onContextMenu={(e) => (e.preventDefault(), setName(prop.name), (cancelled.current = false), setConfirm(false), setOpen(true))} className="flex h-8 w-full min-w-0 items-center gap-1.5 px-2 text-xs font-medium text-ink-3 outline-none transition-colors hover:bg-hover hover:text-ink-2 focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark) data-[state=open]:bg-hover">
         <PropGlyph prop={prop} />
         <span className="truncate">{prop.name}</span>
         {sort ? <span className="text-accent-text" aria-label={sort.dir === "asc" ? t("table.sortedAsc") : t("table.sortedDesc")}>{sort.dir === "asc" ? "↑" : "↓"}</span> : null}
@@ -1539,7 +1543,7 @@ function ColumnMenu({
           <div className={cx("flex flex-col", !schemaLocked && "border-t border-line pt-2")}>
             {!schemaLocked && prop.type !== "title" ? (
               <button type="button" className={typeItem} onClick={() => (setOpen(false), setEditing(true))}>
-                <IconPencil size={14} /> {prop.type === "relation" ? t("table.editRelation") : t("table.editProperty")}
+                <IconPencil size={14} /> {prop.type === "relation" ? t("table.editRelation") : prop.type === "formula" ? tCells("editFormula") : t("table.editProperty")}
               </button>
             ) : null}
             {!schemaLocked && !primary && prop.type !== "title" && !isOptimisticId(prop.id) ? (

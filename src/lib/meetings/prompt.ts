@@ -11,7 +11,7 @@ import { numberedNotes } from "./enhance";
 import { clock } from "./transcript";
 import type { NoteKind } from "./notes";
 
-export const PROMPT_VERSION = "meeting-notes-11";
+export const PROMPT_VERSION = "meeting-notes-12";
 export const MAX_POINTS = 500;
 export const MAX_ACTIONS = 500;
 export const MAX_HEADLINES = 6;
@@ -91,6 +91,7 @@ Rules:
 10. A line marked "(unclear audio)" may be misheard. Don't take a name, number, date, owner or decision from such a line alone: leave it out, or write it with "(unclear)".
 11. A part with nothing in it stays an empty list. A short or thin meeting gets short notes.
 12. The notes are about what this meeting was really about, even when that is not what its title or type promises: lead with that subject in the summary and headlines. The meeting type and its guidance only say what to look for. What they name and nobody brought up ("no blockers", "no tasks", "nothing was decided") is left out everywhere. Only when the meeting has nothing at all of its type, the last sentence of the summary says so once, in a few words ("No stand-up updates.").
+13. A line that starts with "In the chat:" was typed into the call's chat, not spoken. Its spelling of names, numbers and links is right, also where speech was heard differently. A task, decision or link written there counts like one said aloud; greetings and "can you hear me" don't.
 
 The finished page (a made-up example):
 The hero banner is nearly done and the launch stays on Dec 8. The print vendor may change once quotes arrive on Dec 4.
