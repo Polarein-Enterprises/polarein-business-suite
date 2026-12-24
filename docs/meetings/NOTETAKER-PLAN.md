@@ -17,7 +17,7 @@ Aman, 24 Dec: replace Vexa completely, build it ourselves from scratch, "it must
 | Sound sent by the platform | [Zoom RTMS](https://developers.zoom.us/docs/rtms/) | tens of MB (our estimate) | **Our choice for Zoom.** Google closes its own version, the Meet Media API, on [15 January 2027](https://developers.google.com/workspace/meet/release-notes) |
 | Recording by the platform, fetched after the call | [Meet REST API](https://developers.google.com/workspace/meet/api/guides/meeting-spaces-configuration), Teams Graph | none | Only calls we host; automatic start needs [Business Plus](https://knowledge.workspace.google.com/admin/meet/compare-meet-features-across-google-workspace-editions). A good backup |
 | Dialling in by phone | phone services | a few MB | One mixed phone line, no names; India numbers only with [paid Global Dialing](https://support.google.com/meet/answer/9683440?hl=en) |
-| No bot: a person's own computer records | PBS "Add call audio", bot-free apps | none | Only when one of us is in the call with PBS open |
+| No bot: a person's own computer records | PBS "Add call audio", bot-free apps | none | Only when one of us is in the call. A Chrome extension of our own would do it with [one click on the call's tab](https://developer.chrome.com/docs/extensions/reference/api/tabCapture) and no tab picker: **the backup if Google refuses our bot** |
 | Speaking Google's private protocol without a browser | nobody we found | least | **No.** It means getting past Google's checks, and breaks with every change |
 
 ## What Vexa does, and what we drop
@@ -75,7 +75,7 @@ The page of Meet itself is most of it, and we can't make that smaller. "100 time
 
 ## What can go wrong
 
-- **Google turns away automated browsers, signed in or not.** The biggest risk, and why the trial comes first. We would not disguise the bot. Left then: Google's own recording for calls we host, and "Add call audio".
+- **Google turns away automated browsers, signed in or not.** The biggest risk, and why the trial comes first. We would not disguise the bot. Left then: a Chrome extension of our own (one click per call, a colleague has to be in it, only calls opened in Chrome), Google's own recording for calls we host, and "Add call audio".
 - **Meet changes its page.** Attendee changed its Meet code on nine days between 11 November and 17 December 2026. Ours will need repairs too, by us. Against it: names of buttons in one file, two ways for each important step, a daily test call, and "Add call audio" for the day it breaks.
 - **Google closes the bot's account.** Use it for nothing else.
 - **Zoom calls hosted by others** need the host's approval; how well that works is known only from [forum posts](https://devforum.zoom.us/t/error-2308-when-starting-rtms-via-rest-api-as-a-participant-in-an-external-meeting/144673). RTMS costs Zoom credits; no official price found.
