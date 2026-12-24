@@ -7,7 +7,7 @@
  *   x "list":   x is a list (a page calculation, `sequence(1, 10)`, `column("Expenses", "Month")`); each series y is a
  *               formula that gives a list of the same length, where `x` is that list: `map(x, current ^ 2)`.
  */
-import { compile, evaluate, isError, toText, type FResult, type FValue } from "../formula";
+import { compile, evaluate, isError, toText, type FormulaIssue, type FResult, type FValue } from "../formula";
 import { ANY, N, list } from "../formula/functions";
 import type { Cx } from "../formula/functions";
 import { parse } from "../formula/parser";
@@ -18,7 +18,7 @@ export type GraphSeries = { name: string; y: string };
 /** What a data graph plots: columns of a table on the page (or elsewhere), optionally worked out per x label. */
 export type GraphOp = "none" | "sum" | "avg" | "min" | "max" | "count";
 export type GraphSource = { table: string; x: string; ys: string[]; op: GraphOp; /** A calculation over columns, as {Price} * {Qty}; plotted as one more series. */ expr: string };
-export const OPS: [GraphOp, string][] = [["none", "No operation"], ["sum", "Sum"], ["avg", "Average"], ["min", "Min"], ["max", "Max"], ["count", "Count"]];
+export const OPS: [GraphOp, string][] = [["none", "Each row"], ["sum", "Sum"], ["avg", "Average"], ["min", "Min"], ["max", "Max"], ["count", "Count"]];
 export type GraphConfig = {
   /** "data" (the default) plots `source`; "function" plots formulas of x (older graphs, and the Function option). */
   mode: "data" | "function";
@@ -86,7 +86,7 @@ export type GraphData = {
   /** "number": x is numeric (a real axis); "category": labels. */
   xKind: "number" | "category";
   rows: ({ x: number | string } & Record<string, number | null | string>)[];
-  series: { key: string; name: string; error: string | null }[];
+  series: { key: string; name: string; error: string | null; /** The engine's one-click fix for the error, as places in the series formula. */ fix?: FormulaIssue["fix"] }[];
   error: string | null;
   /** Table names the graph reads, so the page can load them. */
   tables: string[];
@@ -101,7 +101,7 @@ export function buildGraph(cfg: GraphConfig, blocks: CalcBlock[], solved: Solved
   const refs = new Set<string>();
   const run = (text: string, vars: Record<string, FValue>, types: Record<string, ReturnType<typeof list> | typeof N>) => {
     const c = compile(text, props, { ...base, vars: types });
-    if (c.errors.length || !c.ast) return { error: c.errors[0]?.message ?? "This formula has an error.", c };
+    if (c.errors.length || !c.ast) return { error: c.errors[0]?.message ?? "This formula has an error.", fix: c.errors[0]?.fix, c };
     tableRefs(c.ast).forEach((t) => refs.add(t));
     return { c, run: (v: Record<string, FValue>) => evaluate(c.ast, { row, props, vars: v, tables }) };
   };
@@ -138,7 +138,7 @@ export function buildGraph(cfg: GraphConfig, blocks: CalcBlock[], solved: Solved
     if (!g.y.trim()) return void (meta.error = "Type a formula for y.");
     if (cfg.x.mode === "list") {
       const r = run(g.y, {}, { x: list(ANY) });
-      if (!r.run) return void (meta.error = r.error ?? null);
+      if (!r.run) return void ((meta.error = r.error ?? null), (meta.fix = r.fix));
       const v = r.run({ x: xs });
       if (isError(v)) return void (meta.error = v.error);
       if (!Array.isArray(v)) return void (meta.error = "y must be a list the same length as x, like map(x, current * 2).");
@@ -147,7 +147,7 @@ export function buildGraph(cfg: GraphConfig, blocks: CalcBlock[], solved: Solved
       return;
     }
     const r = run(g.y, {}, { x: N });
-    if (!r.run) return void (meta.error = r.error ?? null);
+    if (!r.run) return void ((meta.error = r.error ?? null), (meta.fix = r.fix));
     let firstError: string | null = null, good = 0;
     for (let i = 0; i < xs.length; i++) {
       if (Date.now() - started > 3000) return void (meta.error = "This graph took too long to work out. Use fewer points or a simpler formula.");

@@ -184,6 +184,14 @@ export const CALCS: Record<Kind, CalcFn[]> = {
 };
 export const calcsFor = (p: Pick<Prop, "type" | "config">) => CALCS[kindOf(p)];
 
+const CALC_GROUP = { numbers: ["sum", "average", "median", "min", "max", "range"], dates: ["earliest", "latest", "date_range"], checks: ["checked", "unchecked"], count: ["count_all", "count_values", "count_unique", "count_empty", "count_not_empty"], percent: ["percent_empty", "percent_not_empty", "percent_checked", "percent_unchecked"], show: ["show_original", "show_unique"] } satisfies Record<string, CalcFn[]>;
+export type CalcGroup = keyof typeof CALC_GROUP;
+/** A list of calculations in the order people look for them: totals, dates and ticks first, then counts, percentages and lists. Empty groups are left out. */
+export const calcGroups = (fns: readonly CalcFn[]): { key: CalcGroup; fns: CalcFn[] }[] =>
+  (Object.keys(CALC_GROUP) as CalcGroup[]).map((key) => ({ key, fns: (CALC_GROUP[key] as CalcFn[]).filter((f) => fns.includes(f)) })).filter((g) => g.fns.length);
+/** Message key of a calculation's name for a column: a formula's yes/no result reads Yes / No, not Checked / Unchecked ("checked_yn"). */
+export const calcKey = (fn: CalcFn, p?: Pick<Prop, "type">): string => (p?.type === "formula" && /checked$/.test(fn) ? `${fn}_yn` : fn);
+
 export const CALC_LABEL: Record<CalcFn, string> = {
   count_all: "Count all", count_values: "Count values", count_unique: "Count unique", count_empty: "Count empty", count_not_empty: "Count not empty",
   percent_empty: "Percent empty", percent_not_empty: "Percent not empty",

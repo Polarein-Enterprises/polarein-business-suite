@@ -10,10 +10,10 @@
  * What to suggest, the examples and the painting come from src/lib/formula/assist.ts.
  */
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NumberFormat, PropConfig } from "@/lib/props/types";
-import { callAt, compile, evaluate, examplesFor, formulaConfig, functionInsert, FUNCS, isError, paint, propType, render, splitHelp, suggest, type FormulaProp, type FormulaRow, type FValue, type Suggestion } from "@/lib/formula";
-import { TAG_BG, TAG_INK, textOf, TIME_ZONE, type AnyProp } from "@/lib/props/registry";
+import { callAt, compile, evaluate, examplesFor, formulaConfig, functionInsert, FUNCS, isError, propType, render, splitHelp, suggest, type FormulaProp, type FormulaRow, type FValue, type Suggestion } from "@/lib/formula";
+import { textOf, TIME_ZONE, type AnyProp } from "@/lib/props/registry";
 import { useUserLocale } from "@/i18n/user-locale";
 import { formulaPreview } from "@/server/database-actions";
 import { IconCheck, IconSearch } from "@/components/ui/icons";
@@ -25,7 +25,8 @@ import "katex/dist/katex.min.css";
 import { fieldClass } from "@/components/ui/Input";
 import { cx } from "@/components/ui/cx";
 import { NumberFormatEditor } from "./cell-registry";
-import { pieces, stepsOver, wrapCall } from "./formula-pieces";
+import { CallHint, FixButton, Ink } from "./formula-ink";
+import { stepOverBrackets, typeInto, wrapCall } from "./formula-pieces";
 
 type Formula = NonNullable<PropConfig["formula"]>;
 export type FormulaEditorProps = {
@@ -60,23 +61,6 @@ const GROUPS: { title: string; names: string }[] = [
 const TABS = ["Fields", "Examples", "Symbols", ...GROUPS.map((g) => g.title)];
 /** PRD logic 4. Each goes in with a space on both sides; the one-line help is in the language file under its key. */
 const SYMBOLS: [string, string][] = [["+", "plus"], ["-", "minus"], ["*", "times"], ["/", "divide"], ["%", "mod"], ["^", "power"], ["&", "join"], ["=", "eq"], ["!=", "ne"], ["<", "lt"], ["<=", "le"], [">", "gt"], [">=", "ge"], ["and", "and"], ["or", "or"], ["not", "not"]];
-
-/** Ink per kind of word, from the tag palette so it reads in every theme. A column is a pill drawn without padding, so the text keeps its place under the caret. */
-const INK: Record<string, CSSProperties> = {
-  column: { background: TAG_BG.blue, color: TAG_INK.blue, borderRadius: 4, boxShadow: `0 0 0 1.5px ${TAG_BG.blue}`, boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" },
-  function: { color: TAG_INK.purple },
-  text: { color: TAG_INK.green },
-  number: { color: TAG_INK.orange },
-};
-
-/** Formula text in its inks, with error spans underlined. */
-function Ink({ text, errors = [] }: { text: string; errors?: { start: number; end: number }[] }) {
-  return pieces(text.length, paint(text), errors).map((p) => (
-    <span key={p.start} style={INK[p.kind]} className={p.error ? "underline decoration-danger decoration-wavy underline-offset-4" : undefined}>
-      {text.slice(p.start, p.end)}
-    </span>
-  ));
-}
 
 /** A formula result drawn as its cell draws it: numbers in the chosen format, dates the table's way, Yes or No, list chips, styled text. */
 function Result({ value, format, self }: { value: FValue; format?: NumberFormat; self: AnyProp }): ReactNode {
@@ -150,18 +134,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  // Typing ")" where one already stands steps over it. On beforeinput, which phone keyboards send too (their keydown names no key).
-  useEffect(() => {
-    const el = area.current;
-    const h = (e: InputEvent) => {
-      if (!el || e.inputType !== "insertText" || e.data !== ")" || el.selectionStart !== el.selectionEnd || !stepsOver(el.value, el.selectionStart)) return;
-      e.preventDefault();
-      el.setSelectionRange(el.selectionStart + 1, el.selectionStart + 1);
-      setCaret(el.selectionStart);
-    };
-    el?.addEventListener("beforeinput", h);
-    return () => el?.removeEventListener("beforeinput", h);
-  }, []);
+  useEffect(() => (area.current ? stepOverBrackets(area.current, setCaret) : undefined), []);
   useEffect(() => {
     const timer = setTimeout(() => setRested(text), 500);
     return () => clearTimeout(timer);
@@ -243,16 +216,10 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
     const el = area.current;
     if (!el) return;
     const next = text.slice(0, start) + ins + text.slice(end), at = start + caretIn;
-    el.focus();
-    el.setSelectionRange(start, end);
     quiet.current = true;
-    try {
-      if (next !== text) document.execCommand(ins ? "insertText" : "delete", false, ins); // fires the input event, which lands in change()
-    } catch {
-      /* the fallback below */
-    }
+    const typed = typeInto(el, start, end, ins); // its input event lands in change()
     quiet.current = false;
-    if (el.value !== next) {
+    if (!typed) {
       quiet.current = true;
       change(next.slice(0, 2000), at);
       quiet.current = false;
@@ -358,14 +325,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
         </div>
         {call ? (
           <p className="truncate text-sm text-ink-3" title={call.help}>
-            {call.name}(
-            {call.params.map((p, i) => (
-              <span key={i}>
-                {i ? ", " : ""}
-                <span className={i === Math.min(call.arg, call.params.length - 1) ? "font-medium text-ink" : undefined}>{p}</span>
-              </span>
-            ))}
-            ) <span className="pl-1">{call.help}</span>
+            <CallHint call={call} />
           </p>
         ) : null}
         {showErrors ? (
@@ -375,11 +335,7 @@ export function FormulaEditor({ prop, props, rows = [], people = [], related, va
                 <button type="button" onClick={() => select(e.start, e.end)} className="min-w-0 text-left text-sm text-danger-ink hover:underline">
                   {e.message}
                 </button>
-                {e.fix ? (
-                  <button type="button" onClick={() => put(e.fix!.start, e.fix!.end, e.fix!.text)} className="flex h-9 max-w-full shrink-0 items-center gap-1 rounded-sm bg-hover px-2 text-sm text-ink hover:bg-active md:h-7">
-                    {e.fix.text ? tr.rich("changeTo", { text: e.fix.text, code: (c) => <code className="max-w-48 truncate">{c}</code> }) : tr("removeIt")}
-                  </button>
-                ) : null}
+                {e.fix ? <FixButton fix={e.fix} onClick={() => put(e.fix!.start, e.fix!.end, e.fix!.text)} /> : null}
               </li>
             ))}
           </ul>

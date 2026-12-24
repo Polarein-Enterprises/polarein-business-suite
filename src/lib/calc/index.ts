@@ -8,7 +8,7 @@
  * checkbox properties, formulas are formula properties whose computed value is the result), so type checking,
  * dependency tracking and evaluation are the formula engine's own. Nothing here evals JavaScript.
  */
-import { compile, evaluate, isError, type FormulaAst, type FormulaProp, type FormulaRow, type FValue } from "../formula";
+import { compile, evaluate, isError, type FormulaAst, type FormulaIssue, type FormulaProp, type FormulaRow, type FValue } from "../formula";
 import type { Cx } from "../formula/functions";
 import type { FType, NumberFormat } from "../props/types";
 import { formatNumber } from "../number-format";
@@ -34,7 +34,7 @@ export type CalcConfig = {
   last?: FValue | { error: string };
 };
 export type CalcBlock = { id: string; cfg: CalcConfig };
-export type CalcResult = { value: FValue; error: string | null; deps: string[]; type: FType; tables: string[] };
+export type CalcResult = { value: FValue; error: string | null; /** The engine's one-click fix for the error, as places in the formula text. */ fix?: FormulaIssue["fix"]; deps: string[]; type: FType; tables: string[] };
 
 export const DEFAULT_CALC: CalcConfig = { name: "", label: "", mode: "input", input: "number", value: 0, formula: "", min: 0, max: 100, step: 1, unit: "" };
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -202,7 +202,7 @@ export function solveCalcs(blocks: CalcBlock[], tables?: Cx["tables"]): Solved {
     }
     const c = compile(b.cfg.formula, props, { ...COMPILE, selfId: id });
     if (c.errors.length || !c.ast) {
-      publish({ value: null, error: c.errors[0]?.message ?? early.get(id) ?? "This formula has an error.", deps: c.deps, type: "empty", tables: [] });
+      publish({ value: null, error: c.errors[0]?.message ?? early.get(id) ?? "This formula has an error.", fix: c.errors[0]?.fix, deps: c.deps, type: "empty", tables: [] });
       continue;
     }
     const v = evaluate(c.ast, { row, props, tables });
@@ -234,7 +234,7 @@ export function pageScope(blocks: CalcBlock[], solved: Solved): { props: Formula
 
 /** A result as the block shows it: numbers in their format, lists as a few items, errors as their message. */
 export function showValue(v: FValue | undefined, cfg: Pick<CalcConfig, "format" | "unit">): string {
-  const one = (x: FValue): string => (typeof x === "number" ? formatNumber(x, cfg.format) : toText(x));
+  const one = (x: FValue): string => (typeof x === "number" ? formatNumber(x, cfg.format) : typeof x === "boolean" ? (x ? "Yes" : "No") : toText(x));
   if (v === null || v === undefined) return "";
   if (Array.isArray(v)) return `[${v.slice(0, 6).map(one).join(", ")}${v.length > 6 ? `, … ${v.length} items` : ""}]`;
   return one(v) + (typeof v === "number" && cfg.unit ? ` ${cfg.unit}` : "");

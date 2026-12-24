@@ -53,8 +53,9 @@ function unbraced(text: string, props: Prop[], opts: CheckOpts): { issue: Formul
     }
   });
   const usable = (n: string) => /^[\p{L}_]/u.test(n) && n.trim() === n && !taken.has(n.toLowerCase());
-  const cols = props.map((p) => p.name).filter((n) => usable(n) && !/[{}]/.test(n));
-  const texts = props.flatMap((p) => (p.options ?? []).map((o) => o.name)).filter(usable);
+  // Where bare names are allowed (page calculations) only a name of several words needs its braces.
+  const cols = props.map((p) => p.name).filter((n) => usable(n) && !/[{}]/.test(n) && !(opts.bareNames && /^[\p{L}\p{N}_]+$/u.test(n)));
+  const texts = opts.bareNames ? [] : props.flatMap((p) => (p.options ?? []).map((o) => o.name)).filter(usable);
   const names = [...cols, ...texts].sort((a, b) => b.length - a.length); // stable: of two the same, the column comes first
   const spans: [number, number][] = [], found: string[] = [], quoted: string[] = [];
   let out = "";
@@ -113,7 +114,7 @@ export function compile(text: string, props: Prop[], opts: CheckOpts = {}): Comp
     return !fix || helps(fix, e.message) ? e : rest;
   });
   const first: FormulaIssue[] = [];
-  for (const x of [amounts(text), opts.bareNames ? null : unbraced(text, props, opts)])
+  for (const x of [amounts(text), unbraced(text, props, opts)])
     if (x && helps(x.issue.fix!, c.errors[0].message)) {
       first.push(x.issue);
       errors = stage ? errors.filter((e) => !x.spans.some(([s, end]) => e.start < end && e.end > s)) : [];

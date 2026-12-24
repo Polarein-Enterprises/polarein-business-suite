@@ -2,7 +2,7 @@
 
 /* Edit property: name, description, the type's options (format, date, limits, prefix, formula) and, for select-like types, the option list with status groups. */
 import { useTranslations } from "next-intl";
-import { createContext, useContext, useEffect, useState, useTransition } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useTransition } from "react";
 import { inspectPropImpact, loadPropTable, rollupExposure, updateProp } from "@/server/database-actions";
 import { getTargetDatabaseProps, relationShrinkImpact } from "@/server/relation-actions";
 import { renameNoticeLines, type PropImpact } from "@/lib/prop-impact";
@@ -70,6 +70,15 @@ function useTable(propId: string): PropTable | undefined {
 
 function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
   const [name, setName] = useState(prop.name);
+  // A rollup being set up for the first time, still called "Rollup": it takes the name of what it shows until the person types one.
+  const autoName = useRef(prop.type === "rollup" && !prop.config?.rollup && /^Rollup( \d+)?$/.test(prop.name) ? prop.name : null);
+  const suggestName = (base: string) => {
+    if (autoName.current === null || name !== autoName.current) return;
+    const taken = new Set((table?.props ?? []).filter((p) => p.id !== prop.id).map((p) => p.name.toLowerCase()));
+    let nm = base.slice(0, 90);
+    for (let i = 2; taken.has(nm.toLowerCase()); i++) nm = `${base.slice(0, 90)} ${i}`;
+    setName((autoName.current = nm));
+  };
   const [description, setDescription] = useState(prop.description ?? "");
   const [options, setOptions] = useState<PropOption[]>(prop.type === "status" ? prop.options.map((o) => ({ ...o, group: groupOf(prop, o) })) : prop.options);
   const lib = useLibrary(true);
@@ -101,6 +110,8 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
     };
   }, [relId, prop.id]);
   const needsAck = rollupChanged && exposed !== null && !ack;
+  // A rollup with nothing to read (no relation yet, or its columns still loading) would save as a blank column.
+  const rollupUnset = prop.type === "rollup" && !(config.rollup?.relationPropId && config.rollup.targetPropId);
   const related = useRelatedProps(prop.type === "formula" ? table?.props : undefined);
   const commitSave = (patch: Parameters<typeof updateProp>[1]) =>
     start(async () => {
@@ -151,7 +162,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         </Row>
         <HideFromRow propId={prop.id} />
       </div>
-      {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} /></div> : null}
+      {ConfigEditor ? <div className="flex flex-col gap-3 border-t border-line pt-4"><ConfigEditor prop={prop} config={config} set={setConfig} props={table?.props} people={table?.people} close={close} suggestName={suggestName} /></div> : null}
       {rollupChanged && exposed !== null ? (
         <label className="flex items-start gap-2 text-sm text-ink-2">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-(--accent)" />
@@ -237,7 +248,7 @@ function Body({ prop, close }: { prop: AnyProp; close: () => void }) {
         <Button type="button" variant="ghost" className="max-[767px]:h-11" onClick={close}>
           {t("cancel")}
         </Button>
-        <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={saving || !name.trim() || formulaError || needsAck}>
+        <Button type="submit" variant="primary" className="max-[767px]:h-11" disabled={saving || !name.trim() || formulaError || needsAck || rollupUnset}>
           {saving ? t("saving") : t("save")}
         </Button>
       </div>

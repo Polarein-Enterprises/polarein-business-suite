@@ -25,7 +25,8 @@ export type Suggestion = {
 const MAX_ITEMS = 8;
 const helpOf = (name: string): string | undefined => (Object.hasOwn(FUNCS, name) ? FUNCS[name].help : Object.hasOwn(KEYWORDS, name) ? KEYWORDS[name] : undefined);
 /** Names offered while typing: every table function, let and lets, and the two list variables. */
-const NAMES = [...Object.keys(FUNCS).filter((n) => !FUNCS[n].pageOnly), "let", "lets", "current", "index"];
+const TABLE_NAMES = [...Object.keys(FUNCS).filter((n) => !FUNCS[n].pageOnly), "let", "lets", "current", "index"];
+const PAGE_NAMES = [...TABLE_NAMES, ...Object.keys(FUNCS).filter((n) => FUNCS[n].pageOnly)];
 
 /** "round(number, places): rounds…" → the form and what it does. */
 export function splitHelp(help: string): { signature: string; help: string } {
@@ -58,7 +59,9 @@ function columns(among: Prop[], typed: string, insert: (name: string) => string)
     .map((p) => ({ kind: "property" as const, label: p.name, type: p.type, insert: insert(p.name), caret: insert(p.name).length }));
 }
 
-export function suggest(text: string, caret: number, props: Prop[], related?: Record<string, Prop[]>, selfId?: string): { from: number; to: number; items: Suggestion[] } | null {
+/** `page`: a page calculation, where column() and rowCount() work too. */
+export function suggest(text: string, caret: number, props: Prop[], related?: Record<string, Prop[]>, selfId?: string, page = false): { from: number; to: number; items: Suggestion[] } | null {
+  const NAMES = page ? PAGE_NAMES : TABLE_NAMES;
   const before = text.slice(0, caret), rest = text.slice(caret);
   const cols = props.filter((p) => p.id !== selfId);
   const out = (from: number, to: number, items: Suggestion[]) => (items.length ? { from, to, items: items.slice(0, MAX_ITEMS) } : null);

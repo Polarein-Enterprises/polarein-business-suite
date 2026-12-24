@@ -34,7 +34,7 @@ import {
   IconMultiSelect,
   IconNumber,
   IconPlay,
-  IconSearch,
+  IconSigma,
   IconSelect,
   IconFormula,
   IconTable,
@@ -86,7 +86,7 @@ export const TYPE_ICON: Record<PropType, (p: IconProps) => ReactNode> = {
   duration: IconClock,
   formula: IconFormula,
   relation: IconArrowUpRight,
-  rollup: IconSearch,
+  rollup: IconSigma,
   button: IconPlay,
   subtable: IconTable,
   created_time: IconClock,
@@ -370,7 +370,7 @@ function RollupCell({ prop, value, row, people, label }: { prop: Prop; value: un
       {paused ? <span className="truncate pr-2 text-xs text-ink-3">{t("sourceTrashed")}</span> : null}
     </span>
   );
-  if (!row) return shown;
+  if (!row || !prop.config?.rollup?.targetPropId) return shown; // not set up yet: "Set up rollup", not a list of counted rows
   return (
     <Picker label={label} display={shown} open={open} setOpen={setOpen}>
       <div className="flex max-h-72 flex-col overflow-y-auto">
@@ -403,13 +403,13 @@ function useCanEditColumn(propId: string) {
   return can;
 }
 
-/** A formula column with no formula yet: a quiet way in for people who can edit it, nothing for others. */
-function AddFormula({ propId }: { propId: string }) {
+/** A formula column with no formula yet (or a rollup not set up yet): a quiet way in for people who can edit it, nothing for others. */
+function AddFormula({ propId, text = "addFormula" }: { propId: string; text?: "addFormula" | "setUpRollup" }) {
   const t = useTranslations("database.cells");
   if (!useCanEditColumn(propId)) return <span className="flex h-9" />;
   return (
     <button type="button" onClick={() => askColumn(propId, "edit")} className="flex h-9 w-full items-center px-2 text-left text-sm text-ink-4 outline-none hover:text-ink-2 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-(--accent-mark)">
-      {t("addFormula")}
+      {t(text)}
     </button>
   );
 }
@@ -483,6 +483,7 @@ export function CellDisplay({ prop, value, people }: { prop: Prop; value: unknow
   if (err) return prop.type === "formula" ? <FormulaErrorCell propId={prop.id} message={err} /> : <ErrorText title={err} />;
   const f = prop.type === "formula" ? prop.config?.formula : undefined;
   if (prop.type === "formula" && !f?.text?.trim() && (value === null || value === undefined)) return <AddFormula propId={prop.id} />;
+  if (prop.type === "rollup" && !prop.config?.rollup?.targetPropId) return <AddFormula propId={prop.id} text="setUpRollup" />;
   if (prop.type === "formula" && Array.isArray(value) && value.length) {
     const names = value.map(listItemText);
     return ( // TB-7 (12): a list result shows as chips, which shrink with … like option chips

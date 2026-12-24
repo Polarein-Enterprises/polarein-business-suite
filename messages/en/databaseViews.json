@@ -115,7 +115,11 @@
     "percent_checked": "Percent checked",
     "percent_unchecked": "Percent unchecked",
     "show_original": "Show original",
-    "show_unique": "Show unique"
+    "show_unique": "Show unique",
+    "checked_yn": "Yes",
+    "unchecked_yn": "No",
+    "percent_checked_yn": "Percent yes",
+    "percent_unchecked_yn": "Percent no"
   },
   "calcShort": {
     "count_all": "Count",
@@ -129,7 +133,9 @@
     "latest": "Latest",
     "date_range": "Range",
     "percent_checked": "Checked",
-    "percent_unchecked": "Unchecked"
+    "percent_unchecked": "Unchecked",
+    "percent_checked_yn": "Yes",
+    "percent_unchecked_yn": "No"
   },
   "footer": {
     "calculate": "Calculate",
@@ -654,5 +660,14 @@
     "none": "No rows found",
     "parent": "Sub-item of {name}",
     "insideItself": "A row can't go inside itself"
+  },
+  "calcGroup": {
+    "numbers": "Calculate",
+    "dates": "Dates",
+    "checks": "Checkbox",
+    "checks_yn": "Yes / No",
+    "count": "Count",
+    "percent": "Percent",
+    "show": "Show"
   }
 }

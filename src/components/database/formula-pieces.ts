@@ -33,3 +33,30 @@ export function wrapCall(fn: { insert: string; caret: number }, selected: string
   if (!selected || fn.caret >= fn.insert.length) return fn; // no selection, or a function that takes nothing
   return { insert: fn.insert.slice(0, fn.caret) + selected + fn.insert.slice(fn.caret), caret: fn.caret + selected.length };
 }
+
+type Box = HTMLInputElement | HTMLTextAreaElement;
+/** Replaces the box's text[start, end) the way typing would, so ⌘Z takes it back. False where the browser can't: set the text directly then. */
+export function typeInto(el: Box, start: number, end: number, ins: string): boolean {
+  const next = el.value.slice(0, start) + ins + el.value.slice(end);
+  el.focus();
+  el.setSelectionRange(start, end);
+  try {
+    if (next !== el.value) document.execCommand(ins ? "insertText" : "delete", false, ins); // fires the input event
+  } catch {
+    /* the caller's fallback */
+  }
+  return el.value === next;
+}
+
+/** Typing ")" where one already stands steps over it. On beforeinput, which phone keyboards send too (their keydown names no key). Returns the undo. */
+export function stepOverBrackets(el: Box, moved: (caret: number) => void): () => void {
+  const h = (e: Event) => {
+    const at = el.selectionStart ?? 0;
+    if ((e as InputEvent).inputType !== "insertText" || (e as InputEvent).data !== ")" || at !== el.selectionEnd || !stepsOver(el.value, at)) return;
+    e.preventDefault();
+    el.setSelectionRange(at + 1, at + 1);
+    moved(at + 1);
+  };
+  el.addEventListener("beforeinput", h);
+  return () => el.removeEventListener("beforeinput", h);
+}

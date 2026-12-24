@@ -274,7 +274,6 @@ const ALLOWED: Allowed[] = [
   { file: "src/app/global-error.tsx", text: "Something went wrong.", reason: "the root error screen renders without the language provider" },
   { file: "src/app/global-error.tsx", text: "Reload", reason: "the root error screen renders without the language provider" },
   { file: "src/components/editor/calc/CalcBlock.tsx", text: "Price * Qty", reason: "an example in the formula language" },
-  { file: "src/components/editor/calc/GraphBlock.tsx", text: "{Price} * {Qty}", reason: "an example in the formula language" },
   { file: "src/components/editor/calc/GraphBlock.tsx", text: "sequence(1, 10)", reason: "an example in the formula language" },
   { file: "src/components/editor/calc/GraphBlock.tsx", text: "A * sin(x)", reason: "an example in the formula language" },
   { file: "src/components/editor/calc/GraphBlock.tsx", text: "map(x, current ^ 2)", reason: "an example in the formula language" },

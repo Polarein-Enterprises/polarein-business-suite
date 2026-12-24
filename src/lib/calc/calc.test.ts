@@ -122,3 +122,12 @@ test("a direct expression needs no input variables, and no name", () => {
   assert.equal(val([fx("a", "", "12*4+3")], "a").value, 51);
   assert.equal(val([fx("a", "", "sqrt(16) + 2^3")], "a").value, 12);
 });
+
+test("an error carries the engine's fix; yes/no results read Yes and No", () => {
+  const r = val([inp("a", "Unit price", 5), inp("b", "Qty", 3), fx("c", "Total", "Unit price * Qty")], "c");
+  assert.deepEqual(r.fix, { start: 0, end: 10, text: "{Unit price}" });
+  assert.equal(val([inp("a", "Unit price", 5), inp("b", "Qty", 3), fx("c", "Total", "{Unit price} * Qty")], "c").value, 15);
+  assert.equal(val([inp("b", "Qty", 3), fx("c", "Total", "Qty * 2")], "c").fix, undefined); // a one-word name needs no braces
+  assert.equal(showValue(true, { unit: "" }), "Yes");
+  assert.equal(showValue([true, false], { unit: "" }), "[Yes, No]");
+});

@@ -942,6 +942,12 @@ export async function loadPropTable(propId: string) {
   }, false);
 }
 
+/** A new column in the same table as `propId`, for an editor that knows its column but not its table (a rollup adding the relation it needs). */
+export async function addPropBeside(propId: string, input: Parameters<typeof addProp>[1]) {
+  const found = await run(async () => (await requireProp(await getCurrentUser(), z.uuid().parse(propId))).database.id, false);
+  return found.ok ? addProp(found.data, input) : found;
+}
+
 export async function inspectPropImpact(propId: string, action?: "rename", type?: Prop["type"]) {
   return run(async () => {
     const user = await getCurrentUser();

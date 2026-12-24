@@ -105,3 +105,8 @@ test("graphTableRefs and parseGraph: data mode reads the table, older graphs sta
   assert.equal(parseGraph("{}").mode, "function");
   assert.equal(parseGraph(JSON.stringify(DEFAULT_GRAPH)).mode, "data");
 });
+
+test("a series error carries the engine's fix", () => {
+  const g = graph({ series: [{ name: "", y: "Unit price * x" }] }, [inp("a", "Unit price", 2)]);
+  assert.deepEqual(g.series[0].fix, { start: 0, end: 10, text: "{Unit price}" });
+});

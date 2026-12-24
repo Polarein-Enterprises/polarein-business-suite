@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 import { Popover as RP } from "radix-ui";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NumberFormatEditor } from "@/components/database/cell-registry";
+import { YesNo } from "@/components/database/cells";
 import { cx } from "@/components/ui/cx";
 import { IconSliders } from "@/components/ui/icons";
 import { fieldClass, selectClass } from "@/components/ui/Input";
@@ -135,7 +136,7 @@ function Settings({ cfg, save }: { cfg: CalcConfig; save: (p: Partial<CalcConfig
               {(["min", "max", "step"] as const).map((k) => (
                 <label key={k} className="flex flex-col gap-1 text-sm text-ink-2">
                   {t(k)}
-                  <NumField value={cfg[k]} onValue={(n) => save(k === "step" ? { step: n > 0 ? n : 1 } : { [k]: n })} />
+                  <NumField value={cfg[k]} onValue={(n) => (k !== "step" || n > 0) && save({ [k]: n })} />
                 </label>
               ))}
             </div>
@@ -195,12 +196,16 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
     if (n !== cfg.name) save({ name: n });
   };
 
-  const result = res && !res.error ? showValue(res.value, shown) : "";
+  const result = res && !res.error ? typeof res.value === "boolean" ? <YesNo value={res.value} /> : showValue(res.value, shown) : "";
+  // A formula nobody has typed yet is no mistake: its message is a quiet hint.
+  const blank = cfg.mode === "formula" && !cfg.formula.trim();
+  // On a phone a formula takes the whole row under its name: the settings move up beside the name, the result goes below.
+  const phone = cfg.mode === "formula";
   const control =
     cfg.mode === "formula" ? (
-      <div className="flex min-w-[180px] flex-1 items-center gap-2">
-        <span aria-hidden className="text-ink-3">=</span>
-        <ExprInput className="flex-1" value={cfg.formula} names={names} label={tc("formulaFor", { name: cfg.name || tc("thisBlock") })} placeholder="Price * Qty" error={res?.error} onCommit={(formula) => editable && save({ formula })} />
+      <div className="flex min-w-[180px] flex-1 items-start gap-2 max-sm:order-2 max-sm:basis-full">
+        <span aria-hidden className="leading-8 text-ink-3">=</span>
+        <ExprInput className="flex-1" value={cfg.formula} names={names} label={tc("formulaFor", { name: cfg.name || tc("thisBlock") })} placeholder="Price * Qty" issue={res?.error && !blank ? { message: res.error, fix: res.fix } : null} onCommit={(formula) => editable && save({ formula })} />
       </div>
     ) : cfg.input === "slider" ? (
       <div className="flex min-w-[180px] flex-1 items-center gap-3">
@@ -233,16 +238,16 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
           onChange={(e) => setNameDraft(e.target.value)}
           onBlur={commitName}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          className="h-8 w-28 min-w-0 shrink-0 rounded-sm border border-transparent bg-transparent px-1.5 text-base font-medium text-ink hover:border-line-input focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-(--accent-ring) read-only:hover:border-transparent aria-invalid:border-danger"
+          className={cx(phone && "max-sm:flex-1", "h-8 w-28 min-w-0 shrink-0 rounded-sm border border-transparent bg-transparent px-1.5 text-base font-medium text-ink hover:border-line-input focus-visible:border-accent focus-visible:outline-3 focus-visible:outline-(--accent-ring) read-only:hover:border-transparent aria-invalid:border-danger")}
         />
         {control}
-        <output aria-live="polite" className={cx("num ml-auto min-w-0 max-w-full break-words text-right text-md font-semibold", cfg.mode === "input" && cfg.input !== "slider" && "sr-only", cfg.mode === "input" && cfg.input === "slider" && "font-medium text-ink-2")}>
+        <output aria-live="polite" className={cx(phone && "max-sm:order-3", "num ml-auto min-w-0 max-w-full break-words text-right text-md font-semibold", cfg.mode === "input" && cfg.input !== "slider" && "sr-only", cfg.mode === "input" && cfg.input === "slider" && "font-medium text-ink-2")}>
           {cfg.mode === "input" && cfg.input === "slider" ? `${shown.value}${cfg.unit ? ` ${cfg.unit}` : ""}` : result}
         </output>
         {editable ? (
           <RP.Root>
             <RP.Trigger asChild>
-              <button type="button" aria-label={tc("settings")} className="inline-flex size-7 items-center justify-center rounded-sm text-ink-4 transition-colors hover:bg-hover hover:text-ink-2 aria-expanded:bg-hover">
+              <button type="button" aria-label={tc("settings")} className={cx(phone && "max-sm:order-1", "inline-flex size-7 items-center justify-center rounded-sm text-ink-4 transition-colors hover:bg-hover hover:text-ink-2 aria-expanded:bg-hover")}>
                 <IconSliders size={14} />
               </button>
             </RP.Trigger>
@@ -254,8 +259,8 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
           </RP.Root>
         ) : null}
       </div>
-      {res?.error ? (
-        <p role="alert" className="mt-1.5 text-sm text-danger-ink">
+      {res?.error && (blank || cfg.mode === "input") ? (
+        <p role={blank ? undefined : "alert"} className={cx("mt-1.5 text-sm", blank ? "text-ink-3" : "text-danger-ink")}>
           {res.error}
         </p>
       ) : null}
@@ -265,7 +270,7 @@ function CalcView({ editor, id, raw }: { editor: Ed; id: string; raw: string }) 
 
 const plain = (cfg: CalcConfig) => {
   const v = cfg.mode === "input" ? cfg.value : cfg.last && typeof cfg.last === "object" && !Array.isArray(cfg.last) && "error" in cfg.last ? null : (cfg.last as FValue | undefined);
-  const text = cfg.mode === "input" && cfg.input === "toggle" ? (cfg.value ? "true" : "false") : showValue(v as FValue, cfg);
+  const text = cfg.mode === "input" && cfg.input === "toggle" ? (cfg.value ? "Yes" : "No") : showValue(v as FValue, cfg);
   return `${cfg.label || cfg.name || "Calculation"}: ${text}`;
 };
 

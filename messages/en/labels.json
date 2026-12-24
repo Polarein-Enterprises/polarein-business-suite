@@ -151,7 +151,7 @@
     "Coming": "Coming"
   },
   "graphOp": {
-    "none": "No operation",
+    "none": "Each row",
     "sum": "Sum",
     "avg": "Average",
     "min": "Min",

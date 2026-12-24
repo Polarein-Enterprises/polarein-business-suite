@@ -36,7 +36,8 @@
     "notNow": "Not now",
     "shareRow": "Share this row",
     "rowShared": "Row shared",
-    "badDuration": "Can't read that time. Type 1:30, 1h 30m, 90m or 1.5h."
+    "badDuration": "Can't read that time. Type 1:30, 1h 30m, 90m or 1.5h.",
+    "setUpRollup": "Set up rollup"
   },
   "optionLibrary": {
     "createdBy": "Created by {name}{when}",
@@ -299,7 +300,11 @@
     "percent_checked": "Percent checked",
     "percent_unchecked": "Percent unchecked",
     "show_original": "Show original",
-    "show_unique": "Show unique"
+    "show_unique": "Show unique",
+    "checked_yn": "Yes",
+    "unchecked_yn": "No",
+    "percent_checked_yn": "Percent yes",
+    "percent_unchecked_yn": "Percent no"
   },
   "statusGroup": {
     "todo": "To-do",
@@ -352,9 +357,9 @@
     "chooseTable": "Choose a table…",
     "untitled": "Untitled",
     "several": "Allow several rows",
-    "twoWay": "Show on target table (two-way)",
-    "severalTarget": "Allow several rows on the target table",
-    "nameOnTarget": "Name on target",
+    "twoWay": "Also show in {table}",
+    "severalTarget": "Rows in {table} can link to several",
+    "nameOnTarget": "Name in {table}",
     "thisTableName": "This table's name",
     "deleteHint": "Deletes this field and the one on the other table, with their links",
     "deleteAnyway": "Delete anyway",
@@ -372,7 +377,11 @@
     "run": "Run",
     "rowTable": "Each row's table",
     "rowTableHelp": "Every row gets its own table in its page, made from this template the first time it is opened. Tables that already exist keep their columns.",
-    "prefix": "Prefix"
+    "prefix": "Prefix",
+    "otherTable": "the other table",
+    "addRelationButton": "Add a Relation column",
+    "onlyCount": "Only count rows where",
+    "rollupName": "{calc} of {name}"
   },
   "propEditor": {
     "editProperty": "Edit property",
@@ -1097,5 +1106,14 @@
   "apiTokens": {
     "tokens": "API tokens that use this table: {names}",
     "connectors": "{count, plural, one {# Claude connection} other {# Claude connections}} can also make changes"
+  },
+  "calcGroup": {
+    "numbers": "Calculate",
+    "dates": "Dates",
+    "checks": "Checkbox",
+    "checks_yn": "Yes / No",
+    "count": "Count",
+    "percent": "Percent",
+    "show": "Show"
   }
 }
