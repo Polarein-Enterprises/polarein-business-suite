@@ -575,6 +575,7 @@ function DatabaseViewInner({
               saved={active.id !== null}
               canShare={!ro}
               props={state.props}
+              people={people}
               hasSubItems={hasSubItems}
               disabled={specReadOnly}
               showDescription={showDesc}

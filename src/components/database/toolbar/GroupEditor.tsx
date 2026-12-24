@@ -8,6 +8,7 @@ import { cx } from "@/components/ui/cx";
 import { IconProjects } from "@/components/ui/icons";
 import type { Prop } from "@/lib/props/types";
 import { kindOf, type Bucket, type GroupBy } from "@/lib/views/spec";
+import { orderWords } from "./logic";
 import { activeTrigger, checkClass, inputClass, popClass, selectClass } from "./styles";
 
 const DATE_BUCKETS = ["relative", "day", "week", "month", "quarter", "year"] as const;
@@ -88,8 +89,8 @@ function GroupFields({ label, props, all, g, onChange }: { label: string; props:
       {g ? (
         <>
           <select aria-label={t("groupBy.order")} value={g.order === "desc" ? "desc" : "asc"} onChange={(e) => onChange({ ...g, order: e.target.value as "asc" | "desc" })} className={cx(selectClass, "w-full")}>
-            <option value="asc">{kind === "select" || kind === "status" ? t("groupBy.optionOrder") : t("groupBy.ascending")}</option>
-            <option value="desc">{kind === "select" || kind === "status" ? t("groupBy.reversed") : t("groupBy.descending")}</option>
+            <option value="asc">{t(`sort.order.${orderWords(prop, true)}.asc`)}</option>
+            <option value="desc">{t(`sort.order.${orderWords(prop, true)}.desc`)}</option>
           </select>
           <label className="flex items-center gap-2 text-sm text-ink-2">
             <input type="checkbox" checked={g.hideEmpty} onChange={(e) => onChange({ ...g, hideEmpty: e.target.checked })} className={checkClass} />

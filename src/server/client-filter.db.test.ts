@@ -93,6 +93,22 @@ test("a condition that can't be applied as saved shows a client nothing, and sta
     await nothing("value_gone", "deleted option");
     await db.update(databaseProps).set({ options: opts as never }).where(eq(databaseProps.id, who.id));
 
+    // A list of values: every item must hold, and an empty list is no limit at all, so nothing.
+    await filter(cond(who.id, "any_of", ["acme"]));
+    assert.deepEqual(await seen(), ["P1", "P2"]);
+    await filter(cond(who.id, "none_of", ["acme"]));
+    assert.deepEqual(await seen(), ["P3"]);
+    await filter(cond(who.id, "any_of", []));
+    await nothing("value_gone", "empty list");
+    await filter(cond(who.id, "any_of", ["acme", "bolt"]));
+    assert.deepEqual(await seen(), ["P1", "P2", "P3"]);
+    await db.update(databaseProps).set({ options: [opts[0]] as never }).where(eq(databaseProps.id, who.id));
+    await nothing("value_gone", "deleted option in a list");
+    await db.update(databaseProps).set({ options: opts as never }).where(eq(databaseProps.id, who.id));
+    await filter(cond(owned.id, "any_of", [leaver.id, owner.id]));
+    assert.deepEqual(await seen(), ["P1", "P2", "P3"]);
+    await good();
+
     // A person who has left; a relation filter is applied, not skipped.
     await filter(cond(owned.id, "not_contains", leaver.id));
     assert.deepEqual(await seen(), []);

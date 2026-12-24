@@ -53,21 +53,24 @@ test("the database filters and sorts as apply.ts does", { skip: !process.env.DAT
   const values: Record<string, unknown[]> = {
     number: [undefined, null, "", "10", 10, 0, "abc", " 10 ", 100, "1e21", 0.3],
     select: [undefined, null, "", "o1", "O3", "o3", "gone", 5, "éclair"],
-    date: [undefined, null, "", "2026-03-01", "2026-03-02", "2026-03-01T09:00:00Z", "junk", { relative: "today" }, { relative: "past_days", n: 400 }, { relative: "this_week" }, 5],
+    date: [undefined, null, "", "2026-03-01", "2026-03-02", "2026-03-01T09:00:00Z", "junk", { relative: "today" }, { relative: "past_days", n: 400 }, { relative: "this_week" }, { relative: "days_ago", n: 1 }, { relative: "days_from_now", n: 1 }, { relative: "days_ago" }, 5],
     checkbox: [undefined, true, "x"],
   };
+  // Lists for "any of", "none of", "all of": filled, empty, with a deleted option, "me", wrong items, no list at all.
+  const lists: unknown[] = [undefined, null, "", [], ["o1"], ["o1", "O3"], ["gone"], ["o2", "gone", "é"], ["o1", "o1"], [{ token: "me" }], ["o1", { token: "me" }], ["o1", 5], [null], [""], [["o1"]], "o1", { token: "me" }, 5];
+  const many = (op: string) => ["any_of", "none_of", "all_of"].includes(op);
   const ops: Record<string, string[]> = {
-    number: ["eq", "neq", "gt", "lt", "gte", "lte", "empty", "not_empty", "contains", "checked", "unchecked"],
-    select: ["is", "is_not", "group_is", "group_is_not", "empty", "not_empty", "contains", "checked", "unchecked"],
-    date: ["is", "before", "after", "on_or_before", "on_or_after", "between", "relative", "empty", "not_empty", "gt", "checked", "unchecked"],
-    checkbox: ["checked", "unchecked", "empty", "not_empty", "is"],
+    number: ["eq", "neq", "gt", "lt", "gte", "lte", "empty", "not_empty", "contains", "checked", "unchecked", "none_of"],
+    select: ["is", "is_not", "any_of", "none_of", "all_of", "group_is", "group_is_not", "empty", "not_empty", "contains", "checked", "unchecked"],
+    date: ["any_of", "is", "before", "after", "on_or_before", "on_or_after", "between", "relative", "empty", "not_empty", "gt", "checked", "unchecked"],
+    checkbox: ["checked", "unchecked", "empty", "not_empty", "is", "any_of"],
   };
   const family = (t: string) => (t === "duration" ? "number" : t === "status" ? "select" : t.endsWith("_time") ? "date" : t);
   const condition = () => {
     const p = pick(props);
     const f = family(p.type);
     const op = pick(ops[f]);
-    const value = op === "between" ? [pick(values.date), pick(values.date)] : op.startsWith("group") ? pick(["todo", "done", "nope", null]) : pick(values[f]);
+    const value = op === "between" ? [pick(values.date), pick(values.date)] : op.startsWith("group") ? pick(["todo", "done", "nope", null]) : many(op) ? pick(lists) : pick(values[f]);
     return { propId: rand(30) ? p.id : "gone", op, value } as never;
   };
   const group = (depth: number): never => ({ op: pick(["and", "or"]), children: Array.from({ length: rand(3) + (depth ? 0 : 1) }, () => (depth < 2 && !rand(5) ? group(depth + 1) : condition())) }) as never;
@@ -77,7 +80,7 @@ test("the database filters and sorts as apply.ts does", { skip: !process.env.DAT
   const none = { op: "and", children: [] } as never;
   for (const p of props) {
     const f = family(p.type);
-    for (const op of ops[f]) for (const value of op === "between" ? values.date.map((v) => [v, "2026-03-02"]) : op.startsWith("group") ? ["todo", "done", "nope", null] : values[f]) specs.push({ filter: { op: "and", children: [{ propId: p.id, op, value }] } as never, sorts: [] });
+    for (const op of ops[f]) for (const value of op === "between" ? values.date.map((v) => [v, "2026-03-02"]) : op.startsWith("group") ? ["todo", "done", "nope", null] : many(op) ? lists : values[f]) specs.push({ filter: { op: "and", children: [{ propId: p.id, op, value }] } as never, sorts: [] });
     for (const dir of ["asc", "desc"] as const) specs.push({ filter: none, sorts: [{ propId: p.id, dir }] });
   }
   for (let i = 0; i < 700; i++) specs.push({ filter: group(0), sorts: Array.from({ length: rand(4) }, () => ({ propId: pick(props).id, dir: pick(["asc", "desc"] as const) })) });

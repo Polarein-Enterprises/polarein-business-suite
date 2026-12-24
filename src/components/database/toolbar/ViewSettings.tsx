@@ -10,8 +10,10 @@ import { IconClose, IconGear, IconLock, IconPlus, IconUsers } from "@/components
 import { COLOR_VAR, OPTION_COLORS, TAG_BG } from "@/lib/props/registry";
 import { cx } from "@/components/ui/cx";
 import type { OptionColor, Prop } from "@/lib/props/types";
-import { layoutPatch, LOAD_LIMITS, opsFor, VIEW_TYPES, type FilterOp, type ViewSpec } from "@/lib/views/spec";
-import { checkClass, inputClass, popClass, selectClass, typeItem } from "./styles";
+import { layoutPatch, LOAD_LIMITS, opsFor, VIEW_TYPES, type ViewSpec } from "@/lib/views/spec";
+import type { Person } from "../cells";
+import { ConditionRow } from "./FilterEditor";
+import { checkClass, popClass, selectClass, typeItem } from "./styles";
 
 export function ViewSettings({
   name,
@@ -23,6 +25,7 @@ export function ViewSettings({
   onSpec,
   onPersonal,
   props = [],
+  people = [],
   hasSubItems = false,
   disabled,
   showDescription,
@@ -41,6 +44,8 @@ export function ViewSettings({
   onSpec: (patch: Partial<ViewSpec>) => void;
   onPersonal: (personal: boolean) => void;
   props?: Prop[];
+  /** For a colour rule on a person column. */
+  people?: Person[];
   hasSubItems?: boolean;
   disabled?: boolean;
   /** The table's description under its title: a database-wide setting, shown here for convenience. */
@@ -68,7 +73,7 @@ export function ViewSettings({
         <IconButton label={t("settings.title")} icon={<IconGear size={15} />} size="sm" disabled={disabled} />
       </RP.Trigger>
       <RP.Portal>
-        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={popClass} aria-label={t("settings.title")}>
+        <RP.Content align="end" sideOffset={4} collisionPadding={12} className={cx(popClass, "max-h-(--radix-popover-content-available-height) overflow-y-auto")} aria-label={t("settings.title")}>
           <Input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commit()} maxLength={100} aria-label={t("settings.name")} />
           <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 text-sm text-ink-2">
             {/* Layout: switching keeps the view's columns, filters, sorts and groups, so Board → Table round-trips. */}
@@ -145,7 +150,7 @@ export function ViewSettings({
               <IconGear size={14} /> {t("settings.titleSettings")}
             </button>
           ) : null}
-          {props.length ? <ColorRulesSection props={props} rules={spec.colorRules} onChange={(colorRules) => onSpec({ colorRules })} /> : null}
+          {props.length ? <ColorRulesSection props={props} people={people} rules={spec.colorRules} onChange={(colorRules) => onSpec({ colorRules })} /> : null}
           {saved ? (
             <div className="flex flex-col border-t border-line pt-2">
               {canShare ? (
@@ -163,71 +168,39 @@ export function ViewSettings({
   );
 }
 
-function ColorRulesSection({ props, rules, onChange }: { props: Prop[]; rules: ViewSpec["colorRules"]; onChange: (r: ViewSpec["colorRules"]) => void }) {
+function ColorRulesSection({ props, people, rules, onChange }: { props: Prop[]; people: Person[]; rules: ViewSpec["colorRules"]; onChange: (r: ViewSpec["colorRules"]) => void }) {
   const t = useTranslations("databaseViews");
   const add = () => {
     const p = props.find((x) => x.type !== "title") ?? props[0];
     if (!p) return;
-    const op = opsFor(p)[0] as FilterOp;
-    onChange([...rules, { filter: { op: "and", children: [{ propId: p.id, op, value: "" }] }, color: "blue", target: "row" }]);
+    onChange([...rules, { filter: { op: "and", children: [{ propId: p.id, op: opsFor(p)[0] }] }, color: "blue", target: "row" }]);
   };
   return (
-    <div className="flex flex-col gap-1.5 border-t border-line pt-2">
+    <div className="flex flex-col gap-2 border-t border-line pt-2">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-ink-3">{t("settings.colorRules")}</span>
-        <button type="button" onClick={add} aria-label={t("settings.addColorRule")} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
+        <button type="button" onClick={add} aria-label={t("settings.addColorRule")} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink max-md:size-11">
           <IconPlus size={13} />
         </button>
       </div>
       {rules.map((r, i) => {
         const cond = r.filter.children[0] && "propId" in r.filter.children[0] ? r.filter.children[0] : null;
-        const prop = props.find((x) => x.id === cond?.propId) ?? props[0];
-        if (!cond || !prop) return null;
-        const ops = opsFor(prop);
-        const put = (patch: Partial<typeof cond>, nextColor?: OptionColor, nextTarget?: string) => {
-          const next = [...rules];
-          next[i] = {
-            filter: { op: "and", children: [{ ...cond, ...patch }] },
-            color: nextColor ?? r.color,
-            target: nextTarget ?? r.target,
-          };
-          onChange(next);
-        };
+        if (!cond) return null;
+        const put = (patch: Partial<ViewSpec["colorRules"][number]>) => onChange(rules.map((x, j) => (j === i ? { ...x, ...patch } : x)));
         return (
-          <div key={i} className="flex flex-wrap items-center gap-1 text-xs">
-            <span aria-hidden className="size-4 shrink-0 rounded-xs" style={{ background: TAG_BG[r.color] ?? TAG_BG.gray, boxShadow: `inset 0 0 0 1.5px ${COLOR_VAR[r.color]}` }} />
-            <select value={prop.id} onChange={(e) => put({ propId: e.target.value, op: opsFor(props.find((x) => x.id === e.target.value)!)[0] })} className={selectClass}>
-              {props.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <select value={cond.op} onChange={(e) => put({ op: e.target.value as FilterOp })} className={selectClass}>
-              {ops.map((o) => (
-                <option key={o} value={o}>
-                  {t(`op.${o}`)}
-                </option>
-              ))}
-            </select>
-            {cond.op !== "empty" && cond.op !== "not_empty" && cond.op !== "checked" && cond.op !== "unchecked" ? (
-              <input
-                value={String(cond.value ?? "")}
-                onChange={(e) => put({ value: e.target.value })}
-                placeholder={t("settings.ruleValue")}
-                className={cx(inputClass, "w-20")}
-              />
-            ) : null}
-            <select value={r.color} onChange={(e) => put({}, e.target.value as OptionColor)} aria-label={t("settings.ruleColor")} className={selectClass}>
-              {OPTION_COLORS.map((c) => (
-                <option key={c} value={c}>
-                  {t(`color.${c}`)}
-                </option>
-              ))}
-            </select>
-            <button type="button" onClick={() => onChange(rules.filter((_, j) => j !== i))} aria-label={t("settings.removeColorRule")} className="grid size-6 place-items-center rounded-sm text-ink-3 hover:bg-hover hover:text-ink">
-              <IconClose size={12} />
-            </button>
+          // The table filter's own condition row, so a Status, Select, Person or Date rule picks a real value; stored as before.
+          <div key={i} className="flex flex-col gap-2 border-t border-line pt-2">
+            <ConditionRow c={cond} props={props} people={people} onChange={(c) => put({ filter: { op: "and", children: [c] } })} onRemove={() => onChange(rules.filter((_, j) => j !== i))} />
+            <div className="flex items-center gap-2">
+              <span aria-hidden className="size-4 shrink-0 rounded-xs" style={{ background: TAG_BG[r.color] ?? TAG_BG.gray, boxShadow: `inset 0 0 0 1.5px ${COLOR_VAR[r.color]}` }} />
+              <select value={r.color} onChange={(e) => put({ color: e.target.value as OptionColor })} aria-label={t("settings.ruleColor")} className={cx(selectClass, "min-w-0 flex-1")}>
+                {OPTION_COLORS.map((c) => (
+                  <option key={c} value={c}>
+                    {t(`color.${c}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         );
       })}

@@ -45,7 +45,7 @@
     "weekOf": "Week of {day}"
   },
   "bucket": {
-    "relative": "Relative",
+    "relative": "Near today (Today, Next 7 days…)",
     "day": "Day",
     "week": "Week",
     "month": "Month",
@@ -70,18 +70,22 @@
   "op": {
     "is": "is",
     "is_not": "is not",
+    "any_of": "is any of",
+    "none_of": "is none of",
     "contains": "contains",
     "not_contains": "does not contain",
+    "contains_any": "contains any of",
+    "all_of": "contains all of",
     "starts_with": "starts with",
     "ends_with": "ends with",
     "empty": "is empty",
     "not_empty": "is not empty",
-    "eq": "=",
-    "neq": "≠",
-    "gt": ">",
-    "lt": "'<'",
-    "gte": "≥",
-    "lte": "≤",
+    "eq": "equals",
+    "neq": "does not equal",
+    "gt": "is greater than",
+    "lt": "is less than",
+    "gte": "is at least",
+    "lte": "is at most",
     "group_is": "group is",
     "group_is_not": "group is not",
     "before": "is before",
@@ -161,6 +165,13 @@
     "condition": "Condition",
     "value": "Value",
     "choose": "Choose…",
+    "chooseValue": "Choose a value",
+    "typeValue": "Type a value",
+    "notYet": "This condition has no value yet, so it does nothing",
+    "row": "Row",
+    "hiddenRow": "Hidden row",
+    "aRow": "a row",
+    "more": "+{count}",
     "me": "Me",
     "myCompany": "My company",
     "myCompanyTip": "Filter rows matching the signed-in client company (AC-10)",
@@ -187,7 +198,9 @@
       "next_month": "Next month",
       "this_year": "This year",
       "past_days": "Past N days",
-      "next_days": "Next N days"
+      "next_days": "Next N days",
+      "days_ago": "Exactly N days ago",
+      "days_from_now": "Exactly N days from now"
     }
   },
   "groupBy": {
@@ -224,6 +237,36 @@
     "direction": "Direction",
     "ascending": "Ascending",
     "descending": "Descending",
+    "order": {
+      "text": {
+        "asc": "A to Z",
+        "desc": "Z to A"
+      },
+      "number": {
+        "asc": "Low to high",
+        "desc": "High to low"
+      },
+      "date": {
+        "asc": "Oldest first",
+        "desc": "Newest first"
+      },
+      "option": {
+        "asc": "Option order",
+        "desc": "Reverse option order"
+      },
+      "checkbox": {
+        "asc": "Unchecked first",
+        "desc": "Checked first"
+      },
+      "checkedFirst": {
+        "asc": "Checked first",
+        "desc": "Unchecked first"
+      },
+      "other": {
+        "asc": "Ascending",
+        "desc": "Descending"
+      }
+    },
     "remove": "Remove sort",
     "add": "Add sort",
     "clear": "Clear sorts"

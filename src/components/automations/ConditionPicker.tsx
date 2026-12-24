@@ -8,6 +8,7 @@
  */
 import { useTranslations } from "next-intl";
 import type { Person } from "@/components/database/cells";
+import { cx } from "@/components/ui/cx";
 import { GroupBox } from "@/components/database/toolbar/FilterEditor";
 import type { Prop } from "@/lib/props/types";
 import { filterProblem, filterValues } from "@/lib/views/exact";
@@ -29,10 +30,10 @@ export function ConditionPicker({ filter, onChange, props, people, quiet }: { fi
   const t = useTranslations("alerts.form");
   const problem = conditionProblem(filter, props, people);
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex w-full min-w-0 flex-col gap-2">
       <GroupBox group={filter} depth={1} props={props} people={people} onChange={onChange} />
       {problem && !quiet ? (
-        <p role="alert" className="text-sm text-danger-ink">
+        <p role="alert" className={cx("text-sm", problem.key === "noValue" ? "text-ink-3" : "text-danger-ink")}>
           {t(problem.key, { column: problem.column })}
         </p>
       ) : null}

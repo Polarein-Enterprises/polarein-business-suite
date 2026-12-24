@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CalcFn, Prop, Row } from "@/lib/props/types";
 import { applyView, calculate, compileFilter, relativeRange, sliceGroups, type ViewCtx } from "./apply";
-import { CALCS, defaultSpec, OPS, readViewSpec, validateViewSpec, type Condition, type FilterGroup, type ViewSpec } from "./spec";
+import { filterProblem, filterValues, stampFilter } from "./exact";
+import { CALCS, defaultSpec, opsFor, OPS, readViewSpec, validateViewSpec, type Condition, type FilterGroup, type ViewSpec } from "./spec";
 
 const prop = (id: string, type: Prop["type"], extra: Partial<Prop> = {}): Prop => ({ id, name: id, type, options: [], config: {}, description: null, ...extra });
 const opts = [
@@ -124,6 +125,82 @@ test("checkbox operators", () => {
 test("every kind lists its operators", () => {
   assert.deepEqual(OPS.number, ["eq", "neq", "gt", "lt", "gte", "lte", "empty", "not_empty"]);
   assert.ok(OPS.status.includes("group_is") && !OPS.select.includes("group_is"));
+});
+
+test("lists of values: any of, none of, all of; a list that isn't filled doesn't filter", () => {
+  assert.deepEqual(one("s", "any_of", ["todo", "done"]), ["1", "3"]);
+  assert.deepEqual(one("s", "none_of", ["todo", "done"]), ["2", "4"], "an empty cell matches, as 'is not'");
+  assert.deepEqual(one("sel", "any_of", ["doing"]), ["2"]);
+  assert.deepEqual(one("sel", "none_of", ["doing", "gone"]), ["1", "3", "4"]);
+  assert.deepEqual(one("m", "any_of", ["doing", "done"]), ["1", "2"]);
+  assert.deepEqual(one("m", "all_of", ["todo", "doing"]), ["1"]);
+  assert.deepEqual(one("m", "all_of", ["todo", "done"]), []);
+  assert.deepEqual(one("p", "any_of", [{ token: "me" }, "u9"]), ["1"]);
+  assert.deepEqual(one("p", "any_of", ["u2", { token: "me" }]), ["1", "2"]);
+  assert.deepEqual(one("cb", "any_of", ["u2"]), ["2"]);
+  for (const v of [[], undefined, null, "todo", ["todo", 5], [null], [""], [["todo"]], { token: "me" }]) assert.deepEqual(one("s", "any_of", v), ["1", "2", "3", "4"], JSON.stringify(v));
+  assert.deepEqual(one("s", "all_of", ["todo"]), ["1", "2", "3", "4"], "not an operator of a status: ignored");
+  assert.deepEqual(one("n", "any_of", [5]), ["1", "2", "3", "4"]);
+  // Older operators read a list as before.
+  assert.deepEqual(one("s", "is", ["todo"]), []);
+  assert.deepEqual(one("m", "contains", ["todo"]), ["1"]);
+});
+
+test("N days ago and N days from now are that one day", () => {
+  assert.deepEqual(relativeRange("days_ago", ctx, 3), ["2026-12-12", "2026-12-12"]);
+  assert.deepEqual(relativeRange("days_from_now", ctx, 31), ["2027-01-15", "2027-01-15"]);
+  assert.deepEqual(one("d", "relative", { relative: "days_ago", n: 14 }), ["1"]);
+  assert.deepEqual(one("d", "is", { relative: "days_from_now", n: 31 }), ["3"]);
+  assert.deepEqual(one("d", "before", { relative: "days_ago", n: 14 }), ["2"]);
+  assert.throws(() => validateViewSpec(spec({ filter: where({ propId: "d", op: "relative", value: { relative: "days_ago", n: 0 } }) }), props), /1 to 365/);
+  assert.equal(validateViewSpec(spec({ filter: where({ propId: "d", op: "relative", value: { relative: "days_ago", n: 3 } }, { propId: "s", op: "any_of", value: ["todo", "done"] }) }), props).filter.children.length, 2);
+  assert.deepEqual((readViewSpec({ filter: where({ propId: "p", op: "any_of", value: [{ token: "me" }, "u2"] }) }, props).filter.children[0] as Condition).value, [{ token: "me" }, "u2"]);
+});
+
+test("opsFor says which columns take a list; the order of the older operators stays", () => {
+  const of = (id: string) => opsFor(props.find((p) => p.id === id)!);
+  assert.deepEqual(of("sel"), ["is", "is_not", "any_of", "none_of", "empty", "not_empty"]);
+  assert.deepEqual(of("s"), ["is", "is_not", "any_of", "none_of", "group_is", "group_is_not", "empty", "not_empty"]);
+  assert.deepEqual(of("m"), ["contains", "not_contains", "any_of", "all_of", "empty", "not_empty"]);
+  for (const id of ["p", "cb"]) assert.deepEqual(of(id), ["contains", "not_contains", "any_of", "empty", "not_empty"]);
+  for (const type of ["relation", "files"] as const) assert.deepEqual(opsFor(prop("x", type)), ["contains", "not_contains", "empty", "not_empty"]);
+  assert.deepEqual(of("title"), OPS.text);
+});
+
+test("as a limit, a list holds only when every item does", () => {
+  const known = { people: new Set(["u1", "u2"]), rows: new Set<string>(), unreadable: new Set<string>() };
+  const problem = (propId: string, op: string, value?: unknown) => filterProblem(where({ propId, op, value } as never), props, known)?.reason ?? null;
+  assert.equal(problem("s", "any_of", ["todo", "done"]), null);
+  assert.equal(problem("sel", "none_of", ["doing"]), null);
+  assert.equal(problem("m", "all_of", ["todo", "doing"]), null);
+  assert.equal(problem("m", "any_of", ["done"]), null);
+  assert.equal(problem("p", "any_of", [{ token: "me" }, "u2"]), null);
+  assert.equal(problem("cb", "any_of", ["u1"]), null);
+  assert.equal(problem("d", "relative", { relative: "days_ago", n: 3 }), null);
+  assert.equal(problem("d", "relative", { relative: "days_from_now", n: 366 }), "value_gone");
+  for (const v of [[], undefined, null, "todo", ["todo", "gone"], ["todo", 5], [null], [["todo"]], [{ token: "me" }], { token: "me" }]) assert.equal(problem("s", "any_of", v), "value_gone", JSON.stringify(v));
+  assert.equal(problem("m", "all_of", ["todo", "gone"]), "value_gone", "a deleted option");
+  assert.equal(problem("p", "any_of", ["u1", "u3"]), "value_gone", "someone who left");
+  assert.equal(problem("p", "any_of", { token: "me" }), "value_gone", "'me' alone is no list: the engine would skip it");
+  assert.equal(problem("p", "any_of", [{ token: "my_company" }]), "value_gone");
+  assert.equal(problem("s", "all_of", ["todo"]), "column_changed");
+  assert.equal(problem("p", "none_of", ["u1"]), "column_changed");
+  assert.equal(problem("title", "any_of", ["a"]), "column_changed");
+  assert.equal(filterProblem(where({ propId: "x", op: "any_of", value: ["r1"] } as never), [prop("x", "relation")], { ...known, rows: new Set(["r1"]) })?.reason, "column_changed");
+  // The older operators still refuse a list.
+  assert.equal(problem("s", "is", ["todo"]), "value_gone");
+  assert.equal(problem("m", "contains", ["todo"]), "value_gone");
+  assert.equal(problem("title", "contains", ["a"]), "value_gone");
+});
+
+test("the ids inside a list are looked up; a condition with a list keeps its stamp", () => {
+  const f = where({ propId: "p", op: "any_of", value: ["u1", { token: "me" }, "u2"] }, { op: "or", children: [{ propId: "p", op: "contains", value: "u3" }, { propId: "d", op: "between", value: ["2026-01-01", { relative: "today" }] }, { propId: "c", op: "checked" }] });
+  assert.deepEqual(filterValues(f), ["u1", "u2", "u3", "2026-01-01"]);
+  assert.deepEqual(filterValues(null), []);
+  const stored = where({ propId: "p", op: "any_of", value: [{ token: "me" }, "u2"], type: "text" });
+  const stamp = (value: unknown) => (stampFilter(where({ propId: "p", op: "any_of", value }), stored, props).children[0] as Condition).type;
+  assert.equal(stamp([{ token: "me" }, "u2"]), "text", "unchanged: the stored type stays");
+  assert.equal(stamp(["u2", { token: "me" }]), "person", "edited: the column's type now");
 });
 
 test("nested and/or filters at depth 3", () => {

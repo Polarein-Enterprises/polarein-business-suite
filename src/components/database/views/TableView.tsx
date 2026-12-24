@@ -53,6 +53,7 @@ import { CalcCell } from "../toolbar/CalcFooter";
 import { PropEditor, PropTableContext } from "../PropEditor";
 import { carryRename, isOptimisticId, PropGlyph, propHint, PropNameField, takeCarry, takePendingRename, useFreshImpact } from "../PropLabel";
 import { dangerItem, popClass, typeItem } from "../toolbar/styles";
+import { countFinished } from "../toolbar/logic";
 import type { ViewProps, ViewState } from "../DatabaseView";
 import { tableChanged } from "@/components/editor/components/data";
 import { allRows as allRowsOf, useRowOpen } from "./cards";
@@ -188,7 +189,8 @@ export function TableView(view: ViewProps) {
   const compiledRules = useMemo(() => {
     if (!spec.colorRules.length) return [];
     const ctx: ViewCtx = { me: "", timeZone: state.data.timeZone, weekStart: "monday", now: new Date(), people: new Map(people.map((p) => [p.id, p.name])) };
-    return spec.colorRules.map((rule) => ({ ...rule, match: compileFilter(rule.filter, state.props, ctx) }));
+    // A rule whose condition still waits for its value colours nothing (an empty filter would match every row).
+    return spec.colorRules.filter((rule) => countFinished(rule.filter)).map((rule) => ({ ...rule, match: compileFilter(rule.filter, state.props, ctx) }));
   }, [spec.colorRules, state.props, people, state.data.timeZone]);
 
   const rowColor = (r: TableRow) => {
@@ -639,7 +641,7 @@ export function TableView(view: ViewProps) {
           nest={nest}
           row={r}
           data-row={rIdx}
-          style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}` } : {}) } as React.CSSProperties}
+          style={{ "--i": i, ...(rc ? { borderLeft: `2px solid ${rc}`, background: `color-mix(in srgb, ${rc} 14%, transparent)` } : {}) } as React.CSSProperties}
           className={cx(
             "group transition-colors hover:bg-hover hover:[--row-bg:color-mix(in_oklch,var(--ink)_4%,var(--canvas))]",
             rowBorder,

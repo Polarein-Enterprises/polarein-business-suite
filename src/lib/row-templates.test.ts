@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupValue, resolveDefaults } from "./row-templates";
+import { filterDefaults, groupValue, resolveDefaults } from "./row-templates";
 import type { AnyProp } from "./props/registry";
 
 const props: AnyProp[] = [
@@ -51,4 +51,13 @@ test("today plus or minus N days, now and start of this month; a column with tim
   assert.equal(one({ token: "now", offset_days: 1 }, day), "2027-01-01");
   assert.equal(one({ token: "start_of_month" }, day), "2026-12-01");
   assert.equal(one({ token: "start_of_month" }, at), "2026-12-01T09:00");
+});
+
+test("a new row takes a list condition's values only when they are certain", () => {
+  const tags: AnyProp = { id: "tags", name: "Tags", type: "multi_select", options: [], config: {} };
+  const by: AnyProp = { id: "by", name: "By", type: "created_by", options: [], config: {} };
+  const of = (...children: unknown[]) => filterDefaults({ op: "and", children } as never, [...props, tags, by]);
+  assert.deepEqual(of({ propId: "status", op: "any_of", value: ["draft"] }, { propId: "emp", op: "any_of", value: [{ token: "me" }] }, { propId: "tags", op: "all_of", value: ["a", "b"] }), { status: "draft", emp: { token: "me" }, tags: ["a", "b"] });
+  assert.deepEqual(of({ propId: "tags", op: "any_of", value: ["a"] }, { propId: "emp", op: "any_of", value: ["u2"] }), { tags: ["a"], emp: ["u2"] });
+  assert.deepEqual(of({ propId: "status", op: "any_of", value: ["draft", "sent"] }, { propId: "status", op: "none_of", value: ["draft"] }, { propId: "tags", op: "any_of", value: [] }, { propId: "by", op: "any_of", value: ["u2"] }, { propId: "pt", op: "is", value: ["ka"] }), {});
 });

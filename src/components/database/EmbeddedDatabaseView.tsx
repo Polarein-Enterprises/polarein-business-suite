@@ -344,6 +344,7 @@ export function EmbeddedDatabaseView({
         saved={canEditViews && payload.tabs.length > 0}
         canShare={false}
         props={viewState.props}
+        people={payload.people}
         disabled={specReadOnly}
         showDescription={showDesc}
         onShowDescription={

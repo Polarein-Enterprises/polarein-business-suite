@@ -7,8 +7,8 @@
  * No "server-only" here: the index job in the collab process builds the same expressions (server/view-indexes.ts).
  */
 import { sql, type SQL } from "drizzle-orm";
-import { relativeRange, type ViewCtx } from "../lib/views/apply";
-import { isGroup, NO_VALUE, type Condition, type FilterGroup, type RelativeDate, type ViewSpec } from "../lib/views/spec";
+import { manyIds, relativeRange, type ViewCtx } from "../lib/views/apply";
+import { isGroup, MANY_OPS, NO_VALUE, type Condition, type FilterGroup, type RelativeDate, type ViewSpec } from "../lib/views/spec";
 import type { Prop } from "../lib/props/types";
 
 type P = Pick<Prop, "id" | "type" | "options"> & { config?: Prop["config"] };
@@ -79,7 +79,7 @@ export function viewPlan(spec: Pick<ViewSpec, "filter" | "sorts">, props: P[], c
     const kind = fieldKind(p);
     if (!kind) return no();
     const raw = c.value as { token?: string } | string | number | null | undefined;
-    if (raw && typeof raw === "object" && "token" in raw) return no();
+    if (raw && typeof raw === "object" && "token" in raw && !MANY_OPS.includes(c.op)) return no(); // a list operator reads its own value below
     const empty = c.op === "empty", filled = c.op === "not_empty";
     if (kind === "checkbox") {
       if (empty || c.op === "unchecked") return sql`not ${use(p, kind)}`;
@@ -89,6 +89,12 @@ export function viewPlan(spec: Pick<ViewSpec, "filter" | "sorts">, props: P[], c
       if (filled) return kind === "select" ? sql`coalesce(${use(p, kind)}, '') <> ''` : sql`${use(p, kind)} is not null`;
       if (c.op === "checked") return sql`false`;
       if (c.op === "unchecked") return sql`true`;
+    }
+    if (MANY_OPS.includes(c.op)) {
+      const ids = manyIds(c.value, ctx.me);
+      if (!ids || kind !== "select" || c.op === "all_of") return null;
+      const within = sql`coalesce(${use(p, kind)} in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)), false)`;
+      return c.op === "any_of" ? within : sql`not ${within}`;
     }
     const val = c.value;
     if (!NO_VALUE.includes(c.op) && (val === undefined || val === null || val === "")) return null;

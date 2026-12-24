@@ -5,7 +5,7 @@
  */
 import { hasOptionValues, optionId, optionIds } from "@/lib/props/option-names";
 import type { Prop } from "@/lib/props/types";
-import { defaultSpec, isGroup, kindOf, NO_VALUE, opsFor, RELATIVE_DATES, validateViewSpec, type Condition, type FilterGroup, type ViewSpec } from "@/lib/views/spec";
+import { defaultSpec, isGroup, kindOf, MANY_OPS, NO_VALUE, opsFor, RELATIVE_DATES, validateViewSpec, type Condition, type FilterGroup, type ViewSpec } from "@/lib/views/spec";
 
 export class InputError extends Error {
   constructor(message: string, public field: string) {
@@ -59,6 +59,12 @@ function condition(props: Prop[], raw: Condition): Condition {
   let value = raw.value;
   const kind = kindOf(p);
   if (value === undefined || value === null || value === "") throw new InputError(`"${p.name}" needs a value.`, "filter");
+  if (MANY_OPS.includes(raw.op)) {
+    const options = hasOptionValues(p);
+    const ok = (x: unknown) => (typeof x === "string" && x !== "") || (!options && (x as { token?: unknown } | null)?.token === "me" && Object.keys(x as object).length === 1);
+    if (!Array.isArray(value) || !value.length || value.length > 100 || !value.every(ok)) throw new InputError(`"${String(raw.op)}" on "${p.name}" needs a list of 1 to 100 ${options ? "option names or ids" : 'person ids (or {"token":"me"})'}.`, "filter");
+    return { propId: p.id, op: raw.op, value: options ? value.map((x) => withOption(p, x, "filter")) : value.map((x) => (typeof x === "string" ? x : { token: "me" })) };
+  }
   if (kind === "number" && !Number.isFinite(Number(value))) throw new InputError(`"${p.name}" needs a number.`, "filter");
   if (kind === "date" && !(raw.op === "between" ? Array.isArray(value) && value.length === 2 && value.every(isDate) : isDate(value))) throw new InputError(`"${p.name}" needs a date as YYYY-MM-DD.`, "filter");
   if (hasOptionValues(p) && raw.op !== "group_is" && raw.op !== "group_is_not") value = withOption(p, value, "filter");

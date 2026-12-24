@@ -86,6 +86,13 @@ export function filterDefaults(filter: FilterGroup | undefined, props: AnyProp[]
     if (!p) continue;
     if (c.op === "checked") out[p.id] = true;
     else if (v === undefined || v === null || v === "") continue;
+    // A list says something certain only as "all of", or with one item in it.
+    else if (c.op === "all_of" && p.type === "multi_select" && Array.isArray(v)) out[p.id] = v;
+    else if (c.op === "any_of" && Array.isArray(v) && v.length === 1) {
+      if (p.type === "person" || p.type === "multi_select") out[p.id] = isToken(v[0]) ? v[0] : [v[0]];
+      else if (p.type === "select" || p.type === "status") out[p.id] = v[0];
+    }
+    else if (Array.isArray(v) && c.op !== "between") continue;
     else if ((c.op === "contains" && (p.type === "person" || p.type === "multi_select")) || (c.op === "is" && p.type === "person")) out[p.id] = isToken(v) ? v : [v];
     else if (c.op === "is" && p.type === "date") {
       if (typeof v === "string") out[p.id] = v;

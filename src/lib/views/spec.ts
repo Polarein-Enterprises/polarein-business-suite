@@ -8,16 +8,16 @@ import type { CalcFn, OptionColor, Prop, PropType } from "@/lib/props/types";
 
 export type RelativeDate =
   | "today" | "tomorrow" | "yesterday" | "this_week" | "last_week" | "next_week"
-  | "this_month" | "last_month" | "next_month" | "this_year" | "past_days" | "next_days";
+  | "this_month" | "last_month" | "next_month" | "this_year" | "past_days" | "next_days" | "days_ago" | "days_from_now";
 
 export type FilterOp =
-  | "is" | "is_not" | "contains" | "not_contains" | "starts_with" | "ends_with" | "empty" | "not_empty"
+  | "is" | "is_not" | "any_of" | "none_of" | "all_of" | "contains" | "not_contains" | "starts_with" | "ends_with" | "empty" | "not_empty"
   | "eq" | "neq" | "gt" | "lt" | "gte" | "lte"
   | "group_is" | "group_is_not"
   | "before" | "after" | "on_or_before" | "on_or_after" | "between" | "relative"
   | "checked" | "unchecked";
 
-/** value may be a plain value, {token:"me"}, {relative, n?}, or for "between" a [from, to] pair of those. */
+/** value may be a plain value, {token:"me"}, {relative, n?}, for "between" a [from, to] pair of those, or for any_of / none_of / all_of a list of ids ({token:"me"} among people). */
 /** `type`: the column type the condition was saved for (stamped by the server). Where a filter limits access, a different type now means nothing matches. */
 export type Condition = { propId: string; op: FilterOp; value?: unknown; type?: string };
 export type FilterGroup = { op: "and" | "or"; children: (Condition | FilterGroup)[] };
@@ -90,9 +90,9 @@ export const LOAD_LIMITS = [10, 25, 50, 100, 500] as const;
 /** The patch for switching a view's layout: filters, sorts and columns stay; a group the board added by itself goes. */
 export const layoutPatch = (s: Pick<ViewSpec, "group">, type: ViewType): Partial<ViewSpec> => (type !== "board" && s.group?.auto ? { type, group: null, subGroup: null } : { type });
 export const VIEW_TYPES = ["table", "board", "list", "gallery", "calendar", "timeline", "chart", "number", "workload"] as const;
-export const RELATIVE_DATES = ["today", "tomorrow", "yesterday", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_year", "past_days", "next_days"] as const;
+export const RELATIVE_DATES = ["today", "tomorrow", "yesterday", "this_week", "last_week", "next_week", "this_month", "last_month", "next_month", "this_year", "past_days", "next_days", "days_ago", "days_from_now"] as const;
 
-/** "Past N days" and "next N days": N beyond this throws deep inside date maths. */
+/** "Past N days", "next N days", "N days ago" and "N days from now": N beyond this throws deep inside date maths. */
 export const MAX_DAYS = 365;
 const daysOk = (v: unknown) => {
   const n = (v as { relative?: unknown; n?: unknown } | null)?.relative !== undefined ? (v as { n?: unknown }).n : undefined;
@@ -151,17 +151,24 @@ export function kindOf(p: Pick<Prop, "type" | "config">): Kind {
 export const OPS: Record<Kind, FilterOp[]> = {
   text: ["is", "is_not", "contains", "not_contains", "starts_with", "ends_with", "empty", "not_empty"],
   number: ["eq", "neq", "gt", "lt", "gte", "lte", "empty", "not_empty"],
-  select: ["is", "is_not", "empty", "not_empty"],
-  status: ["is", "is_not", "group_is", "group_is_not", "empty", "not_empty"],
+  select: ["is", "is_not", "any_of", "none_of", "empty", "not_empty"],
+  status: ["is", "is_not", "any_of", "none_of", "group_is", "group_is_not", "empty", "not_empty"],
   list: ["contains", "not_contains", "empty", "not_empty"],
   date: ["is", "before", "after", "on_or_before", "on_or_after", "between", "relative", "empty", "not_empty"],
   checkbox: ["checked", "unchecked"],
   none: ["empty", "not_empty"],
 };
-export const opsFor = (p: Pick<Prop, "type" | "config">) => OPS[kindOf(p)];
+/** Operators whose value is a list of ids. An empty list is "no value yet". */
+export const MANY_OPS: FilterOp[] = ["any_of", "none_of", "all_of"];
+const PEOPLE_TYPES = ["person", "created_by", "edited_by"];
+/** The one place that says which operators a column has: among lists only options and people take a list of values (relations and files don't). */
+export function opsFor(p: Pick<Prop, "type" | "config">): FilterOp[] {
+  const extra: FilterOp[] = p.type === "multi_select" ? ["any_of", "all_of"] : PEOPLE_TYPES.includes(p.type) ? ["any_of"] : [];
+  return extra.length ? ["contains", "not_contains", ...extra, "empty", "not_empty"] : OPS[kindOf(p)];
+}
 
 export const OP_LABEL: Record<FilterOp, string> = {
-  is: "is", is_not: "is not", contains: "contains", not_contains: "does not contain", starts_with: "starts with", ends_with: "ends with",
+  is: "is", is_not: "is not", any_of: "is any of", none_of: "is none of", all_of: "contains all of", contains: "contains", not_contains: "does not contain", starts_with: "starts with", ends_with: "ends with",
   empty: "is empty", not_empty: "is not empty",
   eq: "=", neq: "≠", gt: ">", lt: "<", gte: "≥", lte: "≤",
   group_is: "group is", group_is_not: "group is not",

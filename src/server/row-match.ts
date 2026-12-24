@@ -4,7 +4,7 @@
  */
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Prop } from "@/lib/props/types";
-import { isGroup, NO_VALUE, opsFor, type Condition, type FilterGroup } from "@/lib/views/spec";
+import { isGroup, MANY_OPS, NO_VALUE, opsFor, type Condition, type FilterGroup } from "@/lib/views/spec";
 import { db, schema } from "./db";
 
 const { clientCompanies, pages, rowLinks, users } = schema;
@@ -24,6 +24,7 @@ export function strictConditions(g: FilterGroup, props: Prop[]): boolean {
     if (isGroup(c)) return strictConditions(c, props);
     const p = byId.get((c as Condition).propId);
     if (!p || !ALLOWED_TYPES.has(p.type) || !opsFor(p).includes(c.op)) return false;
+    if (MANY_OPS.includes(c.op)) return Array.isArray(c.value) && c.value.length > 0 && c.value.every((x) => typeof x === "string" && x !== ""); // the engine skips any other list
     return NO_VALUE.includes(c.op) || (c.value !== undefined && c.value !== null && c.value !== "");
   });
 }
