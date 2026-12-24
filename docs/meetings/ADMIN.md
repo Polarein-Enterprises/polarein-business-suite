@@ -172,7 +172,7 @@ The notetaker is a bot that joins scheduled video meetings as "Polarein Notetake
 
 **When the call ends.** The bot leaves at once when the host ends the call for everyone or someone presses Stop in PBS, else after 10 minutes without sound. Only then does PBS transcribe the recording.
 
-**Vexa's second copy of the sound.** Besides the recording, which PBS deletes, Vexa stores the raw sound of every call for its own tests (`signal/…/captured-signal.jsonl` in its storage). It is on unless `VEXA_CAPTURE_SIGNAL_DEFAULT=false` is set for Vexa's `admin-api` and `meeting-api` containers. PBS does not delete it.
+**Vexa's second copy of the sound.** Besides the recording, which PBS deletes, Vexa stores the raw sound of every call for its own tests (`signal/…/captured-signal.jsonl` in its storage). PBS does not delete it, and it is on by default. Switch it off once per Vexa install, in Vexa's database: `insert into platform_settings (key, value) values ('diagnostics', '{"capture_signal":"false"}') on conflict (key) do update set value = platform_settings.value || excluded.value;` Done on Aman's Mac on 24 Dec 2026; not yet seen working in a call. The bot's own container has a copy too, until it is removed.
 
 **When it does not join:** the meeting page says why in plain words and has Retry. "The notetaker service isn't set up on this server" means `VEXA_API_URL` is missing; "doesn't answer" means the Vexa stack is down; "admission rejected" means the host did not let it in; a meeting that ended before it was let in fails 15 minutes after its planned end. The status of every bot is also in Vexa's own dashboard (`http://localhost:13000`).
 

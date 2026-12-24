@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-real-meeting`, cut from `main` on 24 Dec after PR 50 (`b920227`); local, not pushed. |
+| Current branch | `7.3-real-meeting`, cut from `main` on 24 Dec after PR 50 (`b920227`); pushed on 24 Dec, no PR yet. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -90,13 +90,13 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.0000000000 24 Dec, midday: main on the Mac, first real meeting (read first)
 
-- **PR 50 is merged** (`b920227`). The Mac runs that commit on :3100 since 10:46, as image `pbs-app:b920227`, with the test override (database `pbs_test`, Apex for every language). The live database is untouched, still at 7.7. **There is no older image:** Aman had them deleted; `5ab43e9` is what ran before.
+- **PR 50 is merged** (`b920227`). The Mac ran that commit on :3100 on 24 Dec, as image `pbs-app:b920227`, with the test override (database `pbs_test`, Apex for every language). The live database is untouched, still at 7.7. **There is no older image:** Aman had them deleted; `5ab43e9` is what ran before.
 - **The build ran out of memory** in the type check (Node's default is 2 GB on an 8 GB machine). `Dockerfile` now gives it 4 GB. A server with 8 GB needs that line too.
 - **First real call with the notetaker** (Google Meet, 20 min 24 s, 9 speakers, Hinglish): the bot joined in about a minute, recorded, and left on Stop. Transcript and speakers took 17 min 55 s (**0.88 of the length**, not faster than the 0.67 of 23 Dec; that was in-person recordings of 6 minutes, so not the same test). Notes took another 3 min. Ready 22 min after Stop.
 - **Right:** nine voices, nine names; 14 tasks with owners; both decisions are real ones; the notes check dropped one date that nobody had said.
-- **Wrong:** 296 false lines ("voice 12") in the transcript and a section in the notes about them. Cause: Stop saved the recording bot's placeholders (`lastLines`). Fixed in `ingest`, with a test. **The running image does not have the fix yet**, and that meeting still has the lines. Also: one misread point (a video limit until 3 Jan became "posts scheduled"), "Vultr" heard as "voucher", PBS written "PVS".
-- **Vexa keeps a second copy of the sound.** PBS deletes the recording, but Vexa also stores the raw sound of each call (`signal/<user>/<call>/…/captured-signal.jsonl` in its storage volume). Three calls are there (23 Dec: two, 24 Dec: one). Off switch, not set yet: `VEXA_CAPTURE_SIGNAL_DEFAULT=false` for its `admin-api` and `meeting-api`. Deleting and switching off wait for Aman's yes.
-- Vexa was started by hand for the call and is stopped again.
+- **Wrong:** 296 false lines ("voice 12") in the transcript and a section in the notes about them. Cause: Stop saved the recording bot's placeholders (`lastLines`). Fixed in `ingest`, with a test. **The image does not have the fix yet.** The false lines are deleted from that meeting's transcript; its notes still have the section about them until Regenerate notes is pressed. Also: one misread point (a video limit until 3 Jan became "posts scheduled"), "Vultr" heard as "voucher", PBS written "PVS".
+- **Vexa kept a second copy of the sound** of each call (`captured-signal.jsonl`, in its storage and in the finished bot container). All three calls' copies are deleted (Aman's yes, 24 Dec), and it is switched off in Vexa's own database (`platform_settings`, `diagnostics`, `capture_signal` = `false`). Look after the next bot call that no new one appears. The finished bot container holds nothing else of use: remove it.
+- **Everything is stopped on this Mac** (Aman, 24 Dec: "stop everything", work goes on later): PBS, its database, Vexa and Docker (colima). To go on: `colima start`, then rebuild (§8) from `7.3-real-meeting` and start **with the test override**. The containers do not start by themselves.
 - **Not checked yet:** "Already a task", "Since last time", Ask, notes to a Google Doc, Calendar, Drive picker and cards with a real account.
 - **Server:** Aman wants to deploy on a rented server. Asked for: Ubuntu 24.04, x86-64, 4 dedicated vCPU, 8 GB, 100 GB. `deploy/compose.dedicated.yaml` uses Apex for Hinglish only and has no notetaker.
 
