@@ -309,6 +309,20 @@ test("R37-10: a job that was running when the process died counts that try, and 
   assert.ok(existsSync(path.join(tmp, "ws", ws.id, m.rec)), "the audio is kept");
 });
 
+test("several workers: a job whose worker went silent is taken over, one that is still reported is not", { skip, timeout: 60_000 }, async () => {
+  const m = await start("ZZ r37 two workers");
+  await session(m.rec, 0, 0);
+  await x.svc.stopMeeting(owner, m.id);
+  const state = () => jobsFor(m.rec, "finalize").then((r) => r[0]!);
+  const running = (ago: string) => x.db.execute(sql`update meeting_jobs set status = 'running', locked_at = now() - interval '4 hours', updated_at = now() - ${ago}::interval, run_at = now() + interval '1 day' where payload->>'recordingId' = ${m.rec}`);
+  await running("1 minute");
+  await x.worker.drain(0);
+  assert.deepEqual(await state(), { status: "running", attempts: 0 }, "four hours of work by a worker that still speaks");
+  await running("4 minutes");
+  await x.worker.drain(0);
+  assert.deepEqual(await state(), { status: "queued", attempts: 1 });
+});
+
 test("R37-11: a gap's lines are saved only together with its mark", { skip, timeout: 120_000 }, async () => {
   heard = ["Only once."];
   const m = await start("ZZ r37 twice");

@@ -376,6 +376,7 @@ export type JobKind =
   | "finalize"
   | "repair_gaps"
   | "transcribe_upload"
+  | "transcribe_ahead"
   | "summarize"
   | "enhance"
   | "stale_check"

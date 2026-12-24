@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-real-meeting`, cut from `main` on 24 Dec after PR 50 (`b920227`); pushed on 24 Dec, no PR yet. |
+| Current branch | `7.3-instant-notes`, cut from `7.3-real-meeting` on 24 Dec; local only. `7.3-real-meeting` (cut from `main` after PR 50, `b920227`) is pushed, no PR yet. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,7 +88,15 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
-### 4.0000000000 24 Dec, midday: main on the Mac, first real meeting (read first)
+### 4.00000000000 24 Dec, afternoon: notes sooner after Stop (read first)
+
+- **Branch `7.3-instant-notes`**, cut from `7.3-real-meeting`. Not pushed, not in any image. No migration, no new package.
+- **A meeting is transcribed in the background while it runs** (`server/stt/ahead.ts`, job `transcribe_ahead`), for browser recordings and the notetaker, so only the last minutes are left after Stop. The clean-up sends its requests side by side, the notetaker's sound is fetched within seconds, the microphone's voices are separated once instead of twice. `PBS_AHEAD=0` switches the first off.
+- **Measured** only on a made-up meeting on the Mac: `docs/meetings/SPEECH-BENCHMARK.md` section 13. For 20 minutes of call the estimate is 3 to 5 minutes from Stop to notes, where it was 22.
+- **Many meetings at once:** `docs/meetings/SCALING.md`: what one meeting costs, what 100 and 1,000 need, and the settings for more workers and an engine on a graphics card. None of that has been tried with real meetings.
+- **To check at the next real call:** the time after Stop, the speakers (voices are now matched from piece to piece), and that the bot's sound has no holes while the Mac transcribes.
+
+### 4.0000000000 24 Dec, midday: main on the Mac, first real meeting
 
 - **PR 50 is merged** (`b920227`). The Mac ran that commit on :3100 on 24 Dec, as image `pbs-app:b920227`, with the test override (database `pbs_test`, Apex for every language). The live database is untouched, still at 7.7. **There is no older image:** Aman had them deleted; `5ab43e9` is what ran before.
 - **The build ran out of memory** in the type check (Node's default is 2 GB on an 8 GB machine). `Dockerfile` now gives it 4 GB. A server with 8 GB needs that line too.
@@ -481,7 +489,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 5. Plan for the next session (from 24 Dec), in this order
 
-1. Read the first section of §4, then `git status` and `git log --oneline -20`. Rebuild (§8) from `7.3-real-meeting` with the test override `~/.local/share/pbs/test/compose.test.yaml`, then check one more bot call that ends with Stop in PBS, and the parts listed there as not checked.
+1. Read the first section of §4, then `git status` and `git log --oneline -20`. Rebuild (§8) from `7.3-instant-notes` with the test override `~/.local/share/pbs/test/compose.test.yaml`, then check one more bot call that ends with Stop in PBS, and the parts listed there as not checked.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.
 4. One real meeting on the Mac after the update. Fix what it shows; only then is 7.3 done.

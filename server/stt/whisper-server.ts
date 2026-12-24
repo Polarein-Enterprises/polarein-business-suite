@@ -43,11 +43,18 @@ export function serverBin(env = process.env): string | null {
 /** A server is usable when one is configured remotely, or we have its binary and the model. */
 export const serverPossible = (env = process.env) => serverIsRemote(env) || Boolean(serverBin(env) && env.WHISPER_MODEL);
 
-/** How many requests the engine takes at once. whisper.cpp: one. A remote faster-whisper: one unless WHISPER_PARALLEL says what it was started with. */
+/** Recordings are transcribed while they run (ahead.ts): with faster-whisper; PBS_AHEAD=0 goes back to all of it after Stop. */
+export const aheadOn = (env = process.env) => env.PBS_AHEAD !== '0' && fasterWhisper(env) && !env.GROQ_API_KEY?.trim() && !env.STT_AUDIO_FILTER;
+
+/**
+ * How many requests the engine takes at once. whisper.cpp: one. A remote faster-whisper: one unless WHISPER_PARALLEL says
+ * what it was started with. One too when recordings are transcribed while they run: such a piece is short, and one request
+ * with all threads is quicker than four with one each, of which three wait for the slowest (SPEECH-BENCHMARK.md section 13).
+ */
 export function parallel(env = process.env): number {
   if (!fasterWhisper(env)) return 1;
   if (/^[1-9]\d*$/.test(env.WHISPER_PARALLEL ?? '')) return Number(env.WHISPER_PARALLEL);
-  return serverIsRemote(env) ? 1 : Math.min(4, availableParallelism());
+  return serverIsRemote(env) || aheadOn(env) ? 1 : Math.min(4, availableParallelism());
 }
 
 /** `workers` is for faster-whisper only: whisper-server doesn't know the flag. */

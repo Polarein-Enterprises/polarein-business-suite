@@ -114,3 +114,19 @@ Four TED talks joined to 26.4 minutes of English, turbo int8, beam 5, VAD on, on
 | 4 (default on 4 cores) | 4 min 26 s | 4.14% | 3.7 GB |
 
 4 at once took 28% less time, with the same accuracy. Not measured: the Mac, Apex, Hinglish, short recordings, real meetings, and speaker separation, which comes after this step and is not faster.
+
+## 13. Transcribed while the meeting runs (24 Dec)
+A made-up meeting of 4 min 42 s, six voices from the Mac's own speech synthesis, English and Hinglish, Apex int8, beam 5, on Aman's Mac (M2, 4 cores for Docker). One run each, other programs open. The synthetic voices that read Hindi with an English accent are hard for the engine, so the error rates are high and only good for comparing.
+
+| | All after Stop (before) | In pieces during the meeting |
+|---|---|---|
+| Left to do after Stop | 142 s + 54 s for the voices | **74 s** (46 s of sound) |
+| Work during the meeting | none | 74 s and 94 s for two pieces of two minutes |
+| Word error rate | 24.5% | 26.0% (before the fix below) |
+| Voices given to the right person | 83.4%, 5 voices | 84.0%, 5 voices |
+
+- **After a longer meeting the time left stays about the same,** because only the end is left. Before, it grew with the meeting: 17 min 55 s after a real call of 20 minutes.
+- **Lost at a join:** the second piece had stepped over its first seconds, and the join threw away what the first piece had heard there. Now the words of one piece fill such a hole in the other (`stitch`, test in `server/stt/ahead.test.ts`). The error rate was not measured again.
+- **Voices across pieces:** each voice gets a vector, and voices of two pieces at least 0.5 alike are one person. The same synthetic voice scored 0.82 or more, two different ones 0.38 or less, except the pair that the old way mixes up too. Real voices are less clear than that: look at it after the next real call.
+- **All threads on one piece** instead of four pieces with one thread each: 74 s against 104 s for the same two minutes. The long file took the same either way (0.48 and 0.50 of its length), so this is now the default.
+- **The engine's batch mode was tried and not taken:** it is quicker, but it left out more speech (word error rate 35.1%).

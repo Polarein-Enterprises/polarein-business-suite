@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { mergeTurns, nameLines, shiftOnto, type NamedTurn } from "../../lib/meetings/call-names";
 import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
+import { readNt } from "../../lib/meetings/notetaker";
 import { coverageHoles } from "../../lib/meetings/transcript";
 import { db, schema } from "../db";
 import type { FinalFile, RecordingChannel } from "../db/schema";
@@ -26,6 +27,7 @@ import { transcribeSides } from "./phone-sides";
 import { RetryLater } from "./summary";
 import { meetingVocabulary } from "./vocabulary";
 import { alignLabels, assignProfiles, meanEmbedding, type Profile } from "../../../server/stt/cluster";
+import { AHEAD_MS, aheadOn, aheadUntil, pieceReady, transcribeAhead } from "../../../server/stt/ahead";
 import { embedFile, embedPcm, embeddingAvailable } from "../../../server/stt/sherpa";
 import { fileLimitMs, wavPcm } from "../../../server/stt/whisper";
 
@@ -52,10 +54,10 @@ export async function probe(file: string): Promise<{ durationMs: number; hasVide
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Sends a file to the provider's batch API and polls every 5 s, up to `maxMs`. */
-async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true, vocabulary: string[] = [], expectedSpeakers?: number, meetingId?: string): Promise<SttSegment[]> {
+/** Sends a file to the provider's batch API and polls every second (the engine is this server's own), up to `maxMs`. */
+async function transcribeFileWith(workspaceId: string, provider: ProviderId, filePath: string, language: "en" | "hi" | "hinglish", maxMs = 2 * 3600_000, diarize = true, vocabulary: string[] = [], expectedSpeakers?: number, meetingId?: string, files: { ahead?: string; turns?: string } = {}): Promise<SttSegment[]> {
   const p = await getSpeechProvider(workspaceId, knownProvider(provider));
-  const { jobId } = await p.transcribeFile({ filePath, language, diarize, vocabulary, expectedSpeakers });
+  const { jobId } = await p.transcribeFile({ filePath, language, diarize, vocabulary, expectedSpeakers, ...files });
   const asked = Date.now();
   let shown = "";
   for (;;) {
@@ -70,7 +72,7 @@ async function transcribeFileWith(workspaceId: string, provider: ProviderId, fil
     // The clock runs once the work has started, and a long recording gets longer (whisper says both).
     const until = r.queued ? Infinity : r.startedAt ? r.startedAt + fileLimitMs(r.durationMs ?? 0) : asked + maxMs;
     if (Date.now() >= until) break;
-    await sleep(process.env.PBS_STT_POLL_MS ? Number(process.env.PBS_STT_POLL_MS) : 5000);
+    await sleep(process.env.PBS_STT_POLL_MS ? Number(process.env.PBS_STT_POLL_MS) : 1000);
   }
   p.cancel?.(jobId); // or it would hold the engine while the retry queues behind it
   throw new SttError("timeout", "The speech service took too long.", true);
@@ -271,6 +273,91 @@ async function invited(meetingId: string): Promise<number | undefined> {
   return n > 1 ? n : undefined;
 }
 
+/* meetings.transcribe_ahead (while the meeting runs) ------------------------------------------------------------ */
+
+/** In the recording's folder, so both go with the audio. */
+const aheadFile = (workspaceId: string, recordingId: string, channel: RecordingChannel) => path.join(recordingDir(workspaceId, recordingId), `ahead-${channel}.json`);
+const turnsFile = (workspaceId: string, recordingId: string, channel: RecordingChannel) => path.join(recordingDir(workspaceId, recordingId), `turns-${channel}.json`);
+
+/** Queues the work for every meeting that is being recorded now. The worker calls it every half minute. */
+export async function queueAhead(workspaceId?: string) {
+  if (!aheadOn() || liveTranscriptOn()) return;
+  const open = await db
+    .select({ id: recordings.id })
+    .from(recordings)
+    .innerJoin(meetings, eq(meetings.id, recordings.meetingId))
+    .innerJoin(transcripts, eq(transcripts.meetingId, meetings.id))
+    .where(and(eq(recordings.status, "open"), sql`${recordings.kind} <> 'upload'`, inArray(meetings.status, ["recording", "paused"]), eq(transcripts.provider, "whisper"), lt(recordings.startedAt, new Date(Date.now() - AHEAD_MS())), workspaceId ? eq(meetings.workspaceId, workspaceId) : undefined));
+  for (const r of open) await enqueue(db, "transcribe_ahead", { recordingId: r.id }, { dedupe: `ahead:${r.id}` });
+}
+
+/**
+ * Transcribes one more piece of a meeting that still runs, so that little is left after Stop (server/stt/ahead.ts). One
+ * piece per run: the worker takes a finished meeting's recording first. What fails here is simply done after Stop.
+ */
+export async function transcribeAheadOf(recordingId: string) {
+  const [row] = await db.select({ rec: recordings, m: meetings }).from(recordings).innerJoin(meetings, eq(meetings.id, recordings.meetingId)).where(eq(recordings.id, recordingId));
+  if (!row || row.rec.status !== "open" || !aheadOn()) return;
+  const { rec, m } = row;
+  const bot = readNt(m.options)?.audio?.find((a) => !a.stored);
+  for (const channel of bot ? (["tab"] as const) : rec.channels) {
+    const file = aheadFile(m.workspaceId, rec.id, channel);
+    const doneMs = await aheadUntil(file, m.language);
+    // The clock first: the sound itself is only fetched when a piece can be there.
+    if (!pieceReady(doneMs, Date.now() - rec.startedAt.getTime())) continue;
+    const pcm = bot ? await botSoFar(m.workspaceId, rec.id, bot) : await channelSoFar(m.workspaceId, rec.id, channel, doneMs);
+    if (pcm && (await transcribeAhead(pcm, m.language, await meetingVocabulary(m.id), file))) throw new RetryLater(0, false); // maybe one more
+  }
+}
+
+/** The sound of a call the notetaker is in, as storeBotAudio will store it. A second visit (Retry) starts later and is left for after Stop. */
+async function botSoFar(workspaceId: string, recordingId: string, bot: { id: number; offsetMs: number }): Promise<Buffer | null> {
+  if (bot.offsetMs > 1000) return null;
+  const { botAdapter } = await import("./notetaker-bot");
+  const body = await botAdapter().audio?.(bot.id, true);
+  if (!body) return null;
+  const raw = path.join(recordingDir(workspaceId, recordingId), "so-far-bot");
+  await mkdir(path.dirname(raw), { recursive: true });
+  try {
+    await pipeline(Readable.fromWeb(body as NodeStream<Uint8Array>), createWriteStream(raw));
+    return await pcmOf(raw, ["-af", "aresample=async=1:first_pts=0"]);
+  } finally {
+    await rm(raw, { force: true });
+  }
+}
+
+/** A browser's pieces without a hole from the start on, up to where a second stream starts (a reload): that is laid out after Stop. */
+async function channelSoFar(workspaceId: string, recordingId: string, channel: RecordingChannel, doneMs: number): Promise<Buffer | null> {
+  const chunks = await db.select().from(recordingChunks).where(and(eq(recordingChunks.recordingId, recordingId), eq(recordingChunks.channel, channel))).orderBy(asc(recordingChunks.seq));
+  const hole = chunks.findIndex((c, i) => c.seq !== i);
+  const whole = hole < 0 ? chunks : chunks.slice(0, hole);
+  const last = whole.at(-1);
+  if (!last || whole[0].startMs > 1000 || !pieceReady(doneMs, last.startMs + last.durationMs)) return null;
+  const raw = path.join(recordingDir(workspaceId, recordingId), `so-far-${channel}`);
+  try {
+    await writeFile(raw, new Uint8Array());
+    for (const [i, c] of whole.entries()) {
+      const bytes = await readFile(storagePath(c.storageKey));
+      if (i && startsStream(bytes)) break;
+      await appendFile(raw, bytes);
+    }
+    return await pcmOf(raw);
+  } finally {
+    await rm(raw, { force: true });
+  }
+}
+
+// ponytail: the whole sound so far is decoded for each piece (a second or two an hour in); decode only its end if that shows.
+async function pcmOf(raw: string, filter: string[] = []): Promise<Buffer> {
+  const pcm = `${raw}.pcm`;
+  try {
+    await ffmpeg(["-i", raw, "-vn", ...filter, "-ac", "1", "-ar", "16000", "-f", "s16le", pcm]);
+    return await readFile(pcm);
+  } finally {
+    await rm(pcm, { force: true });
+  }
+}
+
 /* meetings.repair_gaps ---------------------------------------------------------------------------------------- */
 
 /** Longest one gap's transcription may take: one channel of a 2-hour meeting at the measured 0.3 x real time is 36 min; 3 times that, rounded up = 2 h. */
@@ -298,7 +385,7 @@ export async function repairGaps(recordingId: string, attempt: number) {
       await ffmpeg(["-ss", String(g.startMs / 1000), "-to", String(g.endMs / 1000), "-i", storagePath(f.storage_key), "-ac", "1", "-ar", "16000", cut]);
       // Voices are separated here too: only now are there word times to cut a line where the speaker changes.
       // relabelSpeakers below then numbers them over the whole file.
-      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, true, vocabulary, await invited(m.id), m.id);
+      const segs = await transcribeFileWith(m.workspaceId, t.provider as ProviderId, cut, m.language, REPAIR_MAX_MS, true, vocabulary, await invited(m.id), m.id, g.startMs === 0 ? { ahead: aheadFile(m.workspaceId, rec.id, g.channel), turns: turnsFile(m.workspaceId, rec.id, g.channel) } : {});
       // Together: a process that stops in between must not leave lines on an open gap, to be written a second time.
       added += await db.transaction(async (tx) => {
         const saved = await appendSegmentsIn(tx, m.id, rec.id, g.channel, segs, "repair", { mode: m.mode, offsetMs: g.startMs });
@@ -417,8 +504,10 @@ export async function relabelMic(meetingId: string) {
   const wav = path.join(recordingDir(row.m.workspaceId, rec.id), "diarize-mic.wav");
   try {
     await ffmpeg(["-i", storagePath(file.storage_key), "-vn", "-ac", "1", "-ar", "16000", wav]);
+    // The voices heard while this channel was transcribed, unless the mic has a threshold of its own.
+    const heard = process.env.SHERPA_MIC_CLUSTER_THRESHOLD ? null : await readFile(turnsFile(row.m.workspaceId, rec.id, "mic"), "utf8").then((s) => JSON.parse(s) as Awaited<ReturnType<typeof speakerTurns>>, () => null);
     // One mic in a room is noisy: a high threshold keeps one person one voice, and tiny voices fold into the big ones.
-    const turns = await speakerTurns(wav, rec.durationMs ?? row.m.recordedMs, { expected: await invited(meetingId) }, (w, d, n, _t, signal) => diarize(w, d, n, process.env.SHERPA_MIC_CLUSTER_THRESHOLD, signal));
+    const turns = heard ?? await speakerTurns(wav, rec.durationMs ?? row.m.recordedMs, { expected: await invited(meetingId) }, (w, d, n, _t, signal) => diarize(w, d, n, process.env.SHERPA_MIC_CLUSTER_THRESHOLD, signal));
     const out = assignSpeakers(segs.map((x) => ({ startMs: x.startMs, endMs: x.endMs, text: x.text })), turns);
     const cluster = segs.map((_, i) => out[i].speaker!);
     let label = new Map<string, string>(); // cluster -> final label

@@ -40,6 +40,13 @@ async function mutate(id: string, fn: (m: MeetingRow, nt: Nt | null) => Nt | nul
 const audit = (m: Pick<MeetingRow, "id" | "workspaceId">, actorId: string | null, action: string, detail: Record<string, unknown> = {}) =>
   db.insert(schema.auditLog).values({ workspaceId: m.workspaceId, actorId, pageId: m.id, action, detail }).catch(() => undefined);
 
+/** A meeting is over and the bot's sound of it is still out: the scheduler then looks every few seconds, not every 15. */
+export async function soundOwed(): Promise<boolean> {
+  if (!botConfigured()) return false;
+  const [row] = await db.select({ id: meetings.id }).from(meetings).where(and(eq(meetings.status, "processing"), sql`jsonb_path_exists(${meetings.options}, '$.nt.audio[*] ? (!exists(@.stored) || @.stored == false)')`)).limit(1);
+  return Boolean(row);
+}
+
 /* Scheduler ------------------------------------------------------------------------------------------------ */
 
 /** One pass: send bots that are due, then look after the ones in or heading for a call. Returns what it did (for tests). */

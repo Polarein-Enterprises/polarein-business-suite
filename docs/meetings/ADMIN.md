@@ -99,17 +99,9 @@ Free and on this server: nothing leaves the machine unless you switch Groq on. f
 
 `faster-whisper/large-v3-turbo` and the other speaker files are already there on that Mac. The script has not been tried on a Mac since these were added; it also installs the older whisper.cpp through Homebrew, which Docker doesn't use.
 
-**How long a 30-minute meeting takes on the Mac (estimate, nothing measured there).**
+**How long it takes.** What was said is transcribed in the background while the meeting runs, so only the last minutes are left after Stop: about a minute or two on the Mac, however long the meeting was (worked out from `SPEECH-BENCHMARK.md` section 13; no real call yet). Then the clean-up and the notes. An uploaded file is transcribed as a whole: about 0.7 of its length on the Mac, voices included. Many meetings at once: `SCALING.md`.
 
-| Step | One channel | Working |
-|---|---|---|
-| Speech to text | about 9 min (8 to 13) | 18 min per hour of audio (`SPEECH-BENCHMARK.md`, from the 0.3 noted on 17 Dec) |
-| Speaker separation | about 4 to 9 min | 0.6 to 0.9 processor-seconds per second of audio measured here, spread over about 3 cores |
-| Total before the notes | about 15 to 20 min | |
-
-A call recorded on two channels takes roughly double for speech to text. The measurements behind separation were made on a 4-core server with a load of 15 to 30, so they are on the slow side; a real 30-minute meeting on the Mac is what will tell.
-
-**When it runs.** A meeting is recorded first and transcribed after Stop; there is no live text unless `MEETINGS_LIVE_TRANSCRIPT=1`. The collab process starts the engine for the job and stops it two minutes after the last request (`WHISPER_IDLE_MS`). One model is in memory at a time. The collab container is limited to `PBS_COLLAB_MEMORY` (default 6 GB).
+**When it runs.** The transcript appears after Stop; there is no live text unless `MEETINGS_LIVE_TRANSCRIPT=1`. The collab process starts the engine for the job and stops it two minutes after the last request (`WHISPER_IDLE_MS`), so it stays in memory during a meeting. It runs at low priority, so the call's bot and the app come first. `PBS_AHEAD=0` transcribes everything after Stop instead. One model is in memory at a time. The collab container is limited to `PBS_COLLAB_MEMORY` (default 6 GB).
 
 **What happens to a recording**
 
@@ -127,7 +119,7 @@ A call recorded on two channels takes roughly double for speech to text. The mea
 | `WHISPER_MODEL` | Model folder. Compose sets `/models/faster-whisper/large-v3-turbo` |
 | `WHISPER_MODEL_EN`, `_HI`, `_HINGLISH` | Another model folder (a name beside `WHISPER_MODEL`) for that language |
 | `WHISPER_DECODE_EN`, `_HI`, `_HINGLISH` | JSON that overrides the decode settings in `server/stt/settings.ts` |
-| `WHISPER_PARALLEL` | How many pieces of one recording are transcribed at once. Default: the machine's cores, 4 at most; 1 when the engine runs on another machine (`WHISPER_SERVER_URL`). `1` is one piece at a time, as before. The pieces share one copy of the model |
+| `WHISPER_PARALLEL` | How many pieces of one recording are transcribed at once. Default 1, with all threads on it; with `PBS_AHEAD=0` the machine's cores, 4 at most. `1` is one piece at a time, as before. The pieces share one copy of the model |
 | `WHISPER_THREADS` | Processor threads for the engine, 4 by default. It is the total: pieces transcribed at once share it |
 | `STT_AUDIO_FILTER` | ffmpeg audio filter applied before recognition |
 | `GROQ_API_KEY` | Off by default. With a key, audio goes to Groq (`whisper-large-v3`) and our own engine takes over at its limits or errors. The audio leaves this server: tell people before switching it on |

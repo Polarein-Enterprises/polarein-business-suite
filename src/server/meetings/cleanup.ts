@@ -13,6 +13,9 @@ import { meetingVocabulary } from "./vocabulary";
 
 const { meetings, transcripts, transcriptSegments, meetingAttendees, users } = schema;
 
+/** Clean-up requests out at once for one meeting (a two-hour meeting has about 50; more at once could meet the key's rate limit). */
+const BATCHES_AT_ONCE = 6;
+
 type Done = { at: string; changed: number; kept: number; inputTokens: number; outputTokens: number };
 /** Stored beside the other transcript metrics (jsonb), so no column is needed. */
 const doneOf = (metrics: unknown) => (metrics as { cleanup?: Done }).cleanup;
@@ -41,8 +44,7 @@ export async function cleanTranscript(meetingId: string): Promise<Done | null> {
   const unsure = (t.metrics as { unsure?: Record<string, string[]> }).unsure ?? {};
   const done: Done = { at: startedAt.toISOString(), changed: 0, kept: 0, inputTokens: 0, outputTokens: 0 };
   let failed = false;
-  for (let i = 0; i < rows.length; i += CLEANUP_BATCH) {
-    const batch = rows.slice(i, i + CLEANUP_BATCH);
+  const tidy = async (batch: typeof rows) => {
     const lines = batch.map((r, j) => ({ ref: `L${j + 1}`, speaker: speakerName(r.label, owners, m.mode), text: r.text }));
     let cleaned: Map<string, string> | null = null;
     for (let attempt = 0; attempt < 2 && !cleaned; attempt++) {
@@ -59,7 +61,7 @@ export async function cleanTranscript(meetingId: string): Promise<Done | null> {
     if (!cleaned) {
       // The service is down or refuses: don't send the rest; the notes use the engine's text and a later run tries again.
       failed = true;
-      break;
+      return;
     }
     for (const [j, r] of batch.entries()) {
       const next = cleaned.get(`L${j + 1}`);
@@ -76,7 +78,13 @@ export async function cleanTranscript(meetingId: string): Promise<Done | null> {
         .returning({ id: transcriptSegments.id });
       done.changed += set.length;
     }
-  }
+  };
+  // The batches don't depend on each other, so a few are out at once: the notes wait for the slowest, not for the sum.
+  let at = 0;
+  const lane = async () => {
+    while (!failed && at < rows.length) await tidy(rows.slice(at, (at += CLEANUP_BATCH)));
+  };
+  await Promise.all(Array.from({ length: BATCHES_AT_ONCE }, lane));
   if (failed) return null;
   const all = await db.select({ text: transcriptSegments.text }).from(transcriptSegments).where(and(eq(transcriptSegments.transcriptId, t.id), eq(transcriptSegments.isSuppressed, false)));
   await db

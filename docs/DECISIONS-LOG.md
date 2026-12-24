@@ -346,3 +346,12 @@ Aman asked for work on these two parts only, without questions. Each choice belo
 - **Speech after a pause could shrink to one word.** Such stretches are now transcribed again (`docs/meetings/SPEECH-BENCHMARK.md` §11).
 - **A second review by separate agents** found 20 real faults in the new code before it was pushed; all are fixed, with tests for them.
 - **Not built, and why:** splitting one meeting's notes per project and sharing each part (needs new tables and Aman's choice of who sees what); reading Google Meet's own transcripts and attendance (needs a further Google permission that everyone would have to accept); live captions (the Mac can't keep up).
+
+## Faster notes and many meetings (24 Dec 2026)
+
+Aman asked for notes that are ready at once, less load on the hardware, the same services, and a build that can grow to many meetings.
+
+- **A meeting is transcribed in the background while it runs,** in pieces of two minutes, by the same engine with the same settings. Only the end is left after Stop. Nothing is shown during the meeting: live transcription stays off, as Aman decided. The total work is about the same; it is spread over the call.
+- **The clean-up sends up to 6 requests to Claude at once** instead of one after the other. Same requests, same cost.
+- **The engine's quicker batch mode was not taken:** it left out more speech in the test.
+- **More workers, workers on other servers and an engine on a graphics card are possible now, but off.** One process does everything unless the settings in `docs/meetings/SCALING.md` say otherwise. The figures for 100 and 1,000 meetings there are worked out, not tried.
