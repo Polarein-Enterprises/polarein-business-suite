@@ -155,7 +155,7 @@ async function follow(m: MeetingRow, trashed: boolean, name: string, now: Date) 
   let cur = nt;
   if (bot.state === "active" || lines.length || nt.state === "in_call") {
     cur = await enterCall(m, nt, now);
-    if (cur.ref?.audioId === undefined) await ingest(m, cur, lines); // a bot that records has placeholders here, not words
+    await ingest(m, cur, lines);
     await heartbeatMeeting(m.id);
   }
   if (bot.state === "active") return;
@@ -263,6 +263,7 @@ async function enterCall(m: MeetingRow, nt: Nt, now: Date): Promise<Nt> {
  */
 export async function ingest(m: Pick<MeetingRow, "id" | "ownerUserId" | "workspaceId">, nt: Nt, lines: BotLine[]) {
   if (!nt.capture || !lines.length) return;
+  if (nt.ref?.audioId !== undefined) return; // a bot that records has placeholders here ("voice 12"), not words
   const [rec] = await db.select({ id: recordings.id }).from(recordings).where(and(eq(recordings.meetingId, m.id), sql`${recordings.kind} <> 'upload'`)).limit(1);
   if (!rec) return;
   const speakers = { ...(nt.speakers ?? {}) };

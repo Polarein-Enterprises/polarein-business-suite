@@ -400,8 +400,12 @@ test("Polarein Notetaker: scheduler, states, switches, retries, transcript", { s
       fake.status = { state: "active" };
       await nt.notetakerTick(closeTo(1000), ws.id);
       assert.equal((await row(mid)).status, "recording");
+      // Its lines are placeholders with the time of day: neither the ticks nor Stop's last look may save them.
+      fake.lines = [{ speaker: "ZZ Ana", startMs: Date.now(), endMs: Date.now() + 2000, text: "voice 12" }];
+      await nt.notetakerTick(closeTo(2000), ws.id);
       fake.status = { state: "left" };
       await nt.notetakerTick(closeTo(13_000), ws.id);
+      assert.equal((await db.select().from(transcriptSegments).innerJoin(transcripts, eq(transcripts.id, transcriptSegments.transcriptId)).where(eq(transcripts.meetingId, mid))).length, 0, "no placeholder is in the transcript");
       assert.equal((await row(mid)).status, "processing", "not taken for an empty meeting: the sound is still to come");
       await nt.notetakerTick(closeTo(20_000), ws.id);
       assert.deepEqual(fake.forgotten, [], "not ready yet: asked again later");
