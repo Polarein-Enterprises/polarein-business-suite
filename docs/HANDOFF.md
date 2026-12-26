@@ -1,6 +1,6 @@
 # PBS handoff: read this first
 
-Written 17 Dec 2026 (IST) and last updated 24 Dec 2026 (read §4, first section, and §5). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
+Written 17 Dec 2026 (IST) and last updated 26 Dec 2026 (read §4, first section, and §5). Development continues after two days (about 20 Dec) for the next Claude account, which takes over until Sunday 20 Dec 2026. It covers everything the previous Claude knew: the project, the rules, where each document is, what is done, what is half done, and the plan for the next session. `CLAUDE.md` at the repo root loads this file automatically.
 
 If anything here disagrees with `git log`, the code or the database, trust those and fix this file.
 
@@ -15,7 +15,7 @@ If anything here disagrees with `git log`, the code or the database, trust those
 | Owner | Aman Raj, aman.raj@polarein.com (GitHub `amanraj-ctrl`) |
 | Repo | `Polarein-Enterprises/polarein-business-suite`. **Public, by Aman's decision of 23 Dec 2026** ("let it b public"); don't ask again. So no secrets, personal data or open security faults in commits, docs or PR texts. The Switzer font licence forbids passing the font files on (see `docs/DECISIONS-LOG.md`). |
 | Checkout | `/Users/aman/Desktop/PBS`. This is the only checkout. No worktrees. |
-| Current branch | `7.3-notetaker-clock`, cut from `main` (`f1cd5eb`) on 24 Dec, not pushed. `7.3-instant-notes` and `7.3-real-meeting` are in `main` (PR 51). |
+| Current branch | `7.8-marketing-page`, cut from `main` (`8705437`) on 26 Dec, not pushed. |
 | Other branches | On origin: `7.1-Teamspaces-and-Pages`, `7.2-Tables` and `main`. The two module branches are finished and get no more commits. |
 | App URL | http://localhost:3100 (Next.js production build in the `web` container, Docker) |
 | Collab (Yjs/Hocuspocus) | ws://localhost:1234 (Yjs), realtime gateway on :1235, notetaker speech door on :8179. All three run in the `collab` container. The meetings worker lives there too. |
@@ -88,9 +88,19 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
+### 4.0000000000000000 26 Dec, evening: marketing page and sign-up plan (read first)
+
+- **PR 52 and PR 53 are merged** (`8705437`). The Mac runs that commit on :3100 with the test override (database `pbs_test`). The live database is untouched, still at 7.7.
+- **Marketing page**, branch `7.8-marketing-page`, cut from `main`, local only, not pushed, not in any image. It opens at `/product`. Concept, look, wording rules and what may be claimed: `docs/site/PLAN.md`. Code: `src/app/product`, `src/components/site`, texts in `messages/en/site.json`. No migration, no new package.
+- **Two optional settings:** `PBS_HOMEPAGE=1` shows the page at `/` to people who are not signed in (off by default, `src/proxy.ts`); `PBS_DEMO_URL` (https or mailto) adds "Book a demo".
+- **Checked** at 1440, 768 and 375 px in the development build, with the pause button and with reduced motion. **Not checked:** a production build, real phones, how smoothly it runs (the test browser was in the background).
+- **Before it goes public:** try TallyPrime, Slack, GitHub and WhatsApp with real accounts, their logos are on the page. The figures and names on it are examples.
+- **Sign-up is planned, not built:** `docs/proposals/sign-up.md`, with three decisions for Aman.
+- **PBS Tasks** was brought up to date in `pbs_test` only (221 rows); repeat it on the live data after the live update.
+
 ### 4.000000000000000 26 Dec: a place for Reckon in PBS
 
-- **Branch `7.3-notes-focus-i18aos`**, PR 53, a draft, on top of `main` after PR 52. Not in any image. No migration, no new package.
+- **Branch `7.3-notes-focus-i18aos`**, PR 53, merged on 26 Dec. No migration, no new package.
 - **Built:** the PBS half of "/" and Reckon (Aman, 26 Dec): `src/modules/reckon`, one folder that can be deleted; how, and the few lines outside it: its `README.md`.
 - **Off for now.** Reckon's own half (calculation, column recognition, charts) comes as a folder from the Reckon session, which waits for Aman's yes to push it. Until it is in, nothing of this shows in PBS.
 - **Checked** with a stand-in report in place of Reckon's: "/" on a page and on a table's own page, corrections, refresh after an edit, reload, phone width. **Not checked:** the real report, and its speed on large tables.
@@ -521,8 +531,9 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ---
 
-## 5. Plan for the next session (from 24 Dec), in this order
+## 5. Plan for the next session (from 26 Dec), in this order
 
+0. Aman's view on the marketing page (`docs/site/PLAN.md`) and his three answers in `docs/proposals/sign-up.md`; push the branch only on his word.
 1. Read the first section of §4, then `git status` and `git log --oneline -20`. The app runs with the test override `~/.local/share/pbs/test/compose.test.yaml`; check the next notetaker call: speakers, the two lengths in its log, chat lines, and the parts listed there as not checked.
 2. Get Aman's review of `docs/DECISIONS-LOG.md` and answers to the lines marked for him.
 3. Help Aman through `docs/GO-LIVE.md`. Merge and deploy only with his yes.

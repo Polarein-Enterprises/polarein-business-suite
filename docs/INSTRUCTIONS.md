@@ -392,3 +392,5 @@ As recorded in `docs/DECISIONS-LOG.md` and `docs/HANDOFF.md`.
 **7.8 language files (Aman, 22 Dec 2026: "Yes, do it last").** GP-14 moves the text of the existing 7.1 to 7.7 screens into language files inside 7.8, as the last step, in separate commits, with identical English wording and no other change to those screens.
 
 **7.8 private teamspaces (Aman, 22 Dec 2026: "no").** Asked whether an admin adding themselves to a private teamspace the existing way (not through the new "Add me") should also be logged. Leave it as it is. The new "Add me" is always logged.
+
+**7.8 marketing page (Aman, 26 Dec 2026).** Rules for every public text: professional English only, no Hindi-English lines; no other product's name and no comparison; no word like "tracking", say performance, visibility or control; parts that come from other projects are described, not named. The message is an easy way to run the complete company from one place, with automation, easy to configure and test. Look: "better and premium feel", things must really move, "not boxes, boxes and boxes", and never two Open PBS buttons on one screen. How it was done: `docs/site/PLAN.md`.

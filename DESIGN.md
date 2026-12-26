@@ -1,5 +1,7 @@
 # PBS design
 
+The public marketing page (`/product`) has a look of its own, described in `docs/site/PLAN.md`. Nothing below applies to it, and nothing of it applies to the app.
+
 ## Decision, 16 Dec 2026: an Apple-like look
 
 The owner (Aman, 16 Dec 2026): *"font, UI, bg effects — none of them look professional."* He chose an **Apple-like** look for all of PBS. This **replaces** the Inter look below: the system font (San Francisco on Apple devices), a 13 / 15 / 17 / 20 / 28 / 34 px scale, `#f5f5f7` and `#1d1d1f` in light, true-dark `#000` / `#1c1c1e` / `#2c2c2e` in dark, one system-blue accent, flat surfaces with no gradients, glows, grain or lift effects, translucent sidebar and top bar, radii of 8 (controls) and 12–14 (cards, popovers, dialogs), pill segmented controls, and short ease-out motion. Wherever the older text below disagrees (Inter, 6 px radii, glow, sheen, lift, top highlight), this section and the tables marked "16 Dec" win. Everything still lives in the token block at the top of `src/app/globals.css`.
