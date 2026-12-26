@@ -1,0 +1,9 @@
+/* PBS's colours for Reckon's own parts. The names come from Reckon's package README. */
+.pbs-reckon {
+  --reckon-surface: var(--surface-raised);
+}
+
+/* On a table's own page the report shows under the grid (ReckonSlot): its place in the description takes no room. */
+.pbs-desc .bn-block-outer:has(> .bn-block > [data-content-type="reckon"]) {
+  display: none;
+}

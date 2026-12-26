@@ -223,6 +223,7 @@ const elsewhere = {
       return "Button";
     }
   }),
+  reckon: inApp("reckon", ["databaseId", "overrides"], () => "Reckon report (open in PBS to view)"), // src/modules/reckon
   breadcrumb: inApp("breadcrumb", [], null), // where the page sits: nothing of the page's own
 };
 const editor = ServerBlockNoteEditor.create(

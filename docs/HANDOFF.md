@@ -46,7 +46,7 @@ Aman set these rules himself. They are not optional.
 3. **Never use an Anthropic API key for development.** That means no `claude -p` on a key, no `apiKeyHelper`, no key in env or settings, and no test keys in PBS. Tests use fakes. Real Claude calls happen only for Aman's real meetings, which use his key saved in PBS, or when he explicitly asks. Never read or print his saved Anthropic or Google secrets.
 4. **Agents do the hands-on work.** Coding, browser checks, tests, migrations and commits go to subagents: **Fable at low effort** for code and PBS page writing (Aman, 17 Dec), **Haiku at low effort** for documentation only (Aman, 18 Dec: "make sure all models are at low efforts"; every agent runs at low effort, Haiku included). The main thread briefs, reviews each agent's report and diff, and orchestrates. Small urgent fixes, such as a crash the user is looking at, may be done directly.
 5. **Build plans without waiting for approval**, but always ask before you **push**, before anything **destructive**, and before emailing or notifying real people.
-6. **Push only when Aman says so.** Never force-push. Stage only your own paths and never run `git add -A`. Commit messages carry the PRD id, for example `PBS-7.3: …`, `PBS-7.2: …` or `PBS-7.1: …`, and end with the Co-Authored-By line for the current model.
+6. **Push only when Aman says so.** Keep an open PR rebased on `main` (Aman, 26 Dec: "always rebase"; `CONTRIBUTING.md`): `git fetch && git rebase origin/main`, then `git push --force-with-lease`, only on your own branch. Never force-push `main` or a branch someone else works on. Stage only your own paths and never run `git add -A`. Commit messages carry the PRD id, for example `PBS-7.3: …`, `PBS-7.2: …` or `PBS-7.1: …`, and end with the Co-Authored-By line for the current model.
 7. **One working branch.** All work goes in `/Users/aman/Desktop/PBS` on `7.3`. Once 7.4 starts, nothing goes to older branches.
 8. **The dev server on :3100 is Aman's and he uses it live.** Keep every save compiling and watch for import cycles. One already crashed every table: `cells.tsx ↔ cell-registry.tsx ↔ PropEditor/OptionMenu`, now broken with `React.lazy` in `OptionMenu.tsx`. The meetings worker lives in the collab process and **does not hot-reload**. After changes in `server/*.ts`, restart the whole stack (see §8).
 9. **UI rules.** Apple-like and minimal. No description or helper paragraphs in dialogs (use tooltips). Show service logos, not names. Keep all options visible (no "More options" fold). One entry point per action per screen applies to **new** UI only; never use it as a reason to remove existing UI (rule 2).
@@ -87,6 +87,13 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 ---
 
 ## 4. State at handoff (21 Dec 2026)
+
+### 4.000000000000000 26 Dec: a place for Reckon in PBS
+
+- **Branch `7.3-notes-focus-i18aos`**, PR 53, a draft, on top of `main` after PR 52. Not in any image. No migration, no new package.
+- **Built:** the PBS half of "/" and Reckon (Aman, 26 Dec): `src/modules/reckon`, one folder that can be deleted; how, and the few lines outside it: its `README.md`.
+- **Off for now.** Reckon's own half (calculation, column recognition, charts) comes as a folder from the Reckon session, which waits for Aman's yes to push it. Until it is in, nothing of this shows in PBS.
+- **Checked** with a stand-in report in place of Reckon's: "/" on a page and on a table's own page, corrections, refresh after an edit, reload, phone width. **Not checked:** the real report, and its speed on large tables.
 
 ### 4.00000000000000 24 Dec, 22:00: first real meeting with our own notetaker (read first)
 
@@ -529,7 +536,7 @@ Aman's words: "whatever options anyone creates gets saved for that particular wo
 
 ## 6. Git
 
-- Local branch `7.3`. Origin branch `7.3-Meetings`. Push with `git push origin 7.3:7.3-Meetings`. Do this only when Aman asks. Never force-push.
+- Local branch `7.3`. Origin branch `7.3-Meetings`. Push with `git push origin 7.3:7.3-Meetings`. Do this only when Aman asks. Force-push only as rule 6 allows.
 - Other origin branches: `7.1-Teamspaces-and-Pages`, `7.2-Tables` (finished, no more commits).
 - PR to `main` happens only when Aman asks.
 - Migrations are not run automatically. When you add one, apply it with `psql postgres://localhost:5432/pbs -f docs/migrations/<file>.sql` and mirror it in `src/server/db/schema.ts`. For the live data, use the `pbs-db-1` container (see §8).

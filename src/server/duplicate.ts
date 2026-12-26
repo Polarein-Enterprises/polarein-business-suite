@@ -153,7 +153,7 @@ export async function copyPageTree(tx: Tx, userId: string, root: typeof pages.$i
     }),
   );
   await own.add();
-  const refs = new Map([...newId, ...newView]);
+  const refs = new Map([...newId, ...newView, ...newCol]);
   if (bodies.length) await tx.insert(pageDocs).values(bodies.map((d) => ({ pageId: newId.get(d.pageId)!, state: relinkDoc(remapDocRefs(d.state, refs), own.map) })));
   // 7.5: Drive links resolve only through a drive_link_pages row, so the copy needs the same rows as the original.
   const held = await tx.select().from(schema.driveLinkPages).where(inArray(schema.driveLinkPages.pageId, ids));

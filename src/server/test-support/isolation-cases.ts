@@ -800,6 +800,7 @@ export const ROUTE_CASES: Record<string, Case> = {
     route("api/connectors/tally/ingest", m, () => ({ path: "/api/connectors/tally/ingest", headers: { authorization: `Bearer ${"z".repeat(43)}` } }), undefined, { noControl: "a 256-bit token stored hashed; covered by connectors-github-tally.db.test.ts" }))),
   ...route("api/connectors/webhook/[token]", "POST", (o) => ({ path: `/api/connectors/webhook/${o.webhookToken}`, json: { note: "zz" }, headers: { "polarein-signature": "t=0,v1=0" } }), (o) => ({ token: o.webhookToken }), { link: true, noControl: "needs a signed body; covered by connectors-webhooks.db.test.ts" }),
   ...route("api/databases/[id]/export", "GET", get((o) => `/api/databases/${o.db}/export?view=${o.view}`), pid("db")),
+  ...route("api/databases/[id]/reckon", "POST", (o) => ({ path: `/api/databases/${o.db}/reckon`, json: {} }), pid("db")),
   ...route("api/databases/[id]/stream", "GET", get((o) => `/api/databases/${o.db}/stream`), pid("db")),
   ...route("api/databases/[id]/view", "GET", get((o) => `/api/databases/${o.db}/view`), pid("db")),
   ...route("api/databases/import", "POST", (o) => ({ path: `/api/databases/import?op=import&mode=existing&databaseId=${o.db}`, form: { file: ["zz.csv", "Name\nzz\n", "text/csv"], config: JSON.stringify({ mappings: [{ header: "Name", targetPropId: o.pTitle }] }) } })),

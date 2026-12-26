@@ -365,3 +365,9 @@ Aman asked for Vexa to be replaced from scratch. His answers are in `docs/INSTRU
 - **It runs in a container of its own,** because its browser is signed in to a Google account and opens a page from outside. It can't reach PBS's database or keys, and opens only Google Meet links.
 - **Chat lines go into the transcript** as "In the chat: …" with their writer's name, word for word; the clean-up leaves them alone. The notes prompt (`meeting-notes-12`) counts a task written there like one said aloud. Not tried with a real Claude call.
 - **Off until switched on** (`COMPOSE_PROFILES`, `NOTETAKER_TOKEN`). Without them PBS uses Vexa as before.
+
+## Reckon in PBS (26 Dec 2026)
+
+- **Said yes to by Aman:** it counts under 7.2 Tables; the report covers the whole table, not the open view's filter; guests don't see it; it can be folded and starts open; no history of date changes for now.
+- **Claude's choices:** its own block type in its own folder, so that it can be deleted (`src/modules/reckon`); numbers about other people by name only for those with Full access to the table; no report above 10,000 rows; on a table's own page the report shows under the grid and is removed with the bin in its heading.
+- **Off until Reckon's folder is in:** no "/" item is shown before there is a real report behind it.

@@ -54,6 +54,7 @@ import { collabToken } from "@/server/share-actions";
 import { SESSION_ENDED } from "@/lib/session-end";
 import { clientCollabToken, clientCommentOp, type ClientCommentOp } from "@/server/client-comments";
 import { ClientShellContext } from "@/components/shell/ClientContext";
+import { withReckon } from "@/modules/reckon/slash"; // Reckon: src/modules/reckon/README.md
 import { clientDocName } from "@/lib/client-doc";
 import { EditorSkeleton, SkeletonGroup } from "@/components/ui/Skeleton";
 
@@ -326,6 +327,7 @@ export function CollabEditor({
 }) {
   const t = useTranslations("editor");
   const tc = useTranslations("labels.component");
+  const tReckon = useTranslations("reckon");
   const loc = useUserLocale();
   const dirRef = useRef(dir);
   dirRef.current = dir;
@@ -448,7 +450,7 @@ export function CollabEditor({
       <SuggestionMenuController triggerCharacter="/" getItems={async (query) => {
           // BlockNote ranks in menu order, so "graph" put Paragraph (it contains "graph") above Graph: titles that start with the query go first.
           const q = query.trim().toLowerCase();
-          const hits = filterSuggestionItems(slashItems(editor, { noDatabase: description, pageId }, t, tc), query);
+          const hits = filterSuggestionItems(withReckon(slashItems(editor, { noDatabase: description, pageId }, t, tc), editor, tReckon, { ownTable: description ? pageId : null, isClient }), query);
           if (!q) return hits;
           // The English title counts too, so typing it ranks the same in every language.
           const starts = (i: (typeof hits)[number]) => i.title.toLowerCase().startsWith(q) || !!i.en?.toLowerCase().startsWith(q);

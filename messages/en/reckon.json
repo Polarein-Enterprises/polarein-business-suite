@@ -1,0 +1,16 @@
+{
+  "title": "Reckon",
+  "titleOf": "Reckon: {table}",
+  "untitled": "Untitled",
+  "table": "Task table",
+  "chooseTable": "Choose a table",
+  "loading": "Loading…",
+  "noTable": "No table chosen yet.",
+  "settings": "Table and columns",
+  "remove": "Remove Reckon",
+  "failed": "Couldn't work out the report.",
+  "retry": "Try again",
+  "unavailable": "This table was deleted or isn't shared with you.",
+  "tooBig": "This table has more than 10,000 rows, too many for a report.",
+  "slash": { "title": "Reckon", "subtext": "Progress, likely finish date, risks and workload of a task table" }
+}

@@ -54,7 +54,7 @@ test("phase 9: upload limit, settings saves, roles and audit, branding, about, T
     const fresh = async () => void (me = (await db.select().from(users).where(eq(users.id, me.id)))[0]);
     const userSettings = async (u: User) => (await db.select({ s: users.settings }).from(users).where(eq(users.id, u.id)))[0].s as Record<string, unknown>;
     const wsSettings = async () => (await db.select({ s: workspaces.settings }).from(workspaces).where(eq(workspaces.id, ws.id)))[0].s as Record<string, unknown>;
-    const lines = async (action: string) => db.select().from(auditLog).where(and(eq(auditLog.workspaceId, ws.id), eq(auditLog.action, action)));
+    const lines = async (action: string) => db.select().from(auditLog).where(and(eq(auditLog.workspaceId, ws.id), eq(auditLog.action, action))).orderBy(auditLog.createdAt); // without an order Postgres may hand back a later line first
     const ok = async (p: Promise<{ ok: boolean; error?: string }>) => {
       const r = await p;
       assert.equal(r.ok, true, r.error);
