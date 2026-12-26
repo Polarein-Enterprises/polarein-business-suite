@@ -14,7 +14,8 @@ const key = (w: string) =>
     .replace(/(.)\1+/g, "$1");
 const bones = (k: string) => k.slice(0, 1) + k.slice(1).replace(/[aeiouy]/g, "");
 
-function distance(a: string, b: string): number {
+/** Letters to change, add or drop to make `a` into `b`. */
+export function distance(a: string, b: string): number {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
     let prev = row[0];

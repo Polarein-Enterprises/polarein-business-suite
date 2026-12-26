@@ -513,7 +513,7 @@ test("general regression (database): invitations, sign-in, organisations, export
     eq_(await lifecycle(admin, () => L.deleteOrganisation("ZZ general-reg A")), { ok: false, error: "Only organisation owners can change this." }, "admin can't delete");
     eq_(await lifecycle(owner, () => L.deleteOrganisation("zz general-reg a")), { ok: false, error: "Type the organisation's name exactly to confirm." }, "the name, case and all");
     const gonePage = String(await lifecycle(owner, () => L.deleteOrganisation(" ZZ general-reg A ")));
-    eq_(gonePage.replace(/\d{1,2}%20\w+%20\d{4}/, "DATE"), "REDIRECT /login?m=ZZ%20general-reg%20A%20will%20be%20deleted%20on%20DATE.", "deleted");
+    eq_(gonePage.replace(/(?<=%20)\d{1,2}%20\w+%20\d{4}/, "DATE"), "REDIRECT /login?m=ZZ%20general-reg%20A%20will%20be%20deleted%20on%20DATE.", "deleted");
     const marked = async () => (await db.select({ d: workspaces.deletedAt }).from(workspaces).where(eq(workspaces.id, A.id)))[0].d !== null;
     eq_([await marked(), await workspacesOf("owner"), await workspacesOf("admin")], [true, ["A"], []], "marked; only owners still see it");
     eq_((await db.select().from(pages).where(eq(pages.workspaceId, A.id))).length, 14, "nothing is removed");

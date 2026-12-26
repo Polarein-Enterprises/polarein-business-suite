@@ -53,7 +53,7 @@ const claude = createServer((req, res) => {
             decisions: [{ text: "Ship v2 on Monday", segment_ids: refs.slice(1, 2) }],
             action_items: [
               { text: "Fix the login bug", owner_name: "Member", due_text: "tomorrow", due_date: TOMORROW, segment_ids: refs.slice(0, 1) },
-              { text: "Send the revised banner to the client", owner_name: "Owner Person", due_text: "by Friday", due_date: null, segment_ids: [] },
+              { text: "Send the revised banner to the client", owner_name: "Owner Person", due_text: "by Monday", due_date: null, segment_ids: [] }, // a day the transcript names, or the notes check drops it
             ],
           }
         : {
@@ -282,7 +282,7 @@ test("meetings end to end: start, access, chunks, transcript, notes, stop, worke
     const key = blocks1.filter((b) => b.type === "bulletListItem").slice(0, 3);
     assert.deepEqual(key.map((b) => [b.content[0].text, b.content[0].styles.bold]), [["The login bug is the main blocker.", true], ["Version 2 ships on Monday.", true], ["Tracking stays in the tasks table.", true]]);
     const steps = blocks1.filter((b) => b.type === "checkListItem").map((b) => text(b).replace(/ \d+:\d\d$/, ""));
-    assert.deepEqual(steps, [`Fix the login bug · @Member · ${TOMORROW_LABEL}`, "Send the revised banner to the client · @Owner Person · by Friday"], "every action item is on the page, once");
+    assert.deepEqual(steps, [`Fix the login bug · @Member · ${TOMORROW_LABEL}`, "Send the revised banner to the client · @Owner Person · by Monday"], "every action item is on the page, once");
     const linked = blocks1.find((b: any) => text(b).startsWith("Member said"));
     assert.match(JSON.stringify(linked.content), /"type":"link","href":"\/meetings\/[0-9a-f-]+\?seg=[0-9a-f-]+"/, "a fact that cites a line links to the transcript at that moment");
     const enhanced = view.notepad!.enhancedContent as { id: string; ai?: boolean }[];

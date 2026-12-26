@@ -127,9 +127,10 @@ const symbol = (w: string) => !/[\p{L}\p{M}\p{N}]/u.test(w);
  * punctuation and spacing may differ. Otherwise both lines are walked word by word, in order; the only steps are: the
  * same word, a hesitation sound dropped, the second copy of a doubled small word dropped, two or three words written as
  * one or the other way round, and a listed name in place of a word the engine was unsure of that only sounds like it
- * and is no ordinary word, common first name or colleague's name. `people` is used here only and is never sent out.
+ * and is no ordinary word, common first name or colleague's name. `own` (the organisation's own names) may also replace a
+ * word the engine was sure of: it writes "Polarine" with full confidence. `people` is used here only and is never sent out.
  */
-export function rejectReason(original: string, cleaned: string, vocabulary: string[], o: { unsure?: Iterable<string>; people?: string[] } = {}): string | null {
+export function rejectReason(original: string, cleaned: string, vocabulary: string[], o: { unsure?: Iterable<string>; people?: string[]; own?: string[] } = {}): string | null {
   if (!cleaned.trim()) return "empty";
   if (cleaned.length > 4000) return "too long";
   const a = words(original);
@@ -139,6 +140,7 @@ export function rejectReason(original: string, cleaned: string, vocabulary: stri
   const listed = new Set(terms.flat());
   const unsure = new Set([...(o.unsure ?? [])].flatMap(words));
   const people = new Set((o.people ?? []).flatMap(words));
+  const own = new Set((o.own ?? []).map((t) => words(t).join(" ")));
 
   const droppable = (i: number) => {
     const w = a[i];
@@ -156,7 +158,8 @@ export function rejectReason(original: string, cleaned: string, vocabulary: stri
   const replaced = (i: number, n: number, j: number, term: string[]) => {
     if (term.some((w, k) => b[j + k] !== w)) return false;
     const x = a.slice(i, i + n);
-    if (x.some((w) => !unsure.has(w) || people.has(w) || FIRST_NAMES.has(w) || numeric(w) || symbol(w) || listed.has(w) || NEGATIONS.has(w) || WHEN_AND_UNITS.has(w) || HINGLISH_WORDS.has(w) || isEnglishWord(w))) return false;
+    const sure = !own.has(term.join(" "));
+    if (x.some((w) => (sure && !unsure.has(w)) || people.has(w) || FIRST_NAMES.has(w) || numeric(w) || symbol(w) || listed.has(w) || NEGATIONS.has(w) || WHEN_AND_UNITS.has(w) || HINGLISH_WORDS.has(w) || isEnglishWord(w))) return false;
     return soundsLike(x.join(""), term.join(""));
   };
 

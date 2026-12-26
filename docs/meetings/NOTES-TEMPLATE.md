@@ -23,6 +23,8 @@ A part with nothing in it is left out. Each point links to its moment in the tra
 
 **Who said it.** Only real names appear: from an attendee's own channel, a voice profile, "Who is this?", or when the words make it certain. "Speaker 7" never appears; the point is written without a speaker, and a task nobody named took has no owner. The code removes a label that slips through.
 
+**Misheard words.** The speech engine writes sounds, so "8 GB" can arrive as "aath jagah" (eight places). The model must test that a word makes sense where it stands, look for the word that sounds like it and does, and otherwise leave the detail out. It is given the names likely to come up (attendees, the organisation, the meeting's client) and the words people corrected by hand before. Correct a name once, in the notes or the transcript, and later meetings of the same people know it.
+
 **The check.** Before the notes are saved, a fixed check (`verifyNotes` in `src/lib/meetings/verify.ts`, no AI) compares the model's answer with the transcript and the typed notes. It only removes or marks; when it is not sure, it leaves the answer alone.
 
 | What | The check does |

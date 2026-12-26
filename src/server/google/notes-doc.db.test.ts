@@ -36,7 +36,7 @@ function fakeDocs(o: { keepsOwnTime?: boolean; searchBlind?: boolean } = {}) {
   const seen: { method: string; url: string }[] = [];
   const faults: Fault[] = [];
   let n = 0;
-  let clock = Date.parse("2026-12-24T10:00:00.000Z");
+  let clock = Date.now(); // the code under test stamps the real time
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
   const refuse = (status: number, reason: string) => json({ error: { code: status, errors: [{ reason }] } }, status);
   const view = (f: F) => ({ id: f.id, name: f.name, mimeType: f.mimeType, parents: f.parents, trashed: f.trashed, modifiedTime: f.modifiedTime, appProperties: f.appProperties, webViewLink: `https://docs.google.com/document/d/${f.id}/edit`, capabilities: { canEdit: f.canEdit, canAddChildren: f.canAdd } });

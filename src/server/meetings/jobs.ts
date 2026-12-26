@@ -14,7 +14,7 @@ import type { ReadableStream as NodeStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { and, asc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { BotChat } from "./notetaker-bot";
-import { CHAT_MARK, mergeTurns, nameLines, shiftOnto, type NamedTurn } from "../../lib/meetings/call-names";
+import { CHAT_MARK, mergeTurns, nameLines, placeOnto, type NamedTurn } from "../../lib/meetings/call-names";
 import { liveTranscriptOn } from "../../lib/meetings/capture-rules";
 import { readNt } from "../../lib/meetings/notetaker";
 import { coverageHoles } from "../../lib/meetings/transcript";
@@ -125,7 +125,7 @@ export async function storeBotAudio(meetingId: string, startMs: number, body: Re
   await db.insert(recordingChunks).values({ recordingId: rec.id, channel: "tab", seq, startMs, durationMs, mime: "audio/webm", sizeBytes: (await stat(file)).size, sha256: hash.digest("hex"), storageKey: storageKey(file) });
 }
 
-/** Turns on the wall clock -> on the recording's clock. The bot's clock and the start of its sound differ by some seconds, so they are matched by ear. */
+/** Turns on the wall clock -> on the recording's clock. The bot's clock and its sound differ by some seconds, more towards the end, so they are matched by ear. */
 async function onRecording(spoke: NamedTurn[], wallStart: number, startMs: number, file: string): Promise<NamedTurn[]> {
   if (!spoke.length) return [];
   const pcm = `${file}.level`;
@@ -139,8 +139,9 @@ async function onRecording(spoke: NamedTurn[], wallStart: number, startMs: numbe
       level.push(Math.log10(1 + sum / 200)); // 100 ms
     }
     const turns = spoke.map((t) => ({ ...t, startMs: t.startMs - wallStart, endMs: t.endMs - wallStart }));
-    const shift = shiftOnto(turns, level) + startMs;
-    return mergeTurns(turns.map((t) => ({ ...t, startMs: Math.round(t.startMs + shift), endMs: Math.round(t.endMs + shift) })));
+    const { shift, rate } = placeOnto(turns, level);
+    const place = (ms: number) => Math.round(ms * rate + shift + startMs);
+    return mergeTurns(turns.map((t) => ({ ...t, startMs: place(t.startMs), endMs: place(t.endMs) })));
   } finally {
     await rm(pcm, { force: true });
   }
