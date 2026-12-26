@@ -39,6 +39,7 @@ import { Field, Input } from "@/components/ui/Input";
 import { MenuAt, useMenuAt } from "@/components/ui/MenuAt";
 import { cx } from "@/components/ui/cx";
 import type { GalleryEditor } from "@/components/editor/components/Gallery";
+import { ReckonBadge, ReckonSlot } from "@/modules/reckon/ReckonBadge"; // Reckon: src/modules/reckon/README.md
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { RepeatMenu } from "./RepeatMenu";
 import { AddSourceDialog } from "@/components/calendar/AddSourceDialog";
@@ -287,7 +288,7 @@ function DatabaseViewInner({
   const [descEmpty, setDescEmpty] = useState<boolean | null>(null);
   useEffect(() => {
     if (!descEditor) return setDescEmpty(null);
-    const check = () => setDescEmpty(descEditor.document.every((b) => b.type === "paragraph" && !(Array.isArray(b.content) && b.content.length) && !b.children?.length));
+    const check = () => setDescEmpty(descEditor.document.every((b) => (b.type as string) === "reckon" /* shows under the grid */ || b.type === "paragraph" && !(Array.isArray(b.content) && b.content.length) && !b.children?.length));
     check();
     return descEditor.onChange?.(check) ?? undefined;
   }, [descEditor]);
@@ -644,6 +645,7 @@ function DatabaseViewInner({
           {state.data.total === state.data.all ? tr("rowsAll", { count: state.data.all }) : tr("rowsSome", { total: String(state.data.total), all: String(state.data.all) })}
         </p>
       </div>
+      <ReckonSlot tableId={page.id} />
       {ro ? null : <RowTemplatesDialog
           databaseId={page.id}
           viewId={active.id}
@@ -1109,6 +1111,7 @@ function Header({
           readOnly={readOnly}
           className="min-w-0 flex-1 bg-transparent text-page-title font-bold text-ink outline-none max-sm:min-h-11 placeholder:text-ink-4"
         />
+          <ReckonBadge pageId={page.id} />
           </div>
           <RP.Portal>
             <RP.Content align="start" sideOffset={6} className="pop-in z-50 w-72 rounded-md bg-overlay p-2">

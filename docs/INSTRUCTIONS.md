@@ -376,6 +376,7 @@ As recorded in `docs/DECISIONS-LOG.md` and `docs/HANDOFF.md`.
 - **24 Dec (notetaker, answers):** use his own Google account for now, one of its own later; Zoom and Teams are not used and come later; what people write in the call's chat must be used, "like the Claude note taker". The small Chromium runs in Docker on the Mac for this (an exception to rule 13).
 - **24 Dec (logic features):** "work on the formula builder and other things that is there in the PBS, all the logical things, test it and rebuild it to the best possible way".
 - **24 Dec (misheard words):** "train the claude not to miss such terms ever again while writing notes and fix the note takers mistakes as well". Done with the names given to Claude, corrections that are remembered, and a stricter prompt: `docs/meetings/NOTES-TEMPLATE.md`, "Misheard words".
+- **26 Dec (Reckon in PBS):** on a page with a task table, "/" and Reckon puts Reckon's full report after the table and its logo in the page's heading, read only. "yes, build Reckon with your suggestions", then: "You just need to build what Recon's things needs in PBS ... keep it a standalone module. If we wish in future, we can delete it as well." The Reckon session builds the calculation, the column recognition and the charts. PBS side: `src/modules/reckon/README.md`.
 
 ## 14. What was not captured
 

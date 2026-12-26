@@ -88,6 +88,13 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ## 4. State at handoff (21 Dec 2026)
 
+### 4.000000000000000 26 Dec: a place for Reckon in PBS
+
+- **Branch `7.3-notes-focus-i18aos`**, PR 53, a draft, on top of `main` after PR 52. Not in any image. No migration, no new package.
+- **Built:** the PBS half of "/" and Reckon (Aman, 26 Dec): `src/modules/reckon`, one folder that can be deleted; how, and the few lines outside it: its `README.md`.
+- **Off for now.** Reckon's own half (calculation, column recognition, charts) comes as a folder from the Reckon session, which waits for Aman's yes to push it. Until it is in, nothing of this shows in PBS.
+- **Checked** with a stand-in report in place of Reckon's: "/" on a page and on a table's own page, corrections, refresh after an edit, reload, phone width. **Not checked:** the real report, and its speed on large tables.
+
 ### 4.00000000000000 24 Dec, 22:00: first real meeting with our own notetaker (read first)
 
 - **PR 51 is merged** (`f1cd5eb`): notetaker, faster notes, formulas, filters. The Mac runs it on :3100 with the test override (database `pbs_test`); the live database is untouched, still at 7.7. `.env` now has `NOTETAKER_TOKEN` and `COMPOSE_PROFILES=notetaker`, and the Google sign-in is copied into `pbs_notetaker-profile`.

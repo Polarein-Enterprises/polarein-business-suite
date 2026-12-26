@@ -72,7 +72,7 @@ async function rewriteLinks(html: string, token: string) {
     .replace(new RegExp(`(src|href)="(?:https?://[^"/]+)?/api/files/(${UUID})"`, "g"), (_, attr: string, id: string) => `${attr}="/s/${token}/f/${id}"`);
 }
 
-const NOTE: Record<string, string> = { linkedView: "This table isn't available in public links.", board: "This table isn't available in public links.", inlineTable: "This table isn't available in public links.", meeting_list: "Meetings aren't available in public links.", meetingLink: "Meetings aren't available in public links." };
+const NOTE: Record<string, string> = { linkedView: "This table isn't available in public links.", board: "This table isn't available in public links.", inlineTable: "This table isn't available in public links.", meeting_list: "Meetings aren't available in public links.", meetingLink: "Meetings aren't available in public links.", reckon: "This report isn't available in public links." };
 
 /** Everything the public page renders, or null when the link doesn't work (revoked, expired, unknown, page in Trash). */
 export async function loadPublicPage(token: string) {

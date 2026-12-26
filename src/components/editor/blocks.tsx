@@ -39,6 +39,8 @@ import { calcBlock } from "./calc/CalcBlock";
 import { graphBlock } from "./calc/GraphBlock";
 import { inlineTableBlock, linkedViewBlock } from "./blocks/tableBlock"; // 4B
 
+import { reckonBlock } from "@/modules/reckon/ReckonBlock"; // Reckon: src/modules/reckon/README.md
+
 export { DirectoryContext };
 
 /* Callout ------------------------------------------------------------------------------------------- */
@@ -284,6 +286,7 @@ export const pageSchema = BlockNoteSchema.create({
     // Page calculations and graphs (src/lib/calc): named values that chain, and plots of them.
     calc: calcBlock(),
     graph: graphBlock(),
+    reckon: reckonBlock(), // Reckon: src/modules/reckon/README.md
   },
   inlineContentSpecs: { ...defaultInlineContentSpecs, mention: mentionSpec, inlineEquation: inlineEquationSpec, reminder: reminderSpec, linkMention: linkMentionSpec },
 });

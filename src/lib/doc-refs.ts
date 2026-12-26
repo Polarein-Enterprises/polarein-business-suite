@@ -20,6 +20,9 @@ export function remapDocRefs(state: Uint8Array, map: Map<string, string>): Uint8
           const v = node.getAttribute(attr);
           if (typeof v === "string" && map.has(v)) (node.setAttribute(attr, map.get(v)!), (changed = true));
         }
+        const corrected = node.getAttribute("overrides"); // a Reckon block's corrected columns (src/modules/reckon)
+        const moved = typeof corrected === "string" ? corrected.replace(/[0-9a-f-]{36}/g, (id) => map.get(id) ?? id) : corrected;
+        if (typeof moved === "string" && moved !== corrected) (node.setAttribute("overrides", moved), (changed = true));
         const config = node.getAttribute("config");
         if (typeof config === "string" && config.startsWith("{")) {
           try {

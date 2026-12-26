@@ -17,6 +17,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { IconCommand, IconLock } from "@/components/ui/icons";
 import { FavStar } from "@/components/page/FavStar";
 import { SHORTCUTS_EVENT } from "@/lib/shortcuts";
+import { ReckonBadge } from "@/modules/reckon/ReckonBadge"; // Reckon: src/modules/reckon/README.md
 import { UndoStatus, useUndo } from "@/components/ui/UndoStatus";
 import { cx } from "@/components/ui/cx";
 import { useAtMention } from "@/components/ui/AtMention";
@@ -479,6 +480,7 @@ function PageViewInner({
               className="min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-page-title font-bold text-ink outline-none max-sm:-my-1.5 max-sm:min-h-11 max-sm:py-1.5 placeholder:text-ink-4"
             />
             {at.menu}
+            <ReckonBadge pageId={page.id} />
             {titleAdornment ? <div className="flex h-[1lh] shrink-0 items-center text-page-title"><span className="text-base">{titleAdornment}</span></div> : null}
             </div>
           </CoverHero>

@@ -309,7 +309,8 @@ export function TableView(view: ViewProps) {
     const fit = () => {
       const top = w.getBoundingClientRect().top + window.scrollY;
       const below = main.getBoundingClientRect().bottom - w.getBoundingClientRect().bottom; // what sits under the grid, main's padding included
-      setFillH(Math.max(192, Math.floor(window.innerHeight - top - below)));
+      const report = main.querySelector<HTMLElement>("[data-reckon-slot]")?.offsetHeight ?? 0; // Reckon's report comes after the grid: the page scrolls to it (src/modules/reckon)
+      setFillH(Math.max(192, Math.floor(window.innerHeight - top - below + report)));
     };
     fit();
     const ro = new ResizeObserver(fit);
