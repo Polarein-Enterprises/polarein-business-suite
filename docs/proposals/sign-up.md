@@ -6,7 +6,7 @@ Written 26 Dec 2026. Aman: "plan it for now and keep it aside in a file". **Noth
 
 Google sign-in, one-time email links, bulk invitations with expiry, organisation switcher, custom roles, teams, guests, open/closed/private teamspaces with requests to join, transfer, leave, delete with 7 days to cancel. See `docs/sign-in.md`, `docs/organisation.md`.
 
-## What Notion has and PBS lacks
+## What PBS does not have yet
 
 | # | Gap | Size | Order |
 |---|---|---|---|
