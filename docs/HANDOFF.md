@@ -90,10 +90,10 @@ Older detail, all of Aman's instructions up to 16 Dec with quotes: `docs/INSTRUC
 
 ### 4.0000000000000000 26 Dec, evening: marketing page and sign-up plan (read first)
 
-- **PR 52 and PR 53 are merged** (`8705437`). The Mac runs that commit on :3100 with the test override (database `pbs_test`). The live database is untouched, still at 7.7.
-- **Marketing page**, branch `7.8-marketing-page`, cut from `main`, local only, not pushed, not in any image. It opens at `/product`. Concept, look, wording rules and what may be claimed: `docs/site/PLAN.md`. Code: `src/app/product`, `src/components/site`, texts in `messages/en/site.json`. No migration, no new package.
+- **PR 52 and PR 53 are merged** (`8705437`). The Mac runs `pbs-app:b371874` on :3100 (web) with the test override (database `pbs_test`): that commit, the marketing page, and the task-report connector (`src/modules/reckon`, `Dockerfile`, `compose.yaml`), which another session wrote and has not committed. A build from commits alone would lose the connector. `collab` still runs `pbs-app:8705437`, its code is the same. The live database is untouched, still at 7.7.
+- **Marketing page**, branch `7.8-marketing-page`, cut from `main`, local only, not pushed. It opens at http://localhost:3100/product. Concept, look, wording rules and what may be claimed: `docs/site/PLAN.md`. Code: `src/app/product`, `src/components/site`, texts in `messages/en/site.json`. No migration, no new package.
 - **Two optional settings:** `PBS_HOMEPAGE=1` shows the page at `/` to people who are not signed in (off by default, `src/proxy.ts`); `PBS_DEMO_URL` (https or mailto) adds "Book a demo".
-- **Checked** at 1440, 768 and 375 px in the development build, with the pause button and with reduced motion. **Not checked:** a production build, real phones, how smoothly it runs (the test browser was in the background).
+- **Checked** at 1440, 768 and 375 px in the development build, with the pause button and with reduced motion, and at 1440 px in the production build. **Not checked:** real phones, and how smoothly it runs: the test browser shows any moving page at 13 frames a second while it is in the background. The page's own script takes 2 to 4 ms a frame.
 - **Before it goes public:** try TallyPrime, Slack, GitHub and WhatsApp with real accounts, their logos are on the page. The figures and names on it are examples.
 - **Sign-up is planned, not built:** `docs/proposals/sign-up.md`, with three decisions for Aman.
 - **PBS Tasks** was brought up to date in `pbs_test` only (221 rows); repeat it on the live data after the live update.
